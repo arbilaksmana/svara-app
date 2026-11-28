@@ -7,6 +7,7 @@ import type {
   OrgGuardianEvidence,
   OrgInvitation,
   OrgMember,
+  OrgNoticeInput,
   OrgNoticeVersion,
   OrgProfile,
   OrganizationSummary,
@@ -642,6 +643,11 @@ export type OrgProfileInput = Partial<
 
 export async function saveOrgProfile(input: OrgProfileInput): Promise<{ source: string; profile: OrgProfile }> {
   return call<{ source: string; profile: OrgProfile }>('/org/profile', { method: 'PUT', body: input });
+}
+
+/** Terbitkan versi notice baru; versi langsung aktif dan draf tanpa jawaban mengikutinya. */
+export async function createOrgNotice(input: OrgNoticeInput): Promise<{ notice: OrgNoticeVersion }> {
+  return call<{ notice: OrgNoticeVersion }>('/org/notices', { method: 'POST', body: input });
 }
 
 /** Dokumen kebijakan privasi per organisasi: teks, berkas PDF (base64), atau penghapusan. */

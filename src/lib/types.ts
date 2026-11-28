@@ -242,11 +242,23 @@ export interface PublicOrgPrivacy {
   file_name: string | null;
 }
 
-/** Versi notice yang sah dipilih untuk notice_version profil; teksnya tampil ke responden di formulir publik. */
+/** Versi notice yang sah dipilih untuk notice_version profil, lengkap dengan isi teks yang tampil ke responden. */
 export interface OrgNoticeVersion {
   version: string;
   effective_date: string;
+  purpose: string;
+  data_categories: string;
+  module15_usage: string;
+  retention_text: string;
+  recipients: string;
+  contact: string;
+  rights: string;
+  child_data_text: string;
+  cross_border_text: string;
 }
+
+/** Isi teks versi notice baru; sembilan bagian yang sama dengan yang dibaca responden. */
+export type OrgNoticeInput = Omit<OrgNoticeVersion, 'version' | 'effective_date'>;
 
 /** Profil platform dipakai akun tanpa organisasi; diedit super_admin lewat /admin/platform. */
 export interface PlatformProfile {

@@ -45,6 +45,7 @@ import { useScreenState } from '../lib/state';
 import { useToast } from '../components/Toast';
 import {
   ApiError,
+  createOrgNotice,
   inviteOrgMember,
   publicOrgPrivacyFileUrl,
   revokeOrgInvitation,
@@ -122,6 +123,19 @@ function isRetentionShrink(current: number | null, next: number | null): boolean
 function retentionLabel(days: number | null): string {
   return days === null ? 'tanpa batas' : `${days} hari`;
 }
+
+/** Sembilan bagian teks notice persis seperti yang dibaca responden di halaman pengantar survei. */
+const NOTICE_SECTIONS: Array<{ key: string; label: string }> = [
+  { key: 'purpose', label: 'Tujuan' },
+  { key: 'data_categories', label: 'Jenis data' },
+  { key: 'module15_usage', label: 'Penerusan data ke pihak lain' },
+  { key: 'retention_text', label: 'Retensi' },
+  { key: 'recipients', label: 'Penerima' },
+  { key: 'contact', label: 'Kontak' },
+  { key: 'rights', label: 'Hak responden' },
+  { key: 'child_data_text', label: 'Persetujuan dengan bukti pendukung' },
+  { key: 'cross_border_text', label: 'Transfer lintas negara' },
+];
 
 function memberColumns(toggle: (member: OrgMember) => void, busyId: string | null): ColumnDef<OrgMember>[] {
   return [
@@ -343,6 +357,10 @@ export function AdminOrgPage() {
   const [privacyFileError, setPrivacyFileError] = useState<string | null>(null);
   const [privacyBusy, setPrivacyBusy] = useState(false);
   const [privacyClearTarget, setPrivacyClearTarget] = useState(false);
+  const [noticeDialogOpen, setNoticeDialogOpen] = useState(false);
+  const [noticeDraft, setNoticeDraft] = useState<Record<string, string>>({});
+  const [noticeBusy, setNoticeBusy] = useState(false);
+  const [noticeFormError, setNoticeFormError] = useState<string | null>(null);
 
   useEffect(() => {
     // Muat sekali saat halaman dibuka; aksi pengguna memuat ulang secara eksplisit.
@@ -467,6 +485,40 @@ export function AdminOrgPage() {
       .finally(() => setPrivacyBusy(false));
   };
 
+  const NOTICE_FIELDS: Array<{ key: string; label: string; hint: string }> = [
+    { key: 'purpose', label: 'Tujuan', hint: 'Untuk apa data responden dikumpulkan.' },
+    { key: 'data_categories', label: 'Jenis data', hint: 'Data apa saja yang dikumpulkan dari responden.' },
+    { key: 'module15_usage', label: 'Penerusan data ke pihak lain', hint: 'Ke siapa data atau ringkasannya boleh diteruskan.' },
+    { key: 'retention_text', label: 'Retensi', hint: 'Berapa lama data disimpan sebelum dihapus.' },
+    { key: 'recipients', label: 'Penerima', hint: 'Siapa saja yang dapat melihat jawaban responden.' },
+    { key: 'contact', label: 'Kontak', hint: 'Ke mana responden menyampaikan pertanyaan atau permintaan data.' },
+    { key: 'rights', label: 'Hak responden', hint: 'Hak responden: akses, koreksi, penarikan persetujuan, penghapusan.' },
+    { key: 'child_data_text', label: 'Persetujuan dengan bukti pendukung', hint: 'Ketentuan bila responden memerlukan persetujuan orang tua atau wali.' },
+    { key: 'cross_border_text', label: 'Transfer lintas negara', hint: 'Apakah data diproses ke luar Indonesia.' },
+  ];
+
+  const createNotice = () => {
+    const missing = NOTICE_FIELDS.find((field) => !(noticeDraft[field.key] ?? '').trim());
+    if (missing) {
+      setNoticeFormError(`Bagian "${missing.label}" belum diisi.`);
+      return;
+    }
+    setNoticeBusy(true);
+    setNoticeFormError(null);
+    const input = Object.fromEntries(NOTICE_FIELDS.map((field) => [field.key, (noticeDraft[field.key] ?? '').trim()])) as never;
+    void createOrgNotice(input)
+      .then((result) => {
+        notify(`Versi ${result.notice.version} diterbitkan dan langsung aktif untuk survei baru.`);
+        setNoticeDialogOpen(false);
+        setNoticeDraft({});
+        return loadOrgWorkspace();
+      })
+      .catch((error: unknown) => {
+        setNoticeFormError(error instanceof Error ? error.message : 'Versi gagal diterbitkan.');
+      })
+      .finally(() => setNoticeBusy(false));
+  };
+
   const copyCode = async (code: string) => {
     try {
       await navigator.clipboard.writeText(code);
@@ -552,7 +604,8 @@ export function AdminOrgPage() {
   // server menolak versi di luar katalog saat penyimpanan.
   const noticeVersions = notices.some((row) => row.version === profile?.notice_version) || !profile
     ? notices
-    : [...notices, { version: profile.notice_version, effective_date: '' }];
+    : notices;
+  const selectedNotice = form ? notices.find((row) => row.version === form.notice_version) ?? null : null;
 
   return (
     <Shell kind="admin" title="Organisasi" subtitle="Profil kebijakan, anggota, undangan, dan audit lingkup organisasi Anda.">
@@ -719,8 +772,71 @@ export function AdminOrgPage() {
                   Belum ada versi pemberitahuan yang dapat dipilih untuk organisasi ini.
                 </p>
               )}
+              {form && selectedNotice && (
+                <section aria-label={`Isi pemberitahuan versi ${selectedNotice.version}`} className="rounded-md border border-n200 bg-n50 p-4">
+                  <p className="text-caption font-bold text-ink-muted">
+                    Isi versi {selectedNotice.version} yang dibaca responden
+                    {selectedNotice.effective_date ? ` · berlaku ${selectedNotice.effective_date}` : ''}
+                  </p>
+                  <dl className="mt-2 flex flex-col gap-3">
+                    {NOTICE_SECTIONS.map(({ key, label }) => (
+                      <div key={key} className="border-b border-n200 pb-3 last:border-0 last:pb-0">
+                        <dt className="text-caption font-bold text-ink-muted">{label}</dt>
+                        <dd className="mt-1 whitespace-pre-line break-words text-body-sm text-ink">
+                          {(selectedNotice as unknown as Record<string, string>)[key]}
+                        </dd>
+                      </div>
+                    ))}
+                  </dl>
+                </section>
+              )}
+              <div className="flex flex-wrap items-center gap-3">
+                <BusyButton variant="outline" onClick={() => { setNoticeFormError(null); setNoticeDialogOpen(true); }} disabled={!profile}>
+                  Buat versi baru
+                </BusyButton>
+                <p className="text-caption text-muted-foreground">
+                  Versi lama tidak dapat diubah karena persetujuan responden terikat padanya; memperbarui teks berarti menerbitkan versi baru.
+                </p>
+              </div>
             </CardContent>
           </Card>
+
+          <Dialog open={noticeDialogOpen} onOpenChange={(next) => !next && !noticeBusy && setNoticeDialogOpen(false)}>
+            <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-2xl">
+              <DialogHeader>
+                <DialogTitle>Buat versi pemberitahuan baru</DialogTitle>
+                <DialogDescription>
+                  Isi sembilan bagian seperti yang akan dibaca responden. Versi baru langsung aktif untuk survei baru; versi lama dan persetujuan yang sudah diberikan tidak berubah.
+                </DialogDescription>
+              </DialogHeader>
+              <div className="flex flex-col gap-4 overflow-y-auto pe-1">
+                {NOTICE_FIELDS.map((field) => (
+                  <Field key={field.key} id={`notice-${field.key}`} label={field.label} hint={field.hint} required>
+                    {(aria) => (
+                      <textarea
+                        {...aria}
+                        rows={2}
+                        value={noticeDraft[field.key] ?? ''}
+                        onChange={(event) => setNoticeDraft((current) => ({ ...current, [field.key]: event.target.value }))}
+                        className="w-full rounded-md border border-control-border bg-n0 px-3 py-2 text-body-sm text-ink focus:border-action"
+                      />
+                    )}
+                  </Field>
+                ))}
+                {noticeFormError && (
+                  <p role="alert" className="text-body-sm font-bold text-destructive">{noticeFormError}</p>
+                )}
+              </div>
+              <DialogFooter>
+                <BusyButton variant="outline" onClick={() => setNoticeDialogOpen(false)} disabled={noticeBusy}>
+                  Batal
+                </BusyButton>
+                <BusyButton onClick={createNotice} loading={noticeBusy} disabled={noticeBusy}>
+                  Terbitkan versi baru
+                </BusyButton>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
 
           <div className="flex flex-wrap items-center gap-3">
             <BusyButton onClick={onSave} loading={busy} disabled={!form || busy}>

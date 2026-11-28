@@ -55,6 +55,58 @@ const ORG_COLUMNS = `id, name AS organization_name, organization_type,
 const PLATFORM_COLUMNS = `id, organization_name, organization_type, policy_url, terms_url, retention_days,
   data_request_contact, cross_border_transfer, notice_version, updated_at`;
 
+interface NoticeDraftChange {
+  from: string;
+  to: string;
+  drafts_followed: string[];
+  drafts_kept: Array<{ version_id: string; survey_id: string; responses: number }>;
+}
+
+/**
+ * Draf tanpa jawaban belum pernah ditampilkan ke responden sehingga mengikuti notice baru; draf yang
+ * sudah punya jawaban tetap pada versi yang disetujui respondennya (BF-05). Dipanggil di dalam withTx
+ * oleh PUT /org/profile maupun POST /org/notices.
+ */
+async function followDraftsToNotice(organizationId: string, fromVersion: string, toVersion: string): Promise<NoticeDraftChange | null> {
+  if (toVersion === fromVersion) return null;
+  const drafts = await all<{ id: string; survey_id: string; responses: number }>(
+    `SELECT v.id, v.survey_id,
+            (SELECT COUNT(*) FROM responses r WHERE r.version_id = v.id) AS responses
+       FROM survey_versions v JOIN surveys s ON s.id = v.survey_id
+      WHERE s.organization_id = ? AND v.status = 'draft'
+      ORDER BY v.survey_id, v.number`,
+    organizationId,
+  );
+  const followed: string[] = [];
+  const kept: Array<{ version_id: string; survey_id: string; responses: number }> = [];
+  for (const draft of drafts) {
+    if (Number(draft.responses) > 0) {
+      kept.push({ version_id: draft.id, survey_id: draft.survey_id, responses: Number(draft.responses) });
+      continue;
+    }
+    await run('UPDATE survey_versions SET notice_version = ? WHERE id = ?', toVersion, draft.id);
+    followed.push(draft.id);
+  }
+  return { from: fromVersion, to: toVersion, drafts_followed: followed, drafts_kept: kept };
+}
+
+/** Versi berikutnya: minor tertinggi dinaikkan satu (1.2 -> 1.3); versi non-numerik diabaikan. */
+function nextNoticeVersion(versions: string[]): string {
+  let major = 0;
+  let minor = -1;
+  for (const version of versions) {
+    const match = /^(\d+)\.(\d+)$/u.exec(version.trim());
+    if (!match) continue;
+    const mj = Number(match[1]);
+    const mn = Number(match[2]);
+    if (mj > major || (mj === major && mn > minor)) {
+      major = mj;
+      minor = mn;
+    }
+  }
+  return minor < 0 ? '1.0' : `${major}.${minor + 1}`;
+}
+
 orgRouter.get('/org/profile', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
@@ -63,15 +115,17 @@ orgRouter.get('/org/profile', async (req: AuthedRequest, res: Response) => {
       : await get<PlatformProfileRow>(`SELECT ${PLATFORM_COLUMNS} FROM platform_profile WHERE id = 'platform'`);
     if (!row) fail(404, 'profile_missing', 'Profil organisasi belum dikonfigurasi.');
     // Katalog versi notice yang sah untuk notice_version: organisasi membaca salinannya sendiri,
-    // pemilik profil platform membaca katalog platform. Teks notice tidak dibocorkan di sini; daftar
-    // ini hanya memuat versi + tanggal efektif untuk pemilih di formulir profil.
+    // pemilik profil platform membaca katalog platform. Isi teks ikut serta agar admin dapat membaca
+    // persis apa yang tampil ke responden; teks ini memang publik di halaman pengantar survei.
+    const noticeColumns = `version, effective_date, purpose, data_categories, module15_usage,
+      retention_text, recipients, contact, rights, child_data_text, cross_border_text`;
     const notices = req.account.organization_id
-      ? await all<{ version: string; effective_date: string }>(
-          'SELECT version, effective_date FROM organization_notices WHERE organization_id = ? ORDER BY version',
+      ? await all<Record<string, string>>(
+          `SELECT ${noticeColumns} FROM organization_notices WHERE organization_id = ? ORDER BY version`,
           req.account.organization_id,
         )
-      : await all<{ version: string; effective_date: string }>(
-          'SELECT version, effective_date FROM platform_notices ORDER BY version',
+      : await all<Record<string, string>>(
+          `SELECT ${noticeColumns} FROM platform_notices ORDER BY version`,
         );
     res.setHeader('Cache-Control', 'no-store');
     res.json({ data: { source: req.account.organization_id ? 'organization' : 'platform', profile: row, notices } });
@@ -165,28 +219,7 @@ orgRouter.put('/org/profile', async (req: AuthedRequest, res: Response) => {
         noticeVersion,
         organizationId,
       );
-      if (noticeVersion === current.notice_version) return null;
-      // Draf tanpa jawaban belum pernah ditampilkan ke responden: mengikuti notice baru. Draf yang
-      // sudah punya jawaban tetap pada versi notice yang disetujui responden dan dilaporkan di respons.
-      const drafts = await all<{ id: string; survey_id: string; responses: number }>(
-        `SELECT v.id, v.survey_id,
-                (SELECT COUNT(*) FROM responses r WHERE r.version_id = v.id) AS responses
-           FROM survey_versions v JOIN surveys s ON s.id = v.survey_id
-          WHERE s.organization_id = ? AND v.status = 'draft'
-          ORDER BY v.survey_id, v.number`,
-        organizationId,
-      );
-      const followed: string[] = [];
-      const kept: Array<{ version_id: string; survey_id: string; responses: number }> = [];
-      for (const draft of drafts) {
-        if (Number(draft.responses) > 0) {
-          kept.push({ version_id: draft.id, survey_id: draft.survey_id, responses: Number(draft.responses) });
-          continue;
-        }
-        await run('UPDATE survey_versions SET notice_version = ? WHERE id = ?', noticeVersion, draft.id);
-        followed.push(draft.id);
-      }
-      return { from: current.notice_version, to: noticeVersion, drafts_followed: followed, drafts_kept: kept };
+      return followDraftsToNotice(organizationId, current.notice_version, noticeVersion);
     });
     await audit(req, 'Ubah profil organisasi', organizationId, 'berhasil', {
       notice_version: noticeVersion,
@@ -197,6 +230,75 @@ orgRouter.put('/org/profile', async (req: AuthedRequest, res: Response) => {
       data: {
         source: 'organization',
         profile: await get<OrgProfileRow>(`SELECT ${ORG_COLUMNS} FROM organizations WHERE id = ?`, organizationId),
+        notice_change: noticeChange,
+      },
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+/**
+ * Versi notice baru milik organisasi. Versi lama tidak pernah diubah — persetujuan responden terikat
+ * pada teks persis yang mereka baca — jadi satu-satunya cara memperbarui teks adalah menerbitkan
+ * versi baru. Versi baru langsung aktif dan draf tanpa jawaban mengikutinya (BF-05), dalam satu
+ * transaksi dengan pencatatan audit.
+ */
+const NOTICE_TEXT_FIELDS = [
+  'purpose', 'data_categories', 'module15_usage', 'retention_text',
+  'recipients', 'contact', 'rights', 'child_data_text', 'cross_border_text',
+] as const;
+
+orgRouter.post('/org/notices', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const values: Record<string, string> = {};
+    for (const field of NOTICE_TEXT_FIELDS) {
+      const value = asString(body[field] ?? '', field, 2000).trim();
+      if (!value) fail(422, 'validation_error', `${field} wajib diisi.`, { field });
+      values[field] = value;
+    }
+    const current = await get<{ notice_version: string }>('SELECT notice_version FROM organizations WHERE id = ?', organizationId);
+    if (!current) fail(404, 'profile_missing', 'Profil organisasi belum dikonfigurasi.');
+    const existing = (await all<{ version: string }>(
+      'SELECT version FROM organization_notices WHERE organization_id = ?',
+      organizationId,
+    )).map((row) => row.version);
+    const version = nextNoticeVersion(existing);
+    const now = nowIso();
+    const id = newId('on');
+
+    const noticeChange = await withTx(async () => {
+      await run(
+        `INSERT INTO organization_notices (id, organization_id, version, effective_date, purpose, data_categories,
+           module15_usage, retention_text, recipients, contact, rights, child_data_text, cross_border_text, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id,
+        organizationId,
+        version,
+        now.slice(0, 10),
+        values.purpose,
+        values.data_categories,
+        values.module15_usage,
+        values.retention_text,
+        values.recipients,
+        values.contact,
+        values.rights,
+        values.child_data_text,
+        values.cross_border_text,
+        now,
+      );
+      await run('UPDATE organizations SET notice_version = ? WHERE id = ?', version, organizationId);
+      return followDraftsToNotice(organizationId, current.notice_version, version);
+    });
+    await audit(req, 'Terbitkan versi notice organisasi', version, 'berhasil', {
+      drafts_followed: noticeChange?.drafts_followed.length ?? 0,
+      drafts_kept: noticeChange?.drafts_kept.length ?? 0,
+    });
+    res.status(201).json({
+      data: {
+        notice: { version, effective_date: now.slice(0, 10), ...values },
         notice_change: noticeChange,
       },
     });
