@@ -36,6 +36,7 @@ function Checkbox({
 function CheckboxField({
   id,
   label,
+  hint,
   checked,
   onChange,
   disabled,
@@ -44,28 +45,38 @@ function CheckboxField({
 }: {
   id: string
   label: React.ReactNode
+  hint?: string
   checked: boolean
   onChange: (next: boolean) => void
   disabled?: boolean
   invalid?: boolean
   describedBy?: string
 }) {
+  const hintId = hint ? `${id}-hint` : undefined
   return (
-    <div className="flex min-h-11 items-center gap-3">
+    <div className="flex min-h-11 items-start gap-3">
       <Checkbox
         id={id}
         checked={checked}
         disabled={disabled}
         aria-invalid={invalid || undefined}
-        aria-describedby={describedBy}
+        aria-describedby={[describedBy, hintId].filter(Boolean).join(' ') || undefined}
         onCheckedChange={(value) => onChange(value === true)}
+        className="mt-2.5"
       />
-      <Label
-        htmlFor={id}
-        className={cn("cursor-pointer py-2.5 text-sm font-normal", disabled && "text-muted-foreground")}
-      >
-        {label}
-      </Label>
+      <div className="flex flex-col">
+        <Label
+          htmlFor={id}
+          className={cn("cursor-pointer py-2.5 text-sm font-normal", disabled && "text-muted-foreground")}
+        >
+          {label}
+        </Label>
+        {hint && (
+          <p id={hintId} className="-mt-1.5 pb-1 text-caption text-muted-foreground">
+            {hint}
+          </p>
+        )}
+      </div>
     </div>
   )
 }

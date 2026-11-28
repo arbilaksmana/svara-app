@@ -78,6 +78,7 @@ export const ORG_NAV_GROUPS: WorkspaceNavGroup[] = [
   {
     label: 'Organisasi',
     items: [
+      { to: ROUTES.adminOrgSummary, label: 'Ringkasan', icon: LayoutDashboard },
       { to: ROUTES.adminOrg, label: 'Organisasi', icon: Building2 },
       { to: ROUTES.adminOrgEvidence, label: 'Bukti pendukung', icon: FileCheck2 },
     ],

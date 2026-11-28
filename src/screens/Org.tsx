@@ -563,14 +563,13 @@ export function AdminOrgPage() {
       >
         <div className="flex flex-col gap-5">
           {state === 'success' && <SuccessBanner title="Profil tersimpan">Profil organisasi diperbarui.</SuccessBanner>}
-          {state === 'validation' && <ValidationSummary items={['Nama organisasi tidak boleh kosong.', 'URL kebijakan privasi tidak boleh kosong.']} />}
+          {state === 'validation' && <ValidationSummary items={['Nama organisasi tidak boleh kosong.', 'Masa retensi harus berupa angka.']} />}
 
           <Card>
             <CardHeader>
-              <CardTitle>Profil organisasi</CardTitle>
+              <CardTitle>Identitas organisasi</CardTitle>
               <CardDescription>
-                Data ini tampil pada halaman survei dan dipakai saat responden meminta akses atau
-                penghapusan data.
+                Nama dan tipe ini tampil pada halaman survei yang dibaca responden.
               </CardDescription>
               {profile && (
                 <CardAction>
@@ -616,10 +615,27 @@ export function AdminOrgPage() {
                       </Select>
                     )}
                   </Field>
+                </div>
+              ) : (
+                <p className="text-body-sm text-muted-foreground">Profil organisasi belum dimuat.</p>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Aturan penyimpanan dan kontak data</CardTitle>
+              <CardDescription>
+                Berapa lama jawaban disimpan, ke mana responden mengajukan permintaan data, dan deklarasi transfer lintas negara.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              {form ? (
+                <div className="grid gap-4 md:grid-cols-2">
                   <Field
                     id="org-retention"
                     label="Masa retensi (hari)"
-                    hint="Kosongkan bila masih menunggu keputusan pengendali. Memperpendek masa simpan menghapus data yang lebih tua pada run retensi berikutnya dan meminta konfirmasi."
+                    hint="Jawaban responden dihapus permanen setelah lewat jumlah hari ini. Kosongkan untuk menyimpan tanpa batas."
                     error={fieldErrors.retention_days}
                   >
                     {(aria) => (
@@ -633,7 +649,7 @@ export function AdminOrgPage() {
                       />
                     )}
                   </Field>
-                  <Field id="org-contact" label="Kontak permintaan data" error={fieldErrors.data_request_contact}>
+                  <Field id="org-contact" label="Kontak permintaan data" hint="Email atau tautan yang dituju responden saat ingin meminta salinan, perbaikan, atau penghapusan data mereka." error={fieldErrors.data_request_contact}>
                     {(aria) => (
                       <Input
                         {...aria}
@@ -642,36 +658,11 @@ export function AdminOrgPage() {
                       />
                     )}
                   </Field>
-                  {noticeVersions.length > 0 && (
-                    <Field
-                      id="org-notice-version"
-                      label="Versi pemberitahuan responden"
-                      hint="Draf yang belum pernah dijawab mengikuti versi baru; versi yang sudah disetujui responden tidak berubah."
-                      error={fieldErrors.notice_version}
-                    >
-                      {(aria) => (
-                        <Select
-                          value={form.notice_version}
-                          onValueChange={(value) => setField('notice_version', value)}
-                        >
-                          <SelectTrigger {...aria} aria-label="Versi pemberitahuan responden" className="h-11 w-full">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {noticeVersions.map((row) => (
-                              <SelectItem key={row.version} value={row.version}>
-                                Versi {row.version}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      )}
-                    </Field>
-                  )}
                   <div className="md:col-span-2">
                     <CheckboxField
                       id="org-cross-border"
                       label="Ada transfer data lintas negara"
+                      hint="Centang jika data responden dipindahkan atau diproses ke luar Indonesia, misalnya server atau layanan di luar negeri. Ini deklarasi transparansi perlindungan data."
                       checked={form.cross_border_transfer}
                       onChange={(next) => setField('cross_border_transfer', next)}
                       invalid={Boolean(fieldErrors.cross_border_transfer)}
@@ -687,13 +678,58 @@ export function AdminOrgPage() {
               ) : (
                 <p className="text-body-sm text-muted-foreground">Profil organisasi belum dimuat.</p>
               )}
-              <div>
-                <BusyButton onClick={onSave} loading={busy} disabled={!form || busy}>
-                  Simpan profil
-                </BusyButton>
-              </div>
             </CardContent>
           </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Teks persetujuan responden</CardTitle>
+              <CardDescription>
+                Teks yang dibaca dan disetujui responden sebelum mengisi survei: data apa yang dikumpulkan, untuk apa, dan apa hak mereka.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              {form && noticeVersions.length > 0 ? (
+                <Field
+                  id="org-notice-version"
+                  label="Versi pemberitahuan responden"
+                  hint="Versi baru berlaku untuk survei baru. Persetujuan yang sudah diberikan responden tidak berubah karena terikat pada teks yang mereka baca saat itu."
+                  error={fieldErrors.notice_version}
+                >
+                  {(aria) => (
+                    <Select
+                      value={form.notice_version}
+                      onValueChange={(value) => setField('notice_version', value)}
+                    >
+                      <SelectTrigger {...aria} aria-label="Versi pemberitahuan responden" className="h-11 w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {noticeVersions.map((row) => (
+                          <SelectItem key={row.version} value={row.version}>
+                            Versi {row.version}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </Field>
+              ) : (
+                <p className="text-body-sm text-muted-foreground">
+                  Belum ada versi pemberitahuan yang dapat dipilih untuk organisasi ini.
+                </p>
+              )}
+            </CardContent>
+          </Card>
+
+          <div className="flex flex-wrap items-center gap-3">
+            <BusyButton onClick={onSave} loading={busy} disabled={!form || busy}>
+              Simpan profil
+            </BusyButton>
+            <p className="text-caption text-muted-foreground">
+              Perubahan pada ketiga bagian di atas disimpan sekaligus dengan satu tombol ini.
+            </p>
+          </div>
 
           <Card>
             <CardHeader>

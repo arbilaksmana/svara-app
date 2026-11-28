@@ -24,6 +24,7 @@ export const ROUTE_IDS = [
   'admin-requests',
   'admin-org',
   'admin-org-evidence',
+  'admin-org-summary',
   'privacy',
   'terms',
   'notfound',
@@ -62,6 +63,7 @@ export const ROUTES = {
   adminRequests: '/admin/requests',
   adminOrg: '/admin/org',
   adminOrgEvidence: '/admin/org/evidence',
+  adminOrgSummary: '/admin/org/ringkasan',
   privacy: '/privacy',
   terms: '/terms',
 } as const;
@@ -74,7 +76,7 @@ export type HomeRole = 'admin' | 'org_admin' | 'creator';
 
 export function homeForRole(role: HomeRole | null | undefined): string {
   if (role === 'admin') return ROUTES.admin;
-  if (role === 'org_admin') return ROUTES.adminOrg;
+  if (role === 'org_admin') return ROUTES.adminOrgSummary;
   return ROUTES.creator;
 }
 

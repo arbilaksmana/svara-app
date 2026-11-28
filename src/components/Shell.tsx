@@ -29,6 +29,7 @@ const ADMIN_CHROME_PATHS = new Set<string>([
 const ORG_CHROME_PATHS = new Set<string>([
   ROUTES.adminOrg,
   ROUTES.adminOrgEvidence,
+  ROUTES.adminOrgSummary,
   ROUTES.creatorOrg,
 ]);
 
@@ -42,6 +43,7 @@ const GUEST_NAV: NavEntry[] = [
 
 /* Ruang organisasi: hanya org_admin yang melihat entri ini. */
 const ORG_NAV: NavEntry[] = [
+  { to: ROUTES.adminOrgSummary, label: 'Ringkasan' },
   { to: ROUTES.adminOrg, label: 'Organisasi' },
   { to: ROUTES.adminOrgEvidence, label: 'Bukti pendukung' },
   { to: ROUTES.creatorOrg, label: 'Daftar survei', aliases: [`${ROUTES.creator}/surveys`] },

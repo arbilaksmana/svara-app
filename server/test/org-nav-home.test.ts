@@ -51,9 +51,9 @@ function currentLabels(html: string): string[] {
     .map(([markup]) => markup.replace(/<[^>]+>/gu, '').trim());
 }
 
-test('homeForRole: org_admin mendarat di /admin/org, admin di /admin, sisanya /creator', () => {
+test('homeForRole: org_admin mendarat di ringkasan, admin di /admin, sisanya /creator', () => {
   assert.equal(homeForRole('admin'), ROUTES.admin);
-  assert.equal(homeForRole('org_admin'), ROUTES.adminOrg);
+  assert.equal(homeForRole('org_admin'), ROUTES.adminOrgSummary);
   assert.equal(homeForRole('creator'), ROUTES.creator);
 });
 
@@ -61,6 +61,7 @@ test('chrome organisasi: entri organisasi, bukti pendukung, dan daftar survei te
   await orgAdminSession();
   const html = render(ROUTES.adminOrg, 'admin');
   assert.ok(html.includes('Navigasi organisasi'), html);
+  assert.ok(html.includes(`href="${ROUTES.adminOrgSummary}"`), html);
   assert.ok(html.includes(`href="${ROUTES.adminOrg}"`), html);
   assert.ok(html.includes(`href="${ROUTES.adminOrgEvidence}"`), html);
   assert.ok(html.includes(`href="${ROUTES.creatorOrg}"`), html);
@@ -70,6 +71,7 @@ test('chrome organisasi: entri organisasi, bukti pendukung, dan daftar survei te
 test('chrome organisasi: sorot satu entri per halaman, termasuk detail survei', async () => {
   await orgAdminSession();
   for (const [pathname, kind, label] of [
+    [ROUTES.adminOrgSummary, 'admin', 'Ringkasan'],
     [ROUTES.adminOrg, 'admin', 'Organisasi'],
     [ROUTES.adminOrgEvidence, 'admin', 'Bukti pendukung'],
     [ROUTES.creatorOrg, 'creator', 'Daftar survei'],

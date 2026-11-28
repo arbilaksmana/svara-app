@@ -178,7 +178,7 @@ test('UIX-26: pemilih versi notice menampilkan versi terpasang dan kode undangan
   assert.match(html, /<label\b[^>]*>Versi pemberitahuan responden<\/label>/, 'Field versi pemberitahuan harus dirender dari katalog notice');
   assert.match(html, /aria-label="Versi pemberitahuan responden"/, 'Trigger pemilih versi pemberitahuan harus bernama');
   assert.match(html, /aria-label="Salin kode undangan ORG-KODE-1"/, 'Kode aktif menawarkan tombol salin');
-  assert.match(html, /meminta konfirmasi/, 'Hint retensi memperingatkan konsekuensi perpendekan');
+  assert.match(html, /dihapus permanen/, 'Hint retensi memperingatkan konsekuensi penghapusan data');
   assert.doesNotMatch(html, /Kontak permintaan data tidak boleh kosong/, 'Copy validasi lama yang tidak akurat harus hilang');
 });
 
