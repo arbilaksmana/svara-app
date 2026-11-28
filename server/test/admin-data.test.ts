@@ -213,6 +213,9 @@ const ORG_PROFILE: OrgProfile = {
   id: 'org_ead8ad625f808fcc', organization_name: 'SMP Negeri 4 Sukamaju', organization_type: 'school',
   policy_url: 'https://smpn4.example/privasi', terms_url: 'https://smpn4.example/ketentuan',
   retention_days: 365, data_request_contact: 'privasi@smpn4.example', cross_border_transfer: 0, notice_version: '1.0',
+privacy_text: null,
+privacy_file_name: null,
+privacy_file_mime: null,
 };
 const ORG_MEMBERS: OrgMember[] = [
   { id: ORG_ADMIN.id, email: 'yoga.prasetyo@smpn4.example', display_name: ORG_ADMIN.display_name, role: 'org_admin', status: 'active', created_at: '2026-11-01T01:00:00Z' },

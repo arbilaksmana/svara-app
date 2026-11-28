@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { BrandMark } from '../components/Brand';
 import { Shell } from '../components/Shell';
 import {
@@ -21,8 +21,9 @@ import { StateView, SuccessBanner, ValidationSummary } from '../components/State
 import { useScreenState } from '../lib/state';
 import { useToast } from '../components/Toast';
 import { signIn } from '../lib/store';
-import { ApiError, getPublicPolicy, submitDataRequest } from '../lib/api';
+import { ApiError, getPublicOrgPrivacy, getPublicPolicy, publicOrgPrivacyFileUrl, submitDataRequest } from '../lib/api';
 import { ROUTES, homeForRole } from '../lib/routes';
+import type { PublicOrgPrivacy } from '../lib/types';
 
 /* ---------------- Login ---------------- */
 
@@ -289,6 +290,29 @@ function LegalPage({ which }: { which: 'privacy' | 'terms' }) {
   const sections = isPrivacy ? PRIVACY_SECTIONS : TERMS_SECTIONS;
   // UIX-08: kanal kontak deployment dibaca dari server; tidak ada alamat contoh yang ditebak di klien.
   const [contact, setContact] = useState<string | null | undefined>(undefined);
+  // Kebijakan privasi per organisasi: tautan dari halaman survei organisasi membawa ?org=<id>;
+  // tanpa parameter, atau bila organisasi belum menerbitkan dokumen, tampil kebijakan platform.
+  const searchParams = useSearchParams();
+  const orgId = isPrivacy ? (searchParams.get('org') ?? '').trim() : '';
+  const [orgDoc, setOrgDoc] = useState<PublicOrgPrivacy | null | undefined>(undefined);
+  useEffect(() => {
+    if (!isPrivacy || !orgId) {
+      setOrgDoc(undefined);
+      return;
+    }
+    let cancelled = false;
+    setOrgDoc(undefined);
+    void getPublicOrgPrivacy(orgId)
+      .then((doc) => {
+        if (!cancelled) setOrgDoc(doc);
+      })
+      .catch(() => {
+        if (!cancelled) setOrgDoc(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isPrivacy, orgId]);
   useEffect(() => {
     if (!isPrivacy) return;
     let cancelled = false;
@@ -303,19 +327,52 @@ function LegalPage({ which }: { which: 'privacy' | 'terms' }) {
       cancelled = true;
     };
   }, [isPrivacy]);
+  const orgDocActive = Boolean(orgId && orgDoc && orgDoc.type !== 'none');
+  const orgTitle = orgDocActive && orgDoc ? `Kebijakan privasi — ${orgDoc.organization_name}` : title;
 
   return (
-    <Shell kind="public" title={title} subtitle="Kebijakan dan ketentuan berlaku untuk seluruh survei pada workspace ini.">
+    <Shell
+      kind="public"
+      title={orgTitle}
+      subtitle={orgDocActive && orgDoc
+        ? `Dokumen ini diterbitkan oleh ${orgDoc.organization_name} untuk survei yang mereka selenggarakan di workspace ini.`
+        : 'Kebijakan dan ketentuan berlaku untuk seluruh survei pada workspace ini.'}
+    >
       <StateView routeId={routeId} state={state}>
         <div className="grid gap-6 lg:grid-cols-[1fr_260px]">
           <div className="flex flex-col gap-6">
-            {sections.map((section) => (
-              <section key={section.title} aria-labelledby={`legal-${section.title.replace(/\s/g, '-')}`}>
-                <h2 id={`legal-${section.title.replace(/\s/g, '-')}`} className="text-h3 font-bold text-ink">{section.title}</h2>
-                <p className="mt-2 max-w-[70ch] text-body text-ink-muted">{section.body}</p>
-              </section>
-            ))}
-            <PolicyLinks className="border-t border-n200 pt-4" />
+            {orgDocActive && orgDoc ? (
+              orgDoc.type === 'text' ? (
+                <section aria-label={`Kebijakan privasi ${orgDoc.organization_name}`}>
+                  {(orgDoc.text ?? '').split(/\n\s*\n/u).filter((block) => block.trim()).map((block, index) => (
+                    <p key={index} className="mt-2 max-w-[70ch] whitespace-pre-line text-body text-ink-muted">{block.trim()}</p>
+                  ))}
+                </section>
+              ) : (
+                <section aria-label={`Berkas kebijakan privasi ${orgDoc.organization_name}`} className="flex flex-col gap-3">
+                  <p className="max-w-[70ch] text-body text-ink-muted">
+                    {orgDoc.organization_name} menerbitkan kebijakan privasi sebagai berkas PDF
+                    {orgDoc.file_name ? ` (${orgDoc.file_name})` : ''}.
+                  </p>
+                  <div className="flex flex-wrap gap-4">
+                    <PlainLink to={publicOrgPrivacyFileUrl(orgDoc.organization_id)}>Buka berkas PDF</PlainLink>
+                  </div>
+                  <iframe
+                    title={`Pratinjau kebijakan privasi ${orgDoc.organization_name}`}
+                    src={publicOrgPrivacyFileUrl(orgDoc.organization_id)}
+                    className="h-[70vh] w-full rounded-md border border-n200 bg-n0"
+                  />
+                </section>
+              )
+            ) : (
+              sections.map((section) => (
+                <section key={section.title} aria-labelledby={`legal-${section.title.replace(/\s/g, '-')}`}>
+                  <h2 id={`legal-${section.title.replace(/\s/g, '-')}`} className="text-h3 font-bold text-ink">{section.title}</h2>
+                  <p className="mt-2 max-w-[70ch] text-body text-ink-muted">{section.body}</p>
+                </section>
+              ))
+            )}
+            <PolicyLinks className="border-t border-n200 pt-4" privacyTo={orgId ? `/privacy?org=${encodeURIComponent(orgId)}` : '/privacy'} />
           </div>
           <Card className="h-fit">
             <SectionTitle>Kanal permintaan data</SectionTitle>

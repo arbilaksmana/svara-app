@@ -119,6 +119,11 @@ function usePublicPage(token: string, view: 'intro' | 'form' | 'review' = 'intro
   return { token, ctx, loading, loadError, reload: () => setReloadCount((count) => count + 1) };
 }
 
+/** Tautan privasi mengikuti pengendali survei: organisasi menerbitkan dokumen sendiri, survei personal memakai kebijakan platform. */
+function privacyLinkFor(ctx: PublicContextData): string {
+  return ctx.profile.source === 'organization' ? `/privacy?org=${encodeURIComponent(ctx.profile.id)}` : '/privacy';
+}
+
 function isInvitationUsed(ctx: PublicContextData): boolean {
   return ctx.state === 'used' || ctx.invitation?.status === 'used';
 }
@@ -461,7 +466,7 @@ export function IntroView({
             <Banner tone="info" title="Tentang pemberitahuan ini">
               Pemberitahuan dapat dibaca tanpa akun dan tetap tersedia setelah versi survei ditutup.
             </Banner>
-            <PolicyLinks className="border-t border-n200 pt-3" />
+            <PolicyLinks className="border-t border-n200 pt-3" privacyTo={privacyLinkFor(ctx)} />
           </Card>
 
           {choosing ? (
@@ -610,7 +615,7 @@ export function IntroView({
                     Tombol dinonaktifkan sampai persetujuan lengkap{guardianRequired ? ', pernyataan bukti dicentang, dan referensi atau berkas bukti diisi' : ''}.
                   </p>
                 )}
-                <PolicyLinks className="mt-2" />
+                <PolicyLinks className="mt-2" privacyTo={privacyLinkFor(ctx)} />
               </div>
             </>
           )}
@@ -865,7 +870,7 @@ export function FormPage({ token }: { token: string }) {
             >
               Periksa kelengkapan
             </button>
-            <PolicyLinks />
+            <PolicyLinks privacyTo={ctx ? privacyLinkFor(ctx) : '/privacy'} />
           </Card>
 
           <div className="flex flex-col gap-2">
@@ -1104,7 +1109,7 @@ export function ReviewPage({ token }: { token: string }) {
                 Kirim dinonaktifkan. {emptyCount > 0 ? `${emptyCount} item wajib masih kosong. ` : ''}Periksa status akses di atas.
               </p>
             )}
-            <PolicyLinks className="mt-2" />
+            <PolicyLinks className="mt-2" privacyTo={ctx ? privacyLinkFor(ctx) : '/privacy'} />
           </Card>
         </div>
       </StateView>
@@ -1276,10 +1281,10 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
             <p className="text-body-sm text-ink-muted">
               Jawaban final tidak dapat diubah oleh responden. Permintaan akses, koreksi, penarikan, atau penghapusan tetap diproses pihak berwenang melalui kanal resmi.
             </p>
-            <PolicyLinks className="mt-1" />
+            <PolicyLinks className="mt-1" privacyTo={privacyLinkFor(ctx)} />
             <div className="flex flex-wrap gap-3">
               <PlainLink to={link(ROUTES.home)}>Kembali ke beranda</PlainLink>
-              <PlainLink to={ROUTES.privacy}>Baca kebijakan privasi</PlainLink>
+              <PlainLink to={privacyLinkFor(ctx)}>Baca kebijakan privasi</PlainLink>
             </div>
           </Card>
         </div>

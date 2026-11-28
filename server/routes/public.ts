@@ -22,6 +22,7 @@ import {
   writeGuardianEvidence,
   type GuardianEvidenceUpload,
 } from '../guardian-evidence.ts';
+import { readOrgPrivacyFile } from '../org-privacy.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
@@ -1030,6 +1031,58 @@ publicRouter.get('/public/surveys/:token/receipt/:responseId', async (req: Authe
  * pembacaan historis. Kontak diambil dari profil yang sama; placeholder hanya bila tidak satu pun
  * organisasi mengisi kontak, dan ditandai `synthetic_placeholder`.
  */
+/**
+ * Dokumen kebijakan privasi milik satu organisasi, dibaca responden tanpa sesi. Hanya metadata
+ * aman yang diekspos; isi teks memang ditulis untuk publik. Berkas PDF disajikan inline pada
+ * rute terpisah supaya peramban dapat menampilkannya langsung.
+ */
+publicRouter.get('/public/org-privacy/:orgId', async (req: AuthedRequest, res: Response) => {
+  try {
+    const orgId = pathParam(req, 'orgId');
+    const row = await get<{
+      id: string;
+      name: string;
+      privacy_text: string | null;
+      privacy_file_name: string | null;
+    }>(
+      'SELECT id, name, privacy_text, privacy_file_name FROM organizations WHERE id = ?',
+      orgId,
+    );
+    if (!row) fail(404, 'org_not_found', 'Organisasi tidak ditemukan.');
+    const type = row.privacy_text ? 'text' : row.privacy_file_name ? 'file' : 'none';
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      data: {
+        organization_id: row.id,
+        organization_name: row.name,
+        type,
+        text: type === 'text' ? row.privacy_text : null,
+        file_name: type === 'file' ? row.privacy_file_name : null,
+      },
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+publicRouter.get('/public/org-privacy/:orgId/file', async (req: AuthedRequest, res: Response) => {
+  try {
+    const orgId = pathParam(req, 'orgId');
+    const row = await get<{ privacy_file_name: string | null }>(
+      'SELECT privacy_file_name FROM organizations WHERE id = ?', orgId,
+    );
+    if (!row?.privacy_file_name) fail(404, 'privacy_file_not_found', 'Berkas kebijakan belum diunggah.');
+    const buffer = await readOrgPrivacyFile(orgId);
+    if (!buffer) fail(404, 'privacy_file_not_found', 'Berkas kebijakan tidak ditemukan di penyimpanan.');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(buffer);
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 publicRouter.get('/public/policy', async (_req: AuthedRequest, res: Response) => {
   try {
     const organizations = await all<{

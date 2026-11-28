@@ -46,7 +46,9 @@ import { useToast } from '../components/Toast';
 import {
   ApiError,
   inviteOrgMember,
+  publicOrgPrivacyFileUrl,
   revokeOrgInvitation,
+  saveOrgPrivacy,
   saveOrgProfile,
   setOrgMemberStatus,
   type OrgProfileInput,
@@ -73,7 +75,7 @@ const CheckIcon = withIconClass(Check);
 const XIcon = withIconClass(X);
 
 /** Pesan field per kode validasi server (PRD §1.2). */
-const FIELD_FOR_CODE: Record<string, 'organization_name' | 'organization_type' | 'policy_url' | 'terms_url' | 'retention_days' | 'cross_border_transfer' | 'data_request_contact' | 'notice_version'> = {
+const FIELD_FOR_CODE: Record<string, 'organization_name' | 'organization_type' | 'retention_days' | 'cross_border_transfer' | 'data_request_contact' | 'notice_version'> = {
   validation_error: 'organization_name',
   notice_version_unavailable: 'notice_version',
 };
@@ -81,8 +83,6 @@ const FIELD_FOR_CODE: Record<string, 'organization_name' | 'organization_type' |
 interface FormState {
   organization_name: string;
   organization_type: OrganizationType;
-  policy_url: string;
-  terms_url: string;
   retention_days: string;
   data_request_contact: string;
   cross_border_transfer: boolean;
@@ -93,8 +93,6 @@ function formFrom(profile: OrgProfile): FormState {
   return {
     organization_name: profile.organization_name,
     organization_type: profile.organization_type,
-    policy_url: profile.policy_url,
-    terms_url: profile.terms_url,
     retention_days: profile.retention_days === null ? '' : String(profile.retention_days),
     data_request_contact: profile.data_request_contact ?? '',
     cross_border_transfer: profile.cross_border_transfer === 1,
@@ -108,8 +106,6 @@ function payloadFrom(form: FormState, profile: OrgProfile): OrgProfileInput {
   const payload: OrgProfileInput = {
     organization_name: form.organization_name.trim(),
     organization_type: form.organization_type,
-    policy_url: form.policy_url.trim(),
-    terms_url: form.terms_url.trim(),
     retention_days: retention === '' ? null : Number(retention),
     data_request_contact: form.data_request_contact.trim() || null,
     cross_border_transfer: form.cross_border_transfer,
@@ -341,6 +337,12 @@ export function AdminOrgPage() {
   const [revokeTarget, setRevokeTarget] = useState<OrgInvitation | null>(null);
   const [shrinkPayload, setShrinkPayload] = useState<OrgProfileInput | null>(null);
   const [freshInvitation, setFreshInvitation] = useState<OrgInvitation | null>(null);
+  const [privacyMode, setPrivacyMode] = useState<'text' | 'file'>('text');
+  const [privacyText, setPrivacyText] = useState<string | null>(null);
+  const [privacyFile, setPrivacyFile] = useState<File | null>(null);
+  const [privacyFileError, setPrivacyFileError] = useState<string | null>(null);
+  const [privacyBusy, setPrivacyBusy] = useState(false);
+  const [privacyClearTarget, setPrivacyClearTarget] = useState(false);
 
   useEffect(() => {
     // Muat sekali saat halaman dibuka; aksi pengguna memuat ulang secara eksplisit.
@@ -401,6 +403,73 @@ export function AdminOrgPage() {
       return;
     }
     performSave(payload);
+  };
+
+  // Dokumen privasi: teks yang ditampilkan langsung atau PDF yang diunggah; satu bentuk aktif.
+  const privacyDocType = profile ? (profile.privacy_text ? 'text' : profile.privacy_file_name ? 'file' : 'none') : 'none';
+  const privacyTextValue = privacyText ?? profile?.privacy_text ?? '';
+
+  const applyPrivacyResult = (next: OrgProfile) => {
+    setDraft((current) => {
+      const base = current ?? formFrom(next);
+      return { ...base };
+    });
+    setPrivacyText(null);
+    setPrivacyFile(null);
+    setPrivacyFileError(null);
+    void loadOrgWorkspace();
+    return next;
+  };
+
+  const savePrivacyText = () => {
+    const text = privacyTextValue.trim();
+    if (!text) {
+      notify('Isi kebijakan privasi tidak boleh kosong.', 'danger');
+      return;
+    }
+    setPrivacyBusy(true);
+    void saveOrgPrivacy({ mode: 'text', text })
+      .then((next) => {
+        applyPrivacyResult(next);
+        notify('Kebijakan privasi organisasi disimpan.');
+      })
+      .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Kebijakan gagal disimpan.', 'danger'))
+      .finally(() => setPrivacyBusy(false));
+  };
+
+  const savePrivacyFile = () => {
+    if (!privacyFile) {
+      notify('Pilih berkas PDF terlebih dahulu.', 'danger');
+      return;
+    }
+    setPrivacyBusy(true);
+    const reader = new FileReader();
+    reader.onload = () => {
+      void saveOrgPrivacy({ mode: 'file', file: String(reader.result), file_name: privacyFile.name })
+        .then((next) => {
+          applyPrivacyResult(next);
+          notify('Berkas kebijakan privasi diunggah.');
+        })
+        .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Berkas gagal diunggah.', 'danger'))
+        .finally(() => setPrivacyBusy(false));
+    };
+    reader.onerror = () => {
+      setPrivacyBusy(false);
+      notify('Berkas tidak dapat dibaca.', 'danger');
+    };
+    reader.readAsDataURL(privacyFile);
+  };
+
+  const clearPrivacy = () => {
+    setPrivacyBusy(true);
+    void saveOrgPrivacy({ mode: 'clear' })
+      .then((next) => {
+        applyPrivacyResult(next);
+        setPrivacyClearTarget(false);
+        notify('Dokumen kebijakan privasi dihapus; responden kembali melihat kebijakan platform.');
+      })
+      .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Dokumen gagal dihapus.', 'danger'))
+      .finally(() => setPrivacyBusy(false));
   };
 
   const copyCode = async (code: string) => {
@@ -552,24 +621,6 @@ export function AdminOrgPage() {
                       </Select>
                     )}
                   </Field>
-                  <Field id="org-policy" label="URL kebijakan privasi" required error={fieldErrors.policy_url}>
-                    {(aria) => (
-                      <Input
-                        {...aria}
-                        value={form.policy_url}
-                        onChange={(event) => setField('policy_url', event.target.value)}
-                      />
-                    )}
-                  </Field>
-                  <Field id="org-terms" label="URL ketentuan layanan" required error={fieldErrors.terms_url}>
-                    {(aria) => (
-                      <Input
-                        {...aria}
-                        value={form.terms_url}
-                        onChange={(event) => setField('terms_url', event.target.value)}
-                      />
-                    )}
-                  </Field>
                   <Field
                     id="org-retention"
                     label="Masa retensi (hari)"
@@ -648,6 +699,138 @@ export function AdminOrgPage() {
               </div>
             </CardContent>
           </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Dokumen kebijakan privasi</CardTitle>
+              <CardDescription>
+                Dokumen ini menggantikan kebijakan platform untuk responden survei organisasi Anda.
+                Tulis teks langsung atau unggah PDF; hanya satu bentuk yang aktif. Ketentuan layanan
+                tetap mengikuti platform.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-4">
+              {profile && (
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant={privacyDocType === 'none' ? 'neutral' : 'success'}>
+                    {privacyDocType === 'text'
+                      ? 'Aktif: teks'
+                      : privacyDocType === 'file'
+                        ? `Aktif: PDF ${profile.privacy_file_name ?? ''}`
+                        : 'Belum ada — mengikuti platform'}
+                  </Badge>
+                  {privacyDocType === 'file' && (
+                    <a
+                      href={publicOrgPrivacyFileUrl(profile.id)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-body-sm font-bold text-action underline underline-offset-2"
+                    >
+                      Lihat berkas aktif
+                    </a>
+                  )}
+                </div>
+              )}
+              <div className="flex flex-wrap gap-2" role="group" aria-label="Bentuk dokumen">
+                <BusyButton
+                  variant={privacyMode === 'text' ? 'default' : 'outline'}
+                  onClick={() => setPrivacyMode('text')}
+                  disabled={privacyBusy}
+                >
+                  Tulis teks
+                </BusyButton>
+                <BusyButton
+                  variant={privacyMode === 'file' ? 'default' : 'outline'}
+                  onClick={() => setPrivacyMode('file')}
+                  disabled={privacyBusy}
+                >
+                  Unggah PDF
+                </BusyButton>
+              </div>
+              {privacyMode === 'text' ? (
+                <Field
+                  id="org-privacy-text"
+                  label="Isi kebijakan privasi"
+                  hint="Maksimal 20.000 karakter. Pisahkan bagian dengan baris kosong; teks tampil apa adanya kepada responden."
+                >
+                  {(aria) => (
+                    <textarea
+                      {...aria}
+                      rows={12}
+                      value={privacyTextValue}
+                      onChange={(event) => setPrivacyText(event.target.value)}
+                      className="w-full rounded-md border border-control-border bg-n0 px-3 py-2 text-body-sm text-ink focus:border-action"
+                    />
+                  )}
+                </Field>
+              ) : (
+                <Field
+                  id="org-privacy-file"
+                  label="Berkas PDF kebijakan"
+                  hint="Hanya PDF, maksimal 10 MB. Mengunggah berkas menggantikan teks yang tersimpan."
+                  error={privacyFileError ?? undefined}
+                >
+                  {(aria) => (
+                    <>
+                      <input
+                        {...aria}
+                        type="file"
+                        accept="application/pdf"
+                        onChange={(event) => {
+                          const next = event.target.files?.[0] ?? null;
+                          const problem = next && next.size > 10 * 1024 * 1024 ? 'Berkas maksimal 10 MB.' : null;
+                          setPrivacyFile(problem ? null : next);
+                          setPrivacyFileError(problem);
+                        }}
+                        className="min-h-[52px] w-full rounded-md border border-control-border bg-n0 px-3 py-2 text-body-sm text-ink file:me-3 file:rounded-sm file:border-0 file:bg-action-soft file:px-3 file:py-2 file:text-body-sm file:font-bold file:text-action focus:border-action aria-invalid:border-2 aria-invalid:border-danger"
+                      />
+                      {privacyFile && (
+                        <p className="mt-1 text-caption text-ink-muted">Terpilih: {privacyFile.name}</p>
+                      )}
+                    </>
+                  )}
+                </Field>
+              )}
+              <div className="flex flex-wrap items-center gap-2">
+                <BusyButton
+                  onClick={privacyMode === 'text' ? savePrivacyText : savePrivacyFile}
+                  loading={privacyBusy}
+                  disabled={privacyBusy}
+                >
+                  Simpan dokumen
+                </BusyButton>
+                {privacyDocType !== 'none' && (
+                  <BusyButton
+                    variant="outline"
+                    onClick={() => setPrivacyClearTarget(true)}
+                    disabled={privacyBusy}
+                  >
+                    Hapus dokumen
+                  </BusyButton>
+                )}
+              </div>
+            </CardContent>
+          </Card>
+
+          <Dialog open={privacyClearTarget} onOpenChange={(next) => !next && !privacyBusy && setPrivacyClearTarget(false)}>
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>Hapus dokumen kebijakan privasi?</DialogTitle>
+                <DialogDescription>
+                  Responden survei organisasi Anda akan kembali melihat kebijakan privasi platform.
+                  Dokumen yang dihapus tidak dapat dikembalikan.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <BusyButton variant="outline" onClick={() => setPrivacyClearTarget(false)} disabled={privacyBusy}>
+                  Batal
+                </BusyButton>
+                <BusyButton variant="destructive" loading={privacyBusy} onClick={clearPrivacy}>
+                  Hapus dokumen
+                </BusyButton>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
 
           <Dialog open={shrinkPayload !== null} onOpenChange={(next) => !next && !busy && setShrinkPayload(null)}>
             <DialogContent className="sm:max-w-md">

@@ -3,6 +3,10 @@ import { Router } from 'express';
 import type { Response } from 'express';
 import { all, get, nowIso, run, withTx } from '../db.ts';
 import { readGuardianEvidence } from '../guardian-evidence.ts';
+import {
+  ORG_PRIVACY_MAX_TEXT, decodeOrgPrivacyFile, deleteOrgPrivacyFile,
+  readOrgPrivacyFile, writeOrgPrivacyFile,
+} from '../org-privacy.ts';
 import { redactAuditRow, revokeSessionsOnStatusChange, type AuthedRequest } from '../security.ts';
 import { asString, audit, fail, newId, pathParam, sendError } from '../http.ts';
 import { ORGANIZATION_TYPE_SET, ORGANIZATION_TYPES } from '../organization-types.ts';
@@ -27,6 +31,9 @@ interface OrgProfileRow {
   data_request_contact: string | null;
   cross_border_transfer: number | null;
   notice_version: string;
+  privacy_text: string | null;
+  privacy_file_name: string | null;
+  privacy_file_mime: string | null;
 }
 
 interface PlatformProfileRow {
@@ -43,7 +50,8 @@ interface PlatformProfileRow {
 }
 
 const ORG_COLUMNS = `id, name AS organization_name, organization_type,
-  policy_url, terms_url, retention_days, data_request_contact, cross_border_transfer, notice_version`;
+  policy_url, terms_url, retention_days, data_request_contact, cross_border_transfer, notice_version,
+  privacy_text, privacy_file_name, privacy_file_mime`;
 const PLATFORM_COLUMNS = `id, organization_name, organization_type, policy_url, terms_url, retention_days,
   data_request_contact, cross_border_transfer, notice_version, updated_at`;
 
@@ -192,6 +200,75 @@ orgRouter.put('/org/profile', async (req: AuthedRequest, res: Response) => {
         notice_change: noticeChange,
       },
     });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+/**
+ * Dokumen kebijakan privasi organisasi menggantikan tautan `/privacy` bawaan platform: admin
+ * organisasi menulis teks atau mengunggah PDF, dan responden survei organisasi membaca dokumen
+ * itu lewat endpoint publik. Satu bentuk aktif pada satu waktu: mengunggah berkas mengosongkan
+ * teks, menulis teks menghapus berkas di disk.
+ */
+orgRouter.put('/org/privacy', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const mode = asString(body.mode, 'mode');
+    if (mode === 'text') {
+      const text = asString(body.text, 'text');
+      if (!text) fail(422, 'validation_error', 'Isi kebijakan privasi tidak boleh kosong.', { field: 'text' });
+      if (text.length > ORG_PRIVACY_MAX_TEXT) {
+        fail(422, 'validation_error', `Isi kebijakan maksimal ${ORG_PRIVACY_MAX_TEXT} karakter.`, { field: 'text' });
+      }
+      await run(
+        'UPDATE organizations SET privacy_text = ?, privacy_file_name = NULL, privacy_file_mime = NULL WHERE id = ?',
+        text, organizationId,
+      );
+      await deleteOrgPrivacyFile(organizationId);
+      await audit(req, 'Simpan kebijakan privasi organisasi', organizationId, 'berhasil', { mode: 'text' });
+    } else if (mode === 'file') {
+      const upload = decodeOrgPrivacyFile(body.file, body.file_name);
+      await writeOrgPrivacyFile(organizationId, upload.buffer);
+      await run(
+        'UPDATE organizations SET privacy_text = NULL, privacy_file_name = ?, privacy_file_mime = ? WHERE id = ?',
+        upload.fileName, 'application/pdf', organizationId,
+      );
+      await audit(req, 'Simpan kebijakan privasi organisasi', organizationId, 'berhasil', { mode: 'file' });
+    } else if (mode === 'clear') {
+      await run(
+        'UPDATE organizations SET privacy_text = NULL, privacy_file_name = NULL, privacy_file_mime = NULL WHERE id = ?',
+        organizationId,
+      );
+      await deleteOrgPrivacyFile(organizationId);
+      await audit(req, 'Hapus kebijakan privasi organisasi', organizationId, 'berhasil', {});
+    } else {
+      fail(422, 'validation_error', 'mode wajib text, file, atau clear.', { field: 'mode' });
+    }
+    res.json({
+      data: {
+        profile: await get<OrgProfileRow>(`SELECT ${ORG_COLUMNS} FROM organizations WHERE id = ?`, organizationId),
+      },
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+/** Pratinjau berkas PDF milik organisasi sendiri untuk admin organisasi yang masuk. */
+orgRouter.get('/org/privacy/file', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const row = await get<{ privacy_file_name: string | null }>(
+      'SELECT privacy_file_name FROM organizations WHERE id = ?', organizationId,
+    );
+    if (!row?.privacy_file_name) fail(404, 'privacy_file_not_found', 'Berkas kebijakan belum diunggah.');
+    const buffer = await readOrgPrivacyFile(organizationId);
+    if (!buffer) fail(404, 'privacy_file_not_found', 'Berkas kebijakan tidak ditemukan di penyimpanan.');
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Cache-Control', 'no-store');
+    res.send(buffer);
   } catch (error) {
     sendError(res, error);
   }

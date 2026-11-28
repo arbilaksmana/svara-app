@@ -22,6 +22,8 @@ export interface DeploymentProfile {
   data_request_contact: string | null;
   cross_border_transfer: boolean | null;
   notice_version: string;
+  /** organization: profil milik organisasi lingkup survei (id = id organisasi); platform: profil platform. */
+  source?: 'organization' | 'platform';
   /** Penanda bahwa seluruh teks kebijakan masih placeholder sintetis. */
   synthetic_placeholder: boolean;
 }
@@ -226,6 +228,18 @@ export interface OrgProfile {
   data_request_contact: string | null;
   cross_border_transfer: number | null;
   notice_version: string;
+  privacy_text: string | null;
+  privacy_file_name: string | null;
+  privacy_file_mime: string | null;
+}
+
+/** Dokumen kebijakan privasi organisasi sebagaimana dibaca responden publik. */
+export interface PublicOrgPrivacy {
+  organization_id: string;
+  organization_name: string;
+  type: 'text' | 'file' | 'none';
+  text: string | null;
+  file_name: string | null;
 }
 
 /** Versi notice yang sah dipilih untuk notice_version profil; teksnya tampil ke responden di formulir publik. */

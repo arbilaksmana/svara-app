@@ -89,6 +89,9 @@ const ORG_PROFILE: OrgProfile = {
   id: 'org_smk', organization_name: 'SMK Contoh', organization_type: 'school',
   policy_url: 'https://contoh.test/privasi', terms_url: 'https://contoh.test/ketentuan',
   retention_days: 365, data_request_contact: 'dpo@contoh.test', cross_border_transfer: 0, notice_version: '1.0',
+privacy_text: null,
+privacy_file_name: null,
+privacy_file_mime: null,
 };
 const ORG_MEMBERS: OrgMember[] = [
   { id: 'u_anggota', email: 'anggota@contoh.test', display_name: 'Anggota Creator', role: 'creator', status: 'active', created_at: '2026-11-01T01:00:00Z' },

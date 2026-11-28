@@ -10,6 +10,7 @@ import type {
   OrgNoticeVersion,
   OrgProfile,
   OrganizationSummary,
+  PublicOrgPrivacy,
   PlatformProfile,
   AuditLog,
   DeploymentProfile,
@@ -468,6 +469,16 @@ export async function getPublicPolicy(): Promise<PublicPolicyData> {
   return call<PublicPolicyData>('/public/policy');
 }
 
+/** Dokumen privasi satu organisasi untuk halaman /privacy per-organisasi; publik tanpa sesi. */
+export async function getPublicOrgPrivacy(orgId: string): Promise<PublicOrgPrivacy> {
+  return call<PublicOrgPrivacy>(`/public/org-privacy/${encodeURIComponent(orgId)}`);
+}
+
+/** URL berkas PDF privasi organisasi (inline); dipakai tautan lihat/unduh. */
+export function publicOrgPrivacyFileUrl(orgId: string): string {
+  return `/api/public/org-privacy/${encodeURIComponent(orgId)}/file`;
+}
+
 export async function publicContext(token: string): Promise<PublicContextData> {
   return call<PublicContextData>(`/public/surveys/${encodeURIComponent(token)}`);
 }
@@ -631,6 +642,11 @@ export type OrgProfileInput = Partial<
 
 export async function saveOrgProfile(input: OrgProfileInput): Promise<{ source: string; profile: OrgProfile }> {
   return call<{ source: string; profile: OrgProfile }>('/org/profile', { method: 'PUT', body: input });
+}
+
+/** Dokumen kebijakan privasi per organisasi: teks, berkas PDF (base64), atau penghapusan. */
+export async function saveOrgPrivacy(input: { mode: 'text'; text: string } | { mode: 'file'; file: string; file_name?: string } | { mode: 'clear' }): Promise<OrgProfile> {
+  return (await call<{ profile: OrgProfile }>('/org/privacy', { method: 'PUT', body: input })).profile;
 }
 
 export async function getPlatformProfile(): Promise<PlatformProfile> {
