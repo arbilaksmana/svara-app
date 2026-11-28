@@ -9,6 +9,7 @@ import {
 } from '../org-privacy.ts';
 import { redactAuditRow, revokeSessionsOnStatusChange, type AuthedRequest } from '../security.ts';
 import { asString, audit, fail, newId, pathParam, sendError } from '../http.ts';
+import { statsChartSql, statsRange } from '../stats-chart.ts';
 import { ORGANIZATION_TYPE_SET, ORGANIZATION_TYPES } from '../organization-types.ts';
 import {
   INVITATION_LIST_LIMIT, INVITATION_TTL_DAYS,
@@ -106,6 +107,52 @@ function nextNoticeVersion(versions: string[]): string {
   }
   return minor < 0 ? '1.0' : `${major}.${minor + 1}`;
 }
+
+
+/**
+ * Statistik lingkup organisasi untuk halaman Ringkasan org_admin: agregat hitungan dan deret waktu
+ * respons atas survei milik organisasi. Hanya agregat — tidak ada jawaban individual di sini, dan
+ * org_admin memang sudah berhak membaca seluruh respons survei organisasinya sehingga tidak ada
+ * kebocoran baru. Filter organisasi disuntik sebagai fragmen SQL konstan dengan id berparameter.
+ */
+orgRouter.get('/org/stats', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const range = statsRange(req.query.range);
+    const orgFilter = ' AND survey_id IN (SELECT id FROM surveys WHERE organization_id = ?)';
+    const scoped = async (sql: string) =>
+      Number((await get<{ count: number }>(sql, organizationId))?.count ?? 0);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      data: {
+        surveys: await scoped('SELECT COUNT(*) AS count FROM surveys WHERE organization_id = ?'),
+        published: await scoped("SELECT COUNT(*) AS count FROM surveys WHERE organization_id = ? AND status = 'published'"),
+        drafts: await scoped("SELECT COUNT(*) AS count FROM surveys WHERE organization_id = ? AND status = 'draft'"),
+        responses: await scoped(
+          'SELECT COUNT(*) AS count FROM responses WHERE survey_id IN (SELECT id FROM surveys WHERE organization_id = ?)',
+        ),
+        members: await scoped("SELECT COUNT(*) AS count FROM accounts WHERE organization_id = ? AND status = 'active'"),
+        evidencePending: await scoped(
+          `SELECT COUNT(*) AS count FROM consent_records
+            WHERE guardian_evidence_status = 'self_attested'
+              AND survey_id IN (SELECT id FROM surveys WHERE organization_id = ?)`,
+        ),
+        chart: await all<{ point: string; responses: number }>(statsChartSql(range, orgFilter), organizationId),
+        perSurvey: await all<{ id: string; title: string; status: string; responses: number }>(
+          `SELECT s.id, s.title, s.status, COUNT(r.id)::int AS responses
+             FROM surveys s
+             LEFT JOIN responses r ON r.survey_id = s.id
+            WHERE s.organization_id = ?
+            GROUP BY s.id, s.title, s.status, s.updated_at
+            ORDER BY s.updated_at DESC`,
+          organizationId,
+        ),
+      },
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
 
 orgRouter.get('/org/profile', async (req: AuthedRequest, res: Response) => {
   try {

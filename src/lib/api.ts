@@ -441,6 +441,22 @@ export async function adminStats(range: ChartRange = '30d'): Promise<AdminStats>
   return call<AdminStats>(`/admin/stats?range=${range}`);
 }
 
+/** Statistik lingkup organisasi untuk halaman Ringkasan org_admin; bentuk deret waktu sama dengan AdminStats. */
+export interface OrgStats {
+  surveys: number;
+  published: number;
+  drafts: number;
+  responses: number;
+  members: number;
+  evidencePending: number;
+  chart: Array<{ point: string; responses: number }>;
+  perSurvey: Array<{ id: string; title: string; status: string; responses: number }>;
+}
+
+export async function orgStats(range: ChartRange = '30d'): Promise<OrgStats> {
+  return call<OrgStats>(`/org/stats?range=${range}`);
+}
+
 export interface PublicContextData {
   kind: 'public' | 'invitation';
   isPublicLink: boolean;
