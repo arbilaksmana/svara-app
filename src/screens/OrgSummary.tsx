@@ -1,7 +1,6 @@
 'use client';
 
-import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
-import Link from 'next/link';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Shell } from '../components/Shell';
 import { ActionLink, ErrorState, LoadingState } from '../components/ui';
 import { BusyButton } from '../components/BusyButton';
@@ -22,7 +21,6 @@ import {
 } from '../components/ui/tabs';
 import { StateView } from '../components/StateView';
 import { useScreenState } from '../lib/state';
-import { allowNavigation, useNavigationGuard } from '../lib/navigation-guard';
 import { ROUTES } from '../lib/routes';
 import { cancelOrgWorkspaceLoad, loadOrgWorkspace, useStore } from '../lib/store';
 import { orgStats, type ChartRange, type OrgStats } from '../lib/api';
@@ -33,7 +31,6 @@ import { ChartBar } from 'runeicons-react/icons/ChartBar';
 import { ChartLine } from 'runeicons-react/icons/ChartLine';
 import { Users } from 'runeicons-react/icons/Users';
 import { Clock } from 'runeicons-react/icons/Clock';
-import { ChevronRight } from 'runeicons-react/icons/ChevronRight';
 import { AuditActor } from './Admin';
 import type { OrgAuditRow } from '../lib/types';
 
@@ -41,7 +38,6 @@ const SurveysIcon = withIconClass(ChartBar);
 const ResponsesIcon = withIconClass(ChartLine);
 const MembersIcon = withIconClass(Users);
 const PendingIcon = withIconClass(Clock);
-const ChevronRightIcon = withIconClass(ChevronRight);
 
 /** Kartu KPI: label, angka besar, dan ikon penanda — pola yang sama dengan ringkasan super admin. */
 function StatCard({
@@ -73,30 +69,8 @@ function StatCard({
   );
 }
 
-/** Tautan baris penuh untuk daftar tugas: guard navigasi sama dengan PlainLink, tetapi tanpa underline agar baris terbaca sebagai satu kesatuan. */
-function TaskRowLink({ to, children }: { to: string; children: ReactNode }) {
-  const guard = useNavigationGuard();
-  return (
-    <Link
-      href={to}
-      onClick={(event: MouseEvent<HTMLAnchorElement>) => {
-        if (!allowNavigation(event, guard)) event.preventDefault();
-      }}
-      className="flex min-h-[44px] items-center justify-between gap-2 rounded-sm py-2 text-body-sm text-ink hover:text-action focus-visible:outline-2 focus-visible:outline-action"
-    >
-      {children}
-    </Link>
-  );
-}
-
-interface Task {
-  id: string;
-  text: string;
-  to: string;
-}
-
 export function OrgSummaryPage() {
-  const { state, link } = useScreenState('admin-org-summary');
+  const { state } = useScreenState('admin-org-summary');
   const { org, orgError, ready } = useStore();
   const [range, setRange] = useState<ChartRange>('30d');
   const [stats, setStats] = useState<OrgStats | null>(null);
@@ -137,51 +111,9 @@ export function OrgSummaryPage() {
     })();
   };
 
-  const profile = org?.profile ?? null;
   const members = org?.members ?? [];
   const audit = org?.audit ?? [];
   const memberNames = new Map(members.map((member) => [member.id, member.display_name]));
-  const activeCreators = members.filter((member) => member.status === 'active' && member.role === 'creator').length;
-
-  // Daftar tugas dibangun dari data nyata; setiap butir membawa tautan ke tempat penyelesaiannya.
-  const tasks: Task[] = [];
-  if (profile && stats) {
-    if (stats.evidencePending > 0) {
-      tasks.push({
-        id: 'evidence',
-        text: `${stats.evidencePending} bukti persetujuan wali menunggu diperiksa`,
-        to: ROUTES.adminOrgEvidence,
-      });
-    }
-    if (!profile.privacy_text && !profile.privacy_file_name) {
-      tasks.push({
-        id: 'privacy',
-        text: 'Dokumen kebijakan privasi belum dibuat',
-        to: ROUTES.adminOrg,
-      });
-    }
-    if (!profile.data_request_contact) {
-      tasks.push({
-        id: 'contact',
-        text: 'Kontak permintaan data belum diisi',
-        to: ROUTES.adminOrg,
-      });
-    }
-    if (profile.retention_days === null) {
-      tasks.push({
-        id: 'retention',
-        text: 'Masa retensi belum diatur',
-        to: ROUTES.adminOrg,
-      });
-    }
-    if (activeCreators === 0) {
-      tasks.push({
-        id: 'members',
-        text: 'Belum ada anggota creator yang aktif',
-        to: ROUTES.adminOrg,
-      });
-    }
-  }
 
   return (
     <Shell
@@ -255,32 +187,6 @@ export function OrgSummaryPage() {
                   </CardHeader>
                   <CardContent>
                     <PerSurveyBarChart rows={stats.perSurvey.map((survey) => ({ name: survey.title, responses: survey.responses }))} />
-                  </CardContent>
-                </Card>
-                <Card>
-                  <CardHeader>
-                    <CardTitle>Perlu tindakan</CardTitle>
-                    <CardDescription>
-                      Pengaturan yang belum lengkap; pilih satu untuk menyelesaikannya.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent>
-                    {tasks.length === 0 ? (
-                      <p className="text-body-sm text-muted-foreground">
-                        Tidak ada yang perlu ditindaklanjuti. Semua pengaturan penting sudah lengkap.
-                      </p>
-                    ) : (
-                      <ul className="flex flex-col">
-                        {tasks.map((task) => (
-                          <li key={task.id} className="border-b border-n100 last:border-0">
-                            <TaskRowLink to={link(task.to)}>
-                              <span>{task.text}</span>
-                              <ChevronRightIcon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-                            </TaskRowLink>
-                          </li>
-                        ))}
-                      </ul>
-                    )}
                   </CardContent>
                 </Card>
               </div>
