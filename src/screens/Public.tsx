@@ -355,13 +355,16 @@ function LegalPage({ which }: { which: 'privacy' | 'terms' }) {
                     {orgDoc.file_name ? ` (${orgDoc.file_name})` : ''}.
                   </p>
                   <div className="flex flex-wrap gap-4">
-                    <PlainLink to={publicOrgPrivacyFileUrl(orgDoc.organization_id)}>Buka berkas PDF</PlainLink>
+                    {/* Berkas dibuka di tab baru lewat tautan biasa, bukan iframe atau router: respons API disetel X-Frame-Options/frame-ancestors 'none' dan rute /api bukan halaman Next. */}
+                    <a
+                      href={publicOrgPrivacyFileUrl(orgDoc.organization_id)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-[44px] items-center font-bold text-action underline underline-offset-2 hover:text-action-dark"
+                    >
+                      Buka berkas PDF
+                    </a>
                   </div>
-                  <iframe
-                    title={`Pratinjau kebijakan privasi ${orgDoc.organization_name}`}
-                    src={publicOrgPrivacyFileUrl(orgDoc.organization_id)}
-                    className="h-[70vh] w-full rounded-md border border-n200 bg-n0"
-                  />
                 </section>
               )
             ) : (

@@ -409,16 +409,11 @@ export function AdminOrgPage() {
   const privacyDocType = profile ? (profile.privacy_text ? 'text' : profile.privacy_file_name ? 'file' : 'none') : 'none';
   const privacyTextValue = privacyText ?? profile?.privacy_text ?? '';
 
-  const applyPrivacyResult = (next: OrgProfile) => {
-    setDraft((current) => {
-      const base = current ?? formFrom(next);
-      return { ...base };
-    });
+  const applyPrivacyResult = () => {
     setPrivacyText(null);
     setPrivacyFile(null);
     setPrivacyFileError(null);
     void loadOrgWorkspace();
-    return next;
   };
 
   const savePrivacyText = () => {
@@ -429,8 +424,8 @@ export function AdminOrgPage() {
     }
     setPrivacyBusy(true);
     void saveOrgPrivacy({ mode: 'text', text })
-      .then((next) => {
-        applyPrivacyResult(next);
+      .then(() => {
+        applyPrivacyResult();
         notify('Kebijakan privasi organisasi disimpan.');
       })
       .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Kebijakan gagal disimpan.', 'danger'))
@@ -446,8 +441,8 @@ export function AdminOrgPage() {
     const reader = new FileReader();
     reader.onload = () => {
       void saveOrgPrivacy({ mode: 'file', file: String(reader.result), file_name: privacyFile.name })
-        .then((next) => {
-          applyPrivacyResult(next);
+        .then(() => {
+          applyPrivacyResult();
           notify('Berkas kebijakan privasi diunggah.');
         })
         .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Berkas gagal diunggah.', 'danger'))
@@ -463,8 +458,8 @@ export function AdminOrgPage() {
   const clearPrivacy = () => {
     setPrivacyBusy(true);
     void saveOrgPrivacy({ mode: 'clear' })
-      .then((next) => {
-        applyPrivacyResult(next);
+      .then(() => {
+        applyPrivacyResult();
         setPrivacyClearTarget(false);
         notify('Dokumen kebijakan privasi dihapus; responden kembali melihat kebijakan platform.');
       })

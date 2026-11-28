@@ -1038,6 +1038,9 @@ publicRouter.get('/public/surveys/:token/receipt/:responseId', async (req: Authe
  */
 publicRouter.get('/public/org-privacy/:orgId', async (req: AuthedRequest, res: Response) => {
   try {
+    if (!rateLimit({ key: `org-privacy:${clientIp(req)}`, limit: 60, windowMs: 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak permintaan. Coba lagi sebentar lagi.');
+    }
     const orgId = pathParam(req, 'orgId');
     const row = await get<{
       id: string;
@@ -1067,6 +1070,9 @@ publicRouter.get('/public/org-privacy/:orgId', async (req: AuthedRequest, res: R
 
 publicRouter.get('/public/org-privacy/:orgId/file', async (req: AuthedRequest, res: Response) => {
   try {
+    if (!rateLimit({ key: `org-privacy-file:${clientIp(req)}`, limit: 30, windowMs: 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak permintaan. Coba lagi sebentar lagi.');
+    }
     const orgId = pathParam(req, 'orgId');
     const row = await get<{ privacy_file_name: string | null }>(
       'SELECT privacy_file_name FROM organizations WHERE id = ?', orgId,

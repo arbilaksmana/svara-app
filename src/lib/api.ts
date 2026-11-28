@@ -476,7 +476,7 @@ export async function getPublicOrgPrivacy(orgId: string): Promise<PublicOrgPriva
 
 /** URL berkas PDF privasi organisasi (inline); dipakai tautan lihat/unduh. */
 export function publicOrgPrivacyFileUrl(orgId: string): string {
-  return `/api/public/org-privacy/${encodeURIComponent(orgId)}/file`;
+  return `/api/v1/public/org-privacy/${encodeURIComponent(orgId)}/file`;
 }
 
 export async function publicContext(token: string): Promise<PublicContextData> {
