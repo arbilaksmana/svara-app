@@ -41,14 +41,16 @@ interface GrantInput {
  * BR-06: `expires_at` masa lalu ditolak — super admin yang ingin mencabut grant menghapus barisnya.
  * Nilai tak-terurai atau tanpa zona waktu ditolak agar kedaluwarsa tidak ambigu antar zona.
  */
-function grantExpiry(raw: unknown): string | null {
+function grantExpiry(raw: unknown, allowPast = false): string | null {
   if (raw === undefined || raw === null || raw === '') return null;
   const value = typeof raw === 'string' ? raw.trim() : '';
   const at = Date.parse(value);
   if (!value || Number.isNaN(at) || !/[zZ]|[+-]\d{2}:?\d{2}$/u.test(value)) {
     fail(422, 'validation_error', 'expires_at harus waktu ISO-8601 dengan zona waktu, atau null.');
   }
-  if (at <= Date.now()) fail(422, 'validation_error', 'expires_at harus di masa depan; hapus grant untuk mencabutnya.');
+  // Kedaluwarsa yang tidak berubah dari baris yang sudah ada bukan pemberian izin baru: replace
+  // semantics menulis ulang seluruh baris, jadi menolaknya di sini membuat grant kedaluwarsa mustahil disunting.
+  if (!allowPast && at <= Date.now()) fail(422, 'validation_error', 'expires_at harus di masa depan; hapus grant untuk mencabutnya.');
   return value;
 }
 
@@ -170,10 +172,10 @@ adminRouter.post('/admin/organizations', async (req: AuthedRequest, res: Respons
       fail(422, 'validation_error', `organization_type harus salah satu: ${ORGANIZATION_TYPES.join(', ')}.`);
     }
     const policyUrl =
-      body.policy_url === undefined ? '/kebijakan-privasi' : asString(body.policy_url, 'policy_url', 500);
+      body.policy_url === undefined ? '/privacy' : asString(body.policy_url, 'policy_url', 500);
     if (!policyUrl) fail(422, 'validation_error', 'policy_url wajib diisi.');
     const termsUrl =
-      body.terms_url === undefined ? '/ketentuan-layanan' : asString(body.terms_url, 'terms_url', 500);
+      body.terms_url === undefined ? '/terms' : asString(body.terms_url, 'terms_url', 500);
     if (!termsUrl) fail(422, 'validation_error', 'terms_url wajib diisi.');
     const requestedNoticeVersion =
       body.notice_version === undefined ? null : asString(body.notice_version, 'notice_version', 20);
@@ -398,30 +400,56 @@ async function replaceGrants(accountId: string, grants: GrantInput[], grantedBy:
 }
 
 /** `grantedBy` adalah super admin pemanggil: pemberi grant tidak dapat dipalsukan lewat payload. */
-function parseGrant(raw: unknown, grantedBy: string): GrantInput {
+function parseGrant(
+  raw: unknown,
+  grantedBy: string,
+  existingExpiryFor?: (surveyId: string | null) => string | null | undefined,
+): GrantInput {
   if (!raw || typeof raw !== 'object') fail(422, 'validation_error', 'Data izin tidak valid.');
   const row = raw as Record<string, unknown>;
   const purpose = typeof row.purpose === 'string' ? row.purpose.trim() : '';
   if (purpose.length < 3 || purpose.length > 300) {
     fail(422, 'validation_error', 'purpose grant wajib diisi 3-300 karakter.');
   }
+  const surveyId = typeof row.survey_id === 'string' && row.survey_id ? row.survey_id : null;
+  const unchanged =
+    existingExpiryFor !== undefined &&
+    typeof row.expires_at === 'string' &&
+    row.expires_at.trim() === (existingExpiryFor(surveyId) ?? '');
   return {
-    survey_id: typeof row.survey_id === 'string' && row.survey_id ? row.survey_id : null,
+    survey_id: surveyId,
     can_read_individual: asBoolean(row.can_read_individual, false),
     can_export: asBoolean(row.can_export, false),
     can_read_free_text: asBoolean(row.can_read_free_text, false),
     purpose,
-    expires_at: grantExpiry(row.expires_at),
+    expires_at: grantExpiry(row.expires_at, unchanged),
     granted_by: grantedBy,
   };
+}
+
+/** Peta expires_at tersimpan per akun+survei, untuk membedakan baris baru dari tulis-ulang yang tidak berubah. */
+async function existingExpiries(accountIds: string[]): Promise<Map<string, string | null>> {
+  const map = new Map<string, string | null>();
+  for (const accountId of accountIds) {
+    const rows = await all<{ survey_id: string | null; expires_at: string | null }>(
+      'SELECT survey_id, expires_at FROM access_grants WHERE account_id = ?',
+      accountId,
+    );
+    for (const row of rows) map.set(`${accountId}|${row.survey_id ?? ''}`, row.expires_at);
+  }
+  return map;
 }
 
 adminRouter.put('/admin/grants/:id', async (req: AuthedRequest, res: Response) => {
   try {
     const grantedBy = req.account!.id;
+    const accountId = pathParam(req, 'id');
     const raw: unknown[] = Array.isArray(req.body?.grants) ? (req.body.grants as unknown[]) : [];
-    const grants = raw.map((item) => parseGrant(item, grantedBy));
-    await replaceGrants(pathParam(req, 'id'), grants, grantedBy);
+    const existing = await existingExpiries([accountId]);
+    const grants = raw.map((item) =>
+      parseGrant(item, grantedBy, (surveyId) => existing.get(`${accountId}|${surveyId ?? ''}`)),
+    );
+    await replaceGrants(accountId, grants, grantedBy);
     await audit(req, 'Ubah izin akses', pathParam(req, 'id'), 'berhasil', { grants: grantAuditRows(grants) });
     res.json({ data: { ok: true, grants } });
   } catch (error) {
@@ -453,8 +481,12 @@ adminRouter.put('/admin/grants', async (req: AuthedRequest, res: Response) => {
         )
       : [];
     for (const account of known) rejectSelfGrant(account.id, grantedBy, account.role);
+    const existing = await existingExpiries(accountIds);
     const byAccount = new Map<string, GrantInput[]>(
-      [...rawByAccount].map(([accountId, items]) => [accountId, items.map((item) => parseGrant(item, grantedBy))] as const),
+      [...rawByAccount].map(([accountId, items]) => [
+        accountId,
+        items.map((item) => parseGrant(item, grantedBy, (surveyId) => existing.get(`${accountId}|${surveyId ?? ""}`))),
+      ] as const),
     );
     await withTx(async () => {
       // Hanya akun yang disebut pada payload yang izinnya diganti; izin akun lain tetap utuh.

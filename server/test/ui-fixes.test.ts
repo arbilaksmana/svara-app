@@ -228,7 +228,7 @@ async function hydrateResults(
   allowIndividual: boolean,
 ): Promise<void> {
   const grants: AccessGrant[] = grant
-    ? [{ id: 'g_petugas', account_id: OFFICER.id, survey_id: SURVEY_ID, can_read_free_text: false, ...grant }]
+    ? [{ id: 'g_petugas', account_id: OFFICER.id, survey_id: SURVEY_ID, can_read_free_text: false, purpose: 'Pendampingan pengisian kelas uji', expires_at: null, ...grant }]
     : [];
   const payload: BootstrapData = {
     account,

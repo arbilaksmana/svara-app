@@ -327,9 +327,17 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
       )
     : [];
 
-  // Grant hanya untuk akun penerimanya. Super admin tidak menerima grant akun lain: grant adalah izin
-  // baca data (SEC-15) dan sudah dapat ditinjau di /admin/accounts.
-  const grants = await all<GrantRow>('SELECT * FROM access_grants WHERE account_id = ? ORDER BY survey_id', account.id);
+  // Grant akun lain hanya untuk super_admin — cakupan izin memang ditinjau dari layar akunnya. Untuk
+  // akun biasa grant tetap milik penerimanya saja: grant adalah izin baca data (SEC-15).
+  const grants =
+    account.role === 'super_admin'
+      ? await all<GrantRow>(
+          `SELECT g.* FROM access_grants g
+             LEFT JOIN accounts a ON a.id = g.account_id
+            WHERE a.role <> 'super_admin'
+            ORDER BY g.account_id, g.survey_id`,
+        )
+      : await all<GrantRow>('SELECT * FROM access_grants WHERE account_id = ? ORDER BY survey_id', account.id);
   const accounts =
     account.role === 'super_admin'
       ? await all<AccountAdminRow>(

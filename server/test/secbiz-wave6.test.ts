@@ -526,12 +526,17 @@ test('SEC-09: kode undangan tidak dapat ditebak dan resolver tidak menyajikan to
 });
 
 test('BR-06/SEC-14: grant seed membawa pemberi dan tujuan; super admin tidak diberi grant', async () => {
-  // Seed demo ditulis dengan provenance yang sama seperti API, dan bootstrap hanya membawa grant milik
-  // akun itu sendiri (SEC-15): super admin tidak pernah menerima grant milik akun lain.
+  // Seed demo ditulis dengan provenance yang sama seperti API. Bootstrap super admin membawa seluruh
+  // grant non-super-admin agar layar akun dapat meninjaunya; akun biasa tetap hanya menerima grant
+  // miliknya sendiri (SEC-15) dan super admin tidak pernah diberi grant untuk dirinya.
   const admin = await session('admin@svara.local');
   const creator = await session('creator.b@svara.local');
   const adminBootstrap = data<{ grants: Array<{ account_id: string }> }>(await call('/bootstrap', { cookie: admin }));
-  assert.deepEqual(adminBootstrap.grants, []);
+  assert.ok(adminBootstrap.grants.length > 0, 'bootstrap super admin memuat grant seluruh akun non-super-admin');
+  assert.ok(
+    adminBootstrap.grants.every((grant) => grant.account_id !== 'u_admin'),
+    'super admin tidak pernah menerima grant untuk dirinya sendiri',
+  );
   const own = data<{ grants: Array<{ survey_id: string; purpose: string | null; granted_by: string | null; expires_at: string | null }> }>(
     await call('/bootstrap', { cookie: creator }),
   );

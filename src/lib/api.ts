@@ -363,6 +363,8 @@ export async function adminSaveGrants(
     can_read_individual: boolean;
     can_export: boolean;
     can_read_free_text: boolean;
+    purpose: string;
+    expires_at: string | null;
   }>,
 ): Promise<void> {
   await call(`/admin/grants/${encodeURIComponent(accountId)}`, { method: 'PUT', body: { grants } });

@@ -305,6 +305,8 @@ export interface AccessGrant {
   can_read_individual: boolean;
   can_export: boolean;
   can_read_free_text: boolean;
+  purpose: string | null;
+  expires_at: string | null;
 }
 
 export type IntegrationTarget = 'module_13' | 'module_15';

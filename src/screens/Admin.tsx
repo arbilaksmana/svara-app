@@ -949,6 +949,8 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
   const [scopeExport, setScopeExport] = useState(false);
   const [scopeText, setScopeText] = useState(false);
   const [scopeBusy, setScopeBusy] = useState(false);
+  const [scopePurpose, setScopePurpose] = useState("");
+  const [scopeExpiry, setScopeExpiry] = useState("");
   const [orgTypeFilter, setOrgTypeFilter] = useState<"all" | OrganizationType>(
     "all",
   );
@@ -1638,6 +1640,16 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                     </Badge>
                   </div>
                   <Separator />
+                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground">
+                    {g.purpose && (
+                      <span className="min-w-0 flex-1">Tujuan: {g.purpose}</span>
+                    )}
+                    <span>
+                      {g.expires_at
+                        ? `Berlaku hingga ${new Date(g.expires_at).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}${Date.parse(g.expires_at) <= Date.now() ? " (kedaluwarsa)" : ""}`
+                        : "Tanpa batas waktu"}
+                    </span>
+                  </div>
                   <div className="grid gap-2 sm:grid-cols-3">
                     <CheckboxField
                       id={`${g.id}-read`}
@@ -1688,7 +1700,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                 <label className="flex min-w-0 flex-col gap-1 text-caption font-bold text-muted-foreground">
                   Akun
                   <Select
-                    value={scopeAccount ?? undefined}
+                    value={scopeAccount ?? ""}
                     onValueChange={setScopeAccount}
                   >
                     <SelectTrigger
@@ -1750,12 +1762,49 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                   onChange={setScopeText}
                 />
               </div>
+              <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
+                <Field
+                  id="scope-purpose"
+                  label="Tujuan akses"
+                  required
+                  hint="3-300 karakter; tercatat di audit dan wajib menurut kontrak server."
+                >
+                  {(aria) => (
+                    <Input
+                      {...aria}
+                      value={scopePurpose}
+                      maxLength={300}
+                      onChange={(event) => setScopePurpose(event.target.value)}
+                      placeholder="Mis. pendampingan pengisian kelas uji"
+                    />
+                  )}
+                </Field>
+                <Field
+                  id="scope-expiry"
+                  label="Berlaku hingga"
+                  hint="Opsional. Kosongkan untuk cakupan tanpa batas waktu."
+                >
+                  {(aria) => (
+                    <Input
+                      {...aria}
+                      type="date"
+                      min={new Date().toISOString().slice(0, 10)}
+                      value={scopeExpiry}
+                      onChange={(event) => setScopeExpiry(event.target.value)}
+                    />
+                  )}
+                </Field>
+              </div>
               <BusyButton
                 className="mt-3"
                 variant="secondary"
                 loading={scopeBusy}
                 disabled={
-                  scopeBusy || mutationsBlocked || !scopeAccount || !scopeSurvey
+                  scopeBusy ||
+                  mutationsBlocked ||
+                  !scopeAccount ||
+                  !scopeSurvey ||
+                  scopePurpose.trim().length < 3
                 }
                 onClick={() => {
                   if (!scopeAccount) return;
@@ -1778,13 +1827,27 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                         can_read_individual: current.read,
                         can_export: current.export,
                         can_read_free_text: current.text,
+                        purpose: grant.purpose ?? "",
+                        expires_at: grant.expires_at ?? null,
                       };
                     });
+                  const purpose = scopePurpose.trim();
+                  if (purpose.length < 3 || purpose.length > 300) {
+                    notify(
+                      "Tujuan cakupan wajib diisi 3-300 karakter.",
+                      "danger",
+                    );
+                    return;
+                  }
                   rows.push({
                     survey_id: surveyId,
                     can_read_individual: scopeRead,
                     can_export: scopeExport,
                     can_read_free_text: scopeText,
+                    purpose,
+                    expires_at: scopeExpiry
+                      ? new Date(scopeExpiry + "T23:59:59").toISOString()
+                      : null,
                   });
                   setScopeBusy(true);
                   void adminSaveGrants(accountId, rows)
@@ -1806,6 +1869,8 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                         }));
                       }
                       setScopeAccount(null);
+                      setScopePurpose("");
+                      setScopeExpiry("");
                       notify("Cakupan izin berhasil disimpan.");
                     })
                     .catch((error: unknown) =>
@@ -1849,7 +1914,8 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                   state === "loading" ||
                   state === "validation" ||
                   state === "closed" ||
-                  busy
+                  busy ||
+                  accessGrants.length === 0
                 }
                 loading={busy}
               >
@@ -2410,7 +2476,16 @@ function integrationColumns({
             variant="outline"
             size="sm"
             onClick={() => onReplay(event)}
-            disabled={locked || busyEvent === event.id}
+            disabled={
+              locked ||
+              busyEvent === event.id ||
+              event.type !== "survey.submitted"
+            }
+            title={
+              event.type !== "survey.submitted"
+                ? "Hanya event pengiriman survey.submitted yang dapat diulang."
+                : undefined
+            }
           >
             {busyEvent === event.id
               ? "Mengulang…"
@@ -2592,7 +2667,14 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                           size="sm"
                           onClick={() => handleReplay(event)}
                           disabled={
-                            state === "loading" || busyEvent === event.id
+                            state === "loading" ||
+                            busyEvent === event.id ||
+                            event.type !== "survey.submitted"
+                          }
+                          title={
+                            event.type !== "survey.submitted"
+                              ? "Hanya event pengiriman survey.submitted yang dapat diulang."
+                              : undefined
                           }
                         >
                           {busyEvent === event.id
@@ -3000,7 +3082,7 @@ function RequestForm({
             >
               {(aria) => (
                 <Select
-                  value={channel || undefined}
+                  value={channel}
                   onValueChange={(value) => {
                     setChannel(value);
                     setChannelError(null);

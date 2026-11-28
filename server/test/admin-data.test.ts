@@ -105,6 +105,7 @@ const SURVEY: Survey = { ...baseSurvey, id: 's_9627c9239055bedf', owner_id: CREA
 const GRANT: AccessGrant = {
   id: 'g_4b1d0c9e2a7f3e11', account_id: CREATOR.id, survey_id: SURVEY.id,
   can_read_individual: true, can_export: false, can_read_free_text: false,
+  purpose: 'Pendampingan pengisian kelas uji', expires_at: '2027-12-31T00:00:00Z',
 };
 const AUDIT: AuditLog[] = [
   { id: 'log_c0a1e2', actor: ADMIN.id, action: 'Masuk akun', object: ADMIN.id, outcome: 'berhasil', at: '2026-11-23T03:19:42.759Z' },
@@ -114,6 +115,8 @@ const AUDIT: AuditLog[] = [
 ];
 const EVENTS: IntegrationEvent[] = [
   { id: 'ie_be1784d2ac456f40', event_id: 'ev_8b75f080e96e18ec', type: 'survey.submitted', target: 'module_13', status: 'pending', attempts: 2, at: '2026-11-22T08:00:02.000Z', simulated: true },
+  // Event non-pengiriman: backend selalu menolak retry-nya, jadi tombol Ulangi harus nonaktif (regresi audit).
+  { id: 'ie_cc9d0e1f2a3b4c5d', event_id: 'ev_1c2d3e4f5a6b7c8d', type: 'survey-data.read', target: 'module_15', status: 'failed', attempts: 1, at: '2026-11-22T09:00:02.000Z', simulated: true },
 ];
 
 const BOOTSTRAP: BootstrapData = {
@@ -215,6 +218,15 @@ test('NEW-UX-A/D: bootstrap berhasil hanya merender baris server dan aktor audit
   // Tabel desktop dan daftar mobile sama-sama dirender (disembunyikan via CSS), jadi tiap event muncul dua kali.
   const ulangi = [...main(integration).matchAll(/<button\b[^>]*>Ulangi<\/button>/g)].length;
   assert.equal(ulangi / EVENTS.length, 2, 'Hanya event server yang dirender');
+  // Regresi audit: retry event non-survey.submitted selalu ditolak backend, jadi tombolnya nonaktif.
+  const deliveryReplay = /<button\b([^>]*)>Ulangi<\/button>/.exec(row(integration, 'ev_8b75f080e96e18ec'))?.[1] ?? '';
+  assert.doesNotMatch(deliveryReplay, /\sdisabled=""/, 'event survey.submitted tetap dapat diulang');
+  const readReplay = /<button\b([^>]*)>Ulangi<\/button>/.exec(row(integration, 'ev_1c2d3e4f5a6b7c8d'))?.[1] ?? '';
+  assert.match(readReplay, /\sdisabled=""/, 'event survey-data.read tidak menawarkan retry yang pasti gagal');
+
+  // Regresi audit: cakupan izin menampilkan tujuan dan masa berlaku grant dari server.
+  assert.match(accountsHtml, /Pendampingan pengisian kelas uji/, 'tujuan grant harus tampil di kartu cakupan');
+  assert.match(accountsHtml, /Berlaku hingga/, 'masa berlaku grant harus tampil di kartu cakupan');
 });
 
 /* ---------- 4. Log organisasi (NEW-UX-D) ---------- */

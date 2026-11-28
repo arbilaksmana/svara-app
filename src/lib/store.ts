@@ -438,6 +438,8 @@ export async function saveGrants(next: Record<string, GrantState>): Promise<void
     can_read_individual: boolean;
     can_export: boolean;
     can_read_free_text: boolean;
+    purpose: string;
+    expires_at: string | null;
   }>>();
   for (const grant of adminData.accessGrants) {
     const state = next[grant.id] ?? {
@@ -451,6 +453,9 @@ export async function saveGrants(next: Record<string, GrantState>): Promise<void
       can_read_individual: state.read,
       can_export: state.export,
       can_read_free_text: state.text,
+      // Replace semantics memvalidasi ulang setiap baris: purpose/expires_at grant lama wajib ikut.
+      purpose: grant.purpose ?? '',
+      expires_at: grant.expires_at ?? null,
     });
     byAccount.set(grant.account_id, list);
   }

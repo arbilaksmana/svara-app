@@ -1345,10 +1345,11 @@ test('AC12: akun, izin terpisah, dan perubahan berlaku pada permintaan berikutny
   // L-04: penangguhan menghapus semua sesi akun, jadi cookie cache lama tidak berlaku lagi.
   sessions.delete('creator.b@svara.local');
 
-  // BR-10/SEC-15: bootstrap super admin hanya membawa grant miliknya sendiri; grant akun lain dibaca
-  // lewat /admin/accounts, diubah test lain.
+  // BR-10/SEC-15: bootstrap super admin membawa seluruh grant non-super-admin agar layar akun dapat
+  // meninjaunya (dulu kosong sehingga UI menampilkan "Belum ada cakupan"); akun biasa tetap hanya
+  // menerima grant miliknya — diverifikasi di uji bootstrap grant.
   const before = data<{ grants: Array<{ account_id: string }> }>(await call('/bootstrap', { cookie: admin }));
-  assert.deepEqual(before.grants, []);
+  assert.ok(before.grants.length > 0, 'bootstrap super admin memuat grant seluruh akun non-super-admin');
 
   const setGrants = await call('/admin/grants/u_petugas', {
     method: 'PUT',
@@ -1585,6 +1586,9 @@ test('Super admin membuat organisasi baru sekaligus admin pertamanya', async () 
   assert.equal(result.account.status, 'active');
   assert.equal(result.account.organization_id, result.organization.id);
   assert.equal(result.account.email, email);
+  // Default tautan legal harus menunjuk halaman yang benar-benar ada (/privacy, /terms), bukan 404.
+  assert.equal(result.organization.policy_url, '/privacy');
+  assert.equal(result.organization.terms_url, '/terms');
 
   const bootstrap = data<{
     accounts: Array<{ id: string; role: string; organization_id: string | null }>;
@@ -2076,6 +2080,42 @@ test('Registrasi publik membuat creator baru dan langsung memberi sesi', async (
 
   const login = await call('/auth/login', { method: 'POST', body: { email, password } });
   assert.equal(login.status, 200, login.text);
+});
+
+test('Bootstrap super admin memuat seluruh grant non-super-admin beserta purpose dan expires_at', async () => {
+  // Regresi audit UI: bootstrap dulu hanya memuat grant akun yang sedang login, sehingga layar akun
+  // menampilkan "Belum ada cakupan" dan "0 cakupan" untuk semua akun meski server menyimpan grant.
+  const admin = await session('admin@svara.local');
+  const boot = data<{ grants: Array<Record<string, unknown>> }>(await call('/bootstrap', { cookie: admin }));
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    const db = await client.query<{ id: string }>(
+      `SELECT g.id FROM access_grants g JOIN accounts a ON a.id = g.account_id WHERE a.role <> 'super_admin'`,
+    );
+    assert.ok(db.rows.length > 0, 'seed harus punya grant untuk diuji');
+    assert.equal(
+      boot.grants.length,
+      db.rows.length,
+      'setiap grant non-super-admin harus terbaca di bootstrap super admin',
+    );
+    for (const row of db.rows) {
+      const grant = boot.grants.find((item) => item.id === row.id);
+      assert.ok(grant, `grant ${row.id} harus ada di bootstrap`);
+      assert.equal(typeof grant.purpose, 'string', 'purpose ikut dimuat agar layar izin dapat menampilkannya');
+      assert.ok('expires_at' in grant, 'expires_at ikut dimuat');
+    }
+  } finally {
+    await client.end();
+  }
+
+  // Creator tetap hanya menerima grant miliknya: pelebaran ini khusus super admin (SEC-15).
+  const creator = await session('creator.a@svara.local');
+  const creatorBoot = data<{ grants: Array<{ account_id: string }> }>(await call('/bootstrap', { cookie: creator }));
+  assert.ok(creatorBoot.grants.length > 0, 'creator penerima grant tetap melihat grantnya');
+  for (const grant of creatorBoot.grants) {
+    assert.equal(grant.account_id, 'u_creator_a', 'creator tidak boleh menerima grant akun lain');
+  }
 });
 
 test('PUT /admin/grants hanya mengganti izin akun yang disebut pada payload', async () => {
