@@ -349,6 +349,7 @@ export function AdminOrgPage() {
   const [memberBusy, setMemberBusy] = useState<string | null>(null);
   const [invitationBusy, setInvitationBusy] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<OrgInvitation | null>(null);
+  const [suspendTarget, setSuspendTarget] = useState<OrgMember | null>(null);
   const [shrinkPayload, setShrinkPayload] = useState<OrgProfileInput | null>(null);
   const [freshInvitation, setFreshInvitation] = useState<OrgInvitation | null>(null);
   const [privacyMode, setPrivacyMode] = useState<'text' | 'file'>('text');
@@ -528,16 +529,31 @@ export function AdminOrgPage() {
     }
   };
 
-  const toggleMember = (member: OrgMember) => {
-    const status = member.status === 'active' ? 'suspended' : 'active';
+  // Penonaktifan mencabut sesi login anggota seketika — pekerjaan yang belum tersimpan bisa hilang —
+  // sehingga wajib konfirmasi seperti tindakan merusak lain; pengaktifan kembali bersifat memulihkan
+  // dan tetap berjalan langsung.
+  const applyMemberStatus = (member: OrgMember, status: 'active' | 'suspended') => {
     setMemberBusy(member.id);
     void setOrgMemberStatus(member.id, status)
       .then((updated) => {
         notify(`Status ${updated.display_name} diperbarui.`);
+        setSuspendTarget(null);
         return loadOrgWorkspace();
       })
       .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Status gagal diubah.', 'danger'))
       .finally(() => setMemberBusy(null));
+  };
+
+  const toggleMember = (member: OrgMember) => {
+    if (member.status === 'active') {
+      setSuspendTarget(member);
+      return;
+    }
+    applyMemberStatus(member, 'active');
+  };
+
+  const confirmSuspend = () => {
+    if (suspendTarget) applyMemberStatus(suspendTarget, 'suspended');
   };
 
   const createInvitation = () => {
@@ -1081,6 +1097,32 @@ export function AdminOrgPage() {
               />
             </CardContent>
           </Card>
+
+          <Dialog open={suspendTarget !== null} onOpenChange={(next) => !next && memberBusy === null && setSuspendTarget(null)}>
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>
+                  {suspendTarget ? `Nonaktifkan ${suspendTarget.display_name}?` : ''}
+                </DialogTitle>
+                <DialogDescription>
+                  Sesi login mereka langsung dicabut dan mereka tidak dapat masuk sampai Anda
+                  mengaktifkan kembali akunnya. Survei yang sudah mereka buat tetap ada.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <BusyButton variant="outline" onClick={() => setSuspendTarget(null)} disabled={memberBusy !== null}>
+                  Batal
+                </BusyButton>
+                <BusyButton
+                  variant="destructive"
+                  loading={suspendTarget !== null && memberBusy === suspendTarget.id}
+                  onClick={confirmSuspend}
+                >
+                  Nonaktifkan anggota
+                </BusyButton>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
 
           <Dialog open={revokeTarget !== null} onOpenChange={(next) => !next && setRevokeTarget(null)}>
             <DialogContent className="sm:max-w-md">

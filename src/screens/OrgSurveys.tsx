@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Shell } from '../components/Shell';
 import { Code } from '../components/ui';
@@ -23,11 +23,18 @@ import {
 } from '../components/ui/select';
 import { StateView, SuccessBanner, ValidationSummary } from '../components/StateView';
 import { DataTable } from '../components/data-table';
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from '../components/ui/dropdown-menu';
+import { ChevronDownIcon } from 'lucide-react';
 import { useScreenState } from '../lib/state';
 import { useToast } from '../components/Toast';
 import { ROUTES } from '../lib/routes';
 import { STATUS_LABEL } from '../lib/labels';
-import { canManageAs, duplicateVersion, useStore } from '../lib/store';
+import { canManageAs, cancelOrgWorkspaceLoad, duplicateVersion, loadOrgWorkspace, useStore } from '../lib/store';
 import { surveys, versionsFor } from '../lib/fixtures/surveys';
 import { formatWIB } from '../lib/summary';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -64,11 +71,15 @@ const FILTERS = [
 
 function surveyColumns({
   duplicating,
+  memberNames,
+  sessionAccountId,
   onEdit,
   onResults,
   onDuplicate,
 }: {
   duplicating: string | null;
+  memberNames: Map<string, string>;
+  sessionAccountId: string | undefined;
   onEdit: (title: string, id: string) => void;
   onResults: (title: string, id: string) => void;
   onDuplicate: (id: string) => void;
@@ -110,44 +121,57 @@ function surveyColumns({
       id: 'owner',
       accessorKey: 'owner_id',
       header: 'Pemilik',
-      cell: ({ row }) =>
-        row.original.manageable ? (
-          <Badge variant="outline">Anda</Badge>
-        ) : (
-          <span className="text-caption text-muted-foreground">Diberikan akses</span>
-        ),
+      cell: ({ row }) => {
+        // `manageable` bukan kepemilikan: org_admin mengelola survei anggotanya, jadi pemilik
+        // wajib diterjemahkan dari owner_id — bukan dilencanakan "Anda" untuk semua baris.
+        if (row.original.owner_id === sessionAccountId) {
+          return <Badge variant="outline">Anda</Badge>;
+        }
+        const name = memberNames.get(row.original.owner_id);
+        return (
+          <span className="text-caption text-ink">
+            {name ?? row.original.owner_id}
+          </span>
+        );
+      },
     },
     {
       id: 'actions',
       header: '',
       cell: ({ row }) => (
-        <div className="flex flex-wrap items-center justify-end gap-2">
-          {row.original.manageable && (
-            <BusyButton
-              variant="ghost"
-              className="text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
-              onClick={() => onEdit(row.original.title, row.original.id)}
-            >
-              Buka editor
-            </BusyButton>
-          )}
-          <BusyButton
-            variant="ghost"
-            onClick={() => onResults(row.original.title, row.original.id)}
-          >
-            Lihat hasil
-          </BusyButton>
-          {row.original.manageable && (
-            <BusyButton
-              variant="ghost"
-              className="text-muted-foreground hover:text-foreground"
-              loading={duplicating === row.original.id}
-              disabled={duplicating !== null}
-              onClick={() => onDuplicate(row.original.id)}
-            >
-              Salin survei
-            </BusyButton>
-          )}
+        // Sel aksi selebar ±134px tidak mungkin memuat tiga tombol tanpa terpencar vertikal;
+        // satu menu menjaga zona kontrol tetap ringkas dan konsisten di semua baris.
+        <div className="flex justify-end">
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <BusyButton
+                variant="ghost"
+                aria-label={`Aksi untuk ${row.original.title}`}
+                disabled={duplicating !== null}
+              >
+                Aksi
+                <ChevronDownIcon aria-hidden="true" className="size-4 opacity-50" />
+              </BusyButton>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {row.original.manageable && (
+                <DropdownMenuItem onSelect={() => onEdit(row.original.title, row.original.id)}>
+                  Buka editor
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem onSelect={() => onResults(row.original.title, row.original.id)}>
+                Lihat hasil
+              </DropdownMenuItem>
+              {row.original.manageable && (
+                <DropdownMenuItem
+                  disabled={duplicating === row.original.id}
+                  onSelect={() => onDuplicate(row.original.id)}
+                >
+                  {duplicating === row.original.id ? 'Menyalin…' : 'Salin survei'}
+                </DropdownMenuItem>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
       ),
     },
@@ -162,9 +186,17 @@ export function OrgSurveysPage() {
   const { state, link } = useScreenState('creator-list');
   const router = useRouter();
   const notify = useToast();
-  const { session } = useStore();
+  const { session, org } = useStore();
   const [filter, setFilter] = useState<(typeof FILTERS)[number]['value']>('semua');
   const [duplicating, setDuplicating] = useState<string | null>(null);
+
+  // Peta id → nama anggota untuk menerjemahkan pemilik survei; pemilik yang sudah keluar
+  // dari organisasi jatuh ke owner_id mentah karena namanya memang tidak lagi tersedia.
+  useEffect(() => {
+    void loadOrgWorkspace();
+    return cancelOrgWorkspaceLoad;
+  }, []);
+  const memberNames = new Map((org?.members ?? []).map((member) => [member.id, member.display_name]));
 
   const rows: SurveyRow[] = surveys
     .filter((survey) => filter === 'semua' || survey.status === filter)
@@ -176,6 +208,8 @@ export function OrgSurveysPage() {
 
   const columns = surveyColumns({
     duplicating,
+    memberNames,
+    sessionAccountId: session?.id,
     onEdit: (_title, id) => {
       router.push(link(ROUTES.creatorEdit(id)));
     },
@@ -200,7 +234,7 @@ export function OrgSurveysPage() {
     <Shell
       kind="creator"
       title="Daftar survei"
-      subtitle="Kelola seluruh instrumen Anda, dari draf hingga versi yang diterbitkan."
+      subtitle="Pantau dan kelola seluruh survei lingkup organisasi, dari draf hingga versi yang diterbitkan."
     >
       <StateView
         routeId="creator-list"

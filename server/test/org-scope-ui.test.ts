@@ -127,8 +127,10 @@ test('ORS-02e: daftar survei org_admin menawarkan salin tanpa kontrol pembuatan 
   await hydrate(ORG_X_ADMIN, t.mock);
   const html = render(createElement(OrgSurveysPage));
   const orgRow = row(html, IN_ORG_X.title);
-  assert.match(orgRow, /Buka editor/);
-  assert.match(orgRow, /Salin survei/);
+  // Aksi kelola kini berada di dalam menu dropdown per baris; konten menu dirender
+  // lewat portal saat dibuka sehingga tidak muncul di markup SSR. Kontrak SSR di sini
+  // adalah pemicu menu per baris — penolakan akses itu sendiri tetap diuji di level halaman.
+  assert.match(orgRow, new RegExp(`Aksi untuk ${IN_ORG_X.title}`));
   assert.doesNotMatch(html, /Lingkup draf baru|Buat draf baru|Hanya creator dapat membuat survei/);
 });
 
