@@ -455,15 +455,33 @@ export interface OrgStats {
   perSurvey: Array<{ id: string; title: string; status: string; responses: number }>;
 }
 
+export interface OrgPendingCounts {
+  evidencePending: number;
+  dataRequestsPending: number;
+}
+
+/** Sinyal ringan agar badge sidebar memuat ulang hitungan setelah aksi yang mengubahnya. */
+export const ORG_PENDING_EVENT = 'svara:org-pending-changed';
+
+function signalOrgPendingChanged(): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(ORG_PENDING_EVENT));
+}
+
+export async function getOrgPendingCounts(): Promise<OrgPendingCounts> {
+  return call<OrgPendingCounts>('/org/pending-counts');
+}
+
 export async function getOrgDataRequests(): Promise<DataRequest[]> {
   return call<DataRequest[]>('/org/data-requests');
 }
 
 export async function updateOrgDataRequest(id: string, input: DataRequestUpdate): Promise<DataRequestUpdated> {
-  return call<DataRequestUpdated>(`/org/data-requests/${encodeURIComponent(id)}`, {
+  const result = await call<DataRequestUpdated>(`/org/data-requests/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: input,
   });
+  signalOrgPendingChanged();
+  return result;
 }
 
 export async function orgStats(range: ChartRange = '30d'): Promise<OrgStats> {
@@ -741,10 +759,12 @@ export async function reviewOrgGuardianEvidence(
   decision: 'verified' | 'rejected',
   note?: string,
 ): Promise<OrgGuardianEvidence> {
-  return (await call<{ evidence: OrgGuardianEvidence }>(
+  const result = (await call<{ evidence: OrgGuardianEvidence }>(
     `/org/guardian-evidence/${encodeURIComponent(consentId)}`,
     { method: 'PATCH', body: { decision, note: note?.trim() || undefined } },
   )).evidence;
+  signalOrgPendingChanged();
+  return result;
 }
 
 /** Unduhan ber-sesi: route memeriksa org_admin dan lingkup organisasi sebelum menyajikan berkas. */

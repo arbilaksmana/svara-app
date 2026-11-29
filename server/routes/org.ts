@@ -721,6 +721,29 @@ orgRouter.patch('/org/guardian-evidence/:consentId', async (req: AuthedRequest, 
     sendError(res, error);
   }
 });
+orgRouter.get('/org/pending-counts', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const scoped = async (sql: string) =>
+      Number((await get<{ count: number }>(sql, organizationId))?.count ?? 0);
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      data: {
+        evidencePending: await scoped(
+          `SELECT COUNT(*) AS count FROM consent_records
+            WHERE guardian_evidence_status = 'self_attested'
+              AND survey_id IN (SELECT id FROM surveys WHERE organization_id = ?)`,
+        ),
+        dataRequestsPending: await scoped(
+          "SELECT COUNT(*) AS count FROM data_requests WHERE organization_id = ? AND status = 'pending'",
+        ),
+      },
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 orgRouter.get('/org/data-requests', async (req: AuthedRequest, res: Response) => {
   try {
     const organizationId = requireOrgScope(req, 'org_admin');

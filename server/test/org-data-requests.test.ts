@@ -129,6 +129,29 @@ test('status handled wajib mencatat kanal balasan; dengan kanal, jejak balasan t
   assert.equal(row?.response_channel, 'email');
 });
 
+test('hitungan pending terlingkup organisasi dan bergerak mengikuti tindak lanjut', async () => {
+  const cookie = await login('orgadmin@svara.local');
+  const counts = async () => {
+    const response = await fetch(`${base}/org/pending-counts`, { headers: { Cookie: cookie, 'X-Svara-Client': 'web' } });
+    assert.equal(response.status, 200);
+    return ((await response.json()) as { data: { evidencePending: number; dataRequestsPending: number } }).data;
+  };
+  const beforeCounts = await counts();
+  const submitted = await submitRequest({ type: 'access', contact: 'hitung@contoh.id', organization_id: 'org_smk' });
+  assert.equal(submitted.status, 201);
+  const afterSubmit = await counts();
+  assert.equal(afterSubmit.dataRequestsPending, beforeCounts.dataRequestsPending + 1, 'permintaan baru menambah hitungan pending');
+  const patch = await patchRequest(cookie, submitted.id!, { status: 'in_progress', outcome_note: '' });
+  assert.equal(patch.status, 200);
+  const afterHandle = await counts();
+  assert.equal(afterHandle.dataRequestsPending, beforeCounts.dataRequestsPending, 'status di luar pending mengurangi hitungan');
+  // Lingkup: permintaan org_perpus tidak ikut menghitung walaupun berstatus pending.
+  const foreign = await submitRequest({ type: 'access', contact: 'asing@contoh.id', organization_id: 'org_perpus' });
+  assert.equal(foreign.status, 201);
+  const afterForeign = await counts();
+  assert.equal(afterForeign.dataRequestsPending, beforeCounts.dataRequestsPending, 'permintaan organisasi lain tidak masuk hitungan');
+});
+
 test('peran selain org_admin dan anonim ditolak', async () => {
   const anon = await orgRequests('');
   assert.equal(anon.status, 401);
