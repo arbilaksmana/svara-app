@@ -284,7 +284,7 @@ test('UIX-25: item navigasi Ringkasan aktif memakai aria-current dan penanda sel
 
   // Ruang organisasi memakai sidebar organisasi, bukan chrome super admin atau pill lama.
   await signInAs('org_admin', t.mock);
-  const org = render(createElement(Shell, { kind: 'admin', title: 'Organisasi', children: 'isi' }), ROUTES.adminOrg);
+  const org = render(createElement(Shell, { kind: 'admin', title: 'Pengaturan', children: 'isi' }), ROUTES.adminOrg);
   assert.doesNotMatch(org, /aria-label="Navigasi admin"/, 'Chrome super admin tidak boleh bocor ke ruang organisasi');
   assert.doesNotMatch(org, /<nav\b[^>]*aria-label="Navigasi utama"/, 'Ruang organisasi tidak boleh kembali ke pill lama');
   const orgNav = /<nav\b[^>]*aria-label="Navigasi organisasi"[^>]*>[\s\S]*?<\/nav>/.exec(org)?.[0] ?? '';
@@ -292,5 +292,5 @@ test('UIX-25: item navigasi Ringkasan aktif memakai aria-current dan penanda sel
   const orgItems = [...orgNav.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map(([a]) => a);
   const orgCurrent = orgItems.filter((a) => /\baria-current="page"/.test(a));
   assert.equal(orgCurrent.length, 1, 'Halaman organisasi harus menandai tepat satu item aktif');
-  assert.match(orgCurrent[0]!, />Organisasi<\/a>$/);
+  assert.match(orgCurrent[0]!, />Pengaturan<\/a>$/);
 });
