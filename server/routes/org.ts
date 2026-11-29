@@ -676,6 +676,7 @@ orgRouter.get('/org/guardian-evidence', async (req: AuthedRequest, res: Response
            FROM consent_records cr JOIN surveys s ON s.id = cr.survey_id
            LEFT JOIN accounts rev ON rev.id = cr.guardian_evidence_reviewed_by
           WHERE s.organization_id = ?
+            AND cr.guardian_evidence_status IN ('self_attested', 'verified', 'rejected')
           ORDER BY cr.recorded_at DESC, cr.id DESC LIMIT ${EVIDENCE_LIST_LIMIT}`,
         organizationId,
       )
@@ -695,11 +696,16 @@ orgRouter.get('/org/guardian-evidence', async (req: AuthedRequest, res: Response
         GROUP BY cr.guardian_evidence_status`,
       organizationId,
     );
+    // Hitungan sejalan dengan isi tabel: hanya status pengajuan bukti. Consent yang tidak
+    // mewajibkan bukti (not_required) atau belum mengunggah (pending) bukan bukti — tidak
+    // ada yang bisa ditinjau maupun ditampilkan dari mereka.
     const counts: Record<string, number> = { self_attested: 0, verified: 0, rejected: 0 };
     let total = 0;
     for (const row of countRows) {
-      total += row.n;
-      if (row.guardian_evidence_status in counts) counts[row.guardian_evidence_status] = row.n;
+      if (row.guardian_evidence_status in counts) {
+        counts[row.guardian_evidence_status] = row.n;
+        total += row.n;
+      }
     }
     counts.all = total;
     res.setHeader('Cache-Control', 'no-store');

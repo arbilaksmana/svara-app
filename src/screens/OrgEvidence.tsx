@@ -163,6 +163,15 @@ function evidenceColumns(
               >
                 {fileLabel(row.original)}
               </button>
+            ) : row.original.guardian_evidence_ref ? (
+              <button
+                type="button"
+                onClick={() => onPreview(row.original)}
+                aria-label="Lihat catatan pemohon sebagai bukti tertulis"
+                className="min-h-[44px] text-start text-caption font-bold text-primary underline decoration-1 underline-offset-4"
+              >
+                Bukti tertulis
+              </button>
             ) : (
               <span className="text-caption text-muted-foreground">Tanpa berkas</span>
             )}
@@ -343,7 +352,7 @@ export function OrgEvidencePage() {
         <Dialog open={preview !== null} onOpenChange={(next) => { if (!next) setPreview(null); }}>
           <DialogContent className="sm:max-w-3xl">
             <DialogHeader>
-              <DialogTitle>{preview?.guardian_evidence_file ?? 'Pratinjau bukti'}</DialogTitle>
+              <DialogTitle>{preview?.guardian_evidence_file ?? 'Bukti tertulis'}</DialogTitle>
               <DialogDescription>
                 {preview ? `${preview.survey_title} · bukti dicatat ${formatWIB(preview.recorded_at)}` : ''}
               </DialogDescription>
@@ -355,34 +364,36 @@ export function OrgEvidencePage() {
                     Catatan pemohon: {preview.guardian_evidence_ref}
                   </p>
                 )}
-                {preview.guardian_evidence_mime?.startsWith('image/') ? (
+                {preview.has_file && preview.guardian_evidence_mime?.startsWith('image/') ? (
                   /* Berkas disajikan server sebagai gambar yang sama dengan thumbnail — <img> merender apa pun disposition-nya. */
                   <img
                     src={guardianEvidenceFileUrl(preview.consent_id)}
                     alt={`Pratinjau ukuran penuh ${preview.guardian_evidence_file ?? 'bukti pendukung'}`}
                     className="max-h-[70vh] w-full rounded-md border border-border object-contain"
                   />
-                ) : (
+                ) : preview.has_file ? (
                   <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-body-sm text-muted-foreground">
                     PDF tidak dapat ditampilkan di dalam dialog — gunakan “Buka di tab baru” untuk melihatnya.
                   </p>
-                )}
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <a
-                    href={guardianEvidencePreviewUrl(preview.consent_id)}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="inline-flex min-h-[44px] items-center text-body-sm font-bold text-action underline underline-offset-4"
-                  >
-                    Buka di tab baru
-                  </a>
-                  <a
-                    href={guardianEvidenceFileUrl(preview.consent_id)}
-                    className="inline-flex min-h-[44px] items-center text-body-sm font-bold text-muted-foreground underline underline-offset-4"
-                  >
-                    Unduh berkas
-                  </a>
-                </div>
+                ) : null}
+                {preview.has_file ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <a
+                      href={guardianEvidencePreviewUrl(preview.consent_id)}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex min-h-[44px] items-center text-body-sm font-bold text-action underline underline-offset-4"
+                    >
+                      Buka di tab baru
+                    </a>
+                    <a
+                      href={guardianEvidenceFileUrl(preview.consent_id)}
+                      className="inline-flex min-h-[44px] items-center text-body-sm font-bold text-muted-foreground underline underline-offset-4"
+                    >
+                      Unduh berkas
+                    </a>
+                  </div>
+                ) : null}
               </div>
             ) : null}
           </DialogContent>
