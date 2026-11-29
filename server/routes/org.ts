@@ -627,6 +627,7 @@ interface GuardianEvidenceRow {
   guardian_evidence_size: number | null;
   guardian_evidence_uploaded_at: string | null;
   guardian_evidence_reviewed_by: string | null;
+  reviewer_name: string | null;
   guardian_evidence_reviewed_at: string | null;
   guardian_evidence_review_note: string | null;
 }
@@ -636,6 +637,7 @@ const EVIDENCE_STATUS = ['self_attested', 'verified', 'rejected', 'all'] as cons
 const EVIDENCE_COLUMNS = `cr.id AS consent_id, cr.survey_id, s.title AS survey_title, cr.basis, cr.recorded_at,
   cr.guardian_evidence_status, cr.guardian_evidence_ref, cr.guardian_evidence_file, cr.guardian_evidence_mime,
   cr.guardian_evidence_size, cr.guardian_evidence_uploaded_at, cr.guardian_evidence_reviewed_by,
+  rev.display_name AS reviewer_name,
   cr.guardian_evidence_reviewed_at, cr.guardian_evidence_review_note`;
 
 /** Lingkup selalu lewat surveys.organization_id milik sesi; ID lain tidak pernah dijangkau. */
@@ -643,6 +645,7 @@ async function evidenceForOrg(organizationId: string, consentId: string): Promis
   return get<GuardianEvidenceRow>(
     `SELECT ${EVIDENCE_COLUMNS}
        FROM consent_records cr JOIN surveys s ON s.id = cr.survey_id
+       LEFT JOIN accounts rev ON rev.id = cr.guardian_evidence_reviewed_by
       WHERE cr.id = ? AND s.organization_id = ?`,
     consentId,
     organizationId,
@@ -671,6 +674,7 @@ orgRouter.get('/org/guardian-evidence', async (req: AuthedRequest, res: Response
       ? await all<GuardianEvidenceRow>(
         `SELECT ${EVIDENCE_COLUMNS}
            FROM consent_records cr JOIN surveys s ON s.id = cr.survey_id
+           LEFT JOIN accounts rev ON rev.id = cr.guardian_evidence_reviewed_by
           WHERE s.organization_id = ?
           ORDER BY cr.recorded_at DESC, cr.id DESC LIMIT ${EVIDENCE_LIST_LIMIT}`,
         organizationId,
@@ -678,6 +682,7 @@ orgRouter.get('/org/guardian-evidence', async (req: AuthedRequest, res: Response
       : await all<GuardianEvidenceRow>(
         `SELECT ${EVIDENCE_COLUMNS}
            FROM consent_records cr JOIN surveys s ON s.id = cr.survey_id
+           LEFT JOIN accounts rev ON rev.id = cr.guardian_evidence_reviewed_by
           WHERE s.organization_id = ? AND cr.guardian_evidence_status = ?
           ORDER BY cr.recorded_at DESC, cr.id DESC LIMIT ${EVIDENCE_LIST_LIMIT}`,
         organizationId,

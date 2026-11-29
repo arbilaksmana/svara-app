@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { Shell } from '../components/Shell';
-import { Code } from '../components/ui';
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert';
 import { BusyButton } from '../components/BusyButton';
 import { Badge } from '../components/ui/badge';
@@ -142,10 +141,10 @@ function evidenceColumns(
           {row.original.guardian_evidence_reviewed_at && (
             <p className="mt-1 text-caption text-muted-foreground">
               {formatWIB(row.original.guardian_evidence_reviewed_at)}
-              {row.original.guardian_evidence_reviewed_by && (
+              {row.original.reviewer_name && (
                 <>
                   {' · '}
-                  <Code>{row.original.guardian_evidence_reviewed_by}</Code>
+                  {row.original.reviewer_name}
                 </>
               )}
             </p>
@@ -199,7 +198,7 @@ function evidenceColumns(
             )}
             {row.original.guardian_evidence_ref && (
               <span className="min-w-0 break-words text-caption text-muted-foreground">
-                {row.original.guardian_evidence_ref}
+                Catatan pemohon: {row.original.guardian_evidence_ref}
               </span>
             )}
           </div>

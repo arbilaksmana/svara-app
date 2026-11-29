@@ -319,6 +319,7 @@ export interface OrgGuardianEvidence {
   guardian_evidence_size: number | null;
   guardian_evidence_uploaded_at: string | null;
   guardian_evidence_reviewed_by: string | null;
+  reviewer_name: string | null;
   guardian_evidence_reviewed_at: string | null;
   guardian_evidence_review_note: string | null;
   has_file: boolean;
