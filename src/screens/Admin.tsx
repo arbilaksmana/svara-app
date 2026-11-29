@@ -1241,34 +1241,25 @@ function grantColumns({
     },
     {
       accessorKey: "purpose",
-      header: "Tujuan",
-      cell: ({ row }) =>
-        row.original.purpose ? (
-          <span
-            className="block max-w-40 truncate text-body-sm text-muted-foreground"
-            title={row.original.purpose}
-          >
-            {row.original.purpose}
-          </span>
-        ) : (
-          <span className="text-muted-foreground">—</span>
-        ),
-    },
-    {
-      accessorKey: "expires_at",
-      header: "Berlaku",
+      header: "Tujuan & berlaku",
       cell: ({ row }) => {
         const g = row.original;
         const expired =
           g.expires_at !== null && Date.parse(g.expires_at) <= Date.now();
         return (
-          <div className="flex flex-col gap-1">
-            <span className="text-body-sm">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span
+              className="block max-w-44 truncate text-body-sm text-muted-foreground"
+              title={g.purpose ?? undefined}
+            >
+              {g.purpose ?? "—"}
+            </span>
+            <span className="flex items-center gap-1.5 text-caption text-muted-foreground">
               {g.expires_at
                 ? formatWIBDate(g.expires_at)
                 : "Tanpa batas waktu"}
+              {expired && <Badge variant="danger">Kedaluwarsa</Badge>}
             </span>
-            {expired && <Badge variant="danger">Kedaluwarsa</Badge>}
           </div>
         );
       },
