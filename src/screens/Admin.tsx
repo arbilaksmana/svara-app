@@ -1932,6 +1932,7 @@ function memberSurveyColumns({
 function OrgDetailDrawer({
   orgId,
   onClose,
+  onOpenOrg,
   organizations,
   accounts,
   accessGrants,
@@ -1947,6 +1948,7 @@ function OrgDetailDrawer({
 }: {
   orgId: string | null;
   onClose: () => void;
+  onOpenOrg: (orgId: string) => void;
   organizations: AdminData["organizations"];
   accounts: AdminData["accounts"];
   accessGrants: AdminData["accessGrants"];
@@ -2233,9 +2235,21 @@ function OrgDetailDrawer({
                               {survey?.title ?? g.survey_id}
                             </span>
                           </div>
-                          <p className="text-caption text-muted-foreground">
-                            {accountOrg?.name ?? "Tanpa organisasi"}
-                          </p>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-caption text-muted-foreground">
+                              {accountOrg?.name ?? "Tanpa organisasi"}
+                            </p>
+                            {accountOrg && (
+                              <DashButton
+                                type="button"
+                                variant="link"
+                                className="h-auto p-0 text-caption"
+                                onClick={() => onOpenOrg(accountOrg.id)}
+                              >
+                                Buka drawer {accountOrg.name}
+                              </DashButton>
+                            )}
+                          </div>
                           <div className="flex flex-wrap gap-1">
                             {g.can_read_individual && (
                               <Badge variant="outline">Baca respons</Badge>
@@ -3023,6 +3037,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
           <OrgDetailDrawer
             orgId={selectedOrg}
             onClose={() => setSelectedOrg(null)}
+            onOpenOrg={(id) => setSelectedOrg(id)}
             organizations={organizations}
             accounts={accounts}
             accessGrants={accessGrants}
@@ -3278,13 +3293,17 @@ function RetentionCard() {
                 setRaw(event.target.value);
               }}
             />
-            {error && (
+            {error ? (
               <p
                 id="platform-retention-error"
                 role="alert"
                 className="text-caption font-bold text-destructive"
               >
                 {error}
+              </p>
+            ) : (
+              <p className="text-caption text-muted-foreground">
+                Bilangan bulat 0 atau lebih.
               </p>
             )}
           </div>
