@@ -1026,11 +1026,25 @@ publicRouter.get('/public/surveys/:token/receipt/:responseId', async (req: Authe
 });
 
 /**
- * BF-10: halaman kebijakan publik dibaca dari data kebijakan yang berlaku — organisasi dan profil
- * platform — bukan dari tabel `profiles`/`notices` legacy yang dipertahankan hanya untuk seed dan
- * pembacaan historis. Kontak diambil dari profil yang sama; placeholder hanya bila tidak satu pun
- * organisasi mengisi kontak, dan ditandai `synthetic_placeholder`.
+ * Daftar organisasi untuk pemilih routing permintaan data publik. Sengaja hanya id+nama:
+ * nama organisasi memang tampil kepada responden pada halaman survei, sedangkan kontak,
+ * retensi, dan metadata pengendali lain tidak diperlukan untuk memilih tujuan permintaan.
  */
+publicRouter.get('/public/organizations', async (req: AuthedRequest, res: Response) => {
+  try {
+    if (!rateLimit({ key: `public-organizations:${clientIp(req)}`, limit: 60, windowMs: 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak permintaan. Coba lagi sebentar lagi.');
+    }
+    const organizations = await all<{ id: string; name: string }>(
+      'SELECT id, name FROM organizations ORDER BY name, id',
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ data: organizations });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 /**
  * Dokumen kebijakan privasi milik satu organisasi, dibaca responden tanpa sesi. Hanya metadata
  * aman yang diekspos; isi teks memang ditulis untuk publik. Berkas PDF disajikan inline pada
@@ -1089,6 +1103,12 @@ publicRouter.get('/public/org-privacy/:orgId/file', async (req: AuthedRequest, r
   }
 });
 
+/**
+ * BF-10: halaman kebijakan publik dibaca dari data kebijakan yang berlaku — organisasi dan profil
+ * platform — bukan dari tabel `profiles`/`notices` legacy yang dipertahankan hanya untuk seed dan
+ * pembacaan historis. Kontak diambil dari profil yang sama; placeholder hanya bila tidak satu pun
+ * organisasi mengisi kontak, dan ditandai `synthetic_placeholder`.
+ */
 publicRouter.get('/public/policy', async (_req: AuthedRequest, res: Response) => {
   try {
     const organizations = await all<{

@@ -8,22 +8,18 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 <!-- END:nextjs-agent-rules -->
 
-## Rencana disetujui pengguna (sesi berikutnya)
+## Catatan proyek penting
 
-### Routing permintaan data publik — pemilih organisasi (disetujui 29 Nov 2026)
-Masalah: responden yang lupa konteks surveinya mengirim permintaan dari `/privacy` umum,
-sehingga permintaan nyasar ke super admin padahal datanya di organisasi.
+### Routing permintaan data publik — pemilih organisasi (selesai 29 Nov 2026)
+- `GET /api/v1/public/organizations` sengaja hanya mengembalikan `id` + `name`; jangan tambahkan kontak/metadata pengendali.
+- Formulir `/privacy` umum punya pemilih organisasi opsional. Pilihan pemohon menjadi `organization_id`; pilihan awal "Tidak tahu" berarti NULL/platform-level.
+- Halaman privasi organisasi (`/privacy?org=...`) yang dokumennya aktif tetap merouting otomatis ke organisasi itu tanpa menampilkan pemilih.
+- Alternatif yang ditolak pengguna: pelacak menampilkan org, transfer manual super admin, dan panduan yang mengandalkan ingatan tautan responden.
 
-Keputusan implementasi:
-1. Formulir permintaan publik mendapat pemilih organisasi opsional (nama org memang
-   sudah informasi publik — tampil di halaman survei responden). Endpoint publik
-   daftar nama organisasi saja, tanpa data lain.
-2. Pilihan pemohon menjadi `organization_id` (infrastruktur sudah ada sejak migrasi 028).
-3. Pilihan "tidak tahu / tidak terkait organisasi" tetap platform-level — residu kecil,
-   super admin cukup membalas template klarifikasi (tidak ada pemantauan rutin).
-4. Alternatif yang DITOLAK pengguna: pelacak menampilkan org (buka data ke publik),
-   super admin mengalihkan manual (tidak efisien), panduan teks mengandalkan ingatan
-   responden (responden lupa tautan).
+### Harness database test (wajib)
+- `server/test/test-db.ts` harus menjadi impor project pertama di setiap test server yang memakai database. `server/db.ts` membuat pool saat modulnya dievaluasi; impor server sebelum `test-db.ts` dapat mengarahkan reset ke database dev.
+- `resetTestDatabase`/`resetAndAttachTestDatabase` sekarang punya pagar `current_database()`; jangan dilemahkan.
+- Bila database dev kosong/ter-reset, pulihkan data demo dengan `SEED_DEMO=1 npm run db:seed`.
 
 ### Sisa rencana besar lain
 - E — infrastruktur email (arah: Brevo gratis 300/hari; menunggu akun + domain, urusan luar worktree)

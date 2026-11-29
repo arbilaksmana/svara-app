@@ -22,7 +22,15 @@ import { useScreenState } from '../lib/state';
 import { useToast } from '../components/Toast';
 import { signIn } from '../lib/store';
 import {
-  trackDataRequest, ApiError, getPublicOrgPrivacy, getPublicPolicy, publicOrgPrivacyFileUrl, submitDataRequest } from '../lib/api';
+  ApiError,
+  getPublicOrgPrivacy,
+  getPublicOrganizations,
+  getPublicPolicy,
+  publicOrgPrivacyFileUrl,
+  submitDataRequest,
+  trackDataRequest,
+} from '../lib/api';
+import type { PublicOrganizationOption } from '../lib/api';
 import { ROUTES, homeForRole } from '../lib/routes';
 import type { PublicOrgPrivacy } from '../lib/types';
 
@@ -262,12 +270,37 @@ function DataRequestTracker() {
 }
 
 function DataRequestForm({ organizationId }: { organizationId?: string | null }) {
+  const fixedOrganizationId = organizationId ?? null;
   const [type, setType] = useState('access');
   const [contact, setContact] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<{ id: string; tracking_code?: string | null } | null>(null);
+  const [organizations, setOrganizations] = useState<PublicOrganizationOption[] | null>(null);
+  const [organizationsUnavailable, setOrganizationsUnavailable] = useState(false);
+  const [selectedOrganizationId, setSelectedOrganizationId] = useState('');
+
+  useEffect(() => {
+    if (fixedOrganizationId) return;
+    let cancelled = false;
+    setOrganizations(null);
+    setOrganizationsUnavailable(false);
+    void getPublicOrganizations()
+      .then((rows) => {
+        if (!cancelled) setOrganizations(rows);
+      })
+      .catch(() => {
+        if (!cancelled) setOrganizationsUnavailable(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fixedOrganizationId]);
+
+  const showOrganizationPicker = !fixedOrganizationId
+    && !organizationsUnavailable
+    && (organizations === null || organizations.length > 0);
 
   if (result) {
     return (
@@ -297,7 +330,8 @@ function DataRequestForm({ organizationId }: { organizationId?: string | null })
           return;
         }
         setBusy(true);
-        void submitDataRequest({ type, contact: contact.trim(), note: note.trim() || undefined, organization_id: organizationId ?? undefined })
+        const requestedOrganizationId = fixedOrganizationId ?? (selectedOrganizationId || undefined);
+        void submitDataRequest({ type, contact: contact.trim(), note: note.trim() || undefined, organization_id: requestedOrganizationId })
           .then((request) => setResult({ id: request.id, tracking_code: request.tracking_code ?? null }))
           .catch((err: unknown) => setError(err instanceof ApiError ? err.message : 'Permintaan tidak dapat dikirim. Coba lagi.'))
           .finally(() => setBusy(false));
@@ -320,6 +354,32 @@ function DataRequestForm({ organizationId }: { organizationId?: string | null })
           )}
         </Field>
       </div>
+      {showOrganizationPicker && (
+        <div>
+          <Field
+            id="data-request-organization"
+            label="Organisasi terkait"
+            hint="Pilih organisasi penerbit survei bila Anda mengetahuinya. Bila ragu atau permintaan tidak terkait organisasi, biarkan pilihan awal."
+          >
+            {(aria) => (
+              <select
+                {...aria}
+                value={selectedOrganizationId}
+                onChange={(event) => setSelectedOrganizationId(event.target.value)}
+                disabled={organizations === null}
+                className="min-h-[44px] w-full rounded-md border border-control-border bg-n0 px-3 text-body text-ink disabled:opacity-60"
+              >
+                <option value="">
+                  {organizations === null ? 'Memuat daftar organisasi…' : 'Tidak tahu / tidak terkait organisasi'}
+                </option>
+                {(organizations ?? []).map((organization) => (
+                  <option key={organization.id} value={organization.id}>{organization.name}</option>
+                ))}
+              </select>
+            )}
+          </Field>
+        </div>
+      )}
       <div>
         <Field id="data-request-contact" label="Kontak terverifikasi" hint="Email atau nomor yang dapat dihubungi pengelola." required>
           {(aria) => (
@@ -397,6 +457,7 @@ function LegalPage({ which }: { which: 'privacy' | 'terms' }) {
     };
   }, [isPrivacy]);
   const orgDocActive = Boolean(orgId && orgDoc && orgDoc.type !== 'none');
+  const orgContextPending = Boolean(isPrivacy && orgId && orgDoc === undefined);
   const orgTitle = orgDocActive && orgDoc ? `Kebijakan privasi — ${orgDoc.organization_name}` : title;
 
   return (
@@ -408,7 +469,7 @@ function LegalPage({ which }: { which: 'privacy' | 'terms' }) {
         : 'Kebijakan dan ketentuan berlaku untuk seluruh survei pada workspace ini.'}
     >
       <StateView routeId={routeId} state={state}>
-        <div className="grid gap-6 lg:grid-cols-[1fr_260px]">
+        <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
           <div className="flex flex-col gap-6">
             {orgDocActive && orgDoc ? (
               orgDoc.type === 'text' ? (
@@ -458,7 +519,7 @@ function LegalPage({ which }: { which: 'privacy' | 'terms' }) {
               />
             </p>
             <p className="mt-1 text-caption text-ink-muted">
-              Kanal organisasi yang menerbitkan survei Anda tercatat pada pemberitahuan sebelum item pertama dan dapat dibuka dari tautan survei.
+              Jika halaman ini tidak dibuka dari tautan survei organisasi, pilih organisasi pada formulir bila Anda mengetahuinya. Bila ragu, kirim tanpa memilih; pengelola platform akan meminta klarifikasi bila perlu.
             </p>
             <div className="mt-3 flex flex-col gap-2">
               <PlainLink to={isPrivacy ? ROUTES.terms : ROUTES.privacy}>
@@ -466,7 +527,7 @@ function LegalPage({ which }: { which: 'privacy' | 'terms' }) {
               </PlainLink>
               <PlainLink to={ROUTES.home}>Beranda</PlainLink>
             </div>
-            {isPrivacy && <DataRequestForm organizationId={orgDocActive ? orgId : null} />}
+            {isPrivacy && !orgContextPending && <DataRequestForm organizationId={orgDocActive ? orgId : null} />}
             <div className="mt-4 border-t border-n200 pt-3">
               <p className="text-body-sm font-bold">Sudah mengirim permintaan?</p>
               <p className="text-caption text-ink-muted">Masukkan kode pelacakan yang Anda terima setelah mengirim permintaan.</p>

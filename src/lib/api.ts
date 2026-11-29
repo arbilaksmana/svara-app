@@ -521,6 +521,16 @@ export interface PublicPolicyData {
   synthetic_placeholder: boolean;
 }
 
+export interface PublicOrganizationOption {
+  id: string;
+  name: string;
+}
+
+/** Daftar nama organisasi untuk pemilih routing permintaan data publik; tanpa metadata pengendali. */
+export async function getPublicOrganizations(): Promise<PublicOrganizationOption[]> {
+  return call<PublicOrganizationOption[]>('/public/organizations');
+}
+
 /** Kontak pengendali tingkat deployment untuk halaman /privacy (tanpa konteks survei). */
 export async function getPublicPolicy(): Promise<PublicPolicyData> {
   return call<PublicPolicyData>('/public/policy');
