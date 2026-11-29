@@ -540,17 +540,19 @@ test('BR-06/SEC-14: grant seed membawa pemberi dan tujuan; super admin tidak dib
   const own = data<{ grants: Array<{ survey_id: string; purpose: string | null; granted_by: string | null; expires_at: string | null }> }>(
     await call('/bootstrap', { cookie: creator }),
   );
-  // s_demo3 milik creator.b (org_perpus); grant g_03 adalah grant lintas sekolah yang dibatasi waktunya.
-  const seeded = own.grants.find((grant) => grant.survey_id === 's_demo3');
+  // Seed hanya memberi cakupan kepada creator non-pemilik: creator.b (org_perpus) punya satu grant
+  // lintas organisasi ke survei org_smk yang sengaja kedaluwarsa — barisnya terbaca beserta
+  // pemberi dan tujuannya, tetapi tidak lagi memberi izin apa pun.
+  assert.equal(own.grants.length, 1, 'creator.b hanya menerima satu grant seed');
+  const expiredGrant = own.grants.find((grant) => grant.survey_id === 's_demo1');
   assert.deepEqual(
-    { purpose: seeded?.purpose, granted_by: seeded?.granted_by },
+    { purpose: expiredGrant?.purpose, granted_by: expiredGrant?.granted_by },
     { purpose: 'Tinjauan mutu lintas sekolah', granted_by: 'u_admin' },
   );
-  const { get: dbGet } = await import('../db.ts');
-  console.log('DBG owner', await dbGet('SELECT owner_id, organization_id FROM surveys WHERE id = ?', 's_demo2'));
-  // g_04 sengaja kedaluwarsa: barisnya terbaca, tetapi tidak lagi memberi izin apa pun.
-  const expiredGrant = own.grants.find((grant) => grant.survey_id === 's_demo3');
-  assert.ok(expiredGrant && expiredGrant.expires_at, 'grant kedaluwarsa tetap terbaca beserta tanggalnya');
+  assert.ok(
+    expiredGrant?.expires_at && Date.parse(expiredGrant.expires_at) <= Date.now(),
+    'grant kedaluwarsa tetap terbaca beserta tanggalnya',
+  );
   const expired = await call('/surveys/s_demo1/responses?version=v_demo1_1', { cookie: creator });
   assert.equal(expired.status, 403, 'grant kedaluwarsa tidak memberi akses jawaban individual');
 });

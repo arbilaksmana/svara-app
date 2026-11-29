@@ -294,7 +294,8 @@ test('UIX-20: pemilih peran akun memakai label manusiawi, bukan enum mentah', as
     account: SUPER_ADMIN,
     accounts: [
       SUPER_ADMIN,
-      { id: 'u_creator', display_name: 'Creator Lapangan', role: 'creator', status: 'active', organization_id: 'org_smk' },
+      // Akun personal (tanpa organisasi) dirender langsung di halaman; anggota organisasi berada di dalam drawer.
+      { id: 'u_creator', display_name: 'Creator Lapangan', role: 'creator', status: 'active', organization_id: null },
       { id: 'u_admin_org', display_name: 'Admin Sekolah', role: 'org_admin', status: 'suspended', organization_id: 'org_smk' },
     ],
   });

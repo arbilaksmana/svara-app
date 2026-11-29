@@ -252,7 +252,7 @@ test('AC01/AC10: peran, kepemilikan, dan isolasi data creator', async () => {
     auditLogs: Array<unknown>;
   }>(await call('/bootstrap', { cookie: admin }));
   assert.equal(bootstrapAdmin.surveys.length, 4);
-  assert.equal(bootstrapAdmin.accounts.length, 6, 'termasuk akun org_admin sintetis');
+  assert.equal(bootstrapAdmin.accounts.length, 7, 'termasuk akun org_admin dan personal sintetis');
   assert.ok(bootstrapAdmin.auditLogs.length > 0);
   const adminSummary = await call('/surveys/s_demo1/summary', { cookie: admin });
   assert.equal(adminSummary.status, 403, 'administrator tanpa grant tidak membaca jawaban');
@@ -2109,12 +2109,13 @@ test('Bootstrap super admin memuat seluruh grant non-super-admin beserta purpose
     await client.end();
   }
 
-  // Creator tetap hanya menerima grant miliknya: pelebaran ini khusus super admin (SEC-15).
-  const creator = await session('creator.a@svara.local');
-  const creatorBoot = data<{ grants: Array<{ account_id: string }> }>(await call('/bootstrap', { cookie: creator }));
-  assert.ok(creatorBoot.grants.length > 0, 'creator penerima grant tetap melihat grantnya');
-  for (const grant of creatorBoot.grants) {
-    assert.equal(grant.account_id, 'u_creator_a', 'creator tidak boleh menerima grant akun lain');
+  // Penerima grant tetap hanya menerima grant miliknya: pelebaran ini khusus super admin (SEC-15).
+  // Seed hanya memberi cakupan kepada creator non-pemilik (u_petugas), jadi akun lain tidak punya grant.
+  const officer = await session('officer@svara.local');
+  const officerBoot = data<{ grants: Array<{ account_id: string }> }>(await call('/bootstrap', { cookie: officer }));
+  assert.ok(officerBoot.grants.length > 0, 'penerima grant tetap melihat grantnya');
+  for (const grant of officerBoot.grants) {
+    assert.equal(grant.account_id, 'u_petugas', 'penerima tidak boleh menerima grant akun lain');
   }
 });
 
