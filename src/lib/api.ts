@@ -404,13 +404,15 @@ export interface DataRequest {
   handled_by: string | null;
   created_at: string;
   updated_at: string;
+  /** Organisasi pengendali yang menangani permintaan ini (migrasi 028); NULL = platform-level. */
+  organization_id?: string | null;
   /** Jejak balasan (migrasi 016); NULL pada baris yang belum pernah ditandai dengan kanal balasan. */
   response_channel?: string | null;
   responded_by?: string | null;
   responded_at?: string | null;
 }
 
-export async function submitDataRequest(input: { type: string; contact: string; note?: string }): Promise<DataRequest> {
+export async function submitDataRequest(input: { type: string; contact: string; note?: string; organization_id?: string }): Promise<DataRequest> {
   return call<DataRequest>('/data-requests', { method: 'POST', body: input });
 }
 
@@ -451,6 +453,17 @@ export interface OrgStats {
   evidencePending: number;
   chart: Array<{ point: string; responses: number }>;
   perSurvey: Array<{ id: string; title: string; status: string; responses: number }>;
+}
+
+export async function getOrgDataRequests(): Promise<DataRequest[]> {
+  return call<DataRequest[]>('/org/data-requests');
+}
+
+export async function updateOrgDataRequest(id: string, input: DataRequestUpdate): Promise<DataRequestUpdated> {
+  return call<DataRequestUpdated>(`/org/data-requests/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: input,
+  });
 }
 
 export async function orgStats(range: ChartRange = '30d'): Promise<OrgStats> {

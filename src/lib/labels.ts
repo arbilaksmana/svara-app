@@ -78,6 +78,31 @@ export const ACCOUNT_STATUS_LABEL: Record<AccountStatus, string> = {
   suspended: 'Dinonaktifkan',
 };
 
+export const REQUEST_STATUS_LABELS: Record<string, string> = {
+  pending: 'Menunggu',
+  in_progress: 'Diproses',
+  handled: 'Selesai',
+  rejected: 'Ditolak',
+};
+
+/** Kanal yang dipakai pengelola untuk membalas pemohon; server mencatatnya sebagai jejak balasan `response_channel`. */
+export const RESPONSE_CHANNEL_LABELS: Record<string, string> = {
+  email: 'Email',
+  phone: 'Telepon',
+  messaging: 'Pesan singkat (SMS/WhatsApp)',
+  letter: 'Surat',
+  in_person: 'Tatap muka',
+};
+
+/**
+ * Nilai kanonis yang dicatat server, bukan pilihan balasan admin: job retensi mengganti kanal teks bebas
+ * dengan `dianonimkan`. Baris lama tetap menampilkannya sebagai label manusiawi, tanpa menawarkannya
+ * sebagai pilihan kanal baru.
+ */
+export const SYSTEM_CHANNEL_LABELS: Record<string, string> = {
+  dianonimkan: 'Dianonimkan',
+};
+
 /** Sama dengan pilihan formulir permintaan data di /privacy; jenis lain dari server ditampilkan apa adanya. */
 export const DATA_REQUEST_TYPE_LABEL: Partial<Record<string, string>> = {
   access: 'Akses data',

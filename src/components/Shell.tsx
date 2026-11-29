@@ -29,6 +29,7 @@ const ADMIN_CHROME_PATHS = new Set<string>([
 const ORG_CHROME_PATHS = new Set<string>([
   ROUTES.adminOrg,
   ROUTES.adminOrgEvidence,
+  ROUTES.adminOrgDataRequests,
   ROUTES.adminOrgSummary,
   ROUTES.creatorOrg,
 ]);

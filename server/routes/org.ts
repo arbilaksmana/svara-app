@@ -721,3 +721,66 @@ orgRouter.patch('/org/guardian-evidence/:consentId', async (req: AuthedRequest, 
     sendError(res, error);
   }
 });
+orgRouter.get('/org/data-requests', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const rows = await all<Record<string, unknown>>(
+      'SELECT * FROM data_requests WHERE organization_id = ? ORDER BY created_at DESC LIMIT 250',
+      organizationId,
+    );
+    res.json({ data: rows });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+orgRouter.patch('/org/data-requests/:id', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    // Lingkup ditegakkan di klausa WHERE: permintaan milik organisasi lain atau
+    // platform-level (NULL) terbaca sebagai tidak ditemukan, bukan forbidden —
+    // keberadaannya memang bukan urusan organisasi ini.
+    const row = await get<{ id: string }>(
+      'SELECT id FROM data_requests WHERE id = ? AND organization_id = ?',
+      pathParam(req, 'id'),
+      organizationId,
+    );
+    if (!row) fail(404, 'request_not_found', 'Permintaan data tidak ditemukan.');
+    const status = typeof req.body?.status === 'string' ? req.body.status : 'handled';
+    if (!['pending', 'in_progress', 'handled', 'rejected'].includes(status)) {
+      fail(422, 'validation_error', 'Status permintaan tidak dikenal.');
+    }
+    const note = typeof req.body?.outcome_note === 'string' ? req.body.outcome_note.trim() : null;
+    const responseChannel = asString(req.body?.response_channel ?? '', 'response_channel', 80).trim();
+    // Verifikasi pemohon = balasan pengelola ke kontak yang diberikan; tanpa bukti balasan
+    // status 'handled' tidak boleh diklaim (aturan yang sama dengan jalur super admin).
+    if (status === 'handled' && !responseChannel) {
+      fail(422, 'response_evidence_required', 'Status handled wajib mencatat response_channel sebagai bukti balasan.');
+    }
+    const at = nowIso();
+    const actor = req.account?.id ?? null;
+    await run(
+      `UPDATE data_requests
+          SET status = ?, outcome_note = ?, handled_by = ?, updated_at = ?,
+              responded_at = CASE WHEN ? = '' THEN responded_at ELSE ? END,
+              responded_by = CASE WHEN ? = '' THEN responded_by ELSE ? END,
+              response_channel = CASE WHEN ? = '' THEN response_channel ELSE ? END
+        WHERE id = ?`,
+      status,
+      note,
+      actor,
+      at,
+      responseChannel,
+      at,
+      responseChannel,
+      actor,
+      responseChannel,
+      responseChannel,
+      row.id,
+    );
+    await audit(req, 'Tangani permintaan data', row.id, 'berhasil', { status, response_channel: responseChannel });
+    res.json({ data: { ok: true, status, responded_at: responseChannel ? at : null, response_channel: responseChannel || null } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});

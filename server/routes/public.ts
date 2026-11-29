@@ -1174,17 +1174,25 @@ publicRouter.post('/data-requests', async (req: AuthedRequest, res: Response) =>
     const note = asString(req.body?.note ?? '', 'note', 2000);
     if (!type) fail(422, 'validation_error', 'Jenis permintaan wajib diisi.');
     if (!contact) fail(422, 'validation_error', 'Kontak wajib diisi agar pengelola dapat menindaklanjuti.');
+    // Tautan organisasi bersifat petunjuk routing dari halaman privasi organisasi.
+    // Id yang tidak dikenal dibuang ke NULL (platform-level) alih-alih menolak permintaan
+    // responden — penolakan akan menghukum pemohon atas konteks di luar kendalinya.
+    const rawOrg = asString(req.body?.organization_id ?? '', 'organization_id', 80).trim();
+    const organizationId = rawOrg
+      ? (await get<{ id: string }>('SELECT id FROM organizations WHERE id = ?', rawOrg))?.id ?? null
+      : null;
     const id = newId('dr');
     const at = nowIso();
     await run(
-      `INSERT INTO data_requests (id, type, contact, note, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'pending', ?, ?)`,
+      `INSERT INTO data_requests (id, type, contact, note, status, created_at, updated_at, organization_id)
+       VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)`,
       id,
       type,
       contact,
       note || null,
       at,
       at,
+      organizationId,
     );
     await auditPublic('Permintaan data', id, 'berhasil', { type });
     res.status(201).json({

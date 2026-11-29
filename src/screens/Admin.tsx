@@ -109,7 +109,10 @@ import {
   ORGANIZATION_TYPE_LABEL,
   ORGANIZATION_TYPES,
   ROLE_LABEL,
-} from "../lib/labels";
+  REQUEST_STATUS_LABELS,
+  RESPONSE_CHANNEL_LABELS,
+  SYSTEM_CHANNEL_LABELS,
+} from '../lib/labels';
 import type {
   Account,
   AuditLog,
@@ -2499,30 +2502,6 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
 
 /* ---------------- Permintaan data ---------------- */
 
-const REQUEST_LABELS: Record<DataRequestStatus, string> = {
-  pending: "Menunggu",
-  in_progress: "Diproses",
-  handled: "Selesai",
-  rejected: "Ditolak",
-};
-
-/** Kanal yang dipakai pengelola untuk membalas pemohon; server mencatatnya sebagai jejak balasan `response_channel`. */
-const RESPONSE_CHANNEL_LABELS: Record<string, string> = {
-  email: "Email",
-  phone: "Telepon",
-  messaging: "Pesan singkat (SMS/WhatsApp)",
-  letter: "Surat",
-  in_person: "Tatap muka",
-};
-
-/**
- * Nilai kanonis yang dicatat server, bukan pilihan balasan admin: job retensi mengganti kanal teks bebas
- * dengan `dianonimkan`. Baris lama tetap menampilkannya sebagai label manusiawi, tanpa menawarkannya
- * sebagai pilihan kanal baru.
- */
-const SYSTEM_CHANNEL_LABELS: Record<string, string> = {
-  dianonimkan: "Dianonimkan",
-};
 
 const CHANNEL_REQUIRED =
   "Pilih kanal yang dipakai untuk membalas pemohon. Kanal ini dicatat sebagai bukti bahwa permintaan sudah dibalas.";
@@ -2561,7 +2540,7 @@ function RequestStatusBadge({ status }: { status: DataRequestStatus }) {
         aria-hidden="true"
         className={cn("size-1.5 rounded-full", REQUEST_STATUS_DOT[status])}
       />
-      {REQUEST_LABELS[status]}
+      {REQUEST_STATUS_LABELS[status]}
     </Badge>
   );
 }
@@ -2810,7 +2789,7 @@ function RequestForm({
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  {Object.entries(REQUEST_LABELS).map(([value, label]) => (
+                  {Object.entries(REQUEST_STATUS_LABELS).map(([value, label]) => (
                     <SelectItem key={value} value={value}>
                       {label}
                     </SelectItem>
@@ -2937,7 +2916,7 @@ export function AdminRequestsPage() {
       ? requests
       : requests.filter((request) => request.status === status);
   const haystack = (request: DataRequest) =>
-    `${request.id} ${DATA_REQUEST_TYPE_LABEL[request.type] ?? request.type} ${request.contact} ${request.note ?? ""} ${REQUEST_LABELS[request.status]} ${formatWIBDate(request.created_at)}`;
+    `${request.id} ${DATA_REQUEST_TYPE_LABEL[request.type] ?? request.type} ${request.contact} ${request.note ?? ""} ${REQUEST_STATUS_LABELS[request.status]} ${formatWIBDate(request.created_at)}`;
   const needle = query.trim().toLowerCase();
   const visible = needle
     ? byStatus.filter((request) =>

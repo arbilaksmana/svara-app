@@ -198,7 +198,7 @@ const TERMS_SECTIONS = [
 ];
 
 
-function DataRequestForm() {
+function DataRequestForm({ organizationId }: { organizationId?: string | null }) {
   const [type, setType] = useState('access');
   const [contact, setContact] = useState('');
   const [note, setNote] = useState('');
@@ -228,7 +228,7 @@ function DataRequestForm() {
           return;
         }
         setBusy(true);
-        void submitDataRequest({ type, contact: contact.trim(), note: note.trim() || undefined })
+        void submitDataRequest({ type, contact: contact.trim(), note: note.trim() || undefined, organization_id: organizationId ?? undefined })
           .then((request) => setResult({ id: request.id }))
           .catch((err: unknown) => setError(err instanceof ApiError ? err.message : 'Permintaan tidak dapat dikirim. Coba lagi.'))
           .finally(() => setBusy(false));
@@ -397,7 +397,7 @@ function LegalPage({ which }: { which: 'privacy' | 'terms' }) {
               </PlainLink>
               <PlainLink to={ROUTES.home}>Beranda</PlainLink>
             </div>
-            {isPrivacy && <DataRequestForm />}
+            {isPrivacy && <DataRequestForm organizationId={orgDocActive ? orgId : null} />}
           </Card>
         </div>
       </StateView>
