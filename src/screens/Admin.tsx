@@ -16,7 +16,8 @@ import {
   Spinner,
 } from "../components/ui";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert";
-import { CheckboxField } from "../components/ui/checkbox";
+import { Checkbox, CheckboxField } from "../components/ui/checkbox";
+import { Label } from "../components/ui/label";
 import {
   Dialog,
   DialogContent,
@@ -1207,7 +1208,10 @@ function grantColumns({
           ? (surveyById.get(g.survey_id)?.title ?? g.survey_id)
           : "Semua survei";
         return (
-          <span className="block max-w-44 truncate text-body-sm" title={title}>
+          <span
+            className="block max-w-52 whitespace-normal text-body-sm"
+            title={title}
+          >
             {title}
           </span>
         );
@@ -1223,26 +1227,32 @@ function grantColumns({
           export: g.can_export,
           text: g.can_read_free_text,
         };
+        // Centang ringkas untuk sel tabel: CheckboxField (min-h-11) membuat baris
+        // setinggi ~150px saat ter-wrap di kolom sempit.
         return (
-          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-            <CheckboxField
-              id={`${g.id}-read`}
-              label="Baca"
-              checked={current.read}
-              onChange={(v) => toggle(g, "read", v)}
-            />
-            <CheckboxField
-              id={`${g.id}-export`}
-              label="Ekspor"
-              checked={current.export}
-              onChange={(v) => toggle(g, "export", v)}
-            />
-            <CheckboxField
-              id={`${g.id}-text`}
-              label="Teks bebas"
-              checked={current.text}
-              onChange={(v) => toggle(g, "text", v)}
-            />
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            {(
+              [
+                ["read", "Baca"],
+                ["export", "Ekspor"],
+                ["text", "Teks bebas"],
+              ] as Array<[keyof GrantPermissions, string]>
+            ).map(([key, label]) => (
+              <span key={key} className="flex items-center gap-1.5">
+                <Checkbox
+                  id={`${g.id}-${key}`}
+                  className="size-3.5"
+                  checked={current[key]}
+                  onCheckedChange={(value) => toggle(g, key, value === true)}
+                />
+                <Label
+                  htmlFor={`${g.id}-${key}`}
+                  className="cursor-pointer text-body-sm font-normal"
+                >
+                  {label}
+                </Label>
+              </span>
+            ))}
           </div>
         );
       },
@@ -1257,7 +1267,7 @@ function grantColumns({
         return (
           <div className="flex min-w-0 flex-col gap-0.5">
             <span
-              className="block max-w-44 truncate text-body-sm text-muted-foreground"
+              className="block max-w-52 whitespace-normal text-body-sm text-muted-foreground"
               title={g.purpose ?? undefined}
             >
               {g.purpose ?? "—"}
@@ -1486,7 +1496,6 @@ function GrantsEditor({
                 }}
                 caption="Cakupan izin: akun, survei, izin, tujuan, dan masa berlaku"
                 emptyMessage="Tidak ada cakupan yang cocok dengan pencarian."
-                cellClassName="px-3"
               />
             )}
 
