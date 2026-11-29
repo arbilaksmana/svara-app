@@ -2,13 +2,13 @@ import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import type { Response } from 'express';
 import { all, get, nowIso, run, withTx } from '../db.ts';
-import { readGuardianEvidence } from '../guardian-evidence.ts';
+import { GUARDIAN_EVIDENCE_ALLOWED_MIME, readGuardianEvidence } from '../guardian-evidence.ts';
 import {
   ORG_PRIVACY_MAX_TEXT, decodeOrgPrivacyFile, deleteOrgPrivacyFile,
   readOrgPrivacyFile, writeOrgPrivacyFile,
 } from '../org-privacy.ts';
 import { redactAuditRow, revokeSessionsOnStatusChange, type AuthedRequest } from '../security.ts';
-import { asString, audit, fail, newId, pathParam, sendError } from '../http.ts';
+import { asString, audit, fail, newId, pathParam, sendError, csvDocument } from '../http.ts';
 import { statsChartSql, statsRange } from '../stats-chart.ts';
 import { ORGANIZATION_TYPE_SET, ORGANIZATION_TYPES } from '../organization-types.ts';
 import {
@@ -588,6 +588,30 @@ orgRouter.get('/org/audit', async (req: AuthedRequest, res: Response) => {
   }
 });
 
+/** Ekspor log audit organisasi sebagai CSV — untuk kebutuhan audit eksternal/kepatuhan. */
+orgRouter.get('/org/audit/export', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const rows = await all<{ id: string; at: string; actor: string; action: string; object: string; outcome: string }>(
+      `SELECT id, at, actor, action, object, outcome FROM audit_logs
+        WHERE organization_id = ? ORDER BY at DESC, id DESC LIMIT 5000`,
+      organizationId,
+    );
+    // Masking yang sama dengan tampilan UI: kode undangan tidak boleh keluar lewat jalur ekspor.
+    const redacted = rows.map(redactAuditRow);
+    const document = csvDocument([
+      ['waktu', 'aktor', 'tindakan', 'objek', 'hasil'],
+      ...redacted.map((row) => [row.at, row.actor, row.action, row.object, row.outcome]),
+    ]);
+    await audit(req, 'Ekspor log audit organisasi', 'audit', 'berhasil', { rows: redacted.length });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="log-audit-organisasi.csv"');
+    res.send(document);
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 /* ---------- Moderasi bukti persetujuan wali (SEC-04/BF-03) ---------- */
 
 interface GuardianEvidenceRow {
@@ -629,11 +653,11 @@ function withFileFlag(row: GuardianEvidenceRow): GuardianEvidenceRow & { has_fil
   return { ...row, has_file: row.guardian_evidence_file !== null };
 }
 
-/** Header unduhan aman: nama asli di-encode RFC 5987, fallback ASCII tanpa tanda kutip atau kontrol. */
-function attachmentDisposition(name: string): string {
+/** Header unduhan/pratinjau aman: nama asli di-encode RFC 5987, fallback ASCII tanpa tanda kutip atau kontrol. */
+function contentDisposition(kind: 'attachment' | 'inline', name: string): string {
   const fallback = name.replace(/[^\x20-\x7e]/gu, '_').replace(/["\\]/gu, '_').slice(0, 100) || 'bukti-wali';
   const encoded = encodeURIComponent(name).replace(/[!'()*]/gu, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
-  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+  return `${kind}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
 }
 
 orgRouter.get('/org/guardian-evidence', async (req: AuthedRequest, res: Response) => {
@@ -676,8 +700,13 @@ orgRouter.get('/org/guardian-evidence/:consentId/file', async (req: AuthedReques
     const buffer = await readGuardianEvidence(consentId);
     if (!buffer) fail(404, 'evidence_not_found', 'Berkas bukti wali tidak ditemukan.');
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Content-Type', row.guardian_evidence_mime ?? 'application/octet-stream');
-    res.setHeader('Content-Disposition', attachmentDisposition(row.guardian_evidence_file));
+    const mime = row.guardian_evidence_mime ?? 'application/octet-stream';
+    res.setHeader('Content-Type', mime);
+    // Pratinjau inline hanya untuk tipe yang memang dibatasi saat unggah (JPEG/PNG/WebP/PDF
+    // terverifikasi dari isi berkas) — selain itu selalu diunduh. Tanpa pembatasan ini,
+    // berkas HTML/SVG berbahaya bisa dieksekusi inline di origin aplikasi.
+    const preview = req.query.preview === '1' && GUARDIAN_EVIDENCE_ALLOWED_MIME.includes(mime);
+    res.setHeader('Content-Disposition', contentDisposition(preview ? 'inline' : 'attachment', row.guardian_evidence_file));
     res.setHeader('Content-Length', String(buffer.length));
     res.end(buffer);
   } catch (error) {

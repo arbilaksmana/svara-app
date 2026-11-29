@@ -38,6 +38,7 @@ import { useToast } from '../components/Toast';
 import {
   ApiError,
   guardianEvidenceFileUrl,
+  guardianEvidencePreviewUrl,
   listOrgGuardianEvidence,
   reviewOrgGuardianEvidence,
 } from '../lib/api';
@@ -96,6 +97,7 @@ function fileLabel(row: OrgGuardianEvidence): string {
 /** Kolom antrean bukti, gaya tabel dasbor: identitas, status, lalu aksi di ujung kanan. */
 function evidenceColumns(
   onDecide: (row: OrgGuardianEvidence, decision: Decision) => void,
+  onPreview: (row: OrgGuardianEvidence) => void,
 ): ColumnDef<OrgGuardianEvidence>[] {
   return [
     {
@@ -169,18 +171,27 @@ function evidenceColumns(
             {row.original.has_file ? (
               <span className="flex min-w-0 items-center gap-1.5">
                 {row.original.guardian_evidence_mime?.startsWith('image/') && (
-                  <img
-                    src={guardianEvidenceFileUrl(row.original.consent_id)}
-                    alt={`Pratinjau ${row.original.guardian_evidence_file ?? 'bukti pendukung'}`}
-                    width={32}
-                    height={32}
-                    loading="lazy"
-                    className="size-8 shrink-0 rounded-sm border border-border object-cover"
-                  />
+                  <button
+                    type="button"
+                    onClick={() => onPreview(row.original)}
+                    aria-label={`Perbesar pratinjau ${row.original.guardian_evidence_file ?? 'bukti pendukung'}`}
+                    className="shrink-0 rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
+                  >
+                    <img
+                      src={guardianEvidenceFileUrl(row.original.consent_id)}
+                      alt=""
+                      width={32}
+                      height={32}
+                      loading="lazy"
+                      className="size-8 rounded-sm border border-border object-cover transition-transform hover:scale-110"
+                    />
+                  </button>
                 )}
                 <a
-                  href={guardianEvidenceFileUrl(row.original.consent_id)}
-                  aria-label={`Unduh berkas ${row.original.guardian_evidence_file ?? 'bukti pendukung'}`}
+                  href={guardianEvidencePreviewUrl(row.original.consent_id)}
+                  target="_blank"
+                  rel="noreferrer"
+                  aria-label={`Buka pratinjau berkas ${row.original.guardian_evidence_file ?? 'bukti pendukung'} di tab baru`}
                   className="text-caption font-bold text-primary underline decoration-1 underline-offset-4"
                 >
                   {fileLabel(row.original)}
@@ -244,6 +255,7 @@ export function OrgEvidencePage() {
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [target, setTarget] = useState<{ row: OrgGuardianEvidence; decision: Decision } | null>(null);
+  const [preview, setPreview] = useState<OrgGuardianEvidence | null>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -332,7 +344,7 @@ export function OrgEvidencePage() {
                 </div>
               ) : (
                 <DataTable
-                  columns={evidenceColumns(openDecision)}
+                  columns={evidenceColumns(openDecision, (row) => setPreview(row))}
                   data={rows}
                   caption="Antrean bukti pendukung, status, dan keputusan"
                   emptyMessage={EMPTY_COPY[filter].title}
@@ -364,6 +376,43 @@ export function OrgEvidencePage() {
             </CardContent>
           </Card>
         </div>
+
+        <Dialog open={preview !== null} onOpenChange={(next) => { if (!next) setPreview(null); }}>
+          <DialogContent className="sm:max-w-3xl">
+            <DialogHeader>
+              <DialogTitle>{preview?.guardian_evidence_file ?? 'Pratinjau bukti'}</DialogTitle>
+              <DialogDescription>
+                {preview ? `${preview.survey_title} · bukti dicatat ${formatWIB(preview.recorded_at)}` : ''}
+              </DialogDescription>
+            </DialogHeader>
+            {preview ? (
+              <div className="flex flex-col gap-3">
+                {/* Berkas disajikan server sebagai gambar yang sama dengan thumbnail — <img> merender apa pun disposition-nya. */}
+                <img
+                  src={guardianEvidenceFileUrl(preview.consent_id)}
+                  alt={`Pratinjau ukuran penuh ${preview.guardian_evidence_file ?? 'bukti pendukung'}`}
+                  className="max-h-[70vh] w-full rounded-md border border-border object-contain"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <a
+                    href={guardianEvidencePreviewUrl(preview.consent_id)}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex min-h-[44px] items-center text-body-sm font-bold text-action underline underline-offset-4"
+                  >
+                    Buka di tab baru
+                  </a>
+                  <a
+                    href={guardianEvidenceFileUrl(preview.consent_id)}
+                    className="inline-flex min-h-[44px] items-center text-body-sm font-bold text-muted-foreground underline underline-offset-4"
+                  >
+                    Unduh berkas
+                  </a>
+                </div>
+              </div>
+            ) : null}
+          </DialogContent>
+        </Dialog>
 
         <Dialog
           open={target !== null}

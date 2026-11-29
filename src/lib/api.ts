@@ -467,6 +467,10 @@ function signalOrgPendingChanged(): void {
   if (typeof window !== 'undefined') window.dispatchEvent(new Event(ORG_PENDING_EVENT));
 }
 
+export async function changePassword(input: { current_password: string; new_password: string }): Promise<{ ok: boolean }> {
+  return call<{ ok: boolean }>('/auth/change-password', { method: 'POST', body: input });
+}
+
 export async function getOrgPendingCounts(): Promise<OrgPendingCounts> {
   return call<OrgPendingCounts>('/org/pending-counts');
 }
@@ -770,4 +774,9 @@ export async function reviewOrgGuardianEvidence(
 /** Unduhan ber-sesi: route memeriksa org_admin dan lingkup organisasi sebelum menyajikan berkas. */
 export function guardianEvidenceFileUrl(consentId: string): string {
   return `/api/v1/org/guardian-evidence/${encodeURIComponent(consentId)}/file`;
+}
+
+/** URL pratinjau inline (disposition inline untuk tipe aman): dibuka di tab baru agar browser menampilkannya. */
+export function guardianEvidencePreviewUrl(consentId: string): string {
+  return `${guardianEvidenceFileUrl(consentId)}?preview=1`;
 }

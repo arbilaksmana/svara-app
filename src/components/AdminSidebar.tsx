@@ -13,6 +13,7 @@ import {
   Inbox,
   LayoutDashboard,
   Link2,
+  KeyRound,
   LogOut,
   Users,
   type LucideIcon,
@@ -21,6 +22,7 @@ import { BrandMark } from './Brand';
 import { useToast } from './Toast';
 import { ROUTES } from '../lib/routes';
 import { getOrgPendingCounts, ORG_PENDING_EVENT, type OrgPendingCounts } from '../lib/api';
+import { ChangePasswordDialog } from './ChangePasswordDialog';
 import { activeNavTo, type NavEntry } from '../lib/nav';
 import { allowNavigation, confirmIfDirty, useNavigationGuard } from '../lib/navigation-guard';
 import { signOut, useStore } from '../lib/store';
@@ -148,6 +150,7 @@ function NavUser() {
   const notify = useToast();
   const { session } = useStore();
   const guard = useNavigationGuard();
+  const [passwordDialog, setPasswordDialog] = useState(false);
   if (!session) return null;
 
   const initials = session.name
@@ -187,6 +190,10 @@ function NavUser() {
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => setPasswordDialog(true)}>
+              <KeyRound aria-hidden="true" />
+              Ganti kata sandi
+            </DropdownMenuItem>
             <DropdownMenuItem
               variant="destructive"
               onSelect={() => {
@@ -202,6 +209,7 @@ function NavUser() {
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <ChangePasswordDialog open={passwordDialog} onClose={() => setPasswordDialog(false)} />
       </SidebarMenuItem>
     </SidebarMenu>
   );

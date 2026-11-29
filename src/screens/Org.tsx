@@ -1156,6 +1156,15 @@ export function AdminOrgPage() {
                 Tindakan anggota dan perubahan profil tercatat di sini sampai data retensi
                 diberlakukan.
               </CardDescription>
+              <CardAction>
+                {/* Tautan unduhan biasa: cookie sesi ikut terkirim, server memeriksa org_admin dan lingkup. */}
+                <a
+                  href="/api/v1/org/audit/export"
+                  className="inline-flex min-h-[44px] items-center text-body-sm font-bold text-action underline underline-offset-4 hover:text-action-hover"
+                >
+                  Unduh CSV
+                </a>
+              </CardAction>
             </CardHeader>
             <CardContent>
               <DataTable
