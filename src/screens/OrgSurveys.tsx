@@ -277,15 +277,20 @@ export function OrgSurveysPage() {
                     value={filter}
                     onValueChange={(value) => setFilter(value as typeof filter)}
                   >
-                    <SelectTrigger aria-label="Filter status" className="w-40">
+                    <SelectTrigger aria-label="Filter status" className="w-48">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {FILTERS.map((option) => (
-                        <SelectItem key={option.value} value={option.value}>
-                          {option.label}
-                        </SelectItem>
-                      ))}
+                      {FILTERS.map((option) => {
+                        const count = option.value === 'semua'
+                          ? surveys.length
+                          : surveys.filter((survey) => survey.status === option.value).length;
+                        return (
+                          <SelectItem key={option.value} value={option.value}>
+                            {`${option.label} (${count})`}
+                          </SelectItem>
+                        );
+                      })}
                     </SelectContent>
                   </Select>
                 }

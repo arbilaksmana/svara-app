@@ -688,8 +688,22 @@ orgRouter.get('/org/guardian-evidence', async (req: AuthedRequest, res: Response
         organizationId,
         requested,
       );
+    const countRows = await all<{ guardian_evidence_status: string; n: number }>(
+      `SELECT cr.guardian_evidence_status, COUNT(*)::int AS n
+         FROM consent_records cr JOIN surveys s ON s.id = cr.survey_id
+        WHERE s.organization_id = ?
+        GROUP BY cr.guardian_evidence_status`,
+      organizationId,
+    );
+    const counts: Record<string, number> = { self_attested: 0, verified: 0, rejected: 0 };
+    let total = 0;
+    for (const row of countRows) {
+      total += row.n;
+      if (row.guardian_evidence_status in counts) counts[row.guardian_evidence_status] = row.n;
+    }
+    counts.all = total;
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ data: { evidence: rows.map(withFileFlag) } });
+    res.json({ data: { evidence: rows.map(withFileFlag), counts } });
   } catch (error) {
     sendError(res, error);
   }

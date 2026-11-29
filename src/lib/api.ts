@@ -752,10 +752,12 @@ export async function getOrgAudit(limit = 100): Promise<OrgAuditRow[]> {
 
 /* ---------- Moderasi bukti pendukung (org_admin) ---------- */
 
-export async function listOrgGuardianEvidence(status = 'self_attested'): Promise<OrgGuardianEvidence[]> {
-  return (await call<{ evidence: OrgGuardianEvidence[] }>(
+export async function listOrgGuardianEvidence(
+  status = 'self_attested',
+): Promise<{ evidence: OrgGuardianEvidence[]; counts: Record<string, number> }> {
+  return call<{ evidence: OrgGuardianEvidence[]; counts: Record<string, number> }>(
     `/org/guardian-evidence?status=${encodeURIComponent(status)}`,
-  )).evidence;
+  );
 }
 
 export async function reviewOrgGuardianEvidence(

@@ -248,6 +248,7 @@ export function OrgEvidencePage() {
   const notify = useToast();
   const { state } = useScreenState('admin-org-evidence');
   const [filter, setFilter] = useState<EvidenceFilter>('self_attested');
+  const [counts, setCounts] = useState<Record<string, number>>({});
   const [rows, setRows] = useState<OrgGuardianEvidence[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
@@ -261,8 +262,11 @@ export function OrgEvidencePage() {
     setRows(null);
     setError(null);
     void listOrgGuardianEvidence(filter)
-      .then((evidence) => {
-        if (!cancelled) setRows(evidence);
+      .then((result) => {
+        if (!cancelled) {
+          setRows(result.evidence);
+          setCounts(result.counts);
+        }
       })
       .catch((loadError: unknown) => {
         if (cancelled) return;
@@ -356,13 +360,13 @@ export function OrgEvidencePage() {
                       value={filter}
                       onValueChange={(value) => setFilter(value as EvidenceFilter)}
                     >
-                      <SelectTrigger aria-label="Filter status bukti" className="w-48">
+                      <SelectTrigger aria-label="Filter status" className="w-48">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
                         {FILTERS.map((option) => (
                           <SelectItem key={option.value} value={option.value}>
-                            {option.label}
+                            {`${option.label} (${counts[option.value] ?? 0})`}
                           </SelectItem>
                         ))}
                       </SelectContent>

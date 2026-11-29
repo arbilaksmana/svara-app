@@ -358,10 +358,16 @@ export function OrgDataRequestsPage() {
                 Belum ada permintaan data dari responden organisasi Anda. Permintaan yang diajukan lewat halaman kebijakan privasi organisasi akan tampil di sini.
               </p>
             ) : (
-              <>
-                <div className="flex flex-wrap items-center gap-3">
+              <DataTable
+                columns={columns}
+                data={visible}
+                caption="Daftar permintaan data responden organisasi"
+                emptyMessage={filter === 'all' ? 'Belum ada permintaan data.' : 'Tidak ada permintaan dengan status ini.'}
+                filterPlaceholder="Cari kontak atau jenis permintaan"
+                filterText={(row) => `${row.contact} ${DATA_REQUEST_TYPE_LABEL[row.type] ?? row.type} ${row.id}`}
+                toolbarExtra={
                   <Select value={filter} onValueChange={(value) => setFilter(value as RequestFilter)}>
-                    <SelectTrigger aria-label="Saring permintaan menurut status" className="h-11 w-56">
+                    <SelectTrigger aria-label="Filter status" className="w-48">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -375,20 +381,8 @@ export function OrgDataRequestsPage() {
                       })}
                     </SelectContent>
                   </Select>
-                </div>
-                {visible.length === 0 ? (
-                  <p className="text-body-sm text-muted-foreground">
-                    {filter === 'all' ? 'Belum ada permintaan data.' : 'Tidak ada permintaan dengan status ini.'}
-                  </p>
-                ) : (
-                  <DataTable
-                    columns={columns}
-                    data={visible}
-                    caption="Daftar permintaan data responden organisasi"
-                    emptyMessage="Tidak ada permintaan dengan status ini."
-                  />
-                )}
-              </>
+                }
+              />
             )}
           </CardContent>
         </Card>
