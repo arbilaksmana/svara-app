@@ -20,7 +20,7 @@ import {
   TabsTrigger,
 } from '../components/ui/tabs';
 import { StateView } from '../components/StateView';
-import { useScreenState } from '../lib/state';
+import { StateLink, useScreenState } from '../lib/state';
 import { ROUTES } from '../lib/routes';
 import { cancelOrgWorkspaceLoad, loadOrgWorkspace, useStore } from '../lib/store';
 import { orgStats, type ChartRange, type OrgStats } from '../lib/api';
@@ -44,16 +44,18 @@ function StatCard({
   label,
   value,
   icon,
+  to,
 }: {
   label: string;
   value: number;
   icon: ReactNode;
+  to?: string;
 }) {
-  return (
-    <Card className="@container/card">
+  const card = (
+    <Card className={`@container/card h-full${to ? ' transition-shadow hover:shadow-md' : ''}`}>
       <CardHeader>
         <CardDescription>{label}</CardDescription>
-        <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
+        <CardTitle as="div" className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
           {value}
         </CardTitle>
         <CardAction>
@@ -66,6 +68,15 @@ function StatCard({
         </CardAction>
       </CardHeader>
     </Card>
+  );
+  if (!to) return card;
+  return (
+    <StateLink
+      to={to}
+      className="block rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+    >
+      {card}
+    </StateLink>
   );
 }
 
@@ -140,10 +151,10 @@ export function OrgSummaryPage() {
               aria-label="Metrik utama"
               className="grid grid-cols-1 gap-4 *:data-[slot=card]:bg-gradient-to-t *:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card *:data-[slot=card]:shadow-xs @xl/main:grid-cols-2 @5xl/main:grid-cols-4"
             >
-              <StatCard label="Survei organisasi" value={stats.surveys} icon={<SurveysIcon aria-hidden="true" className="size-4" />} />
+              <StatCard label="Survei organisasi" value={stats.surveys} to={ROUTES.creatorOrg} icon={<SurveysIcon aria-hidden="true" className="size-4" />} />
               <StatCard label="Total respons final" value={stats.responses} icon={<ResponsesIcon aria-hidden="true" className="size-4" />} />
-              <StatCard label="Anggota aktif" value={stats.members} icon={<MembersIcon aria-hidden="true" className="size-4" />} />
-              <StatCard label="Bukti menunggu tinjauan" value={stats.evidencePending} icon={<PendingIcon aria-hidden="true" className="size-4" />} />
+              <StatCard label="Anggota aktif" value={stats.members} to={ROUTES.adminOrgMembers} icon={<MembersIcon aria-hidden="true" className="size-4" />} />
+              <StatCard label="Bukti menunggu tinjauan" value={stats.evidencePending} to={ROUTES.adminOrgEvidence} icon={<PendingIcon aria-hidden="true" className="size-4" />} />
             </section>
 
             <div className="grid gap-4 xl:grid-cols-5">
@@ -196,10 +207,10 @@ export function OrgSummaryPage() {
               <CardHeader>
                 <CardTitle>Aktivitas terakhir</CardTitle>
                 <CardDescription>
-                  Lima kejadian terbaru di organisasi Anda. Daftar lengkap ada di menu Organisasi.
+                  Lima kejadian terbaru di organisasi Anda. Daftar lengkap ada di halaman Pengaturan.
                 </CardDescription>
                 <CardAction>
-                  <ActionLink to={ROUTES.adminOrg}>Lihat log audit</ActionLink>
+                  <ActionLink to={`${ROUTES.adminOrg}#log-audit`}>Lihat log audit</ActionLink>
                 </CardAction>
               </CardHeader>
               <CardContent>

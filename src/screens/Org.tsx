@@ -862,14 +862,16 @@ function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; t
             </DialogContent>
           </Dialog>
 
+          {(sections.includes('identity') || sections.includes('retention')) && (
           <div className="flex flex-wrap items-center gap-3">
             <BusyButton onClick={onSave} loading={busy} disabled={!form || busy}>
               Simpan profil
             </BusyButton>
             <p className="text-caption text-muted-foreground">
-              Perubahan pada ketiga bagian di atas disimpan sekaligus dengan satu tombol ini.
+              Perubahan profil organisasi di atas disimpan sekaligus dengan satu tombol ini.
             </p>
           </div>
+          )}
 
           {sections.includes('privacydoc') && (
           <Card>
@@ -1164,7 +1166,7 @@ function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; t
           </Dialog>
 
           {sections.includes('audit') && (
-          <Card>
+          <Card id="log-audit">
             <CardHeader>
               <CardTitle>Log audit organisasi</CardTitle>
               <CardDescription>
