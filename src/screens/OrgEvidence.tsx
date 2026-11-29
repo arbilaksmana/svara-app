@@ -45,7 +45,7 @@ import { GUARDIAN_EVIDENCE_STATUS_LABEL, GUARDIAN_EVIDENCE_STATUS_TONE } from '.
 import { Check } from 'runeicons-react/icons/Check';
 import { X } from 'runeicons-react/icons/X';
 import { withIconClass } from '../components/rune-icon';
-import { formatBytes, formatWIB, formatWIBCompact } from '../lib/summary';
+import { formatBytes, formatWIB, formatWIBCompact, formatWIBDate, formatWIBTime } from '../lib/summary';
 import type { ColumnDef } from '@tanstack/react-table';
 import type { OrgGuardianEvidence } from '../lib/types';
 
@@ -105,10 +105,11 @@ function evidenceColumns(
       meta: { className: 'hidden sm:table-cell align-top' },
       cell: ({ row }) => (
         <div className="min-w-0">
-          <p className="text-body-sm text-foreground">
-            <span className="sm:hidden">{formatWIBCompact(row.original.recorded_at)}</span>
-            <span className="hidden sm:inline">{formatWIB(row.original.recorded_at)}</span>
-          </p>
+          <p className="text-body-sm text-foreground sm:hidden">{formatWIBCompact(row.original.recorded_at)}</p>
+          <div className="hidden sm:flex sm:flex-col">
+            <span className="text-body-sm text-foreground">{formatWIBDate(row.original.recorded_at)}</span>
+            <span className="text-caption tabular-nums text-muted-foreground">{formatWIBTime(row.original.recorded_at)}</span>
+          </div>
         </div>
       ),
     },
