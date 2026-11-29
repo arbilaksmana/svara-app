@@ -948,10 +948,11 @@ function AccountList({
   changeRole,
   changeOrganization,
   toggleStatus,
-}: AccountListProps) {
+  cardsOnly = false,
+}: AccountListProps & { cardsOnly?: boolean }) {
   return (
     <>
-              <div className="hidden lg:block">
+              <div className={cardsOnly ? "hidden" : "hidden lg:block"}>
                 <DataTable
                   columns={accountColumns({
                     organizations,
@@ -979,7 +980,7 @@ function AccountList({
                 />
               </div>
 
-              <ul className="flex flex-col gap-3 lg:hidden">
+              <ul className={cardsOnly ? "flex flex-col gap-3" : "flex flex-col gap-3 lg:hidden"}>
               {accounts.map((a) => (
                 <li
                   key={a.id}
@@ -1115,16 +1116,19 @@ function AccountList({
 function GrantsEditor({
   accessGrants,
   accounts,
+  allAccounts,
   surveys,
   mutationsBlocked,
   state,
 }: {
   accessGrants: AdminData["accessGrants"];
   accounts: AdminData["accounts"];
+  allAccounts: AdminData["accounts"];
   surveys: AdminData["surveys"];
   mutationsBlocked: boolean;
   state: string;
 }) {
+  const ownerById = new Map(allAccounts.map((a) => [a.id, a.display_name]));
   const notify = useToast();
   const { grants: storedGrants } = useStore();
   const [grants, setGrants] = useState(() =>
@@ -1321,7 +1325,7 @@ function GrantsEditor({
                     <SelectContent>
                       {surveys.map((survey) => (
                         <SelectItem key={survey.id} value={survey.id}>
-                          {survey.title}
+                          {survey.title} — {ownerById.get(survey.owner_id) ?? "pemilik tidak dikenal"}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -1608,6 +1612,7 @@ function OrgDetailDrawer({
                 </p>
               ) : (
                 <AccountList
+                  cardsOnly
                   accounts={members}
                   organizations={organizations}
                   grantCounts={grantCounts}
@@ -1621,9 +1626,16 @@ function OrgDetailDrawer({
               )}
             </TabsContent>
             <TabsContent value="cakupan">
+              {members.length === 0 && (
+                <p className="mb-3 rounded-lg border border-dashed border-border p-4 text-center text-body-sm text-muted-foreground">
+                  Organisasi ini belum memiliki anggota. Tambahkan anggota
+                  terlebih dahulu melalui tab Anggota atau tabel akun.
+                </p>
+              )}
               <GrantsEditor
                 accessGrants={orgGrants}
                 accounts={members}
+                allAccounts={accounts}
                 surveys={surveys}
                 mutationsBlocked={mutationsBlocked}
                 state={state}
@@ -1807,6 +1819,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
   const [crossOrgFilter, setCrossOrgFilter] = useState<
     "active" | "expired" | null
   >(null);
+  const [personalGrantsOpen, setPersonalGrantsOpen] = useState(false);
   const organizationsShown = organizations.filter(
     (organization) =>
       orgTypeFilter === "all" ||
@@ -1828,6 +1841,8 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
     (g) => !g.expires_at || Date.parse(g.expires_at) > nowTs,
   ).length;
   const expiredGrantCount = accessGrants.length - activeGrantCount;
+  const personalIds = new Set(personalAccounts.map((a) => a.id));
+  const personalGrants = accessGrants.filter((g) => personalIds.has(g.account_id));
 
   const mutationsBlocked = [
     "loading",
@@ -1992,6 +2007,9 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                 value={activeGrantCount}
                 icon={<ActiveAccountsIcon aria-hidden="true" className="size-4" />}
               />
+              <span className="mt-1 block text-caption font-bold text-primary">
+                Lihat daftar &rarr;
+              </span>
             </button>
             <button
               type="button"
@@ -2003,6 +2021,9 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                 value={expiredGrantCount}
                 icon={<SuspendedAccountsIcon aria-hidden="true" className="size-4" />}
               />
+              <span className="mt-1 block text-caption font-bold text-primary">
+                Lihat daftar &rarr;
+              </span>
             </button>
           </section>
 
@@ -2285,6 +2306,15 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
               <CardDescription>
                 Creator yang tidak tergabung dalam organisasi mana pun.
               </CardDescription>
+              <div>
+                <BusyButton
+                  variant="secondary"
+                  onClick={() => setPersonalGrantsOpen(true)}
+                  disabled={mutationsBlocked || personalAccounts.length === 0}
+                >
+                  Kelola cakupan izin
+                </BusyButton>
+              </div>
             </CardHeader>
             <CardContent>
               <AccountList
@@ -2305,6 +2335,32 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
               )}
             </CardContent>
           </Card>
+
+          <Sheet
+            open={personalGrantsOpen}
+            onOpenChange={(open) => {
+              if (!open) setPersonalGrantsOpen(false);
+            }}
+          >
+            <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-3xl">
+              <SheetHeader>
+                <SheetTitle>Cakupan izin akun personal</SheetTitle>
+                <SheetDescription>
+                  Cakupan untuk creator yang tidak tergabung dalam organisasi.
+                </SheetDescription>
+              </SheetHeader>
+              <div className="mt-4">
+                <GrantsEditor
+                  accessGrants={personalGrants}
+                  accounts={personalAccounts}
+                  allAccounts={accounts}
+                  surveys={surveys}
+                  mutationsBlocked={mutationsBlocked}
+                  state={state}
+                />
+              </div>
+            </SheetContent>
+          </Sheet>
 
           <OrgDetailDrawer
             orgId={selectedOrg}
