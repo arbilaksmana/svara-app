@@ -106,7 +106,7 @@ function evidenceColumns(
       cell: ({ row }) => (
         <div className="min-w-0">
           <p className="text-body-sm text-foreground sm:hidden">{formatWIBCompact(row.original.recorded_at)}</p>
-          <div className="hidden sm:flex sm:flex-col">
+          <div className="hidden w-24 sm:flex sm:flex-col">
             <span className="text-body-sm text-foreground">{formatWIBDate(row.original.recorded_at)}</span>
             <span className="text-caption tabular-nums text-muted-foreground">{formatWIBTime(row.original.recorded_at)}</span>
           </div>
@@ -118,7 +118,7 @@ function evidenceColumns(
       header: 'Status',
       meta: { className: 'min-w-40' },
       cell: ({ row }) => (
-        <div className="min-w-0">
+        <div className="w-40 min-w-0">
           <Badge
             variant={
               GUARDIAN_EVIDENCE_STATUS_TONE[row.original.guardian_evidence_status] ?? 'secondary'
@@ -141,10 +141,12 @@ function evidenceColumns(
           </Badge>
           {row.original.guardian_evidence_reviewed_at && (
             <p className="mt-1 text-caption text-muted-foreground">
-              {formatWIB(row.original.guardian_evidence_reviewed_at)}
+              {formatWIBDate(row.original.guardian_evidence_reviewed_at)}
+              {' · '}
+              <span className="tabular-nums">{formatWIBTime(row.original.guardian_evidence_reviewed_at)}</span>
               {row.original.reviewer_name && (
                 <>
-                  {' · '}
+                  <br />
                   {row.original.reviewer_name}
                 </>
               )}
@@ -210,7 +212,7 @@ function evidenceColumns(
       id: 'decision',
       header: '',
       /** Aksi tetap terjangkau saat tabel bergulir horizontal di layar sempit. */
-      meta: { className: 'sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0' },
+      meta: { className: 'w-24 sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0' },
       cell: ({ row }) =>
         row.original.guardian_evidence_status === 'self_attested' ? (
           <div className="flex flex-nowrap items-center justify-end gap-1 whitespace-nowrap">
@@ -236,9 +238,7 @@ function evidenceColumns(
             </BusyButton>
           </div>
         ) : (
-          <span className="block text-end text-caption text-muted-foreground">
-            {row.original.guardian_evidence_status === 'pending' ? 'Belum diunggah' : '—'}
-          </span>
+          <span className="block text-end text-caption text-muted-foreground">—</span>
         ),
     },
   ];
