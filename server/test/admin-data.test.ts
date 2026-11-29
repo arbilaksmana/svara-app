@@ -96,7 +96,7 @@ const ORG_ADMIN = {
   id: 'u_807f1f2f77770738', display_name: 'Yoga Prasetyo', role: 'org_admin', status: 'active', organization_id: 'org_ead8ad625f808fcc',
 } as const satisfies Account;
 const CREATOR = {
-  id: 'u_ce6e3d6ad4e1cff8', display_name: 'Maya Kartika', role: 'creator', status: 'suspended', organization_id: 'org_ead8ad625f808fcc',
+  id: 'u_ce6e3d6ad4e1cff8', display_name: 'Maya Kartika', role: 'creator', status: 'suspended', organization_id: null,
 } as const satisfies Account;
 /** Akun yang sudah dihapus: masih menjadi aktor audit, tetapi tidak ada di daftar akun bootstrap. */
 const REMOVED_ACCOUNT_ID = 'u_3c9f00d1e2b4a5c6';
@@ -198,7 +198,7 @@ test('NEW-UX-A/D: bootstrap berhasil hanya merender baris server dan aktor audit
 
   const accountsHtml = render(AdminAccountsPage, '/admin/accounts');
   assertNoFixture(accountsHtml, '/admin/accounts');
-  for (const name of ['Lestari Wulandari', 'Yoga Prasetyo', 'Maya Kartika', 'SMP Negeri 4 Sukamaju', 'Survei Iklim Kelas 2026']) {
+  for (const name of ['Lestari Wulandari', 'Yoga Prasetyo', 'Maya Kartika', 'SMP Negeri 4 Sukamaju']) {
     assert.ok(accountsHtml.includes(name), `${name} dari bootstrap harus tampil di akun dan izin`);
   }
   const activate = /<button\b([^>]*aria-label="Aktifkan Maya Kartika"[^>]*)>/.exec(row(accountsHtml, 'Maya Kartika'));
@@ -224,9 +224,13 @@ test('NEW-UX-A/D: bootstrap berhasil hanya merender baris server dan aktor audit
   const readReplay = /<button\b([^>]*)>Ulangi<\/button>/.exec(row(integration, 'ev_1c2d3e4f5a6b7c8d'))?.[1] ?? '';
   assert.match(readReplay, /\sdisabled=""/, 'event survey-data.read tidak menawarkan retry yang pasti gagal');
 
-  // Regresi audit: cakupan izin menampilkan tujuan dan masa berlaku grant dari server.
-  assert.match(accountsHtml, /Pendampingan pengisian kelas uji/, 'tujuan grant harus tampil di kartu cakupan');
-  assert.match(accountsHtml, /Berlaku hingga/, 'masa berlaku grant harus tampil di kartu cakupan');
+  // Struktur baru: ringkasan cakupan + section akun pengelola/personal ter-render dari data server.
+  // Kartu cakupan (tujuan/masa berlaku) kini berada di dalam drawer organisasi yang hanya dirender
+  // saat dibuka di klien, sehingga verifikasinya dilakukan lewat verifikasi browser.
+  assert.match(accountsHtml, /Cakupan aktif/, 'kartu ringkasan cakupan aktif harus tampil');
+  assert.match(accountsHtml, /Cakupan kedaluwarsa/, 'kartu ringkasan cakupan kedaluwarsa harus tampil');
+  assert.match(accountsHtml, /Akun pengelola/, 'section akun pengelola harus tampil');
+  assert.match(accountsHtml, /Akun personal/, 'section akun personal harus tampil');
 });
 
 /* ---------- 4. Log organisasi (NEW-UX-D) ---------- */

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
 import { Shell } from "../components/Shell";
 import {
   ActionLink,
@@ -76,6 +76,13 @@ import {
   ChartTooltip,
   ChartTooltipContent,
 } from "../components/ui/chart";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "../components/ui/sheet";
 import { DataTable } from "../components/data-table";
 import { Plus } from "runeicons-react/icons/Plus";
 import { ChartBar } from "runeicons-react/icons/ChartBar";
@@ -908,268 +915,42 @@ export function AuditActor({
 
 /* ---------------- Akun dan izin ---------------- */
 
-export function AdminAccountsPage() {
-  return (
-    <Shell
-      kind="admin"
-      title="Akun dan izin"
-      subtitle="Atur siapa yang boleh membaca jawaban, mengunduh data, dan melihat teks bebas."
-    >
-      <AdminDataGate subject="Akun dan izin">
-        {(data) => <AdminAccountsContent data={data} />}
-      </AdminDataGate>
-    </Shell>
-  );
-}
 
-/** Dipasang setelah data server tersedia, sehingga state awal formulir tidak pernah diisi dari fixture. */
-function AdminAccountsContent({ data }: { data: AdminData }) {
-  const { accounts, accessGrants, organizations, surveys } = data;
-  const { state } = useScreenState("admin-accounts");
-  const notify = useToast();
-  const { grants: storedGrants, session } = useStore();
-  const [accountBusy, setAccountBusy] = useState<string | null>(null);
-  const [grants, setGrants] = useState(() =>
-    Object.fromEntries(
-      accessGrants.map((g) => [
-        g.id,
-        {
-      read: storedGrants[g.id]?.read ?? g.can_read_individual,
-      export: storedGrants[g.id]?.export ?? g.can_export,
-      text: storedGrants[g.id]?.text ?? g.can_read_free_text,
-        },
-      ]),
-    ),
-  );
-  const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [scopeAccount, setScopeAccount] = useState<string | null>(null);
-  const [scopeSurvey, setScopeSurvey] = useState(surveys[0]?.id ?? "");
-  const [scopeRead, setScopeRead] = useState(false);
-  const [scopeExport, setScopeExport] = useState(false);
-  const [scopeText, setScopeText] = useState(false);
-  const [scopeBusy, setScopeBusy] = useState(false);
-  const [scopePurpose, setScopePurpose] = useState("");
-  const [scopeExpiry, setScopeExpiry] = useState("");
-  const [orgTypeFilter, setOrgTypeFilter] = useState<"all" | OrganizationType>(
-    "all",
-  );
-  const [orgDialogOpen, setOrgDialogOpen] = useState(false);
-  const [orgForm, setOrgForm] = useState({
-    name: "",
-    organization_type: "school" as OrganizationType,
-    adminName: "",
-    adminEmail: "",
-    adminPassword: "",
-  });
-  const [orgBusy, setOrgBusy] = useState(false);
-  const [orgPasswordVisible, setOrgPasswordVisible] = useState(false);
-  const [orgError, setOrgError] = useState<string | null>(null);
-  const organizationsShown = organizations.filter(
-    (organization) =>
-      orgTypeFilter === "all" ||
-      organization.organization_type === orgTypeFilter,
-  );
-  const grantCounts = accessGrants.reduce<Record<string, number>>(
-    (counts, grant) => ({
-      ...counts,
-      [grant.account_id]: (counts[grant.account_id] ?? 0) + 1,
-    }),
-    {},
-  );
-  const mutationsBlocked = [
-    "loading",
-    "validation",
-    "closed",
-    "permission-denied",
-  ].includes(state);
-  const activeCount = accounts.filter(
-    (account) => account.status === "active",
-  ).length;
+/* ---------- Daftar akun bersama (dipakai pengelola, personal, dan anggota organisasi) ---------- */
 
-  useEffect(() => {
-    setGrants(
-      Object.fromEntries(
-        accessGrants.map((grant) => [
-          grant.id,
-          {
-      read: storedGrants[grant.id]?.read ?? grant.can_read_individual,
-      export: storedGrants[grant.id]?.export ?? grant.can_export,
-      text: storedGrants[grant.id]?.text ?? grant.can_read_free_text,
-          },
-        ]),
-      ),
-    );
-  }, [accessGrants, storedGrants]);
-
-  const changeRole = (
+type AccountListProps = {
+  accounts: AdminData["accounts"];
+  organizations: OrganizationSummary[];
+  grantCounts: Record<string, number>;
+  session: { id: string } | null;
+  accountBusy: string | null;
+  mutationsBlocked: boolean;
+  changeRole: (accountId: string, displayName: string, chosen: string) => void;
+  changeOrganization: (
     accountId: string,
     displayName: string,
     chosen: string,
-  ) => {
-    const role = chosen === "admin" ? "super_admin" : chosen;
-    setAccountBusy(accountId);
-    void adminSaveAccount(accountId, { role })
-      .then(() => {
-        notify(`Peran ${displayName} diperbarui.`);
-        return refreshBootstrap();
-      })
-      .catch((error: unknown) =>
-        notify(
-          error instanceof Error ? error.message : "Peran gagal diubah.",
-          "danger",
-        ),
-      )
-      .finally(() => setAccountBusy(null));
-  };
-
-  const changeOrganization = (
-    accountId: string,
-    displayName: string,
-    chosen: string,
-  ) => {
-    setAccountBusy(accountId);
-    void adminSaveAccount(accountId, {
-      organization_id: chosen === "" ? null : chosen,
-    })
-      .then(() => {
-        notify(`Organisasi ${displayName} diperbarui.`);
-        return refreshBootstrap();
-      })
-      .catch((error: unknown) =>
-        notify(
-          error instanceof Error ? error.message : "Organisasi gagal diubah.",
-          "danger",
-        ),
-      )
-      .finally(() => setAccountBusy(null));
-  };
-
-  const toggleStatus = (
+  ) => void;
+  toggleStatus: (
     accountId: string,
     displayName: string,
     current: string,
-  ) => {
-    const status = current === "active" ? "suspended" : "active";
-    setAccountBusy(accountId);
-    void adminSaveAccount(accountId, { status })
-      .then(() => {
-        notify(`Status ${displayName} diperbarui.`);
-        return refreshBootstrap();
-      })
-      .catch((error: unknown) =>
-        notify(
-          error instanceof Error ? error.message : "Status gagal diubah.",
-          "danger",
-        ),
-      )
-      .finally(() => setAccountBusy(null));
-  };
+  ) => void;
+};
 
-  const submitOrganization = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setOrgError(null);
-    const name = orgForm.name.trim();
-    const displayName = orgForm.adminName.trim().replace(/\s+/g, " ");
-    const email = orgForm.adminEmail.trim().toLowerCase();
-    if (!name || !displayName || !email || !orgForm.adminPassword) {
-      setOrgError(
-        "Nama organisasi, nama admin, email, dan kata sandi awal wajib diisi.",
-      );
-      return;
-    }
-    setOrgBusy(true);
-    void adminCreateOrganization({
-      name,
-      organization_type: orgForm.organization_type,
-      admin: {
-        display_name: displayName,
-        email,
-        password: orgForm.adminPassword,
-      },
-    })
-      .then((created) => {
-        notify(
-          `Organisasi ${created.organization.name} dibuat dengan admin ${created.account.display_name}.`,
-        );
-        setOrgDialogOpen(false);
-        setOrgForm({
-          name: "",
-          organization_type: "school",
-          adminName: "",
-          adminEmail: "",
-          adminPassword: "",
-        });
-        // Data sudah tersimpan di server; kegagalan menyegarkan snapshot tidak boleh tampil sebagai kegagalan pembuatan.
-        void refreshBootstrap().catch(() => undefined);
-      })
-      .catch((error: unknown) =>
-        setOrgError(
-          error instanceof Error ? error.message : "Organisasi gagal dibuat.",
-        ),
-      )
-      .finally(() => setOrgBusy(false));
-  };
-
+function AccountList({
+  accounts,
+  organizations,
+  grantCounts,
+  session,
+  accountBusy,
+  mutationsBlocked,
+  changeRole,
+  changeOrganization,
+  toggleStatus,
+}: AccountListProps) {
   return (
     <>
-      <StateView
-        routeId="admin-accounts"
-        state={state}
-        emptyTitle="Belum ada akun"
-        emptyDetail="Tambahkan akun pengelola untuk mulai mengatur izin."
-        permissionDetail="Hanya super admin yang dapat mengubah peran dan izin."
-      >
-        <div className="flex flex-col gap-5">
-          {state === "success" && (
-            <SuccessBanner title="Izin diperbarui">
-              Perubahan dicatat pada log audit tanpa memuat jawaban atau token.
-            </SuccessBanner>
-          )}
-          {state === "validation" && (
-            <ValidationSummary
-              items={[
-                "Setiap izin harus ditetapkan secara eksplisit.",
-                "Cakupan survei harus dipilih untuk petugas berizin.",
-              ]}
-            />
-          )}
-
-          <section
-            aria-label="Ringkasan akun dan izin"
-            className="grid grid-cols-2 gap-3 *:data-[slot=card]:bg-gradient-to-t *:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card *:data-[slot=card]:shadow-xs sm:gap-4 xl:grid-cols-4"
-          >
-            <StatCard
-              label="Total akun"
-              value={accounts.length}
-              icon={<AccountsIcon aria-hidden="true" className="size-4" />}
-            />
-            <StatCard
-              label="Akun aktif"
-              value={activeCount}
-              icon={<ActiveAccountsIcon aria-hidden="true" className="size-4" />}
-            />
-            <StatCard
-              label="Akun nonaktif"
-              value={accounts.length - activeCount}
-              icon={<SuspendedAccountsIcon aria-hidden="true" className="size-4" />}
-            />
-            <StatCard
-              label="Organisasi"
-              value={organizations.length}
-              icon={<OrganizationsIcon aria-hidden="true" className="size-4" />}
-            />
-          </section>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>Akun pengelola</CardTitle>
-              <CardDescription>
-                Peran, organisasi, dan status menentukan apa yang bisa dibaca tiap
-                akun. Akun Anda sendiri tidak dapat diubah.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
               <div className="hidden lg:block">
                 <DataTable
                   columns={accountColumns({
@@ -1325,262 +1106,67 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                 </li>
               ))}
             </ul>
-            </CardContent>
-          </Card>
+    </>
+  );
+}
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Organisasi</CardTitle>
-              <CardDescription>
-                Setiap organisasi menaungi akun dan surveinya sendiri; jumlah akun
-                dihitung dari daftar di atas.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-3">
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <p className="text-caption text-muted-foreground">
-                  {organizationsShown.length} dari {organizations.length} organisasi
-                </p>
-                <div className="flex flex-wrap items-center gap-2">
-                  <div className="w-40 max-w-full">
-                    <Select
-                      value={orgTypeFilter}
-                      onValueChange={(value) =>
-                        setOrgTypeFilter(value as "all" | OrganizationType)
-                      }
-                    >
-                      <SelectTrigger
-                        aria-label="Saring organisasi berdasarkan tipe"
-                        className="h-11 w-full"
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="all">Semua tipe</SelectItem>
-                        {ORGANIZATION_TYPES.map((value) => (
-                          <SelectItem key={value} value={value}>
-                            {ORGANIZATION_TYPE_TEXT[value]}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <BusyButton
-                    onClick={() => setOrgDialogOpen(true)}
-                    disabled={mutationsBlocked}
-                  >
-                    <PlusIcon aria-hidden="true" className="size-4" />
-                    Tambah organisasi
-                  </BusyButton>
-                </div>
-              </div>
-              <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {organizationsShown.map((organization) => {
-                  const memberCount = accounts.filter(
-                    (a) => a.organization_id === organization.id,
-                  ).length;
-                  return (
-                    <li
-                      key={organization.id}
-                      className="flex flex-col gap-3 rounded-lg border border-border p-4"
-                    >
-                      <div className="flex items-start gap-3">
-                        <Avatar className="size-10 rounded-md bg-muted">
-                          <AvatarFallback className="rounded-md text-muted-foreground">
-                            <OrganizationsIcon aria-hidden="true" className="size-5" />
-                          </AvatarFallback>
-                        </Avatar>
-                        <div className="min-w-0 flex-1">
-                          <p className="truncate font-bold text-foreground">
-                            {organization.name}
-                          </p>
-                          <p className="font-mono text-annotation tracking-mono text-muted-foreground">
-                            <Code>{organization.id}</Code>
-                          </p>
-                        </div>
-                      </div>
-                      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
-                        <Badge variant="secondary">
-                          {ORGANIZATION_TYPE_TEXT[organization.organization_type] ??
-                            organization.organization_type}
-                        </Badge>
-                        <span className="text-caption tabular-nums text-muted-foreground">
-                          {memberCount} akun
-                        </span>
-                      </div>
-                    </li>
-                  );
-                })}
-                {organizationsShown.length === 0 && (
-                  <li className="rounded-lg border border-dashed border-border p-6 text-center text-body-sm text-muted-foreground sm:col-span-2 xl:col-span-3">
-                    Tidak ada organisasi yang cocok dengan tipe ini.
-                  </li>
-                )}
-              </ul>
-            </CardContent>
-            <FormDialog
-              open={orgDialogOpen}
-              title="Organisasi baru"
-              description="Admin pertama mengatur profil, anggota, dan undangan. Responden dewasa dengan persetujuan diri dipakai sebagai awal."
-              onClose={() => setOrgDialogOpen(false)}
-            >
-            <form
-              className="flex flex-col gap-4"
-              noValidate
-              onSubmit={submitOrganization}
-            >
-              <div className="grid gap-4 md:grid-cols-2">
-                <Field id="org-new-name" label="Nama organisasi" required>
-                  {(aria) => (
-                    <Input
-                      {...aria}
-                      value={orgForm.name}
-                      onChange={(event) =>
-                        setOrgForm((current) => ({
-                          ...current,
-                          name: event.target.value,
-                        }))
-                      }
-                      autoComplete="organization"
-                    />
-                  )}
-                </Field>
-                <Field id="org-new-type" label="Tipe organisasi" required>
-                  {(aria) => (
-                    <Select
-                      value={orgForm.organization_type}
-                      onValueChange={(value) =>
-                        setOrgForm((current) => ({
-                          ...current,
-                          organization_type: value as OrganizationType,
-                        }))
-                      }
-                    >
-                      <SelectTrigger
-                        {...aria}
-                        aria-label="Tipe organisasi"
-                        className="h-11 w-full"
-                      >
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {ORGANIZATION_TYPES.map((value) => (
-                          <SelectItem key={value} value={value}>
-                            {ORGANIZATION_TYPE_LABEL[value]}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  )}
-                </Field>
-                <Field
-                  id="org-new-admin-name"
-                  label="Nama admin pertama"
-                  required
-                >
-                  {(aria) => (
-                    <Input
-                      {...aria}
-                      value={orgForm.adminName}
-                      onChange={(event) =>
-                        setOrgForm((current) => ({
-                          ...current,
-                          adminName: event.target.value,
-                        }))
-                      }
-                      autoComplete="off"
-                    />
-                  )}
-                </Field>
-                <Field
-                  id="org-new-admin-email"
-                  label="Email admin"
-                  required
-                  hint="Dipakai untuk masuk pertama kali."
-                >
-                  {(aria) => (
-                    <Input
-                      {...aria}
-                      type="email"
-                      value={orgForm.adminEmail}
-                      onChange={(event) =>
-                        setOrgForm((current) => ({
-                          ...current,
-                          adminEmail: event.target.value,
-                        }))
-                      }
-                      autoComplete="off"
-                    />
-                  )}
-                </Field>
-                <Field
-                  id="org-new-admin-password"
-                  label="Kata sandi awal"
-                  required
-                  hint="12–256 karakter, minimal tiga dari: huruf kecil, huruf besar, angka, simbol."
-                >
-                  {(aria) => (
-                    <div className="relative">
-                      <Input
-                        {...aria}
-                        type={orgPasswordVisible ? "text" : "password"}
-                        className="pr-11"
-                        value={orgForm.adminPassword}
-                        onChange={(event) =>
-                          setOrgForm((current) => ({
-                            ...current,
-                            adminPassword: event.target.value,
-                          }))
-                        }
-                        autoComplete="new-password"
-                      />
-                      <button
-                        type="button"
-                        aria-label={
-                          orgPasswordVisible
-                            ? "Sembunyikan kata sandi"
-                            : "Tampilkan kata sandi"
-                        }
-                        aria-pressed={orgPasswordVisible}
-                        onClick={() => setOrgPasswordVisible((value) => !value)}
-                        className="absolute inset-y-0 end-1 my-auto inline-flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
-                      >
-                        {orgPasswordVisible ? (
-                          <EyeClosedIcon className="size-4" />
-                        ) : (
-                          <EyeIcon className="size-4" />
-                        )}
-                      </button>
-                    </div>
-                  )}
-                </Field>
-              </div>
-              {orgError && (
-                <Alert variant="destructive">
-                  <AlertTitle>Tidak dapat membuat organisasi</AlertTitle>
-                  <AlertDescription>{orgError}</AlertDescription>
-                </Alert>
-              )}
-              <BusyButton
-                type="submit"
-                loading={orgBusy}
-                disabled={orgBusy || mutationsBlocked}
-              >
-                Buat organisasi
-              </BusyButton>
-            </form>
-            </FormDialog>
-          </Card>
+/* ---------- Editor cakupan izin per organisasi ---------- */
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Cakupan izin</CardTitle>
-              <CardDescription>
-                Satu cakupan menghubungkan satu akun dengan satu survei. Atur akses
-                baca, ekspor, dan teks bebasnya secara terpisah.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4">
+function GrantsEditor({
+  accessGrants,
+  accounts,
+  surveys,
+  mutationsBlocked,
+  state,
+}: {
+  accessGrants: AdminData["accessGrants"];
+  accounts: AdminData["accounts"];
+  surveys: AdminData["surveys"];
+  mutationsBlocked: boolean;
+  state: string;
+}) {
+  const notify = useToast();
+  const { grants: storedGrants } = useStore();
+  const [grants, setGrants] = useState(() =>
+    Object.fromEntries(
+      accessGrants.map((g) => [
+        g.id,
+        {
+      read: storedGrants[g.id]?.read ?? g.can_read_individual,
+      export: storedGrants[g.id]?.export ?? g.can_export,
+      text: storedGrants[g.id]?.text ?? g.can_read_free_text,
+        },
+      ]),
+    ),
+  );
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [scopeAccount, setScopeAccount] = useState<string | null>(null);
+  const [scopeSurvey, setScopeSurvey] = useState(surveys[0]?.id ?? "");
+  const [scopeRead, setScopeRead] = useState(false);
+  const [scopeExport, setScopeExport] = useState(false);
+  const [scopeText, setScopeText] = useState(false);
+  const [scopeBusy, setScopeBusy] = useState(false);
+  const [scopePurpose, setScopePurpose] = useState("");
+  const [scopeExpiry, setScopeExpiry] = useState("");
+
+  useEffect(() => {
+    setGrants(
+      Object.fromEntries(
+        accessGrants.map((grant) => [
+          grant.id,
+          {
+      read: storedGrants[grant.id]?.read ?? grant.can_read_individual,
+      export: storedGrants[grant.id]?.export ?? grant.can_export,
+      text: storedGrants[grant.id]?.text ?? grant.can_read_free_text,
+          },
+        ]),
+      ),
+    );
+  }, [accessGrants, storedGrants]);
+
+  return (
+    <div className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-caption text-muted-foreground">
                 {accessGrants.length} cakupan untuk{" "}
@@ -1927,8 +1513,823 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                 Perubahan berlaku pada workspace ini.
               </SuccessBanner>
             )}
+    </div>
+  );
+}
+
+/* ---------- Drawer detail organisasi ---------- */
+
+function OrgDetailDrawer({
+  orgId,
+  onClose,
+  organizations,
+  accounts,
+  accessGrants,
+  surveys,
+  grantCounts,
+  session,
+  accountBusy,
+  mutationsBlocked,
+  changeRole,
+  changeOrganization,
+  toggleStatus,
+  state,
+}: {
+  orgId: string | null;
+  onClose: () => void;
+  organizations: AdminData["organizations"];
+  accounts: AdminData["accounts"];
+  accessGrants: AdminData["accessGrants"];
+  surveys: AdminData["surveys"];
+  grantCounts: Record<string, number>;
+  session: { id: string } | null;
+  accountBusy: string | null;
+  mutationsBlocked: boolean;
+  changeRole: (accountId: string, displayName: string, chosen: string) => void;
+  changeOrganization: (
+    accountId: string,
+    displayName: string,
+    chosen: string,
+  ) => void;
+  toggleStatus: (
+    accountId: string,
+    displayName: string,
+    current: string,
+  ) => void;
+  state: string;
+}) {
+  const organization = organizations.find((o) => o.id === orgId) ?? null;
+  const members = useMemo(
+    () =>
+      organization
+        ? accounts.filter((a) => a.organization_id === organization.id)
+        : [],
+    [organization, accounts],
+  );
+  const memberIds = useMemo(() => new Set(members.map((m) => m.id)), [members]);
+  const orgGrants = useMemo(
+    () => accessGrants.filter((g) => memberIds.has(g.account_id)),
+    [accessGrants, memberIds],
+  );
+
+  return (
+    <Sheet
+      open={orgId !== null}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-3xl">
+        <SheetHeader>
+          <SheetTitle>{organization?.name ?? "Organisasi"}</SheetTitle>
+          <SheetDescription>
+            {organization
+              ? `${ORGANIZATION_TYPE_TEXT[organization.organization_type] ?? organization.organization_type} · ${members.length} akun`
+              : ""}
+          </SheetDescription>
+        </SheetHeader>
+        {organization && (
+          <Tabs defaultValue="anggota" className="mt-4 flex flex-col gap-4">
+            <TabsList className="w-full">
+              <TabsTrigger value="anggota" className="flex-1">
+                Anggota
+              </TabsTrigger>
+              <TabsTrigger value="cakupan" className="flex-1">
+                Cakupan izin
+              </TabsTrigger>
+              <TabsTrigger value="profil" className="flex-1">
+                Profil
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="anggota" className="flex flex-col gap-3">
+              {members.length === 0 ? (
+                <p className="py-6 text-center text-body-sm text-muted-foreground">
+                  Belum ada akun dalam organisasi ini.
+                </p>
+              ) : (
+                <AccountList
+                  accounts={members}
+                  organizations={organizations}
+                  grantCounts={grantCounts}
+                  session={session}
+                  accountBusy={accountBusy}
+                  mutationsBlocked={mutationsBlocked}
+                  changeRole={changeRole}
+                  changeOrganization={changeOrganization}
+                  toggleStatus={toggleStatus}
+                />
+              )}
+            </TabsContent>
+            <TabsContent value="cakupan">
+              <GrantsEditor
+                accessGrants={orgGrants}
+                accounts={members}
+                surveys={surveys}
+                mutationsBlocked={mutationsBlocked}
+                state={state}
+              />
+            </TabsContent>
+            <TabsContent value="profil">
+              <dl className="flex flex-col gap-3 text-body-sm">
+                <div className="flex flex-col gap-1">
+                  <dt className="text-caption text-muted-foreground">Nama</dt>
+                  <dd className="font-bold text-foreground">{organization.name}</dd>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <dt className="text-caption text-muted-foreground">ID</dt>
+                  <dd>
+                    <Code>{organization.id}</Code>
+                  </dd>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <dt className="text-caption text-muted-foreground">Tipe</dt>
+                  <dd>
+                    {ORGANIZATION_TYPE_TEXT[organization.organization_type] ??
+                      organization.organization_type}
+                  </dd>
+                </div>
+                <div className="flex flex-col gap-1">
+                  <dt className="text-caption text-muted-foreground">
+                    Jumlah akun
+                  </dt>
+                  <dd className="tabular-nums">{members.length} akun</dd>
+                </div>
+              </dl>
+            </TabsContent>
+          </Tabs>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/* ---------- Drawer audit cakupan lintas organisasi (baca-saja) ---------- */
+
+function CrossOrgGrantsDrawer({
+  filter,
+  onClose,
+  accessGrants,
+  accounts,
+  surveys,
+  organizations,
+}: {
+  filter: "active" | "expired" | null;
+  onClose: () => void;
+  accessGrants: AdminData["accessGrants"];
+  accounts: AdminData["accounts"];
+  surveys: AdminData["surveys"];
+  organizations: AdminData["organizations"];
+}) {
+  const nowTs = Date.now();
+  const isExpired = (g: AdminData["accessGrants"][number]) =>
+    g.expires_at !== null && Date.parse(g.expires_at) <= nowTs;
+  const rows = accessGrants.filter((g) =>
+    filter === "expired" ? isExpired(g) : !isExpired(g),
+  );
+  const accountById = new Map(accounts.map((a) => [a.id, a]));
+  const orgById = new Map(organizations.map((o) => [o.id, o]));
+  const surveyById = new Map(surveys.map((s) => [s.id, s]));
+
+  return (
+    <Sheet
+      open={filter !== null}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-3xl">
+        <SheetHeader>
+          <SheetTitle>
+            {filter === "expired" ? "Cakupan kedaluwarsa" : "Cakupan aktif"}
+          </SheetTitle>
+          <SheetDescription>
+            Daftar baca-saja seluruh cakupan lintas organisasi. Perubahan
+            dilakukan dari kartu organisasi masing-masing.
+          </SheetDescription>
+        </SheetHeader>
+        {rows.length === 0 ? (
+          <p className="py-6 text-center text-body-sm text-muted-foreground">
+            Tidak ada cakupan dalam kategori ini.
+          </p>
+        ) : (
+          <ul className="mt-4 flex flex-col gap-3">
+            {rows.map((g) => {
+              const account = accountById.get(g.account_id);
+              const org = account?.organization_id
+                ? orgById.get(account.organization_id)
+                : null;
+              return (
+                <li
+                  key={g.id}
+                  className="flex flex-col gap-2 rounded-lg border border-border p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-bold text-foreground">
+                      {account?.display_name ?? g.account_id}
+                    </p>
+                    <Badge variant="secondary">
+                      {g.survey_id
+                        ? (surveyById.get(g.survey_id)?.title ?? g.survey_id)
+                        : "Semua survei"}
+                    </Badge>
+                  </div>
+                  <p className="text-caption text-muted-foreground">
+                    {org ? org.name : "Tanpa organisasi"}
+                  </p>
+                  <div className="flex flex-wrap gap-1">
+                    {g.can_read_individual && (
+                      <Badge variant="outline">Baca respons</Badge>
+                    )}
+                    {g.can_export && <Badge variant="outline">Ekspor</Badge>}
+                    {g.can_read_free_text && (
+                      <Badge variant="outline">Teks bebas</Badge>
+                    )}
+                  </div>
+                  <p className="text-body-sm text-muted-foreground">
+                    {g.purpose}
+                  </p>
+                  <p className="text-caption text-muted-foreground">
+                    {g.expires_at
+                      ? `Berlaku hingga ${formatWIBDate(g.expires_at)}`
+                      : "Tanpa batas waktu"}
+                    {isExpired(g) && (
+                      <Badge variant="danger" className="ml-2">
+                        Kedaluwarsa
+                      </Badge>
+                    )}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+export function AdminAccountsPage() {
+  return (
+    <Shell
+      kind="admin"
+      title="Akun dan izin"
+      subtitle="Atur siapa yang boleh membaca jawaban, mengunduh data, dan melihat teks bebas."
+    >
+      <AdminDataGate subject="Akun dan izin">
+        {(data) => <AdminAccountsContent data={data} />}
+      </AdminDataGate>
+    </Shell>
+  );
+}
+
+/** Dipasang setelah data server tersedia, sehingga state awal formulir tidak pernah diisi dari fixture. */
+function AdminAccountsContent({ data }: { data: AdminData }) {
+  const { accounts, accessGrants, organizations, surveys } = data;
+  const { state } = useScreenState("admin-accounts");
+  const notify = useToast();
+  const { session } = useStore();
+  const [accountBusy, setAccountBusy] = useState<string | null>(null);
+  const [orgTypeFilter, setOrgTypeFilter] = useState<"all" | OrganizationType>(
+    "all",
+  );
+  const [orgDialogOpen, setOrgDialogOpen] = useState(false);
+  const [orgForm, setOrgForm] = useState({
+    name: "",
+    organization_type: "school" as OrganizationType,
+    adminName: "",
+    adminEmail: "",
+    adminPassword: "",
+  });
+  const [orgBusy, setOrgBusy] = useState(false);
+  const [orgPasswordVisible, setOrgPasswordVisible] = useState(false);
+  const [orgError, setOrgError] = useState<string | null>(null);
+  const [selectedOrg, setSelectedOrg] = useState<string | null>(null);
+  const [crossOrgFilter, setCrossOrgFilter] = useState<
+    "active" | "expired" | null
+  >(null);
+  const organizationsShown = organizations.filter(
+    (organization) =>
+      orgTypeFilter === "all" ||
+      organization.organization_type === orgTypeFilter,
+  );
+  const grantCounts = accessGrants.reduce<Record<string, number>>(
+    (counts, grant) => ({
+      ...counts,
+      [grant.account_id]: (counts[grant.account_id] ?? 0) + 1,
+    }),
+    {},
+  );
+  const pengelolaAccounts = accounts.filter((a) => a.role !== "creator");
+  const personalAccounts = accounts.filter(
+    (a) => a.role === "creator" && a.organization_id === null,
+  );
+  const nowTs = Date.now();
+  const activeGrantCount = accessGrants.filter(
+    (g) => !g.expires_at || Date.parse(g.expires_at) > nowTs,
+  ).length;
+  const expiredGrantCount = accessGrants.length - activeGrantCount;
+
+  const mutationsBlocked = [
+    "loading",
+    "validation",
+    "closed",
+    "permission-denied",
+  ].includes(state);
+  const changeRole = (
+    accountId: string,
+    displayName: string,
+    chosen: string,
+  ) => {
+    const role = chosen === "admin" ? "super_admin" : chosen;
+    setAccountBusy(accountId);
+    void adminSaveAccount(accountId, { role })
+      .then(() => {
+        notify(`Peran ${displayName} diperbarui.`);
+        return refreshBootstrap();
+      })
+      .catch((error: unknown) =>
+        notify(
+          error instanceof Error ? error.message : "Peran gagal diubah.",
+          "danger",
+        ),
+      )
+      .finally(() => setAccountBusy(null));
+  };
+
+  const changeOrganization = (
+    accountId: string,
+    displayName: string,
+    chosen: string,
+  ) => {
+    setAccountBusy(accountId);
+    void adminSaveAccount(accountId, {
+      organization_id: chosen === "" ? null : chosen,
+    })
+      .then(() => {
+        notify(`Organisasi ${displayName} diperbarui.`);
+        return refreshBootstrap();
+      })
+      .catch((error: unknown) =>
+        notify(
+          error instanceof Error ? error.message : "Organisasi gagal diubah.",
+          "danger",
+        ),
+      )
+      .finally(() => setAccountBusy(null));
+  };
+
+  const toggleStatus = (
+    accountId: string,
+    displayName: string,
+    current: string,
+  ) => {
+    const status = current === "active" ? "suspended" : "active";
+    setAccountBusy(accountId);
+    void adminSaveAccount(accountId, { status })
+      .then(() => {
+        notify(`Status ${displayName} diperbarui.`);
+        return refreshBootstrap();
+      })
+      .catch((error: unknown) =>
+        notify(
+          error instanceof Error ? error.message : "Status gagal diubah.",
+          "danger",
+        ),
+      )
+      .finally(() => setAccountBusy(null));
+  };
+
+  const submitOrganization = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setOrgError(null);
+    const name = orgForm.name.trim();
+    const displayName = orgForm.adminName.trim().replace(/\s+/g, " ");
+    const email = orgForm.adminEmail.trim().toLowerCase();
+    if (!name || !displayName || !email || !orgForm.adminPassword) {
+      setOrgError(
+        "Nama organisasi, nama admin, email, dan kata sandi awal wajib diisi.",
+      );
+      return;
+    }
+    setOrgBusy(true);
+    void adminCreateOrganization({
+      name,
+      organization_type: orgForm.organization_type,
+      admin: {
+        display_name: displayName,
+        email,
+        password: orgForm.adminPassword,
+      },
+    })
+      .then((created) => {
+        notify(
+          `Organisasi ${created.organization.name} dibuat dengan admin ${created.account.display_name}.`,
+        );
+        setOrgDialogOpen(false);
+        setOrgForm({
+          name: "",
+          organization_type: "school",
+          adminName: "",
+          adminEmail: "",
+          adminPassword: "",
+        });
+        // Data sudah tersimpan di server; kegagalan menyegarkan snapshot tidak boleh tampil sebagai kegagalan pembuatan.
+        void refreshBootstrap().catch(() => undefined);
+      })
+      .catch((error: unknown) =>
+        setOrgError(
+          error instanceof Error ? error.message : "Organisasi gagal dibuat.",
+        ),
+      )
+      .finally(() => setOrgBusy(false));
+  };
+
+  return (
+    <>
+      <StateView
+        routeId="admin-accounts"
+        state={state}
+        emptyTitle="Belum ada akun"
+        emptyDetail="Tambahkan akun pengelola untuk mulai mengatur izin."
+        permissionDetail="Hanya super admin yang dapat mengubah peran dan izin."
+      >
+        <div className="flex flex-col gap-5">
+          {state === "success" && (
+            <SuccessBanner title="Izin diperbarui">
+              Perubahan dicatat pada log audit tanpa memuat jawaban atau token.
+            </SuccessBanner>
+          )}
+          {state === "validation" && (
+            <ValidationSummary
+              items={[
+                "Setiap izin harus ditetapkan secara eksplisit.",
+                "Cakupan survei harus dipilih untuk petugas berizin.",
+              ]}
+            />
+          )}
+
+          <section
+            aria-label="Ringkasan akun dan izin"
+            className="grid grid-cols-2 gap-3 *:data-[slot=card]:bg-gradient-to-t *:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card *:data-[slot=card]:shadow-xs sm:gap-4 xl:grid-cols-4"
+          >
+            <StatCard
+              label="Total akun"
+              value={accounts.length}
+              icon={<AccountsIcon aria-hidden="true" className="size-4" />}
+            />
+            <StatCard
+              label="Organisasi"
+              value={organizations.length}
+              icon={<OrganizationsIcon aria-hidden="true" className="size-4" />}
+            />
+            <button
+              type="button"
+              onClick={() => setCrossOrgFilter("active")}
+              className="cursor-pointer text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              <StatCard
+                label="Cakupan aktif"
+                value={activeGrantCount}
+                icon={<ActiveAccountsIcon aria-hidden="true" className="size-4" />}
+              />
+            </button>
+            <button
+              type="button"
+              onClick={() => setCrossOrgFilter("expired")}
+              className="cursor-pointer text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              <StatCard
+                label="Cakupan kedaluwarsa"
+                value={expiredGrantCount}
+                icon={<SuspendedAccountsIcon aria-hidden="true" className="size-4" />}
+              />
+            </button>
+          </section>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Akun pengelola</CardTitle>
+              <CardDescription>
+                Peran, organisasi, dan status menentukan apa yang bisa dibaca tiap
+                akun. Akun Anda sendiri tidak dapat diubah.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+            <AccountList
+              accounts={pengelolaAccounts}
+              organizations={organizations}
+              grantCounts={grantCounts}
+              session={session}
+              accountBusy={accountBusy}
+              mutationsBlocked={mutationsBlocked}
+              changeRole={changeRole}
+              changeOrganization={changeOrganization}
+              toggleStatus={toggleStatus}
+            />
             </CardContent>
           </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Organisasi</CardTitle>
+              <CardDescription>
+                Setiap organisasi menaungi akun dan surveinya sendiri; jumlah akun
+                dihitung dari daftar di atas.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="flex flex-col gap-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-caption text-muted-foreground">
+                  {organizationsShown.length} dari {organizations.length} organisasi
+                </p>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="w-40 max-w-full">
+                    <Select
+                      value={orgTypeFilter}
+                      onValueChange={(value) =>
+                        setOrgTypeFilter(value as "all" | OrganizationType)
+                      }
+                    >
+                      <SelectTrigger
+                        aria-label="Saring organisasi berdasarkan tipe"
+                        className="h-11 w-full"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">Semua tipe</SelectItem>
+                        {ORGANIZATION_TYPES.map((value) => (
+                          <SelectItem key={value} value={value}>
+                            {ORGANIZATION_TYPE_TEXT[value]}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <BusyButton
+                    onClick={() => setOrgDialogOpen(true)}
+                    disabled={mutationsBlocked}
+                  >
+                    <PlusIcon aria-hidden="true" className="size-4" />
+                    Tambah organisasi
+                  </BusyButton>
+                </div>
+              </div>
+              <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                {organizationsShown.map((organization) => {
+                  const memberCount = accounts.filter(
+                    (a) => a.organization_id === organization.id,
+                  ).length;
+                  return (
+                    <li
+                      key={organization.id}
+                      className="flex flex-col rounded-lg border border-border transition-colors hover:border-primary/50"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSelectedOrg(organization.id)}
+                        className="flex flex-1 cursor-pointer flex-col gap-3 p-4 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      >
+                      <div className="flex items-start gap-3">
+                        <Avatar className="size-10 rounded-md bg-muted">
+                          <AvatarFallback className="rounded-md text-muted-foreground">
+                            <OrganizationsIcon aria-hidden="true" className="size-5" />
+                          </AvatarFallback>
+                        </Avatar>
+                        <div className="min-w-0 flex-1">
+                          <p className="truncate font-bold text-foreground">
+                            {organization.name}
+                          </p>
+                          <p className="font-mono text-annotation tracking-mono text-muted-foreground">
+                            <Code>{organization.id}</Code>
+                          </p>
+                        </div>
+                      </div>
+                      <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+                        <Badge variant="secondary">
+                          {ORGANIZATION_TYPE_TEXT[organization.organization_type] ??
+                            organization.organization_type}
+                        </Badge>
+                        <span className="text-caption tabular-nums text-muted-foreground">
+                          {memberCount} akun
+                        </span>
+                      </div>
+                      </button>
+                    </li>
+                  );
+                })}
+                {organizationsShown.length === 0 && (
+                  <li className="rounded-lg border border-dashed border-border p-6 text-center text-body-sm text-muted-foreground sm:col-span-2 xl:col-span-3">
+                    Tidak ada organisasi yang cocok dengan tipe ini.
+                  </li>
+                )}
+              </ul>
+            </CardContent>
+            <FormDialog
+              open={orgDialogOpen}
+              title="Organisasi baru"
+              description="Admin pertama mengatur profil, anggota, dan undangan. Responden dewasa dengan persetujuan diri dipakai sebagai awal."
+              onClose={() => setOrgDialogOpen(false)}
+            >
+            <form
+              className="flex flex-col gap-4"
+              noValidate
+              onSubmit={submitOrganization}
+            >
+              <div className="grid gap-4 md:grid-cols-2">
+                <Field id="org-new-name" label="Nama organisasi" required>
+                  {(aria) => (
+                    <Input
+                      {...aria}
+                      value={orgForm.name}
+                      onChange={(event) =>
+                        setOrgForm((current) => ({
+                          ...current,
+                          name: event.target.value,
+                        }))
+                      }
+                      autoComplete="organization"
+                    />
+                  )}
+                </Field>
+                <Field id="org-new-type" label="Tipe organisasi" required>
+                  {(aria) => (
+                    <Select
+                      value={orgForm.organization_type}
+                      onValueChange={(value) =>
+                        setOrgForm((current) => ({
+                          ...current,
+                          organization_type: value as OrganizationType,
+                        }))
+                      }
+                    >
+                      <SelectTrigger
+                        {...aria}
+                        aria-label="Tipe organisasi"
+                        className="h-11 w-full"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {ORGANIZATION_TYPES.map((value) => (
+                          <SelectItem key={value} value={value}>
+                            {ORGANIZATION_TYPE_LABEL[value]}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </Field>
+                <Field
+                  id="org-new-admin-name"
+                  label="Nama admin pertama"
+                  required
+                >
+                  {(aria) => (
+                    <Input
+                      {...aria}
+                      value={orgForm.adminName}
+                      onChange={(event) =>
+                        setOrgForm((current) => ({
+                          ...current,
+                          adminName: event.target.value,
+                        }))
+                      }
+                      autoComplete="off"
+                    />
+                  )}
+                </Field>
+                <Field
+                  id="org-new-admin-email"
+                  label="Email admin"
+                  required
+                  hint="Dipakai untuk masuk pertama kali."
+                >
+                  {(aria) => (
+                    <Input
+                      {...aria}
+                      type="email"
+                      value={orgForm.adminEmail}
+                      onChange={(event) =>
+                        setOrgForm((current) => ({
+                          ...current,
+                          adminEmail: event.target.value,
+                        }))
+                      }
+                      autoComplete="off"
+                    />
+                  )}
+                </Field>
+                <Field
+                  id="org-new-admin-password"
+                  label="Kata sandi awal"
+                  required
+                  hint="12–256 karakter, minimal tiga dari: huruf kecil, huruf besar, angka, simbol."
+                >
+                  {(aria) => (
+                    <div className="relative">
+                      <Input
+                        {...aria}
+                        type={orgPasswordVisible ? "text" : "password"}
+                        className="pr-11"
+                        value={orgForm.adminPassword}
+                        onChange={(event) =>
+                          setOrgForm((current) => ({
+                            ...current,
+                            adminPassword: event.target.value,
+                          }))
+                        }
+                        autoComplete="new-password"
+                      />
+                      <button
+                        type="button"
+                        aria-label={
+                          orgPasswordVisible
+                            ? "Sembunyikan kata sandi"
+                            : "Tampilkan kata sandi"
+                        }
+                        aria-pressed={orgPasswordVisible}
+                        onClick={() => setOrgPasswordVisible((value) => !value)}
+                        className="absolute inset-y-0 end-1 my-auto inline-flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                      >
+                        {orgPasswordVisible ? (
+                          <EyeClosedIcon className="size-4" />
+                        ) : (
+                          <EyeIcon className="size-4" />
+                        )}
+                      </button>
+                    </div>
+                  )}
+                </Field>
+              </div>
+              {orgError && (
+                <Alert variant="destructive">
+                  <AlertTitle>Tidak dapat membuat organisasi</AlertTitle>
+                  <AlertDescription>{orgError}</AlertDescription>
+                </Alert>
+              )}
+              <BusyButton
+                type="submit"
+                loading={orgBusy}
+                disabled={orgBusy || mutationsBlocked}
+              >
+                Buat organisasi
+              </BusyButton>
+            </form>
+            </FormDialog>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Akun personal</CardTitle>
+              <CardDescription>
+                Creator yang tidak tergabung dalam organisasi mana pun.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <AccountList
+                accounts={personalAccounts}
+                organizations={organizations}
+                grantCounts={grantCounts}
+                session={session}
+                accountBusy={accountBusy}
+                mutationsBlocked={mutationsBlocked}
+                changeRole={changeRole}
+                changeOrganization={changeOrganization}
+                toggleStatus={toggleStatus}
+              />
+              {personalAccounts.length === 0 && (
+                <p className="py-6 text-center text-body-sm text-muted-foreground">
+                  Tidak ada akun personal.
+                </p>
+              )}
+            </CardContent>
+          </Card>
+
+          <OrgDetailDrawer
+            orgId={selectedOrg}
+            onClose={() => setSelectedOrg(null)}
+            organizations={organizations}
+            accounts={accounts}
+            accessGrants={accessGrants}
+            surveys={surveys}
+            grantCounts={grantCounts}
+            session={session}
+            accountBusy={accountBusy}
+            mutationsBlocked={mutationsBlocked}
+            changeRole={changeRole}
+            changeOrganization={changeOrganization}
+            toggleStatus={toggleStatus}
+            state={state}
+          />
+          <CrossOrgGrantsDrawer
+            filter={crossOrgFilter}
+            onClose={() => setCrossOrgFilter(null)}
+            accessGrants={accessGrants}
+            accounts={accounts}
+            surveys={surveys}
+            organizations={organizations}
+          />
         </div>
       </StateView>
     </>
