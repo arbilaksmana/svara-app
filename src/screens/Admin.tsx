@@ -560,9 +560,13 @@ export function AdminSummaryPage() {
                       </TabsList>
                     </CardAction>
                   </CardHeader>
-                  <CardContent className="px-2 sm:px-6">
+                  <CardContent className="flex flex-1 flex-col px-2 sm:px-6">
                     {RANGE_OPTIONS.map((option) => (
-                      <TabsContent key={option.value} value={option.value}>
+                      <TabsContent
+                        key={option.value}
+                        value={option.value}
+                        className="flex flex-1 flex-col"
+                      >
                         <ResponsesAreaChart stats={stats} range={option.value} />
                       </TabsContent>
                     ))}
@@ -577,7 +581,7 @@ export function AdminSummaryPage() {
                       Total respons final tiap survei.
                     </CardDescription>
                   </CardHeader>
-                  <CardContent>
+                  <CardContent className="flex flex-1 flex-col">
                     <ResponsesPerSurveyChart stats={stats} />
                   </CardContent>
                 </Card>
@@ -736,13 +740,13 @@ function ResponsesAreaChart({
   const summary = `Respons ${windowLabel} (total ${total}): ${data.map((row) => `${row.label} ${row.responses}`).join(", ")}.`;
   return (
     <>
-      <div role="img" aria-label={summary}>
+      <div role="img" aria-label={summary} className="flex flex-1 flex-col">
         {ready && (
           <ChartContainer
             config={{
               responses: { label: "Respons", color: "var(--color-chart-1)" },
             }}
-            className="aspect-auto h-[250px] w-full"
+            className="aspect-auto min-h-[250px] w-full flex-1"
           >
             <AreaChart
               data={data}
@@ -798,13 +802,13 @@ function ResponsesPerSurveyChart({ stats }: { stats: AdminStats }) {
   const summary = `Respons per survei: ${data.map((row) => `${row.name} ${row.responses}`).join(", ")}.`;
   return (
     <>
-      <div role="img" aria-label={summary}>
+      <div role="img" aria-label={summary} className="flex flex-1 flex-col">
         {ready && (
           <ChartContainer
             config={{
               responses: { label: "Respons", color: "var(--color-chart-2)" },
             }}
-            className="aspect-auto h-64 min-w-[20rem]"
+            className="aspect-auto min-h-64 min-w-[20rem] flex-1"
           >
             <BarChart
               data={data}
