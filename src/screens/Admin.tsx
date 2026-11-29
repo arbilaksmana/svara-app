@@ -1815,6 +1815,102 @@ function ProfileUrl({ value }: { value?: string }) {
   );
 }
 
+/* ---------------- Tab Survei: akses efektif anggota ---------------- */
+
+type MemberSurveyAccess = {
+  id: string;
+  account: AdminData["accounts"][number];
+  survey: AdminData["surveys"][number];
+  source: "Milik" | "Organisasi" | "Cakupan";
+  access: string;
+};
+
+const SURVEY_ACCESS_SOURCE_VARIANT: Record<
+  MemberSurveyAccess["source"],
+  "success" | "info" | "secondary"
+> = {
+  Milik: "success",
+  Organisasi: "info",
+  Cakupan: "secondary",
+};
+
+/** Kolom akses survei per anggota: identitas, judul survei (dengan pemilik bila berbeda), sumber, dan izin. */
+function memberSurveyColumns({
+  allAccounts,
+}: {
+  allAccounts: AdminData["accounts"];
+}): ColumnDef<MemberSurveyAccess>[] {
+  const ownerById = new Map(allAccounts.map((a) => [a.id, a.display_name]));
+  return [
+    {
+      id: "account",
+      accessorFn: (row) => row.account.display_name,
+      header: "Anggota",
+      cell: ({ row }) => {
+        const { account } = row.original;
+        return (
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Avatar className="size-8 bg-muted">
+              <AvatarFallback className="text-annotation font-bold text-muted-foreground">
+                {initials(account.display_name)}
+              </AvatarFallback>
+            </Avatar>
+            <div className="min-w-0">
+              <p className="truncate font-bold text-foreground">
+                {account.display_name}
+              </p>
+              <p className="text-caption text-muted-foreground">
+                {ROLE_LABEL[account.role]}
+              </p>
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      id: "survey",
+      accessorFn: (row) => row.survey.title,
+      header: "Survei",
+      cell: ({ row }) => {
+        const { account, survey } = row.original;
+        const ownerName = ownerById.get(survey.owner_id);
+        return (
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span
+              className="block max-w-64 whitespace-normal text-body-sm"
+              title={survey.title}
+            >
+              {survey.title}
+            </span>
+            {survey.owner_id !== account.id && ownerName && (
+              <span className="text-caption text-muted-foreground">
+                Pemilik: {ownerName}
+              </span>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      id: "source",
+      header: "Sumber",
+      enableSorting: false,
+      cell: ({ row }) => (
+        <Badge variant={SURVEY_ACCESS_SOURCE_VARIANT[row.original.source]}>
+          {row.original.source}
+        </Badge>
+      ),
+    },
+    {
+      accessorKey: "access",
+      header: "Akses",
+      cell: ({ row }) => (
+        <span className="text-body-sm">{row.original.access}</span>
+      ),
+    },
+  ];
+}
+
 function OrgDetailDrawer({
   orgId,
   onClose,
@@ -1874,6 +1970,83 @@ function OrgDetailDrawer({
     (g) => g.expires_at !== null && Date.parse(g.expires_at) <= Date.now(),
   ).length;
 
+  /**
+   * Survei yang benar-benar dapat diakses anggota, selaras canManageSurvey + grantFor di
+   * server: survei miliknya (selama masih anggota organisasi), seluruh survei organisasi
+   * untuk org_admin, dan grant yang masih berlaku dengan sedikitnya satu izin. Sumber yang
+   * lebih kuat menutupi yang lebih lemah untuk survei yang sama; grant kedaluwarsa atau
+   * tanpa izin tidak memberi akses sehingga tidak dihitung.
+   */
+  const memberSurveyRows = useMemo(() => {
+    if (!organization) return [];
+    const surveyById = new Map(surveys.map((s) => [s.id, s]));
+    const now = Date.now();
+    const rows: MemberSurveyAccess[] = [];
+    const orderedMembers = [...members].sort((a, b) =>
+      a.display_name.localeCompare(b.display_name, "id"),
+    );
+    for (const member of orderedMembers) {
+      const covered = new Set<string>();
+      const push = (
+        survey: AdminData["surveys"][number],
+        source: MemberSurveyAccess["source"],
+        access: string,
+      ) => {
+        if (covered.has(survey.id)) return;
+        covered.add(survey.id);
+        rows.push({
+          id: `${member.id}|${survey.id}|${source}`,
+          account: member,
+          survey,
+          source,
+          access,
+        });
+      };
+      for (const survey of surveys) {
+        if (
+          survey.owner_id === member.id &&
+          (survey.organization_id === null ||
+            survey.organization_id === organization.id)
+        ) {
+          push(survey, "Milik", "Akses penuh");
+        }
+      }
+      if (member.role === "org_admin") {
+        for (const survey of surveys) {
+          if (survey.organization_id === organization.id) {
+            push(survey, "Organisasi", "Akses penuh");
+          }
+        }
+      }
+      for (const grant of orgGrants) {
+        if (
+          grant.account_id !== member.id ||
+          !grant.survey_id ||
+          covered.has(grant.survey_id)
+        ) {
+          continue;
+        }
+        if (grant.expires_at !== null && Date.parse(grant.expires_at) <= now) {
+          continue;
+        }
+        const survey = surveyById.get(grant.survey_id);
+        if (!survey) continue;
+        const permissions = [
+          grant.can_read_individual ? "Baca" : null,
+          grant.can_export ? "Ekspor" : null,
+          grant.can_read_free_text ? "Teks bebas" : null,
+        ].filter((permission): permission is string => permission !== null);
+        if (permissions.length === 0) continue;
+        push(survey, "Cakupan", permissions.join(" · "));
+      }
+    }
+    return rows.sort(
+      (a, b) =>
+        a.account.display_name.localeCompare(b.account.display_name, "id") ||
+        a.survey.title.localeCompare(b.survey.title, "id"),
+    );
+  }, [organization, members, surveys, orgGrants]);
+
   return (
     <Sheet
       open={orgId !== null}
@@ -1898,6 +2071,9 @@ function OrgDetailDrawer({
             <TabsList className="w-full">
               <TabsTrigger value="anggota" className="flex-1">
                 Anggota
+              </TabsTrigger>
+              <TabsTrigger value="survei" className="flex-1">
+                Survei
               </TabsTrigger>
               <TabsTrigger value="cakupan" className="flex-1">
                 Cakupan izin
@@ -1928,6 +2104,28 @@ function OrgDetailDrawer({
                 caption="Anggota organisasi: peran, status, cakupan, dan aksi"
                 emptyMessage="Belum ada akun dalam organisasi ini."
                 cellClassName="px-3"
+              />
+            </TabsContent>
+            <TabsContent value="survei">
+              {members.length === 0 && (
+                <p className="mb-3 rounded-lg border border-dashed border-border p-4 text-center text-body-sm text-muted-foreground">
+                  Organisasi ini belum memiliki anggota. Survei yang dapat diakses
+                  baru berarti setelah ada anggota.
+                </p>
+              )}
+              <DataTable
+                columns={memberSurveyColumns({ allAccounts: accounts })}
+                data={memberSurveyRows}
+                compact
+                filterPlaceholder="Cari anggota atau survei"
+                filterText={(row) => {
+                  const owner = accounts.find(
+                    (a) => a.id === row.survey.owner_id,
+                  );
+                  return `${row.account.display_name} ${ROLE_LABEL[row.account.role]} ${row.survey.title} ${owner?.display_name ?? ""} ${row.source} ${row.access}`;
+                }}
+                caption="Survei yang dapat diakses anggota organisasi beserta sumber aksesnya"
+                emptyMessage="Belum ada survei yang dapat diakses anggota organisasi ini."
               />
             </TabsContent>
             <TabsContent value="cakupan">
