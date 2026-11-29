@@ -1183,8 +1183,15 @@ function GrantsEditor({
       )}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-caption text-muted-foreground">
-                {accessGrants.length} cakupan untuk{" "}
-                {new Set(accessGrants.map((grant) => grant.account_id)).size} akun
+                {Array.from(new Set(accessGrants.map((g) => g.account_id)))
+                  .map((id) => {
+                    const acc = accounts.find((a) => a.id === id);
+                    const count = accessGrants.filter(
+                      (g) => g.account_id === id,
+                    ).length;
+                    return `${acc?.display_name ?? id} — ${count} izin`;
+                  })
+                  .join(" · ") || "Belum ada cakupan"}
               </p>
               <BusyButton
                 onClick={() =>
