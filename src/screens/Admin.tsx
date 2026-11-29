@@ -1149,6 +1149,8 @@ function GrantsEditor({
   const memberIds = new Set(accounts.map((a) => a.id));
   const scopedSurveys = surveys.filter((s) => memberIds.has(s.owner_id));
   const [scopeSurvey, setScopeSurvey] = useState(scopedSurveys[0]?.id ?? "");
+  const scopeOwnerId =
+    scopedSurveys.find((s) => s.id === scopeSurvey)?.owner_id ?? null;
   const [scopeRead, setScopeRead] = useState(false);
   const [scopeExport, setScopeExport] = useState(false);
   const [scopeText, setScopeText] = useState(false);
@@ -1187,7 +1189,9 @@ function GrantsEditor({
               <BusyButton
                 onClick={() =>
                   setScopeAccount(
-                    accounts.find((a) => a.role !== "super_admin")?.id ?? null,
+                    accounts.find(
+                      (a) => a.role !== "super_admin" && a.id !== scopeOwnerId,
+                    )?.id ?? null,
                   )
                 }
               >
@@ -1309,7 +1313,10 @@ function GrantsEditor({
                     </SelectTrigger>
                     <SelectContent>
                       {accounts
-                        .filter((a) => a.role !== "super_admin")
+                        .filter(
+                          (a) =>
+                            a.role !== "super_admin" && a.id !== scopeOwnerId,
+                        )
                         .map((a) => (
                           <SelectItem key={a.id} value={a.id}>
                             {a.display_name}
@@ -1322,7 +1329,15 @@ function GrantsEditor({
                   Survei
                   <Select
                     value={scopeSurvey}
-                    onValueChange={setScopeSurvey}
+                    onValueChange={(value) => {
+                      setScopeSurvey(value);
+                      if (
+                        scopeAccount &&
+                        scopedSurveys.find((s) => s.id === value)?.owner_id === scopeAccount
+                      ) {
+                        setScopeAccount(null);
+                      }
+                    }}
                   >
                     <SelectTrigger
                       aria-label="Survei untuk cakupan baru"
