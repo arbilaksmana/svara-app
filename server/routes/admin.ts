@@ -31,10 +31,11 @@ interface GrantInput {
   can_read_individual: boolean;
   can_export: boolean;
   can_read_free_text: boolean;
-  /** BR-06: wajib diisi; tanpa tujuan, grant lintas tenant tidak dapat ditinjau. */
-  purpose: string;
+  /** BR-06: wajib diisi untuk grant baru; NULL hanya dapat diwarisi dari baris lama (pra-migrasi 021). */
+  purpose: string | null;
   expires_at: string | null;
-  granted_by: string;
+  /** Pemberi asli dipertahankan bila baris tidak berubah; NULL untuk baris lama tanpa pemberi. */
+  granted_by: string | null;
 }
 
 /**
@@ -451,45 +452,64 @@ async function replaceGrants(accountId: string, grants: GrantInput[], grantedBy:
   });
 }
 
-/** `grantedBy` adalah super admin pemanggil: pemberi grant tidak dapat dipalsukan lewat payload. */
+/**
+ * `grantedBy` adalah super admin pemanggil: pemberi grant tidak dapat dipalsukan lewat payload.
+ * `storedFor` memetakan survey_id ke baris grant yang tersimpan. Replace semantics menulis ulang
+ * seluruh baris, jadi baris yang dikirim identik dengan yang tersimpan mewarisi purpose NULL
+ * warisan (pra-migrasi 021) dan granted_by aslinya — data lama tidak mengunci akun dan provenance
+ * tidak tertimpa setiap kali izin akun disentuh. `survey_id` NULL hanya diterima bila memang sudah
+ * tersimpan: grant tanpa survei tidak memberi akses apa pun, jadi baris baru semacam itu ditolak.
+ */
 function parseGrant(
   raw: unknown,
   grantedBy: string,
-  existingExpiryFor?: (surveyId: string | null) => string | null | undefined,
+  storedFor?: (surveyId: string | null) => StoredGrantRow | undefined,
 ): GrantInput {
   if (!raw || typeof raw !== 'object') fail(422, 'validation_error', 'Data izin tidak valid.');
   const row = raw as Record<string, unknown>;
-  const purpose = typeof row.purpose === 'string' ? row.purpose.trim() : '';
-  if (purpose.length < 3 || purpose.length > 300) {
-    fail(422, 'validation_error', 'purpose grant wajib diisi 3-300 karakter.');
-  }
   const surveyId = typeof row.survey_id === 'string' && row.survey_id ? row.survey_id : null;
-  const unchanged =
-    existingExpiryFor !== undefined &&
+  const stored = storedFor?.(surveyId);
+  if (surveyId === null && stored === undefined) {
+    fail(422, 'validation_error', 'survey_id grant wajib diisi.');
+  }
+  let purpose: string | null;
+  if (row.purpose === null || row.purpose === undefined) {
+    if (stored === undefined) {
+      fail(422, 'validation_error', 'purpose grant wajib diisi 3-300 karakter.');
+    }
+    purpose = stored.purpose;
+  } else {
+    purpose = typeof row.purpose === 'string' ? row.purpose.trim() : '';
+    if (purpose.length < 3 || purpose.length > 300) {
+      fail(422, 'validation_error', 'purpose grant wajib diisi 3-300 karakter.');
+    }
+  }
+  const canReadIndividual = asBoolean(row.can_read_individual, false);
+  const canExport = asBoolean(row.can_export, false);
+  const canReadFreeText = asBoolean(row.can_read_free_text, false);
+  // Kedaluwarsa yang tidak berubah dari baris yang sudah ada bukan pemberian izin baru: replace
+  // semantics menulis ulang seluruh baris, jadi menolaknya di sini membuat grant kedaluwarsa mustahil disunting.
+  const expiryUnchanged =
+    stored !== undefined &&
     typeof row.expires_at === 'string' &&
-    row.expires_at.trim() === (existingExpiryFor(surveyId) ?? '');
+    row.expires_at.trim() === (stored.expires_at ?? '');
+  const expiresAt = grantExpiry(row.expires_at, expiryUnchanged);
+  const rowUnchanged =
+    stored !== undefined &&
+    purpose === stored.purpose &&
+    expiresAt === stored.expires_at &&
+    canReadIndividual === (stored.can_read_individual === 1) &&
+    canExport === (stored.can_export === 1) &&
+    canReadFreeText === (stored.can_read_free_text === 1);
   return {
     survey_id: surveyId,
-    can_read_individual: asBoolean(row.can_read_individual, false),
-    can_export: asBoolean(row.can_export, false),
-    can_read_free_text: asBoolean(row.can_read_free_text, false),
+    can_read_individual: canReadIndividual,
+    can_export: canExport,
+    can_read_free_text: canReadFreeText,
     purpose,
-    expires_at: grantExpiry(row.expires_at, unchanged),
-    granted_by: grantedBy,
+    expires_at: expiresAt,
+    granted_by: rowUnchanged && stored ? stored.granted_by : grantedBy,
   };
-}
-
-/** Peta expires_at tersimpan per akun+survei, untuk membedakan baris baru dari tulis-ulang yang tidak berubah. */
-async function existingExpiries(accountIds: string[]): Promise<Map<string, string | null>> {
-  const map = new Map<string, string | null>();
-  for (const accountId of accountIds) {
-    const rows = await all<{ survey_id: string | null; expires_at: string | null }>(
-      'SELECT survey_id, expires_at FROM access_grants WHERE account_id = ?',
-      accountId,
-    );
-    for (const row of rows) map.set(`${accountId}|${row.survey_id ?? ''}`, row.expires_at);
-  }
-  return map;
 }
 
 adminRouter.put('/admin/grants/:id', async (req: AuthedRequest, res: Response) => {
@@ -497,11 +517,13 @@ adminRouter.put('/admin/grants/:id', async (req: AuthedRequest, res: Response) =
     const grantedBy = req.account!.id;
     const accountId = pathParam(req, 'id');
     const raw: unknown[] = Array.isArray(req.body?.grants) ? (req.body.grants as unknown[]) : [];
-    const existing = await existingExpiries([accountId]);
-    const grants = raw.map((item) =>
-      parseGrant(item, grantedBy, (surveyId) => existing.get(`${accountId}|${surveyId ?? ''}`)),
-    );
     const stored = (await storedGrantsFor([accountId])).get(accountId) ?? [];
+    const storedBySurvey = new Map(
+      stored.map((row) => [row.survey_id ?? '', row] as const),
+    );
+    const grants = raw.map((item) =>
+      parseGrant(item, grantedBy, (surveyId) => storedBySurvey.get(surveyId ?? '')),
+    );
     await replaceGrants(accountId, grants, grantedBy);
     const removed = removedGrantRows(stored, grants);
     await audit(req, 'Ubah izin akses', pathParam(req, 'id'), 'berhasil', {
@@ -538,12 +560,19 @@ adminRouter.put('/admin/grants', async (req: AuthedRequest, res: Response) => {
         )
       : [];
     for (const account of known) rejectSelfGrant(account.id, grantedBy, account.role);
-    const existing = await existingExpiries(accountIds);
     const stored = await storedGrantsFor(accountIds);
+    const storedByAccount = new Map(
+      [...stored.entries()].map(([accountId, rows]) => [
+        accountId,
+        new Map(rows.map((row) => [row.survey_id ?? '', row] as const)),
+      ]),
+    );
     const byAccount = new Map<string, GrantInput[]>(
       [...rawByAccount].map(([accountId, items]) => [
         accountId,
-        items.map((item) => parseGrant(item, grantedBy, (surveyId) => existing.get(`${accountId}|${surveyId ?? ""}`))),
+        items.map((item) =>
+          parseGrant(item, grantedBy, (surveyId) => storedByAccount.get(accountId)?.get(surveyId ?? '')),
+        ),
       ] as const),
     );
     await withTx(async () => {

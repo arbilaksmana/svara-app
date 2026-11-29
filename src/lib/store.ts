@@ -438,15 +438,23 @@ export async function saveGrants(next: Record<string, GrantState>): Promise<void
     can_read_individual: boolean;
     can_export: boolean;
     can_read_free_text: boolean;
-    purpose: string;
+    purpose: string | null;
     expires_at: string | null;
   }>>();
+  const changedAccounts = new Set<string>();
   for (const grant of adminData.accessGrants) {
     const state = next[grant.id] ?? {
       read: grant.can_read_individual,
       export: grant.can_export,
       text: grant.can_read_free_text,
     };
+    if (
+      state.read !== grant.can_read_individual ||
+      state.export !== grant.can_export ||
+      state.text !== grant.can_read_free_text
+    ) {
+      changedAccounts.add(grant.account_id);
+    }
     const list = byAccount.get(grant.account_id) ?? [];
     list.push({
       survey_id: grant.survey_id,
@@ -454,12 +462,15 @@ export async function saveGrants(next: Record<string, GrantState>): Promise<void
       can_export: state.export,
       can_read_free_text: state.text,
       // Replace semantics memvalidasi ulang setiap baris: purpose/expires_at grant lama wajib ikut.
-      purpose: grant.purpose ?? '',
-      expires_at: grant.expires_at ?? null,
+      // purpose NULL warisan dikirim apa adanya — server mewarisinya dari baris tersimpan.
+      purpose: grant.purpose,
+      expires_at: grant.expires_at,
     });
     byAccount.set(grant.account_id, list);
   }
+  // Akun tanpa perubahan tidak perlu di-PUT: replace semantics tetap menulis ulang barisnya.
   for (const [accountId, list] of byAccount) {
+    if (!changedAccounts.has(accountId)) continue;
     await api.adminSaveGrants(accountId, list);
   }
   grants = { ...next };

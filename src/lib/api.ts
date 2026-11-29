@@ -363,7 +363,7 @@ export async function adminSaveGrants(
     can_read_individual: boolean;
     can_export: boolean;
     can_read_free_text: boolean;
-    purpose: string;
+    purpose: string | null;
     expires_at: string | null;
   }>,
 ): Promise<void> {

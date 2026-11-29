@@ -1200,13 +1200,13 @@ function grantColumns({
       accessorFn: (g) =>
         g.survey_id
           ? (surveyById.get(g.survey_id)?.title ?? g.survey_id)
-          : "Semua survei",
+          : "Tanpa survei",
       header: "Survei",
       cell: ({ row }) => {
         const g = row.original;
         const title = g.survey_id
           ? (surveyById.get(g.survey_id)?.title ?? g.survey_id)
-          : "Semua survei";
+          : "Tanpa survei";
         return (
           <span
             className="block max-w-52 whitespace-normal text-body-sm"
@@ -1296,7 +1296,7 @@ function grantColumns({
         const acc = accountById.get(g.account_id);
         const surveyTitle = g.survey_id
           ? (surveyById.get(g.survey_id)?.title ?? g.survey_id)
-          : "semua survei";
+          : "tanpa survei";
         return (
           <div className="flex justify-end">
             <Tooltip>
@@ -1358,8 +1358,9 @@ function GrantsEditor({
   const memberIds = new Set(accounts.map((a) => a.id));
   const scopedSurveys = surveys.filter((s) => memberIds.has(s.owner_id));
   const [scopeSurvey, setScopeSurvey] = useState(scopedSurveys[0]?.id ?? "");
-  const scopeOwnerId =
-    scopedSurveys.find((s) => s.id === scopeSurvey)?.owner_id ?? null;
+  const scopeSurveyRow = scopedSurveys.find((s) => s.id === scopeSurvey);
+  const scopeOwnerId = scopeSurveyRow?.owner_id ?? null;
+  const scopeSurveyOrgId = scopeSurveyRow?.organization_id ?? null;
   const [scopeRead, setScopeRead] = useState(false);
   const [scopeExport, setScopeExport] = useState(false);
   const [scopeText, setScopeText] = useState(false);
@@ -1413,8 +1414,8 @@ function GrantsEditor({
           can_read_individual: current.read,
           can_export: current.export,
           can_read_free_text: current.text,
-          purpose: g.purpose ?? "",
-          expires_at: g.expires_at ?? null,
+          purpose: g.purpose,
+          expires_at: g.expires_at,
         };
       });
     void adminSaveGrants(target.account_id, rows)
@@ -1492,7 +1493,7 @@ function GrantsEditor({
                 filterText={(g) => {
                   const acc = accounts.find((a) => a.id === g.account_id);
                   const survey = surveys.find((s) => s.id === g.survey_id);
-                  return `${acc?.display_name ?? g.account_id} ${acc ? ROLE_LABEL[acc.role] : ""} ${survey?.title ?? "semua survei"} ${g.purpose ?? ""} ${g.can_read_individual ? "baca" : ""} ${g.can_export ? "ekspor" : ""} ${g.can_read_free_text ? "teks bebas" : ""}`;
+                  return `${acc?.display_name ?? g.account_id} ${acc ? ROLE_LABEL[acc.role] : ""} ${survey?.title ?? "tanpa survei"} ${g.purpose ?? ""} ${g.can_read_individual ? "baca" : ""} ${g.can_export ? "ekspor" : ""} ${g.can_read_free_text ? "teks bebas" : ""}`;
                 }}
                 caption="Cakupan izin: akun, survei, izin, tujuan, dan masa berlaku"
                 emptyMessage="Tidak ada cakupan yang cocok dengan pencarian."
@@ -1510,7 +1511,20 @@ function GrantsEditor({
                   Akun
                   <Select
                     value={scopeAccount ?? ""}
-                    onValueChange={setScopeAccount}
+                    onValueChange={(value) => {
+                      setScopeAccount(value);
+                      // Survei milik akun terpilih tidak ditawarkan; bila sedang terpilih,
+                      // pindahkan ke survei pertama yang bukan miliknya.
+                      if (
+                        scopedSurveys.find((s) => s.id === scopeSurvey)
+                          ?.owner_id === value
+                      ) {
+                        setScopeSurvey(
+                          scopedSurveys.find((s) => s.owner_id !== value)?.id ??
+                            "",
+                        );
+                      }
+                    }}
                   >
                     <SelectTrigger
                       aria-label="Akun untuk cakupan baru"
@@ -1520,10 +1534,19 @@ function GrantsEditor({
                     </SelectTrigger>
                     <SelectContent>
                       {accounts
-                        .filter(
-                          (a) =>
-                            a.role !== "super_admin" && a.id !== scopeOwnerId,
-                        )
+                        .filter((a) => {
+                          if (a.role === "super_admin" || a.id === scopeOwnerId) {
+                            return false;
+                          }
+                          // org_admin sudah mengelola seluruh survei organisasinya;
+                          // grant untuk survei itu tidak menambah akses apa pun.
+                          return !(
+                            a.role === "org_admin" &&
+                            a.organization_id != null &&
+                            scopeSurveyOrgId != null &&
+                            a.organization_id === scopeSurveyOrgId
+                          );
+                        })
                         .map((a) => (
                           <SelectItem key={a.id} value={a.id}>
                             {a.display_name}
@@ -1534,18 +1557,7 @@ function GrantsEditor({
                 </label>
                 <label className="flex min-w-0 flex-col gap-1 text-caption font-bold text-muted-foreground">
                   Survei
-                  <Select
-                    value={scopeSurvey}
-                    onValueChange={(value) => {
-                      setScopeSurvey(value);
-                      if (
-                        scopeAccount &&
-                        scopedSurveys.find((s) => s.id === value)?.owner_id === scopeAccount
-                      ) {
-                        setScopeAccount(null);
-                      }
-                    }}
-                  >
+                  <Select value={scopeSurvey} onValueChange={setScopeSurvey}>
                     <SelectTrigger
                       aria-label="Survei untuk cakupan baru"
                       className="h-11 w-full min-w-0 font-normal"
@@ -1553,11 +1565,13 @@ function GrantsEditor({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {scopedSurveys.map((survey) => (
-                        <SelectItem key={survey.id} value={survey.id}>
-                          {survey.title} — {ownerById.get(survey.owner_id) ?? "pemilik tidak dikenal"}
-                        </SelectItem>
-                      ))}
+                      {scopedSurveys
+                        .filter((s) => s.owner_id !== scopeAccount)
+                        .map((survey) => (
+                          <SelectItem key={survey.id} value={survey.id}>
+                            {survey.title} — {ownerById.get(survey.owner_id) ?? "pemilik tidak dikenal"}
+                          </SelectItem>
+                        ))}
                     </SelectContent>
                   </Select>
                 </label>
@@ -1647,8 +1661,8 @@ function GrantsEditor({
                         can_read_individual: current.read,
                         can_export: current.export,
                         can_read_free_text: current.text,
-                        purpose: grant.purpose ?? "",
-                        expires_at: grant.expires_at ?? null,
+                        purpose: grant.purpose,
+                        expires_at: grant.expires_at,
                       };
                     });
                   const purpose = scopePurpose.trim();
@@ -1712,7 +1726,7 @@ function GrantsEditor({
               title="Cabut cakupan izin?"
               description={
                 revokeTarget
-                  ? `${revokeAccount?.display_name ?? revokeTarget.account_id} — ${revokeSurvey?.title ?? revokeTarget.survey_id ?? "semua survei"}. Akses langsung dicabut dan tindakan ini tercatat di log audit.`
+                  ? `${revokeAccount?.display_name ?? revokeTarget.account_id} — ${revokeSurvey?.title ?? revokeTarget.survey_id ?? "tanpa survei"}. Akses langsung dicabut dan tindakan ini tercatat di log audit.`
                   : ""
               }
               onClose={() => {
@@ -1973,10 +1987,12 @@ function OrgDetailDrawer({
   /**
    * Survei yang benar-benar dapat diakses anggota, selaras canManageSurvey + grantFor di
    * server: survei miliknya (selama masih anggota organisasi), seluruh survei organisasi
-   * untuk org_admin, dan grant yang masih berlaku dengan sedikitnya satu izin. Sumber yang
-   * lebih kuat menutupi yang lebih lemah untuk survei yang sama; grant kedaluwarsa atau
-   * tanpa izin tidak memberi akses sehingga tidak dihitung.
+   * untuk org_admin, dan grant yang masih berlaku. Grant tanpa centang izin tetap memberi
+   * akses metadata dan — selama survei mengizinkan hasil — agregat, jadi tetap ditampilkan.
+   * Sumber yang lebih kuat menutupi yang lebih lemah untuk survei yang sama; grant
+   * kedaluwarsa tidak memberi akses sehingga tidak dihitung.
    */
+  const { settings: surveySettings } = useStore();
   const memberSurveyRows = useMemo(() => {
     if (!organization) return [];
     const surveyById = new Map(surveys.map((s) => [s.id, s]));
@@ -2036,8 +2052,15 @@ function OrgDetailDrawer({
           grant.can_export ? "Ekspor" : null,
           grant.can_read_free_text ? "Teks bebas" : null,
         ].filter((permission): permission is string => permission !== null);
-        if (permissions.length === 0) continue;
-        push(survey, "Cakupan", permissions.join(" · "));
+        push(
+          survey,
+          "Cakupan",
+          permissions.length > 0
+            ? permissions.join(" · ")
+            : surveySettings[survey.id]?.allowResults
+              ? "Hasil agregat"
+              : "Metadata survei",
+        );
       }
     }
     return rows.sort(
@@ -2045,7 +2068,33 @@ function OrgDetailDrawer({
         a.account.display_name.localeCompare(b.account.display_name, "id") ||
         a.survey.title.localeCompare(b.survey.title, "id"),
     );
-  }, [organization, members, surveys, orgGrants]);
+  }, [organization, members, surveys, orgGrants, surveySettings]);
+
+  /**
+   * Grant yang dipegang akun di luar anggota organisasi ke survei organisasi ini. Tabel
+   * Cakupan hanya memuat grant milik anggota, jadi cakupan masuk perlu ditampilkan terpisah
+   * agar akses ke survei organisasi dapat ditinjau penuh dari satu tempat.
+   */
+  const incomingGrants = useMemo(() => {
+    if (!organization) return [];
+    const orgBySurvey = new Map(
+      surveys.map((s) => [s.id, s.organization_id ?? null] as const),
+    );
+    return accessGrants
+      .filter((g) => {
+        if (memberIds.has(g.account_id) || !g.survey_id) return false;
+        return orgBySurvey.get(g.survey_id) === organization.id;
+      })
+      .sort(
+        (a, b) =>
+          (accounts.find((x) => x.id === a.account_id)?.display_name ?? "")
+            .localeCompare(
+              accounts.find((x) => x.id === b.account_id)?.display_name ?? "",
+              "id",
+            ) ||
+          (a.survey_id ?? "").localeCompare(b.survey_id ?? "", "id"),
+      );
+  }, [organization, accessGrants, memberIds, surveys, accounts]);
 
   return (
     <Sheet
@@ -2143,6 +2192,76 @@ function OrgDetailDrawer({
                 mutationsBlocked={mutationsBlocked}
                 state={state}
               />
+              {incomingGrants.length > 0 && (
+                <div className="mt-5 flex flex-col gap-3">
+                  <div className="flex flex-col gap-1">
+                    <p className="text-body-sm font-bold text-foreground">
+                      Cakupan masuk dari luar organisasi
+                    </p>
+                    <p className="text-caption text-muted-foreground">
+                      Akun di luar anggota organisasi ini memegang grant ke
+                      survei organisasi. Perubahannya dilakukan dari drawer
+                      organisasi pemegang akun.
+                    </p>
+                  </div>
+                  <ul className="flex flex-col gap-2">
+                    {incomingGrants.map((g) => {
+                      const account = accounts.find((a) => a.id === g.account_id);
+                      const accountOrg = account?.organization_id
+                        ? organizations.find(
+                            (o) => o.id === account.organization_id,
+                          )
+                        : null;
+                      const survey = surveys.find((s) => s.id === g.survey_id);
+                      const expired =
+                        g.expires_at !== null &&
+                        Date.parse(g.expires_at) <= Date.now();
+                      return (
+                        <li
+                          key={g.id}
+                          className="flex flex-col gap-2 rounded-lg border border-border p-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-bold text-foreground">
+                              {account?.display_name ?? g.account_id}
+                            </p>
+                            <span className="text-body-sm text-foreground">
+                              {survey?.title ?? g.survey_id}
+                            </span>
+                          </div>
+                          <p className="text-caption text-muted-foreground">
+                            {accountOrg?.name ?? "Tanpa organisasi"}
+                          </p>
+                          <div className="flex flex-wrap gap-1">
+                            {g.can_read_individual && (
+                              <Badge variant="outline">Baca respons</Badge>
+                            )}
+                            {g.can_export && (
+                              <Badge variant="outline">Ekspor</Badge>
+                            )}
+                            {g.can_read_free_text && (
+                              <Badge variant="outline">Teks bebas</Badge>
+                            )}
+                          </div>
+                          <p className="text-body-sm text-muted-foreground">
+                            {g.purpose ?? "—"}
+                          </p>
+                          <p className="text-caption text-muted-foreground">
+                            {g.expires_at
+                              ? `Berlaku hingga ${formatWIBDate(g.expires_at)}`
+                              : "Tanpa batas waktu"}
+                            {expired && (
+                              <Badge variant="danger" className="ml-2">
+                                Kedaluwarsa
+                              </Badge>
+                            )}
+                          </p>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
             </TabsContent>
             <TabsContent value="profil" className="flex flex-col gap-4">
               <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
@@ -2274,7 +2393,7 @@ function CrossOrgGrantsDrawer({
                     <Badge variant="secondary">
                       {g.survey_id
                         ? (surveyById.get(g.survey_id)?.title ?? g.survey_id)
-                        : "Semua survei"}
+                        : "Tanpa survei"}
                     </Badge>
                   </div>
                   <p className="text-caption text-muted-foreground">

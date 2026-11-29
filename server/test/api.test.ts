@@ -2249,6 +2249,113 @@ test('PUT /admin/grants/:id mencabut baris yang tidak dikirim dan mencatatnya di
   }
 });
 
+test('PUT /admin/grants/:id mewarisi baris warisan dan menolak survey_id NULL baru', async () => {
+  const admin = await session('admin@svara.local');
+  const stored = new Client({ connectionString: databaseUrl });
+  await stored.connect();
+  const grantRows = async () =>
+    (
+      await stored.query<{
+        survey_id: string | null;
+        purpose: string | null;
+        expires_at: string | null;
+        granted_by: string | null;
+        can_read_individual: number;
+        can_export: number;
+        can_read_free_text: number;
+      }>(
+        'SELECT survey_id, purpose, expires_at, granted_by, can_read_individual, can_export, can_read_free_text FROM access_grants WHERE account_id = $1 ORDER BY survey_id NULLS FIRST',
+        ['u_petugas'],
+      )
+    ).rows;
+  const original = await grantRows();
+  assert.ok(original.length > 0, 'seed harus memberi grant pada u_petugas');
+  try {
+    // Baris warisan pra-migrasi 021: purpose NULL dan granted_by yang tidak dapat ditulis klien.
+    await stored.query(
+      `INSERT INTO access_grants (id, account_id, survey_id, can_read_individual, can_export, can_read_free_text, purpose, expires_at, granted_by)
+       VALUES ('g_waris', 'u_petugas', 's_demo2', 1, 0, 0, NULL, NULL, 'u_kuno')`,
+    );
+
+    // Klien mengirim ulang seluruh baris akun dengan purpose NULL: baris warisan mewarisi
+    // purpose tersimpan dan granted_by aslinya karena tidak ada yang berubah.
+    const kept = await call('/admin/grants/u_petugas', {
+      method: 'PUT',
+      cookie: admin,
+      body: {
+        grants: [
+          {
+            survey_id: 's_demo1',
+            can_read_individual: true,
+            can_export: true,
+            can_read_free_text: true,
+            purpose: 'Pendampingan kelas uji',
+            expires_at: '2027-12-31T00:00:00Z',
+          },
+          { survey_id: 's_demo2', can_read_individual: true, purpose: null },
+        ],
+      },
+    });
+    assert.equal(kept.status, 200, kept.text);
+    const afterKeep = (await grantRows()).find((row) => row.survey_id === 's_demo2');
+    assert.equal(afterKeep?.purpose, null, 'purpose NULL warisan tidak boleh menggagalkan penyimpanan');
+    assert.equal(afterKeep?.granted_by, 'u_kuno', 'baris tak berubah mempertahankan pemberi asli');
+
+    // Mengubah satu izin menjadikan baris itu "berubah": pemberi tercatat sebagai admin pemanggil.
+    const changed = await call('/admin/grants/u_petugas', {
+      method: 'PUT',
+      cookie: admin,
+      body: {
+        grants: [
+          {
+            survey_id: 's_demo1',
+            can_read_individual: true,
+            can_export: true,
+            can_read_free_text: true,
+            purpose: 'Pendampingan kelas uji',
+            expires_at: '2027-12-31T00:00:00Z',
+          },
+          { survey_id: 's_demo2', can_read_individual: true, can_export: true, purpose: null },
+        ],
+      },
+    });
+    assert.equal(changed.status, 200, changed.text);
+    const afterChange = (await grantRows()).find((row) => row.survey_id === 's_demo2');
+    assert.equal(afterChange?.purpose, null, 'purpose warisan tetap NULL walau izin berubah');
+    assert.equal(afterChange?.granted_by, 'u_admin', 'baris berubah mencatat pemberi baru');
+
+    // survey_id NULL tidak memberi akses apa pun; hanya baris warisan yang boleh mempertahankannya.
+    const nullSurvey = await call('/admin/grants/u_petugas', {
+      method: 'PUT',
+      cookie: admin,
+      body: {
+        grants: [
+          { survey_id: 's_demo1', can_read_individual: true, purpose: 'Uji null' },
+          { survey_id: null, can_read_individual: true, purpose: 'Uji null' },
+        ],
+      },
+    });
+    assert.equal(nullSurvey.status, 422, 'survey_id NULL untuk grant baru harus ditolak');
+  } finally {
+    await call('/admin/grants/u_petugas', {
+      method: 'PUT',
+      cookie: admin,
+      body: {
+        grants: original.map((row) => ({
+          survey_id: row.survey_id,
+          can_read_individual: row.can_read_individual === 1,
+          can_export: row.can_export === 1,
+          can_read_free_text: row.can_read_free_text === 1,
+          purpose: row.purpose ?? 'Tujuan seed',
+          expires_at:
+            row.expires_at && Date.parse(row.expires_at) > Date.now() ? row.expires_at : null,
+        })),
+      },
+    });
+    await stored.end();
+  }
+});
+
 test('Lingkup organisasi: pemilik, org_admin, dan isolasi antar organisasi', async () => {
   const orgAdmin = await session('orgadmin@svara.local');
   const otherOrgAdmin = await session('creator.b@svara.local');
