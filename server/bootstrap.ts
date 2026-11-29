@@ -126,6 +126,13 @@ interface OrganizationRow {
   id: string;
   name: string;
   organization_type: string;
+  policy_url: string;
+  terms_url: string;
+  retention_days: number | null;
+  data_request_contact: string | null;
+  cross_border_transfer: number | null;
+  notice_version: string;
+  created_at: string;
 }
 
 interface AuditRow {
@@ -192,7 +199,7 @@ export interface BootstrapPayload {
   settings: Record<string, { allowResults: boolean; allowIndividual: boolean; consentRequired: string }>;
   grants: unknown[];
   accounts: unknown[];
-  organizations: Array<{ id: string; name: string; organization_type: string }>;
+  organizations: OrganizationRow[];
   auditLogs: unknown[];
   integrationEvents: unknown[];
   dataRequests: unknown[];
@@ -347,7 +354,9 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
   // Daftar organisasi hanya untuk super_admin: dipakai layar akun untuk menetapkan lingkup akun.
   const organizations =
     account.role === 'super_admin'
-      ? await all<OrganizationRow>('SELECT id, name, organization_type FROM organizations ORDER BY name')
+      ? await all<OrganizationRow>(
+          'SELECT id, name, organization_type, policy_url, terms_url, retention_days, data_request_contact, cross_border_transfer, notice_version, created_at FROM organizations ORDER BY name',
+        )
       : [];
   const auditLogs =
     account.role === 'super_admin'

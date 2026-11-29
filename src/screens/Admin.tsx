@@ -1,6 +1,14 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type Dispatch,
+  type FormEvent,
+  type ReactNode,
+  type SetStateAction,
+} from "react";
 import { Shell } from "../components/Shell";
 import {
   ActionLink,
@@ -137,6 +145,7 @@ import {
   ROLE_LABEL,
 } from "../lib/labels";
 import type {
+  AccessGrant,
   Account,
   AuditLog,
   AuditOutcome,
@@ -274,6 +283,7 @@ function accountColumns({
   onChangeRole,
   onChangeOrganization,
   onToggleStatus,
+  includeOrganization = true,
 }: {
   organizations: OrganizationSummary[];
   /** Jumlah grant baca/ekspor per ID akun, dihitung sekali oleh pemanggil. */
@@ -284,6 +294,8 @@ function accountColumns({
   onChangeRole: (accountId: string, displayName: string, chosen: string) => void;
   onChangeOrganization: (accountId: string, displayName: string, chosen: string) => void;
   onToggleStatus: (accountId: string, displayName: string, current: string) => void;
+  /** False: tanpa kolom Organisasi, untuk tabel anggota di dalam drawer satu organisasi. */
+  includeOrganization?: boolean;
 }): ColumnDef<Account>[] {
   return [
     {
@@ -346,46 +358,50 @@ function accountColumns({
         );
       },
     },
-    {
-      accessorKey: "organization_id",
-      header: "Organisasi",
-      cell: ({ row }) => {
-        const account = row.original;
-        return (
-          <Select
-            value={account.organization_id ?? "__none"}
-            onValueChange={(value) =>
-              onChangeOrganization(
-                account.id,
-                account.display_name,
-                value === "__none" ? "" : value,
-              )
-            }
-            disabled={
-              accountBusy === account.id ||
-              sessionId === account.id ||
-              mutationsBlocked ||
-              account.role === "super_admin"
-            }
-          >
-            <SelectTrigger
-              aria-label={`Organisasi ${account.display_name}`}
-              className="h-11 w-56"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__none">Tanpa organisasi</SelectItem>
-              {organizations.map((organization) => (
-                <SelectItem key={organization.id} value={organization.id}>
-                  {organization.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        );
-      },
-    },
+    ...(includeOrganization
+      ? [
+          {
+            accessorKey: "organization_id",
+            header: "Organisasi",
+            cell: ({ row }) => {
+              const account = row.original;
+              return (
+                <Select
+                  value={account.organization_id ?? "__none"}
+                  onValueChange={(value) =>
+                    onChangeOrganization(
+                      account.id,
+                      account.display_name,
+                      value === "__none" ? "" : value,
+                    )
+                  }
+                  disabled={
+                    accountBusy === account.id ||
+                    sessionId === account.id ||
+                    mutationsBlocked ||
+                    account.role === "super_admin"
+                  }
+                >
+                  <SelectTrigger
+                    aria-label={`Organisasi ${account.display_name}`}
+                    className="h-11 w-56"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none">Tanpa organisasi</SelectItem>
+                    {organizations.map((organization) => (
+                      <SelectItem key={organization.id} value={organization.id}>
+                        {organization.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              );
+            },
+          } satisfies ColumnDef<Account>,
+        ]
+      : []),
     {
       accessorKey: "status",
       header: "Status",
@@ -948,11 +964,10 @@ function AccountList({
   changeRole,
   changeOrganization,
   toggleStatus,
-  cardsOnly = false,
-}: AccountListProps & { cardsOnly?: boolean }) {
+}: AccountListProps) {
   return (
     <>
-              <div className={cardsOnly ? "hidden" : "hidden lg:block"}>
+              <div className="hidden lg:block">
                 <DataTable
                   columns={accountColumns({
                     organizations,
@@ -980,7 +995,7 @@ function AccountList({
                 />
               </div>
 
-              <ul className={cardsOnly ? "flex flex-col gap-3" : "flex flex-col gap-3 lg:hidden"}>
+              <ul className="flex flex-col gap-3 lg:hidden">
               {accounts.map((a) => (
                 <li
                   key={a.id}
@@ -1113,6 +1128,154 @@ function AccountList({
 
 /* ---------- Editor cakupan izin per organisasi ---------- */
 
+/** Status centang izin sementara sebelum "Simpan izin" menulisnya ke server. */
+type GrantPermissions = { read: boolean; export: boolean; text: boolean };
+
+/** Kolom tabel cakupan izin: akun, survei, tiga izin, tujuan, dan masa berlaku. */
+function grantColumns({
+  accounts,
+  surveys,
+  grants,
+  setGrants,
+}: {
+  accounts: AdminData["accounts"];
+  surveys: AdminData["surveys"];
+  grants: Record<string, GrantPermissions>;
+  setGrants: Dispatch<SetStateAction<Record<string, GrantPermissions>>>;
+}): ColumnDef<AccessGrant>[] {
+  const accountById = new Map(accounts.map((a) => [a.id, a]));
+  const surveyById = new Map(surveys.map((s) => [s.id, s]));
+  const toggle = (g: AccessGrant, key: keyof GrantPermissions, value: boolean) => {
+    setGrants((prev) => ({
+      ...prev,
+      [g.id]: {
+        ...(prev[g.id] ?? {
+          read: g.can_read_individual,
+          export: g.can_export,
+          text: g.can_read_free_text,
+        }),
+        [key]: value,
+      },
+    }));
+  };
+  return [
+    {
+      id: "account",
+      accessorFn: (g) =>
+        accountById.get(g.account_id)?.display_name ?? g.account_id,
+      header: "Akun",
+      cell: ({ row }) => {
+        const g = row.original;
+        const acc = accountById.get(g.account_id);
+        return (
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Avatar className="size-8 bg-muted">
+              <AvatarFallback className="text-annotation font-bold text-muted-foreground">
+                {initials(acc?.display_name ?? g.account_id)}
+              </AvatarFallback>
+            </Avatar>
+            <div className="min-w-0">
+              <p className="truncate font-bold text-foreground">
+                {acc?.display_name ?? g.account_id}
+              </p>
+              <p className="text-caption text-muted-foreground">
+                {acc ? ROLE_LABEL[acc.role] : "Akun tidak ditemukan"}
+              </p>
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      id: "survey",
+      accessorFn: (g) =>
+        g.survey_id
+          ? (surveyById.get(g.survey_id)?.title ?? g.survey_id)
+          : "Semua survei",
+      header: "Survei",
+      cell: ({ row }) => {
+        const g = row.original;
+        const title = g.survey_id
+          ? (surveyById.get(g.survey_id)?.title ?? g.survey_id)
+          : "Semua survei";
+        return (
+          <span className="block max-w-56 truncate text-body-sm" title={title}>
+            {title}
+          </span>
+        );
+      },
+    },
+    {
+      id: "permissions",
+      header: "Izin",
+      cell: ({ row }) => {
+        const g = row.original;
+        const current = grants[g.id] ?? {
+          read: g.can_read_individual,
+          export: g.can_export,
+          text: g.can_read_free_text,
+        };
+        return (
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+            <CheckboxField
+              id={`${g.id}-read`}
+              label="Baca respons"
+              checked={current.read}
+              onChange={(v) => toggle(g, "read", v)}
+            />
+            <CheckboxField
+              id={`${g.id}-export`}
+              label="Ekspor"
+              checked={current.export}
+              onChange={(v) => toggle(g, "export", v)}
+            />
+            <CheckboxField
+              id={`${g.id}-text`}
+              label="Teks bebas"
+              checked={current.text}
+              onChange={(v) => toggle(g, "text", v)}
+            />
+          </div>
+        );
+      },
+    },
+    {
+      accessorKey: "purpose",
+      header: "Tujuan",
+      cell: ({ row }) =>
+        row.original.purpose ? (
+          <span
+            className="block max-w-52 truncate text-body-sm text-muted-foreground"
+            title={row.original.purpose}
+          >
+            {row.original.purpose}
+          </span>
+        ) : (
+          <span className="text-muted-foreground">—</span>
+        ),
+    },
+    {
+      accessorKey: "expires_at",
+      header: "Berlaku",
+      cell: ({ row }) => {
+        const g = row.original;
+        const expired =
+          g.expires_at !== null && Date.parse(g.expires_at) <= Date.now();
+        return (
+          <div className="flex flex-col gap-1">
+            <span className="text-body-sm">
+              {g.expires_at
+                ? formatWIBDate(g.expires_at)
+                : "Tanpa batas waktu"}
+            </span>
+            {expired && <Badge variant="danger">Kedaluwarsa</Badge>}
+          </div>
+        );
+      },
+    },
+  ];
+}
+
 function GrantsEditor({
   accessGrants,
   accounts,
@@ -1212,92 +1375,22 @@ function GrantsEditor({
                 ke satu survei.
               </p>
             )}
-            <div className="grid gap-3 xl:grid-cols-2">
-            {accessGrants.map((g) => {
-              const acc = accounts.find((a) => a.id === g.account_id);
-              const survey = surveys.find((s) => s.id === g.survey_id);
-              const current = grants[g.id] ?? {
-                read: false,
-                export: false,
-                text: false,
-              };
-              return (
-                <article
-                  key={g.id}
-                  className="flex flex-col gap-3 rounded-lg border border-border p-4"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <Avatar className="size-8 bg-muted">
-                        <AvatarFallback className="text-annotation font-bold text-muted-foreground">
-                          {initials(acc?.display_name ?? g.account_id)}
-                        </AvatarFallback>
-                      </Avatar>
-                      <div className="min-w-0">
-                        <p className="truncate text-body font-bold text-foreground">
-                          {acc?.display_name ?? g.account_id}
-                        </p>
-                        <p className="text-caption text-muted-foreground">
-                          {acc ? ROLE_LABEL[acc.role] : "Akun tidak ditemukan"}
-                        </p>
-                      </div>
-                    </div>
-                    <Badge variant="outline" className="max-w-60">
-                      <span className="truncate">
-                        {survey?.title ?? "Semua survei"}
-                      </span>
-                    </Badge>
-                  </div>
-                  <Separator />
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-caption text-muted-foreground">
-                    {g.purpose && (
-                      <span className="min-w-0 flex-1">Tujuan: {g.purpose}</span>
-                    )}
-                    <span>
-                      {g.expires_at
-                        ? `Berlaku hingga ${new Date(g.expires_at).toLocaleDateString("id-ID", { day: "numeric", month: "short", year: "numeric" })}${Date.parse(g.expires_at) <= Date.now() ? " (kedaluwarsa)" : ""}`
-                        : "Tanpa batas waktu"}
-                    </span>
-                  </div>
-                  <div className="grid gap-2 sm:grid-cols-3">
-                    <CheckboxField
-                      id={`${g.id}-read`}
-                      label="Baca jawaban individual"
-                      checked={current.read}
-                      onChange={(v) =>
-                        setGrants((prev) => ({
-                          ...prev,
-                          [g.id]: { ...current, read: v },
-                        }))
-                      }
-                    />
-                    <CheckboxField
-                      id={`${g.id}-export`}
-                      label="Ekspor data"
-                      checked={current.export}
-                      onChange={(v) =>
-                        setGrants((prev) => ({
-                          ...prev,
-                          [g.id]: { ...current, export: v },
-                        }))
-                      }
-                    />
-                    <CheckboxField
-                      id={`${g.id}-text`}
-                      label="Baca teks bebas"
-                      checked={current.text}
-                      onChange={(v) =>
-                        setGrants((prev) => ({
-                          ...prev,
-                          [g.id]: { ...current, text: v },
-                        }))
-                      }
-                    />
-                  </div>
-                </article>
-              );
-            })}
-            </div>
+            {accessGrants.length > 0 && (
+              <DataTable
+                columns={grantColumns({ accounts, surveys, grants, setGrants })}
+                data={accessGrants}
+                compact
+                filterPlaceholder="Cari akun atau survei"
+                filterText={(g) => {
+                  const acc = accounts.find((a) => a.id === g.account_id);
+                  const survey = surveys.find((s) => s.id === g.survey_id);
+                  return `${acc?.display_name ?? g.account_id} ${acc ? ROLE_LABEL[acc.role] : ""} ${survey?.title ?? "semua survei"} ${g.purpose ?? ""} ${g.can_read_individual ? "baca" : ""} ${g.can_export ? "ekspor" : ""} ${g.can_read_free_text ? "teks bebas" : ""}`;
+                }}
+                caption="Cakupan izin: akun, survei, izin, tujuan, dan masa berlaku"
+                emptyMessage="Tidak ada cakupan yang cocok dengan pencarian."
+                cellClassName="px-3"
+              />
+            )}
 
             <FormDialog
               open={scopeAccount !== null}
@@ -1553,6 +1646,44 @@ function GrantsEditor({
 
 /* ---------- Drawer detail organisasi ---------- */
 
+/** Satu sel profil organisasi: label kecil di atas nilai. */
+function ProfileField({
+  label,
+  children,
+  className,
+}: {
+  label: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex min-w-0 flex-col gap-1 rounded-lg border border-border p-3",
+        className,
+      )}
+    >
+      <dt className="text-caption text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-body-sm text-foreground">{children}</dd>
+    </div>
+  );
+}
+
+/** Tautan kebijakan organisasi; kosong ditampilkan sebagai garis. */
+function ProfileUrl({ value }: { value?: string }) {
+  if (!value) return <span className="text-muted-foreground">—</span>;
+  return (
+    <a
+      href={value}
+      target="_blank"
+      rel="noreferrer"
+      className="break-all text-primary underline-offset-4 hover:underline"
+    >
+      {value}
+    </a>
+  );
+}
+
 function OrgDetailDrawer({
   orgId,
   onClose,
@@ -1605,6 +1736,12 @@ function OrgDetailDrawer({
     () => accessGrants.filter((g) => memberIds.has(g.account_id)),
     [accessGrants, memberIds],
   );
+  const activeMemberCount = members.filter(
+    (m) => m.status === "active",
+  ).length;
+  const expiredGrantCount = orgGrants.filter(
+    (g) => g.expires_at !== null && Date.parse(g.expires_at) <= Date.now(),
+  ).length;
 
   return (
     <Sheet
@@ -1613,7 +1750,10 @@ function OrgDetailDrawer({
         if (!open) onClose();
       }}
     >
-      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-3xl">
+      <SheetContent
+        side="right"
+        className="w-full overflow-y-auto [scrollbar-gutter:stable] sm:max-w-3xl"
+      >
         <SheetHeader>
           <SheetTitle>{organization?.name ?? "Organisasi"}</SheetTitle>
           <SheetDescription>
@@ -1635,25 +1775,29 @@ function OrgDetailDrawer({
                 Profil
               </TabsTrigger>
             </TabsList>
-            <TabsContent value="anggota" className="flex flex-col gap-3">
-              {members.length === 0 ? (
-                <p className="py-6 text-center text-body-sm text-muted-foreground">
-                  Belum ada akun dalam organisasi ini.
-                </p>
-              ) : (
-                <AccountList
-                  cardsOnly
-                  accounts={members}
-                  organizations={organizations}
-                  grantCounts={grantCounts}
-                  session={session}
-                  accountBusy={accountBusy}
-                  mutationsBlocked={mutationsBlocked}
-                  changeRole={changeRole}
-                  changeOrganization={changeOrganization}
-                  toggleStatus={toggleStatus}
-                />
-              )}
+            <TabsContent value="anggota">
+              <DataTable
+                columns={accountColumns({
+                  organizations,
+                  grantCounts,
+                  sessionId: session?.id ?? null,
+                  accountBusy,
+                  mutationsBlocked,
+                  onChangeRole: changeRole,
+                  onChangeOrganization: changeOrganization,
+                  onToggleStatus: toggleStatus,
+                  includeOrganization: false,
+                })}
+                data={members}
+                compact
+                filterPlaceholder="Cari nama atau peran"
+                filterText={(account) =>
+                  `${account.display_name} ${account.id} ${ROLE_LABEL[account.role]} ${ACCOUNT_STATUS_LABEL[account.status]}`
+                }
+                caption="Anggota organisasi: peran, status, cakupan, dan aksi"
+                emptyMessage="Belum ada akun dalam organisasi ini."
+                cellClassName="px-3"
+              />
             </TabsContent>
             <TabsContent value="cakupan">
               {members.length === 0 && (
@@ -1671,31 +1815,57 @@ function OrgDetailDrawer({
                 state={state}
               />
             </TabsContent>
-            <TabsContent value="profil">
-              <dl className="flex flex-col gap-3 text-body-sm">
-                <div className="flex flex-col gap-1">
-                  <dt className="text-caption text-muted-foreground">Nama</dt>
-                  <dd className="font-bold text-foreground">{organization.name}</dd>
-                </div>
-                <div className="flex flex-col gap-1">
-                  <dt className="text-caption text-muted-foreground">ID</dt>
-                  <dd>
-                    <Code>{organization.id}</Code>
-                  </dd>
-                </div>
-                <div className="flex flex-col gap-1">
-                  <dt className="text-caption text-muted-foreground">Tipe</dt>
-                  <dd>
-                    {ORGANIZATION_TYPE_TEXT[organization.organization_type] ??
-                      organization.organization_type}
-                  </dd>
-                </div>
-                <div className="flex flex-col gap-1">
-                  <dt className="text-caption text-muted-foreground">
-                    Jumlah akun
-                  </dt>
-                  <dd className="tabular-nums">{members.length} akun</dd>
-                </div>
+            <TabsContent value="profil" className="flex flex-col gap-4">
+              <dl className="grid gap-3 sm:grid-cols-2">
+                <ProfileField label="Nama" className="sm:col-span-2">
+                  <span className="font-bold">{organization.name}</span>
+                </ProfileField>
+                <ProfileField label="ID organisasi">
+                  <Code>{organization.id}</Code>
+                </ProfileField>
+                <ProfileField label="Tipe">
+                  {ORGANIZATION_TYPE_TEXT[organization.organization_type] ??
+                    organization.organization_type}
+                </ProfileField>
+                <ProfileField label="Jumlah akun">
+                  {members.length} akun
+                  {activeMemberCount === members.length
+                    ? ""
+                    : ` · ${activeMemberCount} aktif`}
+                </ProfileField>
+                <ProfileField label="Cakupan izin anggota">
+                  {orgGrants.length} cakupan
+                  {expiredGrantCount > 0 ? " · ada yang kedaluwarsa" : ""}
+                </ProfileField>
+                <ProfileField label="Kebijakan privasi">
+                  <ProfileUrl value={organization.policy_url} />
+                </ProfileField>
+                <ProfileField label="Syarat &amp; ketentuan">
+                  <ProfileUrl value={organization.terms_url} />
+                </ProfileField>
+                <ProfileField label="Retensi data">
+                  {organization.retention_days != null
+                    ? `${organization.retention_days} hari`
+                    : "Tidak diatur"}
+                </ProfileField>
+                <ProfileField label="Kontak permintaan data">
+                  {organization.data_request_contact ?? "—"}
+                </ProfileField>
+                <ProfileField label="Transfer data lintas batas">
+                  {organization.cross_border_transfer ? "Ya" : "Tidak"}
+                </ProfileField>
+                <ProfileField label="Versi notice">
+                  {organization.notice_version ? (
+                    <Code>{organization.notice_version}</Code>
+                  ) : (
+                    "—"
+                  )}
+                </ProfileField>
+                <ProfileField label="Tanggal dibuat">
+                  {organization.created_at
+                    ? formatWIBDate(organization.created_at)
+                    : "—"}
+                </ProfileField>
               </dl>
             </TabsContent>
           </Tabs>
@@ -1739,7 +1909,10 @@ function CrossOrgGrantsDrawer({
         if (!open) onClose();
       }}
     >
-      <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-3xl">
+      <SheetContent
+        side="right"
+        className="w-full overflow-y-auto [scrollbar-gutter:stable] sm:max-w-3xl"
+      >
         <SheetHeader>
           <SheetTitle>
             {filter === "expired" ? "Cakupan kedaluwarsa" : "Cakupan aktif"}
@@ -2372,7 +2545,10 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
               if (!open) setPersonalGrantsOpen(false);
             }}
           >
-            <SheetContent side="right" className="w-full overflow-y-auto sm:max-w-3xl">
+            <SheetContent
+              side="right"
+              className="w-full overflow-y-auto [scrollbar-gutter:stable] sm:max-w-3xl"
+            >
               <SheetHeader>
                 <SheetTitle>Cakupan izin akun personal</SheetTitle>
                 <SheetDescription>

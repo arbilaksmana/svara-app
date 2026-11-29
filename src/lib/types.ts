@@ -214,6 +214,14 @@ export interface OrganizationSummary {
   id: string;
   name: string;
   organization_type: OrganizationType;
+  /** Field profil lengkap hanya ada pada payload bootstrap super_admin. */
+  policy_url?: string;
+  terms_url?: string;
+  retention_days?: number | null;
+  data_request_contact?: string | null;
+  cross_border_transfer?: number | null;
+  notice_version?: string;
+  created_at?: string;
 }
 
 export interface OrgProfile {
