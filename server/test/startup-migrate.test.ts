@@ -1,8 +1,8 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Client } from 'pg';
-import { migrate, migrationFiles, resetSchema } from '../migrate.ts';
 import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
+import { migrate, migrationFiles, resetSchema } from '../migrate.ts';
 
 /**
  * Start-up (`migrate()`) harus membedakan instalasi baru dari basis data yang salah alamat.

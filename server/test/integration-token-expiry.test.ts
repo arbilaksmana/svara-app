@@ -5,10 +5,10 @@ import { once } from 'node:events';
 import { readFileSync } from 'node:fs';
 import { Client } from 'pg';
 import { after, before, test } from 'node:test';
+import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
 import { app } from '../app.ts';
 import { all, run } from '../db.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
-import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
 
 /**
  * BF-09c: kredensial integrasi bertanggal kedaluwarsa. Percobaan 1 memakai proses `server/index.ts`

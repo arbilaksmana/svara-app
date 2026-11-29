@@ -4,8 +4,8 @@ import { mkdirSync, rmSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import { Client } from 'pg';
-import { seedDemoIfEmpty } from '../seed-data.ts';
 import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
+import { seedDemoIfEmpty } from '../seed-data.ts';
 
 /** Wave 6 / w6-secbiz: SEC-09, SEC-10, SEC-14, SEC-15, SEC-16, BR-04, BR-06, BR-10, BR-11, BF-10. */
 

@@ -2,8 +2,8 @@ import { after, before, test } from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { Client } from 'pg';
-import { provisionOrganizationNotice } from '../notice-provisioning.ts';
 import { closeTestDatabase, databaseUrl, indexExists, resetTestDatabase, tableCount } from './test-db.ts';
+import { provisionOrganizationNotice } from '../notice-provisioning.ts';
 
 async function appliedVersions(): Promise<string[]> {
   const client = new Client({ connectionString: databaseUrl });
@@ -55,6 +55,7 @@ const VERSIONS = [
   '026_assignments_survey_participant_uq.sql',
   '027_org_privacy_document.sql',
   '028_data_request_org_link.sql',
+  '029_data_request_tracking.sql',
 ];
 
 test('migrasi membuat 30 tabel aplikasi dan mencatat versi', async () => {

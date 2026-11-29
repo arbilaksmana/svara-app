@@ -6,6 +6,7 @@ import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
+import { resetTestDatabase } from './test-db.ts';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import { ContactChannel } from '../../src/components/ui.tsx';
 import { PrivacyPage } from '../../src/screens/Public.tsx';
@@ -15,7 +16,6 @@ import * as store from '../../src/lib/store.ts';
 import type { BootstrapData, PublicContextData } from '../../src/lib/api.ts';
 import { app } from '../app.ts';
 import { all, closePool, run } from '../db.ts';
-import { resetTestDatabase } from './test-db.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
 import { hashPassword } from '../security.ts';
 

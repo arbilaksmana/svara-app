@@ -3,9 +3,9 @@ import { once } from 'node:events';
 import { join, resolve } from 'node:path';
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { accountCount, closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
 import { demoSeedEnabled } from '../seed-policy.ts';
 import { placeholderSecretsProblem } from '../placeholder-secrets.ts';
-import { accountCount, closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
 
 const ROOT = resolve('.');
 const INDEX = join(ROOT, 'server', 'index.ts');
