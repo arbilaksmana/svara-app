@@ -48,7 +48,7 @@ function render(pathname: string, kind: 'creator' | 'admin'): string {
 function currentLabels(html: string): string[] {
   return [...html.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/gu)]
     .filter(([markup]) => markup.includes('aria-current="page"'))
-    .map(([markup]) => markup.replace(/<[^>]+>/gu, '').trim());
+    .map(([markup]) => markup.replace(/<[^>]+>/gu, '').replace(/&amp;/gu, '&').replace(/&#x27;|&apos;/gu, "'").replace(/&lt;/gu, '<').replace(/&gt;/gu, '>').replace(/&quot;/gu, '"').trim());
 }
 
 test('homeForRole: org_admin mendarat di ringkasan, admin di /admin, sisanya /creator', () => {
@@ -63,6 +63,8 @@ test('chrome organisasi: entri organisasi, bukti pendukung, dan daftar survei te
   assert.ok(html.includes('Navigasi organisasi'), html);
   assert.ok(html.includes(`href="${ROUTES.adminOrgSummary}"`), html);
   assert.ok(html.includes(`href="${ROUTES.adminOrg}"`), html);
+  assert.ok(html.includes(`href="${ROUTES.adminOrgMembers}"`), html);
+  assert.ok(html.includes(`href="${ROUTES.adminOrgPrivacy}"`), html);
   assert.ok(html.includes(`href="${ROUTES.adminOrgEvidence}"`), html);
   assert.ok(html.includes(`href="${ROUTES.creatorOrg}"`), html);
   assert.ok(html.includes('Daftar survei'), html);
@@ -72,7 +74,9 @@ test('chrome organisasi: sorot satu entri per halaman, termasuk detail survei', 
   await orgAdminSession();
   for (const [pathname, kind, label] of [
     [ROUTES.adminOrgSummary, 'admin', 'Ringkasan'],
-    [ROUTES.adminOrg, 'admin', 'Organisasi'],
+    [ROUTES.adminOrg, 'admin', 'Pengaturan'],
+    [ROUTES.adminOrgMembers, 'admin', 'Anggota'],
+    [ROUTES.adminOrgPrivacy, 'admin', 'Persetujuan & privasi'],
     [ROUTES.adminOrgEvidence, 'admin', 'Bukti pendukung'],
     [ROUTES.creatorOrg, 'creator', 'Daftar survei'],
     [ROUTES.creatorEdit('s_contoh'), 'creator', 'Daftar survei'],

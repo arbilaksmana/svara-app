@@ -335,7 +335,9 @@ function auditColumns(names: Map<string, string>): ColumnDef<OrgAuditRow>[] {
   ];
 }
 
-export function AdminOrgPage() {
+type OrgSection = 'identity' | 'retention' | 'consent' | 'privacydoc' | 'members' | 'invitations' | 'audit';
+
+function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; title: string; subtitle: string }) {
   const notify = useToast();
   const { state } = useScreenState('admin-org');
   const { org, orgError } = useStore();
@@ -585,7 +587,7 @@ export function AdminOrgPage() {
   // Galat, memuat, dan data saling eksklusif: kegagalan tidak boleh tampil sebagai organisasi kosong.
   if (orgError || !org) {
     return (
-      <Shell kind="admin" title="Organisasi" subtitle="Profil kebijakan, anggota, undangan, dan audit lingkup organisasi Anda.">
+      <Shell kind="admin" title={title} subtitle={subtitle}>
         {orgError ? (
           <Alert variant="destructive" className="flex flex-col items-start gap-3">
             <AlertTitle>Data organisasi gagal dimuat</AlertTitle>
@@ -624,16 +626,17 @@ export function AdminOrgPage() {
   const selectedNotice = form ? notices.find((row) => row.version === form.notice_version) ?? null : null;
 
   return (
-    <Shell kind="admin" title="Organisasi" subtitle="Profil kebijakan, anggota, undangan, dan audit lingkup organisasi Anda.">
+    <Shell kind="admin" title={title} subtitle={subtitle}>
       <StateView
         routeId="admin-org"
         state={state}
         permissionDetail="Halaman ini hanya tersedia untuk admin organisasi."
       >
         <div className="flex flex-col gap-5">
-          {state === 'success' && <SuccessBanner title="Profil tersimpan">Profil organisasi diperbarui.</SuccessBanner>}
-          {state === 'validation' && <ValidationSummary items={['Nama organisasi tidak boleh kosong.', 'Masa retensi harus berupa angka.']} />}
+          {sections.includes('identity') && state === 'success' && <SuccessBanner title="Profil tersimpan">Profil organisasi diperbarui.</SuccessBanner>}
+          {sections.includes('identity') && state === 'validation' && <ValidationSummary items={['Nama organisasi tidak boleh kosong.', 'Masa retensi harus berupa angka.']} />}
 
+          {sections.includes('identity') && (
           <Card>
             <CardHeader>
               <CardTitle>Identitas organisasi</CardTitle>
@@ -690,7 +693,9 @@ export function AdminOrgPage() {
               )}
             </CardContent>
           </Card>
+          )}
 
+          {sections.includes('retention') && (
           <Card>
             <CardHeader>
               <CardTitle>Aturan penyimpanan dan kontak data</CardTitle>
@@ -749,7 +754,9 @@ export function AdminOrgPage() {
               )}
             </CardContent>
           </Card>
+          )}
 
+          {sections.includes('consent') && (
           <Card>
             <CardHeader>
               <CardTitle>Teks persetujuan responden</CardTitle>
@@ -816,6 +823,7 @@ export function AdminOrgPage() {
               </div>
             </CardContent>
           </Card>
+          )}
 
           <Dialog open={noticeDialogOpen} onOpenChange={(next) => !next && !noticeBusy && setNoticeDialogOpen(false)}>
             <DialogContent className="flex max-h-[85vh] flex-col sm:max-w-2xl">
@@ -863,6 +871,7 @@ export function AdminOrgPage() {
             </p>
           </div>
 
+          {sections.includes('privacydoc') && (
           <Card>
             <CardHeader>
               <CardTitle>Dokumen kebijakan privasi</CardTitle>
@@ -974,6 +983,7 @@ export function AdminOrgPage() {
               </div>
             </CardContent>
           </Card>
+          )}
 
           <Dialog open={privacyClearTarget} onOpenChange={(next) => !next && !privacyBusy && setPrivacyClearTarget(false)}>
             <DialogContent className="sm:max-w-md">
@@ -1020,6 +1030,7 @@ export function AdminOrgPage() {
             </DialogContent>
           </Dialog>
 
+          {sections.includes('members') && (
           <Card>
             <CardHeader>
               <CardTitle>Anggota</CardTitle>
@@ -1039,7 +1050,9 @@ export function AdminOrgPage() {
               />
             </CardContent>
           </Card>
+          )}
 
+          {sections.includes('invitations') && (
           <Card>
             <CardHeader>
               <CardTitle>Undangan creator</CardTitle>
@@ -1097,6 +1110,7 @@ export function AdminOrgPage() {
               />
             </CardContent>
           </Card>
+          )}
 
           <Dialog open={suspendTarget !== null} onOpenChange={(next) => !next && memberBusy === null && setSuspendTarget(null)}>
             <DialogContent className="sm:max-w-md">
@@ -1149,6 +1163,7 @@ export function AdminOrgPage() {
             </DialogContent>
           </Dialog>
 
+          {sections.includes('audit') && (
           <Card>
             <CardHeader>
               <CardTitle>Log audit organisasi</CardTitle>
@@ -1177,8 +1192,42 @@ export function AdminOrgPage() {
               />
             </CardContent>
           </Card>
+          )}
         </div>
       </StateView>
     </Shell>
+  );
+}
+
+/** Pengaturan: identitas, retensi, dan log audit — konfigurasi yang jarang berubah. */
+export function AdminOrgPage() {
+  return (
+    <OrgWorkspace
+      sections={['identity', 'retention', 'audit']}
+      title="Pengaturan"
+      subtitle="Profil organisasi, aturan penyimpanan data, dan log audit lingkup organisasi Anda."
+    />
+  );
+}
+
+/** Anggota: pengelolaan creator dan undangan — pekerjaan operasional rutin. */
+export function AdminOrgMembersPage() {
+  return (
+    <OrgWorkspace
+      sections={['members', 'invitations']}
+      title="Anggota"
+      subtitle="Kelola anggota creator organisasi dan undangan untuk anggota baru."
+    />
+  );
+}
+
+/** Persetujuan & privasi: konten kepatuhan yang dibaca responden. */
+export function AdminOrgPrivacyPage() {
+  return (
+    <OrgWorkspace
+      sections={['consent', 'privacydoc']}
+      title="Persetujuan & privasi"
+      subtitle="Teks persetujuan responden dan dokumen kebijakan privasi organisasi Anda."
+    />
   );
 }

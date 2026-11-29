@@ -28,6 +28,8 @@ const ADMIN_CHROME_PATHS = new Set<string>([
 /** Halaman ruang organisasi yang memakai chrome dasbor yang sama, dengan menu org_admin. */
 const ORG_CHROME_PATHS = new Set<string>([
   ROUTES.adminOrg,
+  ROUTES.adminOrgMembers,
+  ROUTES.adminOrgPrivacy,
   ROUTES.adminOrgEvidence,
   ROUTES.adminOrgDataRequests,
   ROUTES.adminOrgSummary,

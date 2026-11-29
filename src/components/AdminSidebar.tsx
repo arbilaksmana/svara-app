@@ -5,7 +5,6 @@ import type { CSSProperties, ReactNode, RefObject } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import {
-  Building2,
   ChevronsUpDown,
   ClipboardList,
   FileCheck2,
@@ -14,6 +13,8 @@ import {
   LayoutDashboard,
   Link2,
   KeyRound,
+  ScrollText,
+  Settings,
   LogOut,
   Users,
   type LucideIcon,
@@ -83,7 +84,9 @@ export const ORG_NAV_GROUPS: WorkspaceNavGroup[] = [
     label: 'Organisasi',
     items: [
       { to: ROUTES.adminOrgSummary, label: 'Ringkasan', icon: LayoutDashboard },
-      { to: ROUTES.adminOrg, label: 'Organisasi', icon: Building2 },
+      { to: ROUTES.adminOrgMembers, label: 'Anggota', icon: Users },
+      { to: ROUTES.adminOrgPrivacy, label: 'Persetujuan & privasi', icon: ScrollText },
+      { to: ROUTES.adminOrg, label: 'Pengaturan', icon: Settings },
       { to: ROUTES.adminOrgEvidence, label: 'Bukti pendukung', icon: FileCheck2, badgeKey: 'evidencePending' },
       { to: ROUTES.adminOrgDataRequests, label: 'Permintaan data', icon: Inbox, badgeKey: 'dataRequestsPending' },
     ],
