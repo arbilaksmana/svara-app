@@ -2170,6 +2170,85 @@ test('PUT /admin/grants hanya mengganti izin akun yang disebut pada payload', as
   assert.deepEqual(await grantsOf('u_petugas'), officerBefore, 'payload ditolak tidak boleh menghapus izin');
 });
 
+test('PUT /admin/grants/:id mencabut baris yang tidak dikirim dan mencatatnya di audit', async () => {
+  const admin = await session('admin@svara.local');
+  const stored = new Client({ connectionString: databaseUrl });
+  await stored.connect();
+  const grantRows = async () =>
+    (
+      await stored.query<{
+        survey_id: string | null;
+        purpose: string | null;
+        expires_at: string | null;
+        can_read_individual: number;
+        can_export: number;
+        can_read_free_text: number;
+      }>(
+        'SELECT survey_id, purpose, expires_at, can_read_individual, can_export, can_read_free_text FROM access_grants WHERE account_id = $1 ORDER BY survey_id NULLS FIRST',
+        ['u_petugas'],
+      )
+    ).rows;
+  const original = await grantRows();
+  assert.ok(original.length > 0, 'seed harus memberi grant pada u_petugas');
+  try {
+    // Dua cakupan dulu, lalu satu dicabut dengan tidak mengirimkannya pada payload berikutnya.
+    const two = await call('/admin/grants/u_petugas', {
+      method: 'PUT',
+      cookie: admin,
+      body: {
+        grants: [
+          { survey_id: 's_demo1', can_read_individual: true, purpose: 'Uji pencabutan' },
+          { survey_id: 's_demo3', can_read_individual: true, purpose: 'Uji pencabutan' },
+        ],
+      },
+    });
+    assert.equal(two.status, 200, two.text);
+
+    const revoked = await call('/admin/grants/u_petugas', {
+      method: 'PUT',
+      cookie: admin,
+      body: {
+        grants: [{ survey_id: 's_demo1', can_read_individual: true, purpose: 'Uji pencabutan' }],
+      },
+    });
+    assert.equal(revoked.status, 200, revoked.text);
+    assert.deepEqual(
+      (await grantRows()).map((row) => row.survey_id),
+      ['s_demo1'],
+      'grant yang tidak dikirim harus hilang dari basis data',
+    );
+
+    const audit = await stored.query<{ metadata: string | null }>(
+      "SELECT metadata FROM audit_logs WHERE object = 'u_petugas' AND action = 'Ubah izin akses' ORDER BY at DESC LIMIT 1",
+    );
+    const metadata = JSON.parse(String(audit.rows[0]?.metadata ?? '{}')) as {
+      removed?: Array<{ survey_id: string | null; purpose: string | null }>;
+    };
+    assert.equal(metadata.removed?.length, 1, 'audit harus mencatat grant yang dicabut');
+    assert.equal(metadata.removed?.[0]?.survey_id, 's_demo3');
+    assert.equal(metadata.removed?.[0]?.purpose, 'Uji pencabutan');
+  } finally {
+    await call('/admin/grants/u_petugas', {
+      method: 'PUT',
+      cookie: admin,
+      body: {
+        grants: original.map((row) => ({
+          survey_id: row.survey_id,
+          can_read_individual: row.can_read_individual === 1,
+          can_export: row.can_export === 1,
+          can_read_free_text: row.can_read_free_text === 1,
+          purpose: row.purpose ?? 'Tujuan seed',
+          // BR-06 menolak expires_at lampau untuk baris baru; baris seed yang sudah
+          // kedaluwarsa dikembalikan tanpa batas waktu seperti uji pemulihan lain.
+          expires_at:
+            row.expires_at && Date.parse(row.expires_at) > Date.now() ? row.expires_at : null,
+        })),
+      },
+    });
+    await stored.end();
+  }
+});
+
 test('Lingkup organisasi: pemilik, org_admin, dan isolasi antar organisasi', async () => {
   const orgAdmin = await session('orgadmin@svara.local');
   const otherOrgAdmin = await session('creator.b@svara.local');

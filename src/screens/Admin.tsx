@@ -104,6 +104,7 @@ import { UserMinus } from "runeicons-react/icons/UserMinus";
 import { UserPlus } from "runeicons-react/icons/UserPlus";
 import { Eye } from "runeicons-react/icons/Eye";
 import { EyeClosed } from "runeicons-react/icons/EyeClosed";
+import { Trash2 } from "runeicons-react/icons/Trash2";
 import { withIconClass } from "../components/rune-icon";
 import {
   cancelAdminStatsLoad,
@@ -169,6 +170,7 @@ const EyeIcon = withIconClass(Eye);
 const EyeClosedIcon = withIconClass(EyeClosed);
 const OrganizationsIcon = withIconClass(Group);
 const PendingIcon = withIconClass(Clock);
+const TrashIcon = withIconClass(Trash2);
 
 /**
  * Dialog modal bawaan browser: fokus terperangkap, Esc menutup, dan latar
@@ -1137,11 +1139,17 @@ function grantColumns({
   surveys,
   grants,
   setGrants,
+  onRevoke,
+  revokeBusyId,
+  revokeDisabled,
 }: {
   accounts: AdminData["accounts"];
   surveys: AdminData["surveys"];
   grants: Record<string, GrantPermissions>;
   setGrants: Dispatch<SetStateAction<Record<string, GrantPermissions>>>;
+  onRevoke: (grant: AccessGrant) => void;
+  revokeBusyId: string | null;
+  revokeDisabled: boolean;
 }): ColumnDef<AccessGrant>[] {
   const accountById = new Map(accounts.map((a) => [a.id, a]));
   const surveyById = new Map(surveys.map((s) => [s.id, s]));
@@ -1264,6 +1272,43 @@ function grantColumns({
         );
       },
     },
+    {
+      id: "actions",
+      header: "Aksi",
+      enableSorting: false,
+      enableHiding: false,
+      meta: {
+        className:
+          "sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0",
+      },
+      cell: ({ row }) => {
+        const g = row.original;
+        const acc = accountById.get(g.account_id);
+        const surveyTitle = g.survey_id
+          ? (surveyById.get(g.survey_id)?.title ?? g.survey_id)
+          : "semua survei";
+        return (
+          <div className="flex justify-end">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <BusyButton
+                  variant="ghost"
+                  size="icon"
+                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  aria-label={`Cabut cakupan ${acc?.display_name ?? g.account_id} untuk ${surveyTitle}`}
+                  loading={revokeBusyId === g.id}
+                  disabled={revokeDisabled || revokeBusyId !== null}
+                  onClick={() => onRevoke(g)}
+                >
+                  <TrashIcon aria-hidden="true" className="size-4" />
+                </BusyButton>
+              </TooltipTrigger>
+              <TooltipContent side="left">Cabut cakupan</TooltipContent>
+            </Tooltip>
+          </div>
+        );
+      },
+    },
   ];
 }
 
@@ -1311,6 +1356,8 @@ function GrantsEditor({
   const [scopeBusy, setScopeBusy] = useState(false);
   const [scopePurpose, setScopePurpose] = useState("");
   const [scopeExpiry, setScopeExpiry] = useState("");
+  const [revokeTarget, setRevokeTarget] = useState<AccessGrant | null>(null);
+  const [revokeBusyId, setRevokeBusyId] = useState<string | null>(null);
 
   useEffect(() => {
     setGrants(
@@ -1326,6 +1373,54 @@ function GrantsEditor({
       ),
     );
   }, [accessGrants, storedGrants]);
+
+  const revokeAccount = revokeTarget
+    ? accounts.find((a) => a.id === revokeTarget.account_id)
+    : undefined;
+  const revokeSurvey = revokeTarget?.survey_id
+    ? surveys.find((s) => s.id === revokeTarget.survey_id)
+    : undefined;
+
+  /**
+   * Pencabutan = PUT replace tanpa baris grant tersebut (BR-06: expires_at lampau ditolak,
+   * jadi cabut = hapus baris). Baris lain akun yang sama dikirim utuh beserta centang
+   * izinnya yang belum disimpan, sama seperti alur "Tambah cakupan".
+   */
+  const confirmRevoke = () => {
+    const target = revokeTarget;
+    if (!target || revokeBusyId !== null) return;
+    setRevokeBusyId(target.id);
+    const rows = accessGrants
+      .filter((g) => g.account_id === target.account_id && g.id !== target.id)
+      .map((g) => {
+        const current = grants[g.id] ?? {
+          read: g.can_read_individual,
+          export: g.can_export,
+          text: g.can_read_free_text,
+        };
+        return {
+          survey_id: g.survey_id,
+          can_read_individual: current.read,
+          can_export: current.export,
+          can_read_free_text: current.text,
+          purpose: g.purpose ?? "",
+          expires_at: g.expires_at ?? null,
+        };
+      });
+    void adminSaveGrants(target.account_id, rows)
+      .then(async () => {
+        await refreshBootstrap();
+        setRevokeTarget(null);
+        notify("Cakupan izin dicabut.");
+      })
+      .catch((error: unknown) =>
+        notify(
+          error instanceof Error ? error.message : "Pencabutan gagal.",
+          "danger",
+        ),
+      )
+      .finally(() => setRevokeBusyId(null));
+  };
 
   return (
     <div className="flex flex-col gap-4">
@@ -1368,7 +1463,19 @@ function GrantsEditor({
             )}
             {accessGrants.length > 0 && (
               <DataTable
-                columns={grantColumns({ accounts, surveys, grants, setGrants })}
+                columns={grantColumns({
+                  accounts,
+                  surveys,
+                  grants,
+                  setGrants,
+                  onRevoke: setRevokeTarget,
+                  revokeBusyId,
+                  revokeDisabled:
+                    mutationsBlocked ||
+                    state === "loading" ||
+                    state === "validation" ||
+                    state === "closed",
+                })}
                 data={accessGrants}
                 compact
                 filterPlaceholder="Cari akun atau survei"
@@ -1590,6 +1697,35 @@ function GrantsEditor({
               >
                 Simpan cakupan
               </BusyButton>
+            </FormDialog>
+            <FormDialog
+              open={revokeTarget !== null}
+              title="Cabut cakupan izin?"
+              description={
+                revokeTarget
+                  ? `${revokeAccount?.display_name ?? revokeTarget.account_id} — ${revokeSurvey?.title ?? revokeTarget.survey_id ?? "semua survei"}. Akses langsung dicabut dan tindakan ini tercatat di log audit.`
+                  : ""
+              }
+              onClose={() => {
+                if (revokeBusyId === null) setRevokeTarget(null);
+              }}
+            >
+              <div className="mt-4 flex justify-end gap-2">
+                <BusyButton
+                  variant="secondary"
+                  disabled={revokeBusyId !== null}
+                  onClick={() => setRevokeTarget(null)}
+                >
+                  Batal
+                </BusyButton>
+                <BusyButton
+                  variant="danger"
+                  loading={revokeBusyId !== null}
+                  onClick={confirmRevoke}
+                >
+                  Cabut cakupan
+                </BusyButton>
+              </div>
             </FormDialog>
             <Separator />
             <div className="flex flex-wrap items-center justify-between gap-3">

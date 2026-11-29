@@ -368,6 +368,58 @@ function grantAuditRows(rows: GrantInput[]): Array<Record<string, unknown>> {
   }));
 }
 
+/** Baris grant tersimpan, dibaca sebelum replace semantics menghapusnya, untuk audit pencabutan. */
+interface StoredGrantRow {
+  survey_id: string | null;
+  purpose: string | null;
+  expires_at: string | null;
+  granted_by: string | null;
+  can_read_individual: number;
+  can_export: number;
+  can_read_free_text: number;
+}
+
+async function storedGrantsFor(accountIds: string[]): Promise<Map<string, StoredGrantRow[]>> {
+  const map = new Map<string, StoredGrantRow[]>();
+  if (accountIds.length === 0) return map;
+  const rows = await all<StoredGrantRow & { account_id: string }>(
+    `SELECT account_id, survey_id, purpose, expires_at, granted_by,
+            can_read_individual, can_export, can_read_free_text
+       FROM access_grants
+      WHERE account_id IN (${accountIds.map(() => '?').join(',')})`,
+    ...accountIds,
+  );
+  for (const { account_id, ...row } of rows) {
+    const list = map.get(account_id) ?? [];
+    list.push(row);
+    map.set(account_id, list);
+  }
+  return map;
+}
+
+/**
+ * Grant lama yang tidak lagi ada pada payload masuk berarti tercabut (replace semantics:
+ * baris dihapus lalu daftar masuk ditulis ulang). Pencabutan dicatat terpisah dari `grants`
+ * supaya jejak "siapa memberi, untuk apa, sampai kapan" tidak ikut hilang.
+ */
+function removedGrantRows(
+  stored: StoredGrantRow[],
+  incoming: GrantInput[],
+): Array<Record<string, unknown>> {
+  const kept = new Set(incoming.map((grant) => grant.survey_id ?? ''));
+  return stored
+    .filter((row) => !kept.has(row.survey_id ?? ''))
+    .map((row) => ({
+      survey_id: row.survey_id,
+      purpose: row.purpose,
+      expires_at: row.expires_at,
+      granted_by: row.granted_by,
+      can_read_individual: row.can_read_individual === 1,
+      can_export: row.can_export === 1,
+      can_read_free_text: row.can_read_free_text === 1,
+    }));
+}
+
 async function replaceGrants(accountId: string, grants: GrantInput[], grantedBy: string): Promise<void> {
   const account = await get<{ id: string; role: string }>('SELECT id, role FROM accounts WHERE id = ?', accountId);
   if (!account) fail(404, 'account_not_found', 'Akun tidak ditemukan.');
@@ -449,8 +501,13 @@ adminRouter.put('/admin/grants/:id', async (req: AuthedRequest, res: Response) =
     const grants = raw.map((item) =>
       parseGrant(item, grantedBy, (surveyId) => existing.get(`${accountId}|${surveyId ?? ''}`)),
     );
+    const stored = (await storedGrantsFor([accountId])).get(accountId) ?? [];
     await replaceGrants(accountId, grants, grantedBy);
-    await audit(req, 'Ubah izin akses', pathParam(req, 'id'), 'berhasil', { grants: grantAuditRows(grants) });
+    const removed = removedGrantRows(stored, grants);
+    await audit(req, 'Ubah izin akses', pathParam(req, 'id'), 'berhasil', {
+      grants: grantAuditRows(grants),
+      ...(removed.length > 0 ? { removed } : {}),
+    });
     res.json({ data: { ok: true, grants } });
   } catch (error) {
     sendError(res, error);
@@ -482,6 +539,7 @@ adminRouter.put('/admin/grants', async (req: AuthedRequest, res: Response) => {
       : [];
     for (const account of known) rejectSelfGrant(account.id, grantedBy, account.role);
     const existing = await existingExpiries(accountIds);
+    const stored = await storedGrantsFor(accountIds);
     const byAccount = new Map<string, GrantInput[]>(
       [...rawByAccount].map(([accountId, items]) => [
         accountId,
@@ -525,7 +583,16 @@ adminRouter.put('/admin/grants', async (req: AuthedRequest, res: Response) => {
     const detail = [...byAccount.entries()].flatMap(([accountId, grants]) =>
       grants.map((grant) => ({ account_id: accountId, ...grantAuditRows([grant])[0] })),
     );
-    await audit(req, 'Ubah izin akses', accountIds.join(', ') || 'tidak ada akun', 'berhasil', { grants: detail });
+    const removed = [...byAccount.entries()].flatMap(([accountId, grants]) =>
+      removedGrantRows(stored.get(accountId) ?? [], grants).map((row) => ({
+        account_id: accountId,
+        ...row,
+      })),
+    );
+    await audit(req, 'Ubah izin akses', accountIds.join(', ') || 'tidak ada akun', 'berhasil', {
+      grants: detail,
+      ...(removed.length > 0 ? { removed } : {}),
+    });
     res.json({ data: { ok: true } });
   } catch (error) {
     sendError(res, error);
