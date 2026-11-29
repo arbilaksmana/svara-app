@@ -159,7 +159,7 @@ function evidenceColumns(
                 type="button"
                 onClick={() => onPreview(row.original)}
                 aria-label={`Lihat pratinjau berkas ${row.original.guardian_evidence_file ?? 'bukti pendukung'}`}
-                className="min-h-[44px] min-w-0 break-all text-start text-caption font-bold text-primary underline decoration-1 underline-offset-4"
+                className="min-w-0 break-all rounded-sm text-start text-caption font-bold text-primary underline decoration-1 underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
               >
                 {fileLabel(row.original)}
               </button>
@@ -168,7 +168,7 @@ function evidenceColumns(
                 type="button"
                 onClick={() => onPreview(row.original)}
                 aria-label="Lihat catatan pemohon sebagai bukti tertulis"
-                className="min-h-[44px] text-start text-caption font-bold text-primary underline decoration-1 underline-offset-4"
+                className="rounded-sm text-start text-caption font-bold text-primary underline decoration-1 underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring"
               >
                 Bukti tertulis
               </button>
