@@ -410,10 +410,15 @@ export interface DataRequest {
   response_channel?: string | null;
   responded_by?: string | null;
   responded_at?: string | null;
+  tracking_code?: string | null;
 }
 
 export async function submitDataRequest(input: { type: string; contact: string; note?: string; organization_id?: string }): Promise<DataRequest> {
   return call<DataRequest>('/data-requests', { method: 'POST', body: input });
+}
+
+export async function trackDataRequest(code: string): Promise<{ type: string; status: string; created_at: string }> {
+  return call<{ type: string; status: string; created_at: string }>(`/data-requests/track/${encodeURIComponent(code)}`);
 }
 
 export async function getDataRequests(): Promise<DataRequest[]> {

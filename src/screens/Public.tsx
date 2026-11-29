@@ -21,7 +21,8 @@ import { StateView, SuccessBanner, ValidationSummary } from '../components/State
 import { useScreenState } from '../lib/state';
 import { useToast } from '../components/Toast';
 import { signIn } from '../lib/store';
-import { ApiError, getPublicOrgPrivacy, getPublicPolicy, publicOrgPrivacyFileUrl, submitDataRequest } from '../lib/api';
+import {
+  trackDataRequest, ApiError, getPublicOrgPrivacy, getPublicPolicy, publicOrgPrivacyFileUrl, submitDataRequest } from '../lib/api';
 import { ROUTES, homeForRole } from '../lib/routes';
 import type { PublicOrgPrivacy } from '../lib/types';
 
@@ -198,20 +199,88 @@ const TERMS_SECTIONS = [
 ];
 
 
+
+const TYPE_LABELS: Record<string, string> = {
+  access: 'Akses data',
+  correction: 'Koreksi data',
+  withdrawal: 'Penarikan persetujuan',
+  deletion: 'Penghapusan data',
+};
+
+const TRACK_STATUS_LABELS: Record<string, string> = {
+  pending: 'Menunggu verifikasi pengelola',
+  in_progress: 'Sedang diproses pengelola',
+  handled: 'Selesai ditindaklanjuti',
+  rejected: 'Ditolak — pengelola akan menghubungi lewat kontak Anda',
+};
+
+function DataRequestTracker() {
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [found, setFound] = useState<{ type: string; status: string; created_at: string } | null>(null);
+  return (
+    <div className="mt-3">
+      <form
+        className="flex gap-2"
+        noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          const trimmed = code.trim();
+          if (!trimmed) return;
+          setError(null);
+          setFound(null);
+          setBusy(true);
+          void trackDataRequest(trimmed)
+            .then((row) => setFound(row))
+            .catch((err: unknown) => setError(err instanceof ApiError ? err.message : 'Status tidak dapat dimuat. Coba lagi.'))
+            .finally(() => setBusy(false));
+        }}
+      >
+        <label className="sr-only" htmlFor="tracking-code">Kode pelacakan</label>
+        <TextInput
+          id="tracking-code"
+          value={code}
+          onChange={(event) => setCode(event.target.value)}
+          placeholder="TD-XXXX-XXXX"
+          autoComplete="off"
+          className="font-mono"
+        />
+        <Button type="submit" variant="secondary" loading={busy} disabled={busy || !code.trim()}>Lacak</Button>
+      </form>
+      {error && <p className="mt-2 text-body-sm text-danger" role="alert">{error}</p>}
+      {found && (
+        <div className="mt-3 rounded-md border border-n200 bg-n0 p-3" aria-live="polite">
+          <p className="text-caption text-ink-muted">
+            {TYPE_LABELS[found.type] ?? found.type} · dikirim {new Date(found.created_at).toLocaleDateString('id-ID', { day: 'numeric', month: 'long', year: 'numeric' })}
+          </p>
+          <p className="mt-1 font-bold">{TRACK_STATUS_LABELS[found.status] ?? found.status}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function DataRequestForm({ organizationId }: { organizationId?: string | null }) {
   const [type, setType] = useState('access');
   const [contact, setContact] = useState('');
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ id: string } | null>(null);
+  const [result, setResult] = useState<{ id: string; tracking_code?: string | null } | null>(null);
 
   if (result) {
     return (
       <div className="mt-4">
         <Banner tone="success" title="Permintaan diterima">
-          Nomor permintaan <span className="font-mono">{result.id}</span>. Pengelola akan memverifikasi kontak sebelum menindaklanjuti. Log tidak memuat jawaban atau token.
+          Pengelola akan memverifikasi kontak sebelum menindaklanjuti. Log tidak memuat jawaban atau token.
         </Banner>
+        {result.tracking_code && (
+          <div className="mt-3 rounded-md border border-n200 bg-n0 p-4 text-center">
+            <p className="text-caption text-ink-muted">Simpan kode pelacakan ini untuk mengecek status permintaan Anda:</p>
+            <p className="mt-1 font-mono text-xl font-bold tracking-widest">{result.tracking_code}</p>
+          </div>
+        )}
       </div>
     );
   }
@@ -229,7 +298,7 @@ function DataRequestForm({ organizationId }: { organizationId?: string | null })
         }
         setBusy(true);
         void submitDataRequest({ type, contact: contact.trim(), note: note.trim() || undefined, organization_id: organizationId ?? undefined })
-          .then((request) => setResult({ id: request.id }))
+          .then((request) => setResult({ id: request.id, tracking_code: request.tracking_code ?? null }))
           .catch((err: unknown) => setError(err instanceof ApiError ? err.message : 'Permintaan tidak dapat dikirim. Coba lagi.'))
           .finally(() => setBusy(false));
       }}
@@ -398,6 +467,11 @@ function LegalPage({ which }: { which: 'privacy' | 'terms' }) {
               <PlainLink to={ROUTES.home}>Beranda</PlainLink>
             </div>
             {isPrivacy && <DataRequestForm organizationId={orgDocActive ? orgId : null} />}
+            <div className="mt-4 border-t border-n200 pt-3">
+              <p className="text-body-sm font-bold">Sudah mengirim permintaan?</p>
+              <p className="text-caption text-ink-muted">Masukkan kode pelacakan yang Anda terima setelah mengirim permintaan.</p>
+              <DataRequestTracker />
+            </div>
           </Card>
         </div>
       </StateView>

@@ -1164,6 +1164,48 @@ publicRouter.get('/public/policy', async (_req: AuthedRequest, res: Response) =>
   }
 });
 
+
+/** Kode pelacakan publik: alfabet tanpa karakter ambigu, 8 posisi (~1 triliun ruang). */
+function newTrackingCode(): string {
+  const alphabet = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789';
+  const bytes = randomBytes(8);
+  let out = '';
+  for (let index = 0; index < 8; index += 1) {
+    if (index === 4) out += '-';
+    out += alphabet[bytes[index]! % alphabet.length];
+  }
+  return `TD-${out}`;
+}
+
+
+// Lacak status publik: sengaja minim — tanpa kontak, catatan, atau identitas organisasi
+// agar halaman publik tidak menjadi saluran kebocoran data pribadi. Kode yang tidak
+// dikenal memperoleh 404 yang seragam.
+publicRouter.get('/data-requests/track/:code', async (req: AuthedRequest, res: Response) => {
+  try {
+    if (!rateLimit({ key: `data-request-track:${clientIp(req)}`, limit: 30, windowMs: 60 * 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak percobaan. Coba lagi nanti.');
+    }
+    const code = String(req.params.code ?? '').trim().toUpperCase();
+    const row = await get<{ type: string; status: string; created_at: string }>(
+      'SELECT type, status, created_at FROM data_requests WHERE tracking_code = ?',
+      code,
+    );
+    if (!row) {
+      fail(404, 'not_found', 'Kode pelacakan tidak ditemukan. Periksa kembali penulisannya.');
+    }
+    res.json({
+      data: {
+        type: row!.type,
+        status: row!.status,
+        created_at: row!.created_at,
+      },
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 publicRouter.post('/data-requests', async (req: AuthedRequest, res: Response) => {
   try {
     if (!rateLimit({ key: `data-request:${clientIp(req)}`, limit: 10, windowMs: 60 * 60 * 1000 })) {
@@ -1183,9 +1225,10 @@ publicRouter.post('/data-requests', async (req: AuthedRequest, res: Response) =>
       : null;
     const id = newId('dr');
     const at = nowIso();
+    const trackingCode = newTrackingCode();
     await run(
-      `INSERT INTO data_requests (id, type, contact, note, status, created_at, updated_at, organization_id)
-       VALUES (?, ?, ?, ?, 'pending', ?, ?, ?)`,
+      `INSERT INTO data_requests (id, type, contact, note, status, created_at, updated_at, organization_id, tracking_code)
+       VALUES (?, ?, ?, ?, 'pending', ?, ?, ?, ?)`,
       id,
       type,
       contact,
@@ -1193,6 +1236,7 @@ publicRouter.post('/data-requests', async (req: AuthedRequest, res: Response) =>
       at,
       at,
       organizationId,
+      trackingCode,
     );
     await auditPublic('Permintaan data', id, 'berhasil', { type });
     res.status(201).json({
@@ -1201,6 +1245,7 @@ publicRouter.post('/data-requests', async (req: AuthedRequest, res: Response) =>
         type,
         status: 'pending',
         created_at: at,
+        tracking_code: trackingCode,
         message: 'Permintaan diterima dan akan diverifikasi pengelola. Log tidak memuat jawaban atau token.',
       },
     });
