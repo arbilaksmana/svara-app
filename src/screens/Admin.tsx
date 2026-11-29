@@ -1199,7 +1199,7 @@ function grantColumns({
           ? (surveyById.get(g.survey_id)?.title ?? g.survey_id)
           : "Semua survei";
         return (
-          <span className="block max-w-56 truncate text-body-sm" title={title}>
+          <span className="block max-w-44 truncate text-body-sm" title={title}>
             {title}
           </span>
         );
@@ -1216,10 +1216,10 @@ function grantColumns({
           text: g.can_read_free_text,
         };
         return (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <CheckboxField
               id={`${g.id}-read`}
-              label="Baca respons"
+              label="Baca"
               checked={current.read}
               onChange={(v) => toggle(g, "read", v)}
             />
@@ -1245,7 +1245,7 @@ function grantColumns({
       cell: ({ row }) =>
         row.original.purpose ? (
           <span
-            className="block max-w-52 truncate text-body-sm text-muted-foreground"
+            className="block max-w-40 truncate text-body-sm text-muted-foreground"
             title={row.original.purpose}
           >
             {row.original.purpose}
@@ -1657,12 +1657,7 @@ function ProfileField({
   className?: string;
 }) {
   return (
-    <div
-      className={cn(
-        "flex min-w-0 flex-col gap-1 rounded-lg border border-border p-3",
-        className,
-      )}
-    >
+    <div className={cn("flex min-w-0 flex-col gap-1", className)}>
       <dt className="text-caption text-muted-foreground">{label}</dt>
       <dd className="min-w-0 text-body-sm text-foreground">{children}</dd>
     </div>
@@ -1763,7 +1758,7 @@ function OrgDetailDrawer({
           </SheetDescription>
         </SheetHeader>
         {organization && (
-          <Tabs defaultValue="anggota" className="mt-4 flex flex-col gap-4">
+          <Tabs defaultValue="anggota" className="mt-4 flex flex-col gap-4 px-4 pb-4">
             <TabsList className="w-full">
               <TabsTrigger value="anggota" className="flex-1">
                 Anggota
@@ -1816,7 +1811,7 @@ function OrgDetailDrawer({
               />
             </TabsContent>
             <TabsContent value="profil" className="flex flex-col gap-4">
-              <dl className="grid gap-3 sm:grid-cols-2">
+              <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
                 <ProfileField label="Nama" className="sm:col-span-2">
                   <span className="font-bold">{organization.name}</span>
                 </ProfileField>
