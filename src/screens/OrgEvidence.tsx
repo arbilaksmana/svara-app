@@ -139,19 +139,6 @@ function evidenceColumns(
                 row.original.guardian_evidence_status}
             </span>
           </Badge>
-          {row.original.guardian_evidence_reviewed_at && (
-            <p className="mt-1 text-caption text-muted-foreground">
-              {formatWIBDate(row.original.guardian_evidence_reviewed_at)}
-              {' · '}
-              <span className="tabular-nums">{formatWIBTime(row.original.guardian_evidence_reviewed_at)}</span>
-              {row.original.reviewer_name && (
-                <>
-                  <br />
-                  {row.original.reviewer_name}
-                </>
-              )}
-            </p>
-          )}
           {row.original.guardian_evidence_review_note && (
             <p className="mt-1 break-words text-caption text-foreground">
               {row.original.guardian_evidence_review_note}
@@ -168,41 +155,16 @@ function evidenceColumns(
           <p className="min-w-0 truncate font-bold text-foreground">{row.original.survey_title}</p>
           <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             {row.original.has_file ? (
-              <span className="flex min-w-0 items-center gap-1.5">
-                {row.original.guardian_evidence_mime?.startsWith('image/') && (
-                  <button
-                    type="button"
-                    onClick={() => onPreview(row.original)}
-                    aria-label={`Perbesar pratinjau ${row.original.guardian_evidence_file ?? 'bukti pendukung'}`}
-                    className="shrink-0 rounded-sm focus-visible:outline-2 focus-visible:outline-ring"
-                  >
-                    <img
-                      src={guardianEvidenceFileUrl(row.original.consent_id)}
-                      alt=""
-                      width={32}
-                      height={32}
-                      loading="lazy"
-                      className="size-8 rounded-sm border border-border object-cover transition-transform hover:scale-110"
-                    />
-                  </button>
-                )}
-                <a
-                  href={guardianEvidencePreviewUrl(row.original.consent_id)}
-                  target="_blank"
-                  rel="noreferrer"
-                  aria-label={`Buka pratinjau berkas ${row.original.guardian_evidence_file ?? 'bukti pendukung'} di tab baru`}
-                  className="text-caption font-bold text-primary underline decoration-1 underline-offset-4"
-                >
-                  {fileLabel(row.original)}
-                </a>
-              </span>
+              <button
+                type="button"
+                onClick={() => onPreview(row.original)}
+                aria-label={`Lihat pratinjau berkas ${row.original.guardian_evidence_file ?? 'bukti pendukung'}`}
+                className="min-h-[44px] min-w-0 break-all text-start text-caption font-bold text-primary underline decoration-1 underline-offset-4"
+              >
+                {fileLabel(row.original)}
+              </button>
             ) : (
               <span className="text-caption text-muted-foreground">Tanpa berkas</span>
-            )}
-            {row.original.guardian_evidence_ref && (
-              <span className="min-w-0 break-words text-caption text-muted-foreground">
-                Catatan pemohon: {row.original.guardian_evidence_ref}
-              </span>
             )}
           </div>
         </div>
@@ -388,12 +350,23 @@ export function OrgEvidencePage() {
             </DialogHeader>
             {preview ? (
               <div className="flex flex-col gap-3">
-                {/* Berkas disajikan server sebagai gambar yang sama dengan thumbnail — <img> merender apa pun disposition-nya. */}
-                <img
-                  src={guardianEvidenceFileUrl(preview.consent_id)}
-                  alt={`Pratinjau ukuran penuh ${preview.guardian_evidence_file ?? 'bukti pendukung'}`}
-                  className="max-h-[70vh] w-full rounded-md border border-border object-contain"
-                />
+                {preview.guardian_evidence_ref && (
+                  <p className="break-words rounded-md bg-muted px-3 py-2 text-caption text-muted-foreground">
+                    Catatan pemohon: {preview.guardian_evidence_ref}
+                  </p>
+                )}
+                {preview.guardian_evidence_mime?.startsWith('image/') ? (
+                  /* Berkas disajikan server sebagai gambar yang sama dengan thumbnail — <img> merender apa pun disposition-nya. */
+                  <img
+                    src={guardianEvidenceFileUrl(preview.consent_id)}
+                    alt={`Pratinjau ukuran penuh ${preview.guardian_evidence_file ?? 'bukti pendukung'}`}
+                    className="max-h-[70vh] w-full rounded-md border border-border object-contain"
+                  />
+                ) : (
+                  <p className="rounded-md border border-dashed border-border px-3 py-6 text-center text-body-sm text-muted-foreground">
+                    PDF tidak dapat ditampilkan di dalam dialog — gunakan “Buka di tab baru” untuk melihatnya.
+                  </p>
+                )}
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <a
                     href={guardianEvidencePreviewUrl(preview.consent_id)}
