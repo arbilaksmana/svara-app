@@ -1146,7 +1146,9 @@ function GrantsEditor({
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [scopeAccount, setScopeAccount] = useState<string | null>(null);
-  const [scopeSurvey, setScopeSurvey] = useState(surveys[0]?.id ?? "");
+  const memberIds = new Set(accounts.map((a) => a.id));
+  const scopedSurveys = surveys.filter((s) => memberIds.has(s.owner_id));
+  const [scopeSurvey, setScopeSurvey] = useState(scopedSurveys[0]?.id ?? "");
   const [scopeRead, setScopeRead] = useState(false);
   const [scopeExport, setScopeExport] = useState(false);
   const [scopeText, setScopeText] = useState(false);
@@ -1171,6 +1173,12 @@ function GrantsEditor({
 
   return (
     <div className="flex flex-col gap-4">
+      {scopedSurveys.length === 0 && accounts.length > 0 && (
+        <p className="rounded-lg border border-dashed border-border p-4 text-center text-body-sm text-muted-foreground">
+          Anggota belum memiliki survei. Cakupan baru hanya bisa dibuat untuk
+          survei milik anggota organisasi ini.
+        </p>
+      )}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-caption text-muted-foreground">
                 {accessGrants.length} cakupan untuk{" "}
@@ -1323,7 +1331,7 @@ function GrantsEditor({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      {surveys.map((survey) => (
+                      {scopedSurveys.map((survey) => (
                         <SelectItem key={survey.id} value={survey.id}>
                           {survey.title} — {ownerById.get(survey.owner_id) ?? "pemilik tidak dikenal"}
                         </SelectItem>
