@@ -110,9 +110,6 @@ function evidenceColumns(
             <span className="sm:hidden">{formatWIBCompact(row.original.recorded_at)}</span>
             <span className="hidden sm:inline">{formatWIB(row.original.recorded_at)}</span>
           </p>
-          <span className="hidden font-mono text-annotation tracking-mono text-muted-foreground sm:inline">
-            <Code>{row.original.consent_id}</Code>
-          </span>
         </div>
       ),
     },
@@ -348,9 +345,9 @@ export function OrgEvidencePage() {
                   data={rows}
                   caption="Antrean bukti pendukung, status, dan keputusan"
                   emptyMessage={EMPTY_COPY[filter].title}
-                  filterPlaceholder="Cari survei atau kode"
+                  filterPlaceholder="Cari survei atau berkas"
                   filterText={(row) =>
-                    `${row.survey_title} ${row.consent_id} ${row.guardian_evidence_file ?? ''} ${
+                    `${row.survey_title} ${row.guardian_evidence_file ?? ''} ${
                       row.guardian_evidence_ref ?? ''
                     } ${GUARDIAN_EVIDENCE_STATUS_LABEL[row.guardian_evidence_status] ?? ''}`
                   }
