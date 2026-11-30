@@ -2,8 +2,9 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Client } from 'pg';
-import { hashPassword } from '../security.ts';
+// test-db harus dievaluasi sebelum security/db agar DATABASE_URL dipaksa ke basis data uji sebelum pool dibuat.
 import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
+import { hashPassword } from '../security.ts';
 
 const PORT = 3291;
 const BASE = `http://127.0.0.1:${PORT}/api/v1`;
