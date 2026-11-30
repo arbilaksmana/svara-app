@@ -1430,6 +1430,14 @@ function GrantsEditor({
   const revokeSurvey = revokeTarget?.survey_id
     ? surveys.find((s) => s.id === revokeTarget.survey_id)
     : undefined;
+  const dirtyGrantCount = accessGrants.filter((grant) => {
+    const current = grants[grant.id];
+    return current !== undefined && (
+      current.read !== grant.can_read_individual ||
+      current.export !== grant.can_export ||
+      current.text !== grant.can_read_free_text
+    );
+  }).length;
 
   /**
    * Pencabutan = PUT replace tanpa baris grant tersebut (BR-06: expires_at lampau ditolak,
@@ -1443,16 +1451,11 @@ function GrantsEditor({
     const rows = accessGrants
       .filter((g) => g.account_id === target.account_id && g.id !== target.id)
       .map((g) => {
-        const current = grants[g.id] ?? {
-          read: g.can_read_individual,
-          export: g.can_export,
-          text: g.can_read_free_text,
-        };
         return {
           survey_id: g.survey_id,
-          can_read_individual: current.read,
-          can_export: current.export,
-          can_read_free_text: current.text,
+          can_read_individual: g.can_read_individual,
+          can_export: g.can_export,
+          can_read_free_text: g.can_read_free_text,
           purpose: g.purpose,
           expires_at: g.expires_at,
         };
@@ -1687,6 +1690,14 @@ function GrantsEditor({
                   if (!scopeAccount) return;
                   const accountId = scopeAccount;
                   const surveyId = scopeSurvey;
+                  if (!scopedSurveys.some((survey) => survey.id === surveyId)) {
+                    notify("Survei cakupan tidak lagi termasuk lingkup ini. Pilih ulang survei.", "danger");
+                    return;
+                  }
+                  if (accessGrants.some((grant) => grant.account_id === accountId && grant.survey_id === surveyId)) {
+                    notify("Akun ini sudah memiliki cakupan untuk survei tersebut.", "danger");
+                    return;
+                  }
                   const rows = accessGrants
                     .filter(
                       (grant) =>
@@ -1694,16 +1705,11 @@ function GrantsEditor({
                         grant.survey_id !== surveyId,
                     )
                     .map((grant) => {
-                      const current = grants[grant.id] ?? {
-                        read: grant.can_read_individual,
-                        export: grant.can_export,
-                        text: grant.can_read_free_text,
-                      };
                       return {
                         survey_id: grant.survey_id,
-                        can_read_individual: current.read,
-                        can_export: current.export,
-                        can_read_free_text: current.text,
+                        can_read_individual: grant.can_read_individual,
+                        can_export: grant.can_export,
+                        can_read_free_text: grant.can_read_free_text,
                         purpose: grant.purpose,
                         expires_at: grant.expires_at,
                       };
@@ -1797,6 +1803,7 @@ function GrantsEditor({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-caption text-muted-foreground">
                 Perubahan berlaku pada workspace ini setelah disimpan.
+                {dirtyGrantCount > 0 ? ` ${dirtyGrantCount} perubahan belum disimpan.` : " Tidak ada perubahan belum disimpan."}
               </p>
               <BusyButton
                 onClick={() => {
@@ -1821,14 +1828,15 @@ function GrantsEditor({
                   state === "validation" ||
                   state === "closed" ||
                   busy ||
-                  accessGrants.length === 0
+                  accessGrants.length === 0 ||
+                  dirtyGrantCount === 0
                 }
                 loading={busy}
               >
                 Simpan izin
               </BusyButton>
             </div>
-            {saved && (
+            {saved && dirtyGrantCount === 0 && (
               <SuccessBanner title="Izin tersimpan">
                 Perubahan berlaku pada workspace ini.
               </SuccessBanner>
@@ -2233,6 +2241,7 @@ function OrgDetailDrawer({
                 </p>
               )}
               <GrantsEditor
+                key={`org-grants-${organization.id}`}
                 accessGrants={orgGrants}
                 accounts={members}
                 allAccounts={accounts}
@@ -3102,6 +3111,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
               </SheetHeader>
               <div className="mt-4 px-4 pb-4">
                 <GrantsEditor
+                  key="personal-grants-editor"
                   accessGrants={personalGrants}
                   accounts={personalAccounts}
                   allAccounts={accounts}
@@ -3808,7 +3818,8 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
   const [query, setQuery] = useState("");
   const [extraEvents, setExtraEvents] = useState<IntegrationEvent[]>([]);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [noMore, setNoMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(data.integrationEventsNextCursor);
+  const [hasMore, setHasMore] = useState(data.integrationEventsHasMore);
   const [detailEvent, setDetailEvent] = useState<IntegrationEvent | null>(null);
   const allEvents = useMemo(() => {
     const seen = new Set<string>();
@@ -3818,16 +3829,15 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
       return true;
     });
   }, [integrationEvents, extraEvents]);
-  const mayHaveMore =
-    !noMore && allEvents.length > 0 && allEvents.length % 250 === 0;
+  const mayHaveMore = hasMore && nextCursor !== null;
   const loadMore = () => {
-    const oldest = allEvents[allEvents.length - 1];
-    if (!oldest) return;
+    if (!nextCursor) return;
     setLoadingMore(true);
-    void fetchIntegrationEvents(oldest.at)
-      .then((rows) => {
-        if (rows.length < 250) setNoMore(true);
-        setExtraEvents((current) => [...current, ...rows]);
+    void fetchIntegrationEvents(nextCursor)
+      .then((page) => {
+        setHasMore(page.has_more);
+        setNextCursor(page.next_cursor);
+        setExtraEvents((current) => [...current, ...page.events]);
       })
       .catch((error: unknown) =>
         notify(
@@ -3865,7 +3875,13 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
   const handleReplay = (event: IntegrationEvent) => {
     setBusyEvent(event.id);
     void replayEvent(event.id)
-      .then(() => {
+      .then((updated) => {
+        if (updated) {
+          const merge = (row: IntegrationEvent) =>
+            row.id === updated.id || row.event_id === updated.event_id ? { ...row, ...updated } : row;
+          setExtraEvents((current) => current.map(merge));
+          setDetailEvent((current) => (current ? merge(current) : current));
+        }
         setReplayed(event.id);
         notify(`Event ${event.event_id} diulang dengan ID yang sama.`);
       })

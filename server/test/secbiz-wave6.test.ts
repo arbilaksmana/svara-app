@@ -442,9 +442,12 @@ test('BR-06/SEC-14: grant lintas tenant mencatat pemberi, tujuan, dan kedaluwars
     "SELECT metadata FROM audit_logs WHERE action = 'Ubah izin akses' AND account_id = 'u_admin' ORDER BY at DESC LIMIT 1",
   );
   const rawMeta: unknown = JSON.parse(latestAudit.rows[0]?.metadata ?? 'null');
-  const meta = rawMeta as { grants?: Array<{ survey_id: string | null; purpose: string | null; expires_at: string | null; granted_by: string }> };
+  const meta = rawMeta as { grants?: Array<{ survey_id: string | null; can_read_individual: boolean; can_export: boolean; can_read_free_text: boolean; purpose: string | null; expires_at: string | null; granted_by: string }> };
   assert.deepEqual(meta.grants?.find((grant) => grant.survey_id === surveyId), {
     survey_id: surveyId,
+    can_read_individual: true,
+    can_export: false,
+    can_read_free_text: false,
     purpose,
     expires_at: future,
     granted_by: 'u_admin',

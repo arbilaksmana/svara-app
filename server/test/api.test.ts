@@ -1761,17 +1761,17 @@ test('SEC-12: token menolak versi draf tetapi tetap membaca versi terbit dalam c
 
 test('AC14: event integrasi, retry tanpa status palsu, dan API layanan terbatas', async () => {
   const admin = await session('admin@svara.local');
-  const events = data<Array<{ event_id: string; status: string; response_id: string | null }>>(
+  const eventsPage = data<{ events: Array<{ event_id: string; status: string; response_id: string | null }> }>(
     await call('/admin/integration', { cookie: admin }),
   );
-  const failed = events.find((event) => event.event_id === 'ev_demo03');
+  const failed = eventsPage.events.find((event) => event.event_id === 'ev_demo03');
   assert.ok(failed);
   const retryFailed = await call(`/admin/integration/${failed.event_id}/retry`, { method: 'POST', cookie: admin });
   assert.equal(retryFailed.status, 409);
-  const afterRetry = data<Array<{ event_id: string; status: string; attempts: number }>>(
+  const afterRetry = data<{ events: Array<{ event_id: string; status: string; attempts: number }> }>(
     await call('/admin/integration', { cookie: admin }),
   );
-  const stillFailed = afterRetry.find((event) => event.event_id === 'ev_demo03');
+  const stillFailed = afterRetry.events.find((event) => event.event_id === 'ev_demo03');
   assert.equal(stillFailed?.status, 'failed');
   assert.ok((stillFailed?.attempts ?? 0) > 0);
 
@@ -2301,7 +2301,7 @@ test('PUT /admin/grants/:id mewarisi baris warisan dan menolak survey_id NULL ba
     assert.equal(afterKeep?.purpose, null, 'purpose NULL warisan tidak boleh menggagalkan penyimpanan');
     assert.equal(afterKeep?.granted_by, 'u_kuno', 'baris tak berubah mempertahankan pemberi asli');
 
-    // Mengubah satu izin menjadikan baris itu "berubah": pemberi tercatat sebagai admin pemanggil.
+    // Mengubah satu izin menjadikan baris itu "berubah": purpose NULL warisan tidak lagi cukup.
     const changed = await call('/admin/grants/u_petugas', {
       method: 'PUT',
       cookie: admin,
@@ -2319,10 +2319,30 @@ test('PUT /admin/grants/:id mewarisi baris warisan dan menolak survey_id NULL ba
         ],
       },
     });
-    assert.equal(changed.status, 200, changed.text);
+    assert.equal(changed.status, 422, changed.text);
     const afterChange = (await grantRows()).find((row) => row.survey_id === 's_demo2');
-    assert.equal(afterChange?.purpose, null, 'purpose warisan tetap NULL walau izin berubah');
-    assert.equal(afterChange?.granted_by, 'u_admin', 'baris berubah mencatat pemberi baru');
+    assert.equal(afterChange?.can_export, 0, 'perubahan tanpa purpose valid harus ditolak sebelum replace');
+    const changedWithPurpose = await call('/admin/grants/u_petugas', {
+      method: 'PUT',
+      cookie: admin,
+      body: {
+        grants: [
+          {
+            survey_id: 's_demo1',
+            can_read_individual: true,
+            can_export: true,
+            can_read_free_text: true,
+            purpose: 'Pendampingan kelas uji',
+            expires_at: '2027-12-31T00:00:00Z',
+          },
+          { survey_id: 's_demo2', can_read_individual: true, can_export: true, purpose: 'Tujuan baru warisan' },
+        ],
+      },
+    });
+    assert.equal(changedWithPurpose.status, 200, changedWithPurpose.text);
+    const afterValidChange = (await grantRows()).find((row) => row.survey_id === 's_demo2');
+    assert.equal(afterValidChange?.purpose, 'Tujuan baru warisan');
+    assert.equal(afterValidChange?.granted_by, 'u_admin', 'baris berubah mencatat pemberi baru');
 
     // survey_id NULL tidak memberi akses apa pun; hanya baris warisan yang boleh mempertahankannya.
     const nullSurvey = await call('/admin/grants/u_petugas', {

@@ -99,6 +99,8 @@ export interface AdminData {
   accessGrants: AccessGrant[];
   auditLogs: AuditLog[];
   integrationEvents: IntegrationEvent[];
+  integrationEventsNextCursor: string | null;
+  integrationEventsHasMore: boolean;
   surveys: Survey[];
 }
 
@@ -268,6 +270,8 @@ function hydrate(data: api.BootstrapData): void {
     accessGrants: [...accessGrants],
     auditLogs: [...auditLogs],
     integrationEvents: [...integrationEvents],
+    integrationEventsNextCursor: data.integrationEventsNextCursor ?? null,
+    integrationEventsHasMore: data.integrationEventsHasMore ?? false,
     surveys: [...surveys],
   };
 
@@ -477,9 +481,19 @@ export async function saveGrants(next: Record<string, GrantState>): Promise<void
   await refreshBootstrap();
 }
 
-export async function replayEvent(eventId: string): Promise<void> {
-  await api.adminRetryEvent(eventId);
-  await refreshBootstrap();
+function patchIntegrationEvent(event: IntegrationEvent): void {
+  const merge = (row: IntegrationEvent) => (row.id === event.id || row.event_id === event.event_id ? { ...row, ...event } : row);
+  replace(integrationEvents, integrationEvents.map(merge));
+  if (adminData) {
+    adminData = { ...adminData, integrationEvents: adminData.integrationEvents.map(merge) };
+  }
+  emit();
+}
+
+export async function replayEvent(eventId: string): Promise<IntegrationEvent | null> {
+  const result = await api.adminRetryEvent(eventId);
+  if (result.event) patchIntegrationEvent(result.event);
+  return result.event;
 }
 
 export async function loadAdminStats(range: ChartRange = '30d'): Promise<void> {

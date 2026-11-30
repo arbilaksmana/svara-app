@@ -107,6 +107,8 @@ export interface BootstrapData {
   organizations: OrganizationSummary[];
   auditLogs: AuditLog[];
   integrationEvents: IntegrationEvent[];
+  integrationEventsNextCursor?: string | null;
+  integrationEventsHasMore?: boolean;
   dataRequests: Array<Record<string, unknown>>;
   serverTime: string;
 }
@@ -116,9 +118,15 @@ export async function bootstrap(): Promise<BootstrapData> {
 }
 
 /** Akun dari cookie sesi saja, tanpa data bootstrap. Tetap berdiri sendiri saat bootstrap gagal. */
-export async function fetchIntegrationEvents(before?: string): Promise<IntegrationEvent[]> {
-  const query = before ? `?before=${encodeURIComponent(before)}` : '';
-  return call<IntegrationEvent[]>(`/admin/integration${query}`);
+export interface IntegrationEventPage {
+  events: IntegrationEvent[];
+  next_cursor: string | null;
+  has_more: boolean;
+}
+
+export async function fetchIntegrationEvents(cursor?: string): Promise<IntegrationEventPage> {
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  return call<IntegrationEventPage>(`/admin/integration${query}`);
 }
 
 export async function me(): Promise<{ account: (Account & { email: string }) | null }> {
@@ -375,8 +383,8 @@ export async function adminSaveGrants(
   await call(`/admin/grants/${encodeURIComponent(accountId)}`, { method: 'PUT', body: { grants } });
 }
 
-export async function adminRetryEvent(id: string): Promise<void> {
-  await call(`/admin/integration/${encodeURIComponent(id)}/retry`, { method: 'POST' });
+export async function adminRetryEvent(id: string): Promise<{ ok: boolean; status: string; event: IntegrationEvent | null }> {
+  return call(`/admin/integration/${encodeURIComponent(id)}/retry`, { method: 'POST' });
 }
 
 /** Rentang agregat grafik respons: hari ini (per jam), 7/30 hari (per hari), 6 bulan (per bulan). */

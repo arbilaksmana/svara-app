@@ -1,11 +1,13 @@
 import { all, get, nowIso } from './db.ts';
 import { redactAuditRow, type AccountRow } from './security.ts';
+import { integrationEventsPage, type IntegrationEventRecord } from './integration-events-page.ts';
 import {
   accessibleSurveys,
   surveyNoticesFor,
   surveyProfilesFor,
   type SurveyNotice,
   type SurveyProfile,
+  canManageSurvey,
 } from './http.ts';
 
 interface ProfileRow {
@@ -145,18 +147,6 @@ interface AuditRow {
   metadata: string | null;
 }
 
-interface IntegrationRow {
-  id: string;
-  event_id: string;
-  type: string;
-  target: string;
-  status: string;
-  attempts: number;
-  at: string;
-  simulated: number;
-  response_id: string | null;
-  last_error: string | null;
-}
 
 interface DataRequestRow {
   id: string;
@@ -279,7 +269,7 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
   }
 
   const manageableSurveyIds = surveys
-    .filter((survey) => account.role === 'super_admin' || survey.owner_id === account.id)
+    .filter((survey) => canManageSurvey(account, survey))
     .map((survey) => survey.id);
   const versionStatus = new Map(versions.map((row) => [row.id, row.status]));
   // Status tampilan saja (baris DB tidak diubah), urutannya sama dengan formulir publik: kedaluwarsa
@@ -362,10 +352,11 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
     account.role === 'super_admin'
       ? (await all<AuditRow>('SELECT * FROM audit_logs ORDER BY at DESC LIMIT 250')).map(redactAuditRow)
       : [];
-  const integrationEvents =
+  const integrationPage =
     account.role === 'super_admin'
-      ? await all<IntegrationRow>('SELECT * FROM integration_events ORDER BY at DESC LIMIT 250')
-      : [];
+      ? await integrationEventsPage(250)
+      : { events: [] as IntegrationEventRecord[], next_cursor: null, has_more: false };
+  const integrationEvents = integrationPage.events;
   const dataRequests =
     account.role === 'super_admin'
       ? await all<DataRequestRow>('SELECT * FROM data_requests ORDER BY created_at DESC LIMIT 250')

@@ -5,6 +5,7 @@ import { ORGANIZATION_TYPE_SET, ORGANIZATION_TYPES } from '../organization-types
 import { noticeVersionForNewOrganization, provisionNoticesForNewOrganization } from '../notice-provisioning.ts';
 import type { AuthedRequest } from '../security.ts';
 import { hashPassword, passwordPolicyError, redactAuditRow, requireRole, revokeSessionsOnStatusChange } from '../security.ts';
+import { integrationEventsPage, normalizeIntegrationEvent, type IntegrationEventRecord } from '../integration-events-page.ts';
 import {
   asBoolean,
   asString,
@@ -139,6 +140,8 @@ adminRouter.patch('/admin/accounts/:id', async (req: AuthedRequest, res: Respons
     if (account.role === 'super_admin' && (role !== 'super_admin' || status !== 'active') && (await activeSuperAdmins()) <= 1) {
       fail(409, 'last_super_admin', 'Tidak dapat menonaktifkan super admin terakhir.');
     }
+    const leavesOrganization = account.organization_id !== null && account.organization_id !== organizationId;
+    const promotedToSuperAdmin = account.role !== 'super_admin' && role === 'super_admin';
     await withTx(async () => {
       await run(
         'UPDATE accounts SET role = ?, status = ?, organization_id = ? WHERE id = ?',
@@ -147,9 +150,50 @@ adminRouter.patch('/admin/accounts/:id', async (req: AuthedRequest, res: Respons
         organizationId,
         account.id,
       );
+      const revoked = new Map<string, StoredGrantRow>();
+      if (leavesOrganization) {
+        const rows = await all<StoredGrantRow>(
+          `SELECT g.id, g.survey_id, g.purpose, g.expires_at, g.granted_by,
+                  g.can_read_individual, g.can_export, g.can_read_free_text
+             FROM access_grants g JOIN surveys s ON s.id = g.survey_id
+            WHERE g.account_id = ? AND s.organization_id = ?`,
+          account.id,
+          account.organization_id,
+        );
+        for (const row of rows) revoked.set(row.id, row);
+      }
+      if (promotedToSuperAdmin) {
+        const rows = await all<StoredGrantRow>(
+          `SELECT id, survey_id, purpose, expires_at, granted_by,
+                  can_read_individual, can_export, can_read_free_text
+             FROM access_grants WHERE account_id = ?`,
+          account.id,
+        );
+        for (const row of rows) revoked.set(row.id, row);
+      }
+      const revokedRows = [...revoked.values()];
+      if (revokedRows.length > 0) {
+        await run(
+          `DELETE FROM access_grants WHERE id IN (${revokedRows.map(() => '?').join(',')})`,
+          ...revokedRows.map((row) => row.id),
+        );
+      }
       await revokeSessionsOnStatusChange(account.id, account.status, status);
+      await audit(req, 'Ubah akun', account.id, 'berhasil', {
+        role,
+        status,
+        organization_id: organizationId,
+        ...(revokedRows.length > 0
+          ? {
+              revoked_grants: revokedRows.map(storedGrantAuditRow),
+              revoked_grant_reasons: [
+                ...(leavesOrganization ? ['organization_exit'] : []),
+                ...(promotedToSuperAdmin ? ['super_admin_promotion'] : []),
+              ],
+            }
+          : {}),
+      });
     });
-    await audit(req, 'Ubah akun', account.id, 'berhasil', { role, status, organization_id: organizationId });
     res.json({ data: { ...account, role, status, organization_id: organizationId } });
   } catch (error) {
     sendError(res, error);
@@ -363,6 +407,9 @@ adminRouter.put('/admin/platform-profile', async (req: AuthedRequest, res: Respo
 function grantAuditRows(rows: GrantInput[]): Array<Record<string, unknown>> {
   return rows.map((grant) => ({
     survey_id: grant.survey_id,
+    can_read_individual: grant.can_read_individual,
+    can_export: grant.can_export,
+    can_read_free_text: grant.can_read_free_text,
     purpose: grant.purpose,
     expires_at: grant.expires_at,
     granted_by: grant.granted_by,
@@ -371,6 +418,7 @@ function grantAuditRows(rows: GrantInput[]): Array<Record<string, unknown>> {
 
 /** Baris grant tersimpan, dibaca sebelum replace semantics menghapusnya, untuk audit pencabutan. */
 interface StoredGrantRow {
+  id: string;
   survey_id: string | null;
   purpose: string | null;
   expires_at: string | null;
@@ -384,7 +432,7 @@ async function storedGrantsFor(accountIds: string[]): Promise<Map<string, Stored
   const map = new Map<string, StoredGrantRow[]>();
   if (accountIds.length === 0) return map;
   const rows = await all<StoredGrantRow & { account_id: string }>(
-    `SELECT account_id, survey_id, purpose, expires_at, granted_by,
+    `SELECT id, account_id, survey_id, purpose, expires_at, granted_by,
             can_read_individual, can_export, can_read_free_text
        FROM access_grants
       WHERE account_id IN (${accountIds.map(() => '?').join(',')})`,
@@ -421,10 +469,34 @@ function removedGrantRows(
     }));
 }
 
+function storedGrantAuditRow(row: StoredGrantRow): Record<string, unknown> {
+  return {
+    survey_id: row.survey_id,
+    can_read_individual: row.can_read_individual === 1,
+    can_export: row.can_export === 1,
+    can_read_free_text: row.can_read_free_text === 1,
+    purpose: row.purpose,
+    expires_at: row.expires_at,
+    granted_by: row.granted_by,
+  };
+}
+
+function assertUniqueGrantSurveys(grants: Array<Pick<GrantInput, 'survey_id'>>, accountId: string): void {
+  const seen = new Set<string>();
+  for (const grant of grants) {
+    const key = grant.survey_id ?? '';
+    if (seen.has(key)) {
+      fail(422, 'duplicate_grant_survey', `Akun ${accountId} memiliki grant ganda untuk survei yang sama.`);
+    }
+    seen.add(key);
+  }
+}
+
 async function replaceGrants(accountId: string, grants: GrantInput[], grantedBy: string): Promise<void> {
   const account = await get<{ id: string; role: string }>('SELECT id, role FROM accounts WHERE id = ?', accountId);
   if (!account) fail(404, 'account_not_found', 'Akun tidak ditemukan.');
   rejectSelfGrant(account.id, grantedBy, account.role);
+  assertUniqueGrantSurveys(grants, accountId);
   for (const grant of grants) {
     if (grant.survey_id) {
       const survey = await get<{ id: string }>('SELECT id FROM surveys WHERE id = ?', grant.survey_id);
@@ -473,7 +545,8 @@ function parseGrant(
     fail(422, 'validation_error', 'survey_id grant wajib diisi.');
   }
   let purpose: string | null;
-  if (row.purpose === null || row.purpose === undefined) {
+  const purposeInherited = row.purpose === null || row.purpose === undefined;
+  if (purposeInherited) {
     if (stored === undefined) {
       fail(422, 'validation_error', 'purpose grant wajib diisi 3-300 karakter.');
     }
@@ -501,6 +574,9 @@ function parseGrant(
     canReadIndividual === (stored.can_read_individual === 1) &&
     canExport === (stored.can_export === 1) &&
     canReadFreeText === (stored.can_read_free_text === 1);
+  if (purposeInherited && stored?.purpose === null && !rowUnchanged) {
+    fail(422, 'validation_error', 'Perubahan izin atau masa berlaku pada grant warisan wajib mengisi purpose 3-300 karakter.');
+  }
   return {
     survey_id: surveyId,
     can_read_individual: canReadIndividual,
@@ -516,7 +592,10 @@ adminRouter.put('/admin/grants/:id', async (req: AuthedRequest, res: Response) =
   try {
     const grantedBy = req.account!.id;
     const accountId = pathParam(req, 'id');
-    const raw: unknown[] = Array.isArray(req.body?.grants) ? (req.body.grants as unknown[]) : [];
+    if (!Array.isArray(req.body?.grants)) {
+      fail(422, 'validation_error', 'grants wajib berupa array; payload tanpa array tidak mencabut izin apa pun.');
+    }
+    const raw = req.body.grants as unknown[];
     const stored = (await storedGrantsFor([accountId])).get(accountId) ?? [];
     const storedBySurvey = new Map(
       stored.map((row) => [row.survey_id ?? '', row] as const),
@@ -524,11 +603,13 @@ adminRouter.put('/admin/grants/:id', async (req: AuthedRequest, res: Response) =
     const grants = raw.map((item) =>
       parseGrant(item, grantedBy, (surveyId) => storedBySurvey.get(surveyId ?? '')),
     );
-    await replaceGrants(accountId, grants, grantedBy);
-    const removed = removedGrantRows(stored, grants);
-    await audit(req, 'Ubah izin akses', pathParam(req, 'id'), 'berhasil', {
-      grants: grantAuditRows(grants),
-      ...(removed.length > 0 ? { removed } : {}),
+    await withTx(async () => {
+      await replaceGrants(accountId, grants, grantedBy);
+      const removed = removedGrantRows(stored, grants);
+      await audit(req, 'Ubah izin akses', pathParam(req, 'id'), 'berhasil', {
+        grants: grantAuditRows(grants),
+        ...(removed.length > 0 ? { removed } : {}),
+      });
     });
     res.json({ data: { ok: true, grants } });
   } catch (error) {
@@ -539,7 +620,10 @@ adminRouter.put('/admin/grants/:id', async (req: AuthedRequest, res: Response) =
 adminRouter.put('/admin/grants', async (req: AuthedRequest, res: Response) => {
   try {
     const grantedBy = req.account!.id;
-    const raw: unknown[] = Array.isArray(req.body?.grants) ? (req.body.grants as unknown[]) : [];
+    if (!Array.isArray(req.body?.grants)) {
+      fail(422, 'validation_error', 'grants wajib berupa array; payload tanpa array tidak mencabut izin apa pun.');
+    }
+    const raw = req.body.grants as unknown[];
     const rawByAccount = new Map<string, unknown[]>();
     for (const item of raw) {
       if (!item || typeof item !== 'object') fail(422, 'validation_error', 'Data izin tidak valid.');
@@ -575,6 +659,7 @@ adminRouter.put('/admin/grants', async (req: AuthedRequest, res: Response) => {
         ),
       ] as const),
     );
+    for (const [accountId, accountGrants] of byAccount) assertUniqueGrantSurveys(accountGrants, accountId);
     await withTx(async () => {
       // Hanya akun yang disebut pada payload yang izinnya diganti; izin akun lain tetap utuh.
       if (accountIds.length > 0) {
@@ -608,19 +693,19 @@ adminRouter.put('/admin/grants', async (req: AuthedRequest, res: Response) => {
           );
         }
       }
-    });
-    const detail = [...byAccount.entries()].flatMap(([accountId, grants]) =>
-      grants.map((grant) => ({ account_id: accountId, ...grantAuditRows([grant])[0] })),
-    );
-    const removed = [...byAccount.entries()].flatMap(([accountId, grants]) =>
-      removedGrantRows(stored.get(accountId) ?? [], grants).map((row) => ({
-        account_id: accountId,
-        ...row,
-      })),
-    );
-    await audit(req, 'Ubah izin akses', accountIds.join(', ') || 'tidak ada akun', 'berhasil', {
-      grants: detail,
-      ...(removed.length > 0 ? { removed } : {}),
+      const detail = [...byAccount.entries()].flatMap(([accountId, grants]) =>
+        grants.map((grant) => ({ account_id: accountId, ...grantAuditRows([grant])[0] })),
+      );
+      const removed = [...byAccount.entries()].flatMap(([accountId, grants]) =>
+        removedGrantRows(stored.get(accountId) ?? [], grants).map((row) => ({
+          account_id: accountId,
+          ...row,
+        })),
+      );
+      await audit(req, 'Ubah izin akses', accountIds.join(', ') || 'tidak ada akun', 'berhasil', {
+        grants: detail,
+        ...(removed.length > 0 ? { removed } : {}),
+      });
     });
     res.json({ data: { ok: true } });
   } catch (error) {
@@ -640,14 +725,12 @@ adminRouter.get('/admin/audit', async (req: AuthedRequest, res: Response) => {
 
 adminRouter.get('/admin/integration', async (req: AuthedRequest, res: Response) => {
   try {
-    const before = typeof req.query.before === 'string' ? req.query.before : null;
-    if (before !== null && Number.isNaN(Date.parse(before))) {
-      fail(422, 'validation_error', 'Parameter before harus berupa tanggal ISO.');
+    if (req.query.cursor !== undefined && typeof req.query.cursor !== 'string') {
+      fail(422, 'invalid_cursor', 'Cursor pagination integrasi tidak valid.');
     }
-    const rows = before
-      ? await all<Record<string, unknown>>('SELECT * FROM integration_events WHERE at < ? ORDER BY at DESC LIMIT 250', before)
-      : await all<Record<string, unknown>>('SELECT * FROM integration_events ORDER BY at DESC LIMIT 250');
-    res.json({ data: rows });
+    const limit = parseLimit(req.query.limit, 250, 250);
+    const page = await integrationEventsPage(limit, typeof req.query.cursor === 'string' ? req.query.cursor : undefined);
+    res.json({ data: page });
   } catch (error) {
     sendError(res, error);
   }
@@ -679,7 +762,8 @@ adminRouter.post('/admin/integration/:id/retry', async (req: AuthedRequest, res:
         event.id,
       );
       await audit(req, 'Retry integrasi', event.event_id, 'berhasil', { target: event.target, response_id: response.id });
-      res.json({ data: { ok: true, status: 'delivered' } });
+      const updated = await get<IntegrationEventRecord>('SELECT * FROM integration_events WHERE id = ?', event.id);
+      res.json({ data: { ok: true, status: 'delivered', event: updated ? normalizeIntegrationEvent(updated) : null } });
       return;
     }
     await run(

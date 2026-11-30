@@ -224,14 +224,10 @@ orgRouter.get('/org/members', async (req: AuthedRequest, res: Response) => {
   }
 });
 
-/** Hanya status anggota creator dalam organisasi sendiri; peran tidak dapat diubah di sini. */
+/** Status anggota creator dan pengeluaran anggota hanya dalam organisasi sendiri; peran tidak dapat diubah di sini. */
 orgRouter.patch('/org/members/:id', async (req: AuthedRequest, res: Response) => {
   try {
     const organizationId = requireOrgScope(req, 'org_admin');
-    const status = typeof req.body?.status === 'string' ? req.body.status : '';
-    if (!['active', 'suspended'].includes(status)) {
-      fail(422, 'validation_error', 'Status harus active atau suspended.');
-    }
     const member = await get<{ id: string; role: string; status: string; organization_id: string | null }>(
       'SELECT id, role, status, organization_id FROM accounts WHERE id = ?',
       pathParam(req, 'id'),
@@ -239,13 +235,62 @@ orgRouter.patch('/org/members/:id', async (req: AuthedRequest, res: Response) =>
     // 404 untuk akun di luar organisasi: jangan membocorkan keberadaan akun organisasi lain.
     if (!member || member.organization_id !== organizationId) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
     if (member.role !== 'creator') {
-      fail(403, 'forbidden_member_role', 'Hanya status creator di organisasi ini yang dapat diubah.');
+      fail(403, 'forbidden_member_role', 'Hanya creator di organisasi ini yang dapat diubah.');
+    }
+
+    if (req.body?.organization_id !== undefined) {
+      if (req.body.organization_id !== null) fail(422, 'validation_error', 'org_admin hanya dapat mengeluarkan anggota dengan organization_id null.');
+      type RevokedGrantRow = {
+        id: string; survey_id: string | null; purpose: string | null; expires_at: string | null; granted_by: string | null;
+        can_read_individual: number; can_export: number; can_read_free_text: number;
+      };
+      await withTx(async () => {
+        const revokedRows = await all<RevokedGrantRow>(
+          `SELECT g.id, g.survey_id, g.purpose, g.expires_at, g.granted_by,
+                  g.can_read_individual, g.can_export, g.can_read_free_text
+             FROM access_grants g JOIN surveys s ON s.id = g.survey_id
+            WHERE g.account_id = ? AND s.organization_id = ?`,
+          member.id,
+          organizationId,
+        );
+        await run('UPDATE accounts SET organization_id = NULL WHERE id = ?', member.id);
+        if (revokedRows.length > 0) {
+          await run(
+            `DELETE FROM access_grants WHERE id IN (${revokedRows.map(() => '?').join(',')})`,
+            ...revokedRows.map((row) => row.id),
+          );
+        }
+        await audit(req, 'Keluarkan anggota organisasi', member.id, 'berhasil', {
+          organization_id: null,
+          ...(revokedRows.length > 0
+            ? {
+                revoked_grants: revokedRows.map((row) => ({
+                  survey_id: row.survey_id,
+                  can_read_individual: row.can_read_individual === 1,
+                  can_export: row.can_export === 1,
+                  can_read_free_text: row.can_read_free_text === 1,
+                  purpose: row.purpose,
+                  expires_at: row.expires_at,
+                  granted_by: row.granted_by,
+                })),
+              }
+            : {}),
+        });
+      });
+      const row = await get<Record<string, unknown>>(`SELECT ${MEMBER_COLUMNS} FROM accounts WHERE id = ?`, member.id);
+      res.json({ data: { member: row } });
+      return;
+    }
+
+    const status = typeof req.body?.status === 'string' ? req.body.status : '';
+    if (!['active', 'suspended'].includes(status)) {
+      fail(422, 'validation_error', 'Status harus active atau suspended.');
     }
     await withTx(async () => {
       await run('UPDATE accounts SET status = ? WHERE id = ?', status, member.id);
       await revokeSessionsOnStatusChange(member.id, member.status, status);
+      await audit(req, 'Ubah status anggota', member.id, 'berhasil', { status });
     });
-    await audit(req, 'Ubah status anggota', member.id, 'berhasil', { status });
     const row = await get<Record<string, unknown>>(`SELECT ${MEMBER_COLUMNS} FROM accounts WHERE id = ?`, member.id);
     res.json({ data: { member: row } });
   } catch (error) {
