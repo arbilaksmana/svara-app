@@ -6,8 +6,10 @@ import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
 import { CreatorListPage, PublishPage } from '../../src/screens/CreatorCore.tsx';
 import { HistoryPage, ResultsPage, SharePage } from '../../src/screens/CreatorData.tsx';
-import { AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage } from '../../src/screens/Admin.tsx';
+import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
+import { DataTable } from '../../src/components/data-table.tsx';
+import { TooltipProvider } from '../../src/components/ui/tooltip.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import * as store from '../../src/lib/store.ts';
 import type { BootstrapData, DataRequest } from '../../src/lib/api.ts';
@@ -313,6 +315,42 @@ test('UIX-20: pemilih peran akun memakai label manusiawi, bukan enum mentah', as
   for (const name of ['Super Admin', 'Creator Lapangan', 'Admin Sekolah']) {
     assert.match(html, new RegExp(`aria-label="Peran ${name}"`), `Pemilih peran ${name} punya label aksesibel`);
   }
+});
+
+const AccountDataTable = DataTable<Account, unknown>;
+
+test('UIX-20: anggota creator organisasi punya aksi keluar organisasi yang bernama aksesibel', () => {
+  const creator: Account = {
+    id: 'u_creator_org', display_name: 'Creator Organisasi', role: 'creator', status: 'active', organization_id: 'org_smk',
+  };
+  const orgAdmin: Account = {
+    id: 'u_orgadmin', display_name: 'Admin Sekolah', role: 'org_admin', status: 'active', organization_id: 'org_smk',
+  };
+  const columns = accountColumns({
+    organizations: [{ id: 'org_smk', name: 'SMK Contoh', organization_type: 'school' }],
+    grantCounts: {},
+    sessionId: 'u_super',
+    accountBusy: null,
+    mutationsBlocked: false,
+    onChangeRole: () => undefined,
+    onChangeOrganization: () => undefined,
+    onToggleStatus: () => undefined,
+    includeOrganization: false,
+    onRemoveOrganization: () => undefined,
+  });
+
+  const html = render(createElement(TooltipProvider, null,
+    createElement(AccountDataTable, {
+      columns,
+      data: [creator, orgAdmin],
+      caption: 'Anggota organisasi uji',
+      emptyMessage: 'Tidak ada anggota',
+      compact: true,
+    })), '/admin/accounts');
+
+  assert.match(html, /aria-label="Keluarkan Creator Organisasi dari organisasi"/);
+  assert.doesNotMatch(html, /aria-label="Keluarkan Admin Sekolah dari organisasi"/, 'org_admin tidak boleh dikeluarkan tanpa mengubah perannya dulu');
+  assert.match(html, /aria-label="Nonaktifkan Creator Organisasi"/, 'aksi status anggota harus tetap tersedia');
 });
 
 test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bukan ISO', async (t) => {

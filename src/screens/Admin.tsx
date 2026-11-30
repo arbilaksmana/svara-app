@@ -166,6 +166,7 @@ const AccountsIcon = withIconClass(Users);
 const ActiveAccountsIcon = withIconClass(ShieldCheck);
 const SuspendedAccountsIcon = withIconClass(UserMinus);
 const ActivatedAccountsIcon = withIconClass(UserPlus);
+const RemoveOrganizationIcon = withIconClass(UserMinus);
 const ActiveStatusIcon = withIconClass(Check);
 const EyeIcon = withIconClass(Eye);
 const EyeClosedIcon = withIconClass(EyeClosed);
@@ -277,7 +278,7 @@ function initials(name: string): string {
 }
 
 /** Kolom daftar akun: identitas ber-avatar, select peran/organisasi, status, jumlah cakupan, dan aksi status. */
-function accountColumns({
+export function accountColumns({
   organizations,
   grantCounts,
   sessionId,
@@ -287,6 +288,7 @@ function accountColumns({
   onChangeOrganization,
   onToggleStatus,
   includeOrganization = true,
+  onRemoveOrganization,
 }: {
   organizations: OrganizationSummary[];
   /** Jumlah grant baca/ekspor per ID akun, dihitung sekali oleh pemanggil. */
@@ -299,6 +301,7 @@ function accountColumns({
   onToggleStatus: (accountId: string, displayName: string, current: string) => void;
   /** False: tanpa kolom Organisasi, untuk tabel anggota di dalam drawer satu organisasi. */
   includeOrganization?: boolean;
+  onRemoveOrganization?: (account: Account) => void;
 }): ColumnDef<Account>[] {
   return [
     {
@@ -443,38 +446,66 @@ function accountColumns({
       cell: ({ row }) => {
         const account = row.original;
         return (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <BusyButton
-                variant="ghost"
-                size="icon"
-                className={
-                  account.status === "active"
-                    ? "text-destructive hover:bg-destructive/10 hover:text-destructive"
-                    : "text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
-                }
-                aria-label={`${account.status === "active" ? "Nonaktifkan" : "Aktifkan"} ${account.display_name}`}
-                loading={accountBusy === account.id}
-                disabled={
-                  accountBusy === account.id ||
-                  sessionId === account.id ||
-                  mutationsBlocked
-                }
-                onClick={() =>
-                  onToggleStatus(account.id, account.display_name, account.status)
-                }
-              >
-                {account.status === "active" ? (
-                  <SuspendedAccountsIcon className="size-4" />
-                ) : (
-                  <ActivatedAccountsIcon className="size-4" />
-                )}
-              </BusyButton>
-            </TooltipTrigger>
-            <TooltipContent side="left">
-              {account.status === "active" ? "Nonaktifkan akun" : "Aktifkan akun"}
-            </TooltipContent>
-          </Tooltip>
+          <div className="flex items-center gap-1">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <BusyButton
+                  variant="ghost"
+                  size="icon"
+                  className={
+                    account.status === "active"
+                      ? "text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      : "text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
+                  }
+                  aria-label={`${account.status === "active" ? "Nonaktifkan" : "Aktifkan"} ${account.display_name}`}
+                  loading={accountBusy === account.id}
+                  disabled={
+                    accountBusy === account.id ||
+                    sessionId === account.id ||
+                    mutationsBlocked
+                  }
+                  onClick={() =>
+                    onToggleStatus(account.id, account.display_name, account.status)
+                  }
+                >
+                  {account.status === "active" ? (
+                    <SuspendedAccountsIcon className="size-4" />
+                  ) : (
+                    <ActivatedAccountsIcon className="size-4" />
+                  )}
+                </BusyButton>
+              </TooltipTrigger>
+              <TooltipContent side="left">
+                {account.status === "active" ? "Nonaktifkan akun" : "Aktifkan akun"}
+              </TooltipContent>
+            </Tooltip>
+            {onRemoveOrganization &&
+            account.role === "creator" &&
+            account.organization_id !== null ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <BusyButton
+                    variant="ghost"
+                    size="icon"
+                    className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    aria-label={`Keluarkan ${account.display_name} dari organisasi`}
+                    loading={accountBusy === account.id}
+                    disabled={
+                      accountBusy === account.id ||
+                      sessionId === account.id ||
+                      mutationsBlocked
+                    }
+                    onClick={() => onRemoveOrganization(account)}
+                  >
+                    <RemoveOrganizationIcon className="size-4" />
+                  </BusyButton>
+                </TooltipTrigger>
+                <TooltipContent side="left">
+                  Keluarkan dari organisasi
+                </TooltipContent>
+              </Tooltip>
+            ) : null}
+          </div>
         );
       },
     },
@@ -1944,6 +1975,7 @@ function OrgDetailDrawer({
   changeRole,
   changeOrganization,
   toggleStatus,
+  removeOrganization,
   state,
 }: {
   orgId: string | null;
@@ -1968,6 +2000,7 @@ function OrgDetailDrawer({
     displayName: string,
     current: string,
   ) => void;
+  removeOrganization: (account: Account) => void;
   state: string;
 }) {
   const organization = organizations.find((o) => o.id === orgId) ?? null;
@@ -2149,6 +2182,7 @@ function OrgDetailDrawer({
                   onChangeOrganization: changeOrganization,
                   onToggleStatus: toggleStatus,
                   includeOrganization: false,
+                  onRemoveOrganization: removeOrganization,
                 })}
                 data={members}
                 compact
@@ -2489,6 +2523,10 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
     "active" | "expired" | null
   >(null);
   const [personalGrantsOpen, setPersonalGrantsOpen] = useState(false);
+  const [removeOrgTarget, setRemoveOrgTarget] = useState<{
+    account: Account;
+    organizationName: string;
+  } | null>(null);
   const organizationsShown = organizations.filter(
     (organization) =>
       orgTypeFilter === "all" ||
@@ -2546,20 +2584,43 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
     chosen: string,
   ) => {
     setAccountBusy(accountId);
-    void adminSaveAccount(accountId, {
+    return adminSaveAccount(accountId, {
       organization_id: chosen === "" ? null : chosen,
     })
       .then(() => {
         notify(`Organisasi ${displayName} diperbarui.`);
-        return refreshBootstrap();
+        return refreshBootstrap().then(() => true);
       })
-      .catch((error: unknown) =>
+      .catch((error: unknown) => {
         notify(
           error instanceof Error ? error.message : "Organisasi gagal diubah.",
           "danger",
-        ),
-      )
+        );
+        return false;
+      })
       .finally(() => setAccountBusy(null));
+  };
+
+  const requestRemoveOrganization = (account: Account) => {
+    const organizationName =
+      organizations.find(
+        (organization) => organization.id === account.organization_id,
+      )?.name ??
+      account.organization_id ??
+      "organisasi ini";
+    setRemoveOrgTarget({ account, organizationName });
+  };
+
+  const confirmRemoveOrganization = () => {
+    const target = removeOrgTarget;
+    if (!target || accountBusy === target.account.id) return;
+    void changeOrganization(
+      target.account.id,
+      target.account.display_name,
+      "",
+    ).then((changed) => {
+      if (changed) setRemoveOrgTarget(null);
+    });
   };
 
   const toggleStatus = (
@@ -3049,6 +3110,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
             changeRole={changeRole}
             changeOrganization={changeOrganization}
             toggleStatus={toggleStatus}
+            removeOrganization={requestRemoveOrganization}
             state={state}
           />
           <CrossOrgGrantsDrawer
@@ -3059,6 +3121,54 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
             surveys={surveys}
             organizations={organizations}
           />
+          <FormDialog
+            open={removeOrgTarget !== null}
+            title="Keluarkan akun dari organisasi?"
+            description={
+              removeOrgTarget
+                ? `${removeOrgTarget.account.display_name} — ${removeOrgTarget.organizationName}. Tindakan ini tercatat di log audit.`
+                : ""
+            }
+            onClose={() => {
+              if (
+                !removeOrgTarget ||
+                accountBusy !== removeOrgTarget.account.id
+              ) {
+                setRemoveOrgTarget(null);
+              }
+            }}
+          >
+            <div className="flex flex-col gap-4">
+              <p className="text-body-sm text-muted-foreground">
+                Akun menjadi akun personal. Survei organisasi miliknya tetap
+                tercatat pada organisasi, tetapi hak kelola yang berasal dari
+                keanggotaan berhenti; cakupan izin eksplisit yang masih berlaku
+                tidak dihapus.
+              </p>
+              <div className="flex justify-end gap-2">
+                <BusyButton
+                  variant="secondary"
+                  disabled={
+                    removeOrgTarget !== null &&
+                    accountBusy === removeOrgTarget.account.id
+                  }
+                  onClick={() => setRemoveOrgTarget(null)}
+                >
+                  Batal
+                </BusyButton>
+                <BusyButton
+                  variant="danger"
+                  loading={
+                    removeOrgTarget !== null &&
+                    accountBusy === removeOrgTarget.account.id
+                  }
+                  onClick={confirmRemoveOrganization}
+                >
+                  Keluarkan dari organisasi
+                </BusyButton>
+              </div>
+            </div>
+          </FormDialog>
         </div>
       </StateView>
     </>
