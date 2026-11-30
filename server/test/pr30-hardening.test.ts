@@ -132,6 +132,26 @@ test('grant integrity: array wajib, duplikat 422, purpose warisan, rollback, dan
   const audit = await db<{ metadata: string }>(`SELECT metadata FROM audit_logs WHERE action='Ubah izin akses' ORDER BY at DESC LIMIT 1`);
   assert.match(audit[0]?.metadata ?? '', /can_read_individual/);
   assert.match(audit[0]?.metadata ?? '', /can_read_free_text/);
+
+  const ownerGrant = await call('/admin/grants/u_creator_a', {
+    method: 'PUT', cookie: admin,
+    body: { grants: [{ survey_id: 's_demo1', can_read_individual: true, can_export: false, can_read_free_text: false, purpose: 'Tujuan valid owner' }] },
+  });
+  assert.equal(ownerGrant.status, 422, ownerGrant.text);
+  assert.equal((ownerGrant.json as { code?: string }).code, 'grant_owner_redundant');
+
+  const orgAdminGrant = await call('/admin/grants/u_orgadmin', {
+    method: 'PUT', cookie: admin,
+    body: { grants: [{ survey_id: 's_demo1', can_read_individual: true, can_export: false, can_read_free_text: false, purpose: 'Tujuan valid org admin' }] },
+  });
+  assert.equal(orgAdminGrant.status, 422, orgAdminGrant.text);
+  assert.equal((orgAdminGrant.json as { code?: string }).code, 'grant_org_admin_redundant');
+
+  const existingCrossOrg = await call('/admin/grants/u_creator_b', {
+    method: 'PUT', cookie: admin,
+    body: { grants: [{ survey_id: 's_demo1', can_read_individual: true, can_export: true, can_read_free_text: false, purpose: 'Tinjauan mutu lintas sekolah', expires_at: '2026-01-01T00:00:00Z' }] },
+  });
+  assert.equal(existingCrossOrg.status, 200, existingCrossOrg.text);
 });
 
 test('invariant akses: keluar organisasi dan promosi super_admin mencabut grant lama dengan audit', async () => {
@@ -166,6 +186,24 @@ test('bootstrap invariant: pemilik yang keluar organisasi tidak menerima operasi
   assert.equal(boot.invitations.some((row) => row.survey_id === 's_demo1'), false);
   assert.equal(boot.publicLinks.some((row) => row.survey_id === 's_demo1'), false);
   assert.equal(boot.assignments.some((row) => row.survey_id === 's_demo1'), false);
+});
+
+test('bootstrap super admin membawa metadata pagination yang konsisten dengan halaman pertama integration events', async () => {
+  const admin = await session('admin@svara.local');
+  await db(`INSERT INTO integration_events (id,event_id,type,target,status,attempts,at,simulated)
+    SELECT 'pg_' || g, 'ev_pg_' || g, 'survey.submitted', 'module_13', 'pending', 0, '2019-01-01T00:00:00Z', 1
+    FROM generate_series(1, 251) AS g`);
+  const boot = data<{ integrationEvents: Array<{ id: string }>; integrationEventsNextCursor: string | null; integrationEventsHasMore: boolean }>(
+    await call('/bootstrap', { cookie: admin }),
+  );
+  const page = data<{ events: Array<{ id: string }>; next_cursor: string | null; has_more: boolean }>(
+    await call('/admin/integration', { cookie: admin }),
+  );
+  assert.equal(boot.integrationEvents.length, 250);
+  assert.equal(boot.integrationEventsHasMore, true);
+  assert.equal(boot.integrationEventsHasMore, page.has_more);
+  assert.equal(boot.integrationEventsNextCursor, page.next_cursor);
+  assert.deepEqual(boot.integrationEvents.map((row) => row.id), page.events.map((row) => row.id));
 });
 
 test('integration events: cursor deterministik untuk timestamp kembar, invalid cursor 422, retry event lama mengembalikan row', async () => {

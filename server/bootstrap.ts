@@ -192,6 +192,8 @@ export interface BootstrapPayload {
   organizations: OrganizationRow[];
   auditLogs: unknown[];
   integrationEvents: unknown[];
+  integrationEventsNextCursor: string | null;
+  integrationEventsHasMore: boolean;
   dataRequests: unknown[];
   serverTime: string;
 }
@@ -227,6 +229,8 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
       organizations: [],
       auditLogs: [],
       integrationEvents: [],
+      integrationEventsNextCursor: null,
+      integrationEventsHasMore: false,
       dataRequests: [],
       serverTime: nowIso(),
     };
@@ -415,6 +419,8 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
     organizations,
     auditLogs,
     integrationEvents: integrationEvents.map((row) => ({ ...row, simulated: boolean(row.simulated) })),
+    integrationEventsNextCursor: integrationPage.next_cursor,
+    integrationEventsHasMore: integrationPage.has_more,
     dataRequests,
     serverTime: nowIso(),
   };

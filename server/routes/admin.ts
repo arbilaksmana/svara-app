@@ -492,6 +492,38 @@ function assertUniqueGrantSurveys(grants: Array<Pick<GrantInput, 'survey_id'>>, 
   }
 }
 
+/**
+ * Grant baru tidak boleh meniru hak kelola yang sudah dimiliki pemilik survei atau org_admin
+ * organisasi survei. Baris existing sengaja dikecualikan: edit/cabut grant lintas-organisasi
+ * lama tetap mungkin sesuai keputusan produk, sedangkan replace semantics menulis ulang baris itu.
+ */
+async function assertNewGrantScope(accountId: string, grants: GrantInput[], stored: StoredGrantRow[]): Promise<void> {
+  const account = await get<{ id: string; role: string; organization_id: string | null }>(
+    'SELECT id, role, organization_id FROM accounts WHERE id = ?',
+    accountId,
+  );
+  if (!account) return;
+  const existing = new Set(stored.map((row) => row.survey_id ?? ''));
+  for (const grant of grants) {
+    if (!grant.survey_id || existing.has(grant.survey_id)) continue;
+    const survey = await get<{ id: string; owner_id: string; organization_id: string | null }>(
+      'SELECT id, owner_id, organization_id FROM surveys WHERE id = ?',
+      grant.survey_id,
+    );
+    if (!survey) fail(422, 'survey_not_found', `Survei ${grant.survey_id} tidak ditemukan.`);
+    if (survey.owner_id === accountId) {
+      fail(422, 'grant_owner_redundant', 'Pemilik survei sudah mengelola surveinya; grant baru tidak diperlukan.');
+    }
+    if (
+      account.role === 'org_admin' &&
+      account.organization_id !== null &&
+      survey.organization_id === account.organization_id
+    ) {
+      fail(422, 'grant_org_admin_redundant', 'org_admin organisasi survei sudah mengelola survei ini; grant baru tidak diperlukan.');
+    }
+  }
+}
+
 async function replaceGrants(accountId: string, grants: GrantInput[], grantedBy: string): Promise<void> {
   const account = await get<{ id: string; role: string }>('SELECT id, role FROM accounts WHERE id = ?', accountId);
   if (!account) fail(404, 'account_not_found', 'Akun tidak ditemukan.');
@@ -603,6 +635,7 @@ adminRouter.put('/admin/grants/:id', async (req: AuthedRequest, res: Response) =
     const grants = raw.map((item) =>
       parseGrant(item, grantedBy, (surveyId) => storedBySurvey.get(surveyId ?? '')),
     );
+    await assertNewGrantScope(accountId, grants, stored);
     await withTx(async () => {
       await replaceGrants(accountId, grants, grantedBy);
       const removed = removedGrantRows(stored, grants);
@@ -659,7 +692,10 @@ adminRouter.put('/admin/grants', async (req: AuthedRequest, res: Response) => {
         ),
       ] as const),
     );
-    for (const [accountId, accountGrants] of byAccount) assertUniqueGrantSurveys(accountGrants, accountId);
+    for (const [accountId, accountGrants] of byAccount) {
+      assertUniqueGrantSurveys(accountGrants, accountId);
+      await assertNewGrantScope(accountId, accountGrants, stored.get(accountId) ?? []);
+    }
     await withTx(async () => {
       // Hanya akun yang disebut pada payload yang izinnya diganti; izin akun lain tetap utuh.
       if (accountIds.length > 0) {

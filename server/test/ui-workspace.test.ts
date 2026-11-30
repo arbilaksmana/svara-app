@@ -13,7 +13,8 @@ import { TooltipProvider } from '../../src/components/ui/tooltip.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import * as store from '../../src/lib/store.ts';
 import type { BootstrapData, DataRequest } from '../../src/lib/api.ts';
-import type { Account, OrgAuditRow, OrgInvitation, OrgMember, OrgProfile, PublicLink, Survey, SurveyVersion } from '../../src/lib/types.ts';
+import type { AccessGrant, Account, OrgAuditRow, OrgInvitation, OrgMember, OrgProfile, PublicLink, Survey, SurveyVersion } from '../../src/lib/types.ts';
+import { countDirtyGrantDrafts, mergeGrantDrafts, newGrantScopeProblem, serverGrantPermissions } from '../../src/lib/grant-drafts.ts';
 import { surveys, versions } from '../../src/lib/fixtures/surveys.ts';
 
 const unexpectedNavigation = () => { throw new Error('Render tidak boleh melakukan navigasi'); };
@@ -384,4 +385,37 @@ test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bu
   assert.doesNotMatch(first, ISO_DATE, 'Riwayat versi tidak boleh menampilkan tanggal ISO');
   assert.match(first, /3 November 2026 pukul 10\.00 WIB/);
   assert.match(first, /10 November 2026 pukul 12\.30 WIB/);
+});
+
+test('PR30: sinkronisasi ulang grant mempertahankan draft dirty dan membersihkan baris bersih', () => {
+  const grant: AccessGrant = {
+    id: 'g_unit', account_id: 'u_target', survey_id: 's_unit',
+    can_read_individual: true, can_export: false, can_read_free_text: false,
+    purpose: 'Uji', expires_at: null,
+  };
+  const server = serverGrantPermissions(grant);
+  const merged = mergeGrantDrafts([grant], {
+    g_unit: { ...server, export: true },
+    g_lama_dihapus: { read: false, export: true, text: true },
+  }, new Set(['g_unit']));
+  assert.deepEqual(merged.g_unit, { read: true, export: true, text: false }, 'draft dirty tetap ada setelah re-sync');
+  assert.equal(merged.g_lama_dihapus, undefined, 'draft untuk grant yang sudah tidak ada tidak dipertahankan');
+  assert.equal(countDirtyGrantDrafts([grant], merged), 1);
+
+  const cleanResync = mergeGrantDrafts([grant], { g_unit: { read: false, export: false, text: false } }, new Set());
+  assert.deepEqual(cleanResync.g_unit, server, 'baris yang tidak dirty mengikuti nilai server terbaru');
+  assert.equal(countDirtyGrantDrafts([grant], cleanResync), 0);
+});
+
+test('PR30: validasi cakupan baru menolak owner, org_admin se-organisasi, dan duplikat', () => {
+  const surveyRow = { id: 's_unit', owner_id: 'u_owner', organization_id: 'org_a' };
+  const grant: AccessGrant = {
+    id: 'g_existing', account_id: 'u_target', survey_id: 's_unit',
+    can_read_individual: true, can_export: false, can_read_free_text: false,
+    purpose: 'Uji', expires_at: null,
+  };
+  assert.equal(newGrantScopeProblem({ id: 'u_owner', role: 'creator', organization_id: 'org_a' }, surveyRow, []), 'owner_redundant');
+  assert.equal(newGrantScopeProblem({ id: 'u_orgadmin', role: 'org_admin', organization_id: 'org_a' }, surveyRow, []), 'org_admin_redundant');
+  assert.equal(newGrantScopeProblem({ id: 'u_target', role: 'creator', organization_id: null }, surveyRow, [grant]), 'duplicate');
+  assert.equal(newGrantScopeProblem({ id: 'u_lain', role: 'creator', organization_id: 'org_a' }, surveyRow, []), null);
 });

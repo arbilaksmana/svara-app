@@ -317,7 +317,9 @@ test('UIX-01/BR-01: creator melihat survei ber-grant tanpa memperoleh hak kelola
     assert.equal(result.status, 200, result.text);
   };
   try {
-    await setGrants('u_creator_a', ['s_demo1', 's_demo3']);
+    // Grant untuk survei milik sendiri sekarang ditolak sebagai redundan; grant lintas-org yang sah
+    // tetap cukup untuk menguji gabungan milik + grant tanpa duplikasi.
+    await setGrants('u_creator_a', ['s_demo3']);
     const expected = ['s_demo3', 's_demo1', 's_demo2', 's_demo4'];
     assert.deepEqual(await list(creator), expected, 'gabungan milik + grant terurut tanpa duplikasi');
     assert.deepEqual((await bootstrap(creator)).surveys.map((s) => s.id), expected);

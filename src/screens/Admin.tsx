@@ -4,10 +4,8 @@ import {
   useEffect,
   useMemo,
   useState,
-  type Dispatch,
   type FormEvent,
   type ReactNode,
-  type SetStateAction,
 } from "react";
 import { Shell } from "../components/Shell";
 import {
@@ -122,6 +120,12 @@ import {
   useStore,
   type AdminData,
 } from "../lib/store";
+import {
+  countDirtyGrantDrafts,
+  mergeGrantDrafts,
+  newGrantScopeProblem,
+  type GrantPermissions,
+} from "../lib/grant-drafts";
 import {
   adminCreateOrganization,
   adminSaveAccount,
@@ -1168,15 +1172,12 @@ function AccountList({
 
 /* ---------- Editor cakupan izin per organisasi ---------- */
 
-/** Status centang izin sementara sebelum "Simpan izin" menulisnya ke server. */
-type GrantPermissions = { read: boolean; export: boolean; text: boolean };
-
 /** Kolom tabel cakupan izin: akun, survei, tiga izin, tujuan, dan masa berlaku. */
 function grantColumns({
   accounts,
   surveys,
   grants,
-  setGrants,
+  onToggle,
   onRevoke,
   revokeBusyId,
   revokeDisabled,
@@ -1184,7 +1185,7 @@ function grantColumns({
   accounts: AdminData["accounts"];
   surveys: AdminData["surveys"];
   grants: Record<string, GrantPermissions>;
-  setGrants: Dispatch<SetStateAction<Record<string, GrantPermissions>>>;
+  onToggle: (grant: AccessGrant, key: keyof GrantPermissions, value: boolean) => void;
   onRevoke: (grant: AccessGrant) => void;
   revokeBusyId: string | null;
   revokeDisabled: boolean;
@@ -1192,17 +1193,7 @@ function grantColumns({
   const accountById = new Map(accounts.map((a) => [a.id, a]));
   const surveyById = new Map(surveys.map((s) => [s.id, s]));
   const toggle = (g: AccessGrant, key: keyof GrantPermissions, value: boolean) => {
-    setGrants((prev) => ({
-      ...prev,
-      [g.id]: {
-        ...(prev[g.id] ?? {
-          read: g.can_read_individual,
-          export: g.can_export,
-          text: g.can_read_free_text,
-        }),
-        [key]: value,
-      },
-    }));
+    onToggle(g, key, value);
   };
   return [
     {
@@ -1391,6 +1382,7 @@ function GrantsEditor({
       ]),
     ),
   );
+  const [dirtyGrantIds, setDirtyGrantIds] = useState<ReadonlySet<string>>(new Set());
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
   const [scopeAccount, setScopeAccount] = useState<string | null>(null);
@@ -1410,19 +1402,30 @@ function GrantsEditor({
   const [revokeBusyId, setRevokeBusyId] = useState<string | null>(null);
 
   useEffect(() => {
-    setGrants(
-      Object.fromEntries(
-        accessGrants.map((grant) => [
-          grant.id,
-          {
-      read: storedGrants[grant.id]?.read ?? grant.can_read_individual,
-      export: storedGrants[grant.id]?.export ?? grant.can_export,
-      text: storedGrants[grant.id]?.text ?? grant.can_read_free_text,
-          },
-        ]),
-      ),
-    );
-  }, [accessGrants, storedGrants]);
+    // Refresh bootstrap tidak boleh menghapus draft yang masih dirty; baris bersih mengikuti server.
+    setGrants((current) => mergeGrantDrafts(accessGrants, current, dirtyGrantIds));
+  }, [accessGrants, storedGrants, dirtyGrantIds]);
+
+  const toggleGrantPermission = (grant: AccessGrant, key: keyof GrantPermissions, value: boolean) => {
+    const server = {
+      read: grant.can_read_individual,
+      export: grant.can_export,
+      text: grant.can_read_free_text,
+    };
+    const current = grants[grant.id] ?? server;
+    const next = { ...current, [key]: value };
+    setGrants((previous) => ({ ...previous, [grant.id]: next }));
+    setDirtyGrantIds((previous) => {
+      const updated = new Set(previous);
+      if (next.read === server.read && next.export === server.export && next.text === server.text) {
+        updated.delete(grant.id);
+      } else {
+        updated.add(grant.id);
+      }
+      return updated;
+    });
+    setSaved(false);
+  };
 
   const revokeAccount = revokeTarget
     ? accounts.find((a) => a.id === revokeTarget.account_id)
@@ -1430,23 +1433,20 @@ function GrantsEditor({
   const revokeSurvey = revokeTarget?.survey_id
     ? surveys.find((s) => s.id === revokeTarget.survey_id)
     : undefined;
-  const dirtyGrantCount = accessGrants.filter((grant) => {
-    const current = grants[grant.id];
-    return current !== undefined && (
-      current.read !== grant.can_read_individual ||
-      current.export !== grant.can_export ||
-      current.text !== grant.can_read_free_text
-    );
-  }).length;
+  const dirtyGrantCount = countDirtyGrantDrafts(accessGrants, grants);
 
   /**
    * Pencabutan = PUT replace tanpa baris grant tersebut (BR-06: expires_at lampau ditolak,
-   * jadi cabut = hapus baris). Baris lain akun yang sama dikirim utuh beserta centang
-   * izinnya yang belum disimpan, sama seperti alur "Tambah cakupan".
+   * jadi cabut = hapus baris). Baris lain akun yang sama dikirim dengan nilai server sehingga
+   * draft checkbox yang belum disimpan tidak ikut tertulis diam-diam.
    */
   const confirmRevoke = () => {
     const target = revokeTarget;
     if (!target || revokeBusyId !== null) return;
+    if (dirtyGrantCount > 0) {
+      notify("Simpan atau batalkan perubahan izin yang belum disimpan sebelum mencabut cakupan.", "danger");
+      return;
+    }
     setRevokeBusyId(target.id);
     const rows = accessGrants
       .filter((g) => g.account_id === target.account_id && g.id !== target.id)
@@ -1500,6 +1500,7 @@ function GrantsEditor({
                   .join(" · ") || "Belum ada cakupan"}
               </p>
               <BusyButton
+                disabled={dirtyGrantCount > 0}
                 onClick={() =>
                   setScopeAccount(
                     accounts.find(
@@ -1524,11 +1525,12 @@ function GrantsEditor({
                   accounts,
                   surveys,
                   grants,
-                  setGrants,
+                  onToggle: toggleGrantPermission,
                   onRevoke: setRevokeTarget,
                   revokeBusyId,
                   revokeDisabled:
                     mutationsBlocked ||
+                    dirtyGrantCount > 0 ||
                     state === "loading" ||
                     state === "validation" ||
                     state === "closed",
@@ -1544,6 +1546,11 @@ function GrantsEditor({
                 caption="Cakupan izin: akun, survei, izin, tujuan, dan masa berlaku"
                 emptyMessage="Tidak ada cakupan yang cocok dengan pencarian."
               />
+            )}
+            {dirtyGrantCount > 0 && (
+              <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-body-sm text-amber-900" role="status">
+                {dirtyGrantCount} perubahan izin belum disimpan. Simpan atau batalkan perubahan ini sebelum menambah atau mencabut cakupan.
+              </p>
             )}
 
             <FormDialog
@@ -1694,8 +1701,18 @@ function GrantsEditor({
                     notify("Survei cakupan tidak lagi termasuk lingkup ini. Pilih ulang survei.", "danger");
                     return;
                   }
-                  if (accessGrants.some((grant) => grant.account_id === accountId && grant.survey_id === surveyId)) {
+                  const grantAccount = allAccounts.find((account) => account.id === accountId) ?? accounts.find((account) => account.id === accountId);
+                  const scopeProblem = newGrantScopeProblem(grantAccount, scopeSurveyRow, accessGrants);
+                  if (scopeProblem === 'duplicate') {
                     notify("Akun ini sudah memiliki cakupan untuk survei tersebut.", "danger");
+                    return;
+                  }
+                  if (scopeProblem === 'owner_redundant') {
+                    notify("Pemilik survei sudah mengelola surveinya; cakupan baru tidak diperlukan.", "danger");
+                    return;
+                  }
+                  if (scopeProblem === 'org_admin_redundant') {
+                    notify("org_admin organisasi survei sudah mengelola survei ini; cakupan baru tidak diperlukan.", "danger");
                     return;
                   }
                   const rows = accessGrants
@@ -1805,11 +1822,25 @@ function GrantsEditor({
                 Perubahan berlaku pada workspace ini setelah disimpan.
                 {dirtyGrantCount > 0 ? ` ${dirtyGrantCount} perubahan belum disimpan.` : " Tidak ada perubahan belum disimpan."}
               </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <BusyButton
+                  variant="secondary"
+                  disabled={dirtyGrantCount === 0 || busy}
+                  onClick={() => {
+                    setGrants(mergeGrantDrafts(accessGrants, {}, new Set()));
+                    setDirtyGrantIds(new Set());
+                    setSaved(false);
+                    notify("Perubahan izin yang belum disimpan dibatalkan.");
+                  }}
+                >
+                  Batalkan perubahan
+                </BusyButton>
               <BusyButton
                 onClick={() => {
                   setBusy(true);
                   void saveGrants(grants)
                     .then(() => {
+                      setDirtyGrantIds(new Set());
                       setSaved(true);
                       notify("Izin akun berhasil disimpan.");
                     })
@@ -1835,6 +1866,7 @@ function GrantsEditor({
               >
                 Simpan izin
               </BusyButton>
+              </div>
             </div>
             {saved && dirtyGrantCount === 0 && (
               <SuccessBanner title="Izin tersimpan">
