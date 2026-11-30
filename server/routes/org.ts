@@ -479,6 +479,45 @@ orgRouter.patch('/org/members/:id', async (req: AuthedRequest, res: Response) =>
   }
 });
 
+orgRouter.post('/org/members/:id/remove', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const member = await get<{ id: string; role: string; status: string; organization_id: string | null }>(
+      'SELECT id, role, status, organization_id FROM accounts WHERE id = ?',
+      pathParam(req, 'id'),
+    );
+    if (!member || member.organization_id !== organizationId) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
+    if (member.role !== 'creator') {
+      fail(403, 'forbidden_member_role', 'Hanya creator di organisasi ini yang dapat dikeluarkan.');
+    }
+    let grantsRevoked = 0;
+    await withTx(async () => {
+      const removed = await run(
+        'UPDATE accounts SET organization_id = NULL WHERE id = ? AND organization_id = ? AND role = \'creator\'',
+        member.id,
+        organizationId,
+      );
+      if (!removed) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
+      grantsRevoked = await run(
+        `DELETE FROM access_grants
+          WHERE account_id = ?
+            AND survey_id IN (SELECT id FROM surveys WHERE organization_id = ?)`,
+        member.id,
+        organizationId,
+      );
+    });
+    await audit(req, 'Keluarkan anggota organisasi', member.id, 'berhasil', {
+      organization_id: organizationId,
+      status: member.status,
+      grants_revoked: grantsRevoked,
+    });
+    const row = await get<Record<string, unknown>>(`SELECT ${MEMBER_COLUMNS} FROM accounts WHERE id = ?`, member.id);
+    res.json({ data: { member: row } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 orgRouter.get('/org/invitations', async (req: AuthedRequest, res: Response) => {
   try {
     const organizationId = requireOrgScope(req, 'org_admin');

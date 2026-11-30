@@ -21,6 +21,11 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - `resetTestDatabase`/`resetAndAttachTestDatabase` sekarang punya pagar `current_database()`; jangan dilemahkan.
 - Bila database dev kosong/ter-reset, pulihkan data demo dengan `SEED_DEMO=1 npm run db:seed`.
 
+### Keputusan produk organisasi (ditetapkan pengguna)
+- org_admin boleh mengeluarkan anggota creator dari organisasi; suspend saja belum cukup. Yang dimaksud adalah mencabut keanggotaan/`organization_id`, bukan menghapus atau menonaktifkan akun sepenuhnya. Survei individual tetap milik anggota; survei organisasi tetap milik organisasi; grant akses anggota ke survei organisasi ikut dicabut.
+- Survei individual tidak boleh ditransfer menjadi survei organisasi. Bila ingin menjadi survei organisasi, harus dibuat baru dalam lingkup organisasi.
+- org_admin tidak membuat survei organisasi dari nol; survei organisasi dibuat oleh creator anggota organisasi dengan `owner_scope=organization`.
+
 ### Sisa rencana besar lain
 - E — infrastruktur email (arah: Brevo gratis 300/hari; menunggu akun + domain, urusan luar worktree)
 - F — org_admin cadangan (tiga opsi keamanan di meja, belum diputuskan)

@@ -167,13 +167,14 @@ export async function accessibleSurveys(account: AccountRow): Promise<SurveyRow[
   if (account.role === 'creator') {
     return all<SurveyRow>(
       `SELECT s.* FROM surveys s
-        WHERE s.owner_id = ?
+        WHERE (s.owner_id = ? AND (s.organization_id IS NULL OR s.organization_id = ?))
            OR EXISTS (
                 SELECT 1 FROM access_grants g
                  WHERE g.survey_id = s.id AND g.account_id = ?
                    AND (g.expires_at IS NULL OR g.expires_at > ?))
         ORDER BY s.updated_at DESC, s.id`,
       account.id,
+      account.organization_id,
       account.id,
       now,
     );

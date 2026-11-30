@@ -747,6 +747,10 @@ export async function setOrgMemberStatus(id: string, status: AccountStatus): Pro
   })).member;
 }
 
+export async function removeOrgMember(id: string): Promise<OrgMember> {
+  return (await call<{ member: OrgMember }>(`/org/members/${encodeURIComponent(id)}/remove`, { method: 'POST' })).member;
+}
+
 export async function inviteOrgMember(): Promise<OrgInvitation> {
   return (await call<{ invitation: OrgInvitation }>('/org/invitations', { method: 'POST' })).invitation;
 }

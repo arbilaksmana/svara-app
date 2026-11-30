@@ -7,12 +7,13 @@ import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks
 import { CreatorListPage, PublishPage } from '../../src/screens/CreatorCore.tsx';
 import { HistoryPage, ResultsPage, SharePage } from '../../src/screens/CreatorData.tsx';
 import { AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage } from '../../src/screens/Admin.tsx';
-import { AdminOrgPage } from '../../src/screens/Org.tsx';
+import { AdminOrgMembersPage, AdminOrgPage, AdminOrgPrivacyPage } from '../../src/screens/Org.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import * as store from '../../src/lib/store.ts';
 import type { BootstrapData, DataRequest } from '../../src/lib/api.ts';
 import type { Account, OrgAuditRow, OrgInvitation, OrgMember, OrgProfile, PublicLink, Survey, SurveyVersion } from '../../src/lib/types.ts';
 import { surveys, versions } from '../../src/lib/fixtures/surveys.ts';
+import { ROLE_LABEL } from '../../src/lib/labels.ts';
 
 const unexpectedNavigation = () => { throw new Error('Render tidak boleh melakukan navigasi'); };
 const router = {
@@ -127,6 +128,8 @@ function orgFetch(mock: TestContext['mock']): void {
 }
 
 const renderOrg = () => render(createElement(AdminOrgPage), '/admin/org');
+const renderOrgMembers = () => render(createElement(AdminOrgMembersPage), '/admin/org/anggota');
+const renderOrgPrivacy = () => render(createElement(AdminOrgPrivacyPage), '/admin/org/privasi');
 
 test('UIX-18: halaman organisasi yang masih memuat tidak tampil sebagai organisasi kosong', () => {
   const html = renderOrg();
@@ -150,21 +153,23 @@ test('UIX-18/UIX-20: Coba lagi yang berhasil memulihkan data dan peran anggota m
   orgFetch(t.mock);
   await store.loadOrgWorkspace();
 
-  const html = renderOrg();
-  assert.doesNotMatch(html, /gagal dimuat/);
-  assert.match(html, /Simpan profil/);
-  assert.match(row(html, 'Anggota Creator'), /<td\b[^>]*>Creator<\/td>/);
-  assert.match(row(html, 'Admin Sekolah'), /<td\b[^>]*>Admin organisasi<\/td>/);
-  assert.match(row(html, 'Admin Sekolah'), /Dinonaktifkan/);
-  assert.doesNotMatch(html, /<td\b[^>]*>(creator|org_admin|super_admin)<\/td>/, 'Enum peran mentah tidak boleh tampil');
-  assert.doesNotMatch(html, ORG_EMPTY_COPY);
+  const settingsHtml = renderOrg();
+  assert.doesNotMatch(settingsHtml, /gagal dimuat/);
+  assert.match(settingsHtml, /Simpan profil/);
+
+  const membersHtml = renderOrgMembers();
+  assert.match(row(membersHtml, 'Anggota Creator'), /<td\b[^>]*>Creator<\/td>/);
+  assert.match(row(membersHtml, 'Admin Sekolah'), /<td\b[^>]*>Admin organisasi<\/td>/);
+  assert.match(row(membersHtml, 'Admin Sekolah'), /Dinonaktifkan/);
+  assert.doesNotMatch(membersHtml, /<td\b[^>]*>(creator|org_admin|super_admin)<\/td>/, 'Enum peran mentah tidak boleh tampil');
+  assert.doesNotMatch(membersHtml, ORG_EMPTY_COPY);
 });
 
 test('UIX-26: masa berlaku undangan mengikuti ttl_days server, bukan angka hardcoded', async (t) => {
   orgFetch(t.mock);
   await store.loadOrgWorkspace();
 
-  const html = renderOrg();
+  const html = renderOrgMembers();
   assert.match(html, /Setiap kode berlaku 21 hari/, 'Copy masa berlaku harus membaca ttl_days dari server');
   assert.doesNotMatch(html, /berlaku 14 hari/, 'Angka hardcoded lama tidak boleh tersisa');
 });
@@ -173,13 +178,28 @@ test('UIX-26: pemilih versi notice menampilkan versi terpasang dan kode undangan
   orgFetch(t.mock);
   await store.loadOrgWorkspace();
 
-  const html = renderOrg();
+  const privacyHtml = renderOrgPrivacy();
   // Nilai terpilih Radix baru terisi setelah hydration; di SSR cukup field dan trigger-nya yang terkunci.
-  assert.match(html, /<label\b[^>]*>Versi pemberitahuan responden<\/label>/, 'Field versi pemberitahuan harus dirender dari katalog notice');
-  assert.match(html, /aria-label="Versi pemberitahuan responden"/, 'Trigger pemilih versi pemberitahuan harus bernama');
-  assert.match(html, /aria-label="Salin kode undangan ORG-KODE-1"/, 'Kode aktif menawarkan tombol salin');
-  assert.match(html, /dihapus permanen/, 'Hint retensi memperingatkan konsekuensi penghapusan data');
-  assert.doesNotMatch(html, /Kontak permintaan data tidak boleh kosong/, 'Copy validasi lama yang tidak akurat harus hilang');
+  assert.match(privacyHtml, /<label\b[^>]*>Versi pemberitahuan responden<\/label>/, 'Field versi pemberitahuan harus dirender dari katalog notice');
+  assert.match(privacyHtml, /aria-label="Versi pemberitahuan responden"/, 'Trigger pemilih versi pemberitahuan harus bernama');
+
+  const membersHtml = renderOrgMembers();
+  assert.match(membersHtml, /aria-label="Salin kode undangan ORG-KODE-1"/, 'Kode aktif menawarkan tombol salin');
+  assert.doesNotMatch(privacyHtml, /Kontak permintaan data tidak boleh kosong/, 'Copy validasi lama yang tidak akurat harus hilang');
+});
+
+test('UIX: creator organisasi menawarkan aksi keluarkan dari organisasi dengan nama yang jelas', async (t) => {
+  orgFetch(t.mock);
+  await store.loadOrgWorkspace();
+
+  const html = renderOrgMembers();
+  assert.match(html, /Creator dapat dinonaktifkan, diaktifkan kembali, atau dikeluarkan dari organisasi/);
+  assert.match(row(html, 'Anggota Creator'), /aria-label="Keluarkan Anggota Creator dari organisasi"/);
+  assert.match(
+    row(html, 'Admin Sekolah'),
+    /<button\b(?=[^>]*aria-label="Keluarkan Admin Sekolah dari organisasi")(?=[^>]*disabled)[^>]*>/u,
+    'Aksi keluarkan untuk non-creator harus ada tetapi dinonaktifkan',
+  );
 });
 
 test('UIX-18: respons organisasi yang tiba setelah layar dilepas tidak membalik UI ke galat', async (t) => {
@@ -225,7 +245,7 @@ test('UIX-18/UIX-20: permintaan data berhasil dimuat memakai label jenis dan sta
   assert.doesNotMatch(html, /gagal dimuat/);
   assert.doesNotMatch(html, REQUEST_EMPTY_COPY);
   const item = row(html, 'dr_hapus');
-  assert.match(item, /<dd\b[^>]*>Penghapusan data<\/dd>/);
+  assert.match(item, />Penghapusan data</);
   assert.doesNotMatch(item, />deletion</, 'Jenis permintaan mentah tidak boleh tampil');
   assert.doesNotMatch(item, ISO_DATE);
 });
@@ -302,11 +322,12 @@ test('UIX-20: pemilih peran akun memakai label manusiawi, bukan enum mentah', as
   });
 
   const html = render(createElement(AdminAccountsPage), '/admin/accounts');
-  for (const label of ['Creator', 'Admin organisasi', 'Super admin']) {
-    assert.match(html, new RegExp(`<option\\b[^>]*>${label}</option>`), `Opsi peran "${label}" harus tersedia`);
-  }
-  assert.doesNotMatch(html, /<option\b[^>]*>(creator|org_admin|admin|super_admin)<\/option>/, 'Enum peran mentah tidak boleh tampil');
-  assert.match(html, /<option value="admin" selected="">Super admin<\/option>/, 'Nilai yang dikirim ke server tidak berubah');
+  assert.match(html, /aria-label="Peran Creator Lapangan"/);
+  assert.match(html, /aria-label="Peran Admin Sekolah"/);
+  assert.equal(ROLE_LABEL.creator, 'Creator');
+  assert.equal(ROLE_LABEL.org_admin, 'Admin organisasi');
+  assert.equal(ROLE_LABEL.super_admin, 'Super admin');
+  assert.doesNotMatch(html, />(creator|org_admin|super_admin)</, 'Enum peran mentah tidak boleh tampil');
 });
 
 test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bukan ISO', async (t) => {

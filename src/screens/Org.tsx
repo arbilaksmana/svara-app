@@ -36,6 +36,7 @@ import {
 } from '../components/ui/select';
 import { Check } from 'runeicons-react/icons/Check';
 import { Copy } from 'runeicons-react/icons/Copy';
+import { LogOut } from 'runeicons-react/icons/LogOut';
 import { UserMinus } from 'runeicons-react/icons/UserMinus';
 import { UserPlus } from 'runeicons-react/icons/UserPlus';
 import { X } from 'runeicons-react/icons/X';
@@ -48,6 +49,7 @@ import {
   createOrgNotice,
   inviteOrgMember,
   publicOrgPrivacyFileUrl,
+  removeOrgMember,
   revokeOrgInvitation,
   saveOrgPrivacy,
   saveOrgProfile,
@@ -71,6 +73,7 @@ import type { OrgAuditRow, OrgInvitation, OrgMember, OrgProfile, OrganizationTyp
 
 const SuspendedMemberIcon = withIconClass(UserMinus);
 const ActivatedMemberIcon = withIconClass(UserPlus);
+const RemoveMemberIcon = withIconClass(LogOut);
 const CopyIcon = withIconClass(Copy);
 const CheckIcon = withIconClass(Check);
 const XIcon = withIconClass(X);
@@ -137,7 +140,12 @@ const NOTICE_SECTIONS: Array<{ key: string; label: string }> = [
   { key: 'cross_border_text', label: 'Transfer lintas negara' },
 ];
 
-function memberColumns(toggle: (member: OrgMember) => void, busyId: string | null): ColumnDef<OrgMember>[] {
+function memberColumns(
+  toggle: (member: OrgMember) => void,
+  askRemove: (member: OrgMember) => void,
+  busyId: string | null,
+  removeBusyId: string | null,
+): ColumnDef<OrgMember>[] {
   return [
     {
       accessorKey: 'display_name',
@@ -199,7 +207,7 @@ function memberColumns(toggle: (member: OrgMember) => void, busyId: string | nul
       cell: ({ row }) => {
         const member = row.original;
         return (
-          <div className="flex justify-end">
+          <div className="flex justify-end gap-1">
             <BusyButton
               variant="ghost"
               size="icon"
@@ -211,7 +219,7 @@ function memberColumns(toggle: (member: OrgMember) => void, busyId: string | nul
               aria-label={`${member.status === 'active' ? 'Nonaktifkan' : 'Aktifkan'} ${member.display_name}`}
               title={`${member.status === 'active' ? 'Nonaktifkan' : 'Aktifkan'} ${member.display_name}`}
               loading={busyId === member.id}
-              disabled={member.role !== 'creator' || busyId === member.id}
+              disabled={member.role !== 'creator' || busyId === member.id || removeBusyId === member.id}
               onClick={() => toggle(member)}
             >
               {member.status === 'active' ? (
@@ -219,6 +227,18 @@ function memberColumns(toggle: (member: OrgMember) => void, busyId: string | nul
               ) : (
                 <ActivatedMemberIcon className="size-4" />
               )}
+            </BusyButton>
+            <BusyButton
+              variant="ghost"
+              size="icon"
+              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              aria-label={`Keluarkan ${member.display_name} dari organisasi`}
+              title={`Keluarkan ${member.display_name} dari organisasi`}
+              loading={removeBusyId === member.id}
+              disabled={member.role !== 'creator' || busyId === member.id || removeBusyId === member.id}
+              onClick={() => askRemove(member)}
+            >
+              <RemoveMemberIcon className="size-4" />
             </BusyButton>
           </div>
         );
@@ -349,9 +369,11 @@ function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; t
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [memberBusy, setMemberBusy] = useState<string | null>(null);
+  const [removeBusy, setRemoveBusy] = useState<string | null>(null);
   const [invitationBusy, setInvitationBusy] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<OrgInvitation | null>(null);
   const [suspendTarget, setSuspendTarget] = useState<OrgMember | null>(null);
+  const [removeTarget, setRemoveTarget] = useState<OrgMember | null>(null);
   const [shrinkPayload, setShrinkPayload] = useState<OrgProfileInput | null>(null);
   const [freshInvitation, setFreshInvitation] = useState<OrgInvitation | null>(null);
   const [privacyMode, setPrivacyMode] = useState<'text' | 'file'>('text');
@@ -556,6 +578,20 @@ function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; t
 
   const confirmSuspend = () => {
     if (suspendTarget) applyMemberStatus(suspendTarget, 'suspended');
+  };
+
+  const confirmRemove = () => {
+    const target = removeTarget;
+    if (!target) return;
+    setRemoveBusy(target.id);
+    void removeOrgMember(target.id)
+      .then((updated) => {
+        notify(`${updated.display_name} dikeluarkan dari organisasi.`);
+        setRemoveTarget(null);
+        return loadOrgWorkspace();
+      })
+      .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Anggota gagal dikeluarkan.', 'danger'))
+      .finally(() => setRemoveBusy(null));
   };
 
   const createInvitation = () => {
@@ -1037,13 +1073,13 @@ function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; t
             <CardHeader>
               <CardTitle>Anggota</CardTitle>
               <CardDescription>
-                Hanya status creator di organisasi ini yang dapat diubah. Peran tidak dapat diubah
-                di sini.
+                Creator dapat dinonaktifkan, diaktifkan kembali, atau dikeluarkan dari organisasi.
+                Peran tidak dapat diubah di sini.
               </CardDescription>
             </CardHeader>
             <CardContent>
               <DataTable
-                columns={memberColumns(toggleMember, memberBusy)}
+                columns={memberColumns(toggleMember, setRemoveTarget, memberBusy, removeBusy)}
                 data={members}
                 caption="Anggota organisasi: peran, status, dan aksi"
                 emptyMessage="Belum ada anggota."
@@ -1135,6 +1171,35 @@ function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; t
                   onClick={confirmSuspend}
                 >
                   Nonaktifkan anggota
+                </BusyButton>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog open={removeTarget !== null} onOpenChange={(next) => !next && removeBusy === null && setRemoveTarget(null)}>
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>
+                  {removeTarget ? `Keluarkan ${removeTarget.display_name} dari organisasi?` : ''}
+                </DialogTitle>
+                <DialogDescription>
+                  {removeTarget
+                    ? `${removeTarget.status === 'active'
+                        ? 'Akun mereka tetap aktif dan masih bisa masuk sebagai akun individual.'
+                        : 'Status akun mereka tetap nonaktif.'} Survei individual tetap milik mereka. Survei organisasi yang mereka buat tetap milik organisasi, tetapi tidak lagi dapat mereka kelola. Izin akses khusus mereka ke survei organisasi juga dicabut. Mereka dapat bergabung kembali melalui undangan baru.`
+                    : ''}
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <BusyButton variant="outline" onClick={() => setRemoveTarget(null)} disabled={removeBusy !== null}>
+                  Batal
+                </BusyButton>
+                <BusyButton
+                  variant="destructive"
+                  loading={removeTarget !== null && removeBusy === removeTarget.id}
+                  onClick={confirmRemove}
+                >
+                  Keluarkan dari organisasi
                 </BusyButton>
               </DialogFooter>
             </DialogContent>
