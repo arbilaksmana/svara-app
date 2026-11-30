@@ -116,6 +116,11 @@ export async function bootstrap(): Promise<BootstrapData> {
 }
 
 /** Akun dari cookie sesi saja, tanpa data bootstrap. Tetap berdiri sendiri saat bootstrap gagal. */
+export async function fetchIntegrationEvents(before?: string): Promise<IntegrationEvent[]> {
+  const query = before ? `?before=${encodeURIComponent(before)}` : '';
+  return call<IntegrationEvent[]>(`/admin/integration${query}`);
+}
+
 export async function me(): Promise<{ account: (Account & { email: string }) | null }> {
   return call<{ account: (Account & { email: string }) | null }>('/auth/me');
 }

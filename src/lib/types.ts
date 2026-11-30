@@ -331,6 +331,7 @@ export interface IntegrationEvent {
   simulated: boolean;
   response_id?: string | null;
   last_error?: string | null;
+  payload?: string | null;
 }
 
 /** Notice yang tampil untuk satu survei; sumbernya kebijakan organisasi survei atau platform. */

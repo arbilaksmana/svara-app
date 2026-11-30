@@ -638,9 +638,15 @@ adminRouter.get('/admin/audit', async (req: AuthedRequest, res: Response) => {
   }
 });
 
-adminRouter.get('/admin/integration', async (_req: AuthedRequest, res: Response) => {
+adminRouter.get('/admin/integration', async (req: AuthedRequest, res: Response) => {
   try {
-    const rows = await all<Record<string, unknown>>('SELECT * FROM integration_events ORDER BY at DESC LIMIT 250');
+    const before = typeof req.query.before === 'string' ? req.query.before : null;
+    if (before !== null && Number.isNaN(Date.parse(before))) {
+      fail(422, 'validation_error', 'Parameter before harus berupa tanggal ISO.');
+    }
+    const rows = before
+      ? await all<Record<string, unknown>>('SELECT * FROM integration_events WHERE at < ? ORDER BY at DESC LIMIT 250', before)
+      : await all<Record<string, unknown>>('SELECT * FROM integration_events ORDER BY at DESC LIMIT 250');
     res.json({ data: rows });
   } catch (error) {
     sendError(res, error);

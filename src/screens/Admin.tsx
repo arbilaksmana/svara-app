@@ -129,6 +129,7 @@ import {
   ApiError,
   getPlatformProfile,
   savePlatformProfile,
+  fetchIntegrationEvents,
   updateDataRequest,
   type AdminStats,
   type ChartRange,
@@ -3673,16 +3674,27 @@ function EventStatusSelect({
 }
 
 /** Kolom event integrasi; aksi ulang dinonaktifkan saat muat atau saat event itu sendiri sedang diulang. */
+function prettyPayload(raw: string | null | undefined): string {
+  if (!raw) return "—";
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+}
+
 function integrationColumns({
   busyEvent,
   replayed,
   locked,
   onReplay,
+  onDetail,
 }: {
   busyEvent: string | null;
   replayed: string | null;
   locked: boolean;
   onReplay: (event: IntegrationEvent) => void;
+  onDetail: (event: IntegrationEvent) => void;
 }): ColumnDef<IntegrationEvent>[] {
   return [
     {
@@ -3734,27 +3746,37 @@ function integrationColumns({
       cell: ({ row }) => {
         const event = row.original;
         return (
-          <DashButton
-            variant="outline"
-            size="sm"
-            onClick={() => onReplay(event)}
-            disabled={
-              locked ||
-              busyEvent === event.id ||
-              event.type !== "survey.submitted"
-            }
-            title={
-              event.type !== "survey.submitted"
-                ? "Hanya event pengiriman survey.submitted yang dapat diulang."
-                : undefined
-            }
-          >
-            {busyEvent === event.id
-              ? "Mengulang…"
-              : replayed === event.id
-                ? "Diulang"
-                : "Ulangi"}
-          </DashButton>
+          <div className="flex items-center gap-2">
+            <DashButton
+              variant="outline"
+              size="sm"
+              onClick={() => onReplay(event)}
+              disabled={
+                locked ||
+                busyEvent === event.id ||
+                event.type !== "survey.submitted"
+              }
+              title={
+                event.type !== "survey.submitted"
+                  ? "Hanya event pengiriman survey.submitted yang dapat diulang."
+                  : undefined
+              }
+            >
+              {busyEvent === event.id
+                ? "Mengulang…"
+                : replayed === event.id
+                  ? "Diulang"
+                  : "Ulangi"}
+            </DashButton>
+            <DashButton
+              variant="ghost"
+              size="sm"
+              onClick={() => onDetail(event)}
+              aria-label={`Lihat detail ${event.event_id}`}
+            >
+              Detail
+            </DashButton>
+          </div>
         );
       },
     },
@@ -3784,7 +3806,38 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
   const [busyEvent, setBusyEvent] = useState<string | null>(null);
   const [status, setStatus] = useState<EventFilter>("all");
   const [query, setQuery] = useState("");
-  const statusCounts = integrationEvents.reduce<Record<EventStatus, number>>(
+  const [extraEvents, setExtraEvents] = useState<IntegrationEvent[]>([]);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [noMore, setNoMore] = useState(false);
+  const [detailEvent, setDetailEvent] = useState<IntegrationEvent | null>(null);
+  const allEvents = useMemo(() => {
+    const seen = new Set<string>();
+    return [...integrationEvents, ...extraEvents].filter((event) => {
+      if (seen.has(event.id)) return false;
+      seen.add(event.id);
+      return true;
+    });
+  }, [integrationEvents, extraEvents]);
+  const mayHaveMore =
+    !noMore && allEvents.length > 0 && allEvents.length % 250 === 0;
+  const loadMore = () => {
+    const oldest = allEvents[allEvents.length - 1];
+    if (!oldest) return;
+    setLoadingMore(true);
+    void fetchIntegrationEvents(oldest.at)
+      .then((rows) => {
+        if (rows.length < 250) setNoMore(true);
+        setExtraEvents((current) => [...current, ...rows]);
+      })
+      .catch((error: unknown) =>
+        notify(
+          error instanceof Error ? error.message : "Event lama gagal dimuat.",
+          "danger",
+        ),
+      )
+      .finally(() => setLoadingMore(false));
+  };
+  const statusCounts = allEvents.reduce<Record<EventStatus, number>>(
     (counts, event) => {
       counts[event.status] += 1;
       return counts;
@@ -3793,8 +3846,8 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
   );
   const byStatus =
     status === "all"
-      ? integrationEvents
-      : integrationEvents.filter((event) => event.status === status);
+      ? allEvents
+      : allEvents.filter((event) => event.status === status);
   const haystack = (event: IntegrationEvent) =>
     `${event.event_id} ${event.type} ${event.target} ${EVENT_STATUS_LABEL[event.status]} ${formatWIBDate(event.at)} ${formatWIBTime(event.at)}`;
   const needle = query.trim().toLowerCase();
@@ -3856,6 +3909,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                     replayed,
                     locked: state === "loading",
                     onReplay: handleReplay,
+                    onDetail: setDetailEvent,
                   })}
                   data={byStatus}
                   caption="Event integrasi: kejadian, waktu, tujuan, status, dan aksi"
@@ -3869,7 +3923,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                     <EventStatusSelect
                       status={status}
                       counts={statusCounts}
-                      total={integrationEvents.length}
+                      total={allEvents.length}
                       onStatus={setStatus}
                       className="w-40"
                     />
@@ -3888,7 +3942,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                 <EventStatusSelect
                   status={status}
                   counts={statusCounts}
-                  total={integrationEvents.length}
+                  total={allEvents.length}
                   onStatus={setStatus}
                   className="w-full"
                 />
@@ -3921,6 +3975,14 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          className="text-caption font-bold text-primary underline-offset-2 hover:underline"
+                          onClick={() => setDetailEvent(event)}
+                          aria-label={`Lihat detail ${event.event_id}`}
+                        >
+                          Detail
+                        </button>
                         <span className="text-caption text-muted-foreground">
                           {event.attempts} percobaan
                         </span>
@@ -3950,8 +4012,93 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                   ))}
                 </ul>
               )}
+              {mayHaveMore && (
+                <div className="mt-3 flex justify-center">
+                  <DashButton
+                    variant="outline"
+                    size="sm"
+                    onClick={loadMore}
+                    disabled={loadingMore}
+                  >
+                    {loadingMore ? "Memuat…" : "Muat event lebih lama"}
+                  </DashButton>
+                </div>
+              )}
             </CardContent>
           </Card>
+
+          <Sheet
+            open={detailEvent !== null}
+            onOpenChange={(open) => {
+              if (!open) setDetailEvent(null);
+            }}
+          >
+            <SheetContent
+              side="right"
+              className="w-full overflow-y-auto [scrollbar-gutter:stable] sm:max-w-xl"
+            >
+              <SheetHeader>
+                <SheetTitle>Detail event integrasi</SheetTitle>
+                <SheetDescription>
+                  Salinan lengkap satu catatan event, termasuk muatan yang
+                  tercatat.
+                </SheetDescription>
+              </SheetHeader>
+              {detailEvent && (
+                <div className="mt-4 flex flex-col gap-4 px-4 pb-4">
+                  <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <ProfileField label="Kejadian">
+                      <Code>{detailEvent.event_id}</Code>
+                    </ProfileField>
+                    <ProfileField label="Tipe">
+                      <Code>{detailEvent.type}</Code>
+                    </ProfileField>
+                    <ProfileField label="Tujuan">
+                      <Code>{detailEvent.target}</Code>
+                    </ProfileField>
+                    <ProfileField label="Status">
+                      <EventStatusBadge status={detailEvent.status} />
+                    </ProfileField>
+                    <ProfileField label="Percobaan">
+                      {detailEvent.attempts}
+                    </ProfileField>
+                    <ProfileField label="Waktu">
+                      {formatWIBTime(detailEvent.at)} ·{" "}
+                      {formatWIBDate(detailEvent.at)}
+                    </ProfileField>
+                    <ProfileField label="Pengiriman">
+                      {detailEvent.simulated
+                        ? "Simulasi — belum ada pengiriman HTTP nyata"
+                        : "Nyata"}
+                    </ProfileField>
+                    <ProfileField label="Respons terkait">
+                      {detailEvent.response_id ? (
+                        <Code>{detailEvent.response_id}</Code>
+                      ) : (
+                        "—"
+                      )}
+                    </ProfileField>
+                  </dl>
+                  <div className="flex flex-col gap-1">
+                    <p className="text-caption font-bold text-muted-foreground">
+                      Error terakhir
+                    </p>
+                    <p className="text-body-sm text-foreground">
+                      {detailEvent.last_error ?? "—"}
+                    </p>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <p className="text-caption font-bold text-muted-foreground">
+                      Muatan tercatat
+                    </p>
+                    <pre className="overflow-x-auto rounded-lg border border-border bg-muted p-3 text-caption whitespace-pre-wrap">
+                      {prettyPayload(detailEvent.payload)}
+                    </pre>
+                  </div>
+                </div>
+              )}
+            </SheetContent>
+          </Sheet>
 
           <Card>
             <CardHeader>
