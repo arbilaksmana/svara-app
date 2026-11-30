@@ -545,10 +545,10 @@ export function Th({ children, className = '' }: { children: ReactNode; classNam
 
 /* ---------- Tautan kebijakan ---------- */
 
-export function PolicyLinks({ className = '' }: { className?: string }) {
+export function PolicyLinks({ className = '', privacyHref = '/privacy' }: { className?: string; privacyHref?: string }) {
   return (
     <p className={`flex flex-wrap items-center gap-x-4 text-body-sm text-ink-muted ${className}`}>
-      <PlainLink to="/privacy" className="min-h-[44px]">Kebijakan privasi</PlainLink>
+      <PlainLink to={privacyHref} className="min-h-[44px]">Kebijakan privasi</PlainLink>
       <PlainLink to="/terms" className="min-h-[44px]">Ketentuan layanan</PlainLink>
     </p>
   );

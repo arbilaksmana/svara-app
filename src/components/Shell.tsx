@@ -310,6 +310,7 @@ export function Shell({
   guestOnly = false,
   chromeless = false,
   bottomInset = false,
+  privacyHref = '/privacy',
 }: {
   kind: ShellKind;
   children: ReactNode;
@@ -323,6 +324,8 @@ export function Shell({
   chromeless?: boolean;
   /** Beri ruang bawah di footer saat halaman memiliki action bar tetap di mobile. */
   bottomInset?: boolean;
+  /** Default tetap /privacy; alur responden organisasi meneruskan dokumen privasi organisasinya. */
+  privacyHref?: string;
 }) {
   const pathname = usePathname() ?? '';
   const { session, ready } = useStore();
@@ -474,7 +477,7 @@ export function Shell({
             <p className="text-body-sm font-bold text-ink">Svara</p>
             <p className="text-caption text-ink-muted">Instrumen berskala dan isian singkat, dikelola per versi.</p>
           </div>
-          <PolicyLinks />
+          <PolicyLinks privacyHref={privacyHref} />
         </div>
       </footer>
       )}

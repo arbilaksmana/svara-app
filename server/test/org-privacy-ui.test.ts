@@ -7,8 +7,8 @@ import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import { PrivacyPage } from '../../src/screens/Public.tsx';
-import { ReceiptView } from '../../src/screens/Respondent.tsx';
-import type { PublicContextData } from '../../src/lib/api.ts';
+import { FormPage, IntroView, ReceiptView } from '../../src/screens/Respondent.tsx';
+import type { ConsentPayload, PublicContextData } from '../../src/lib/api.ts';
 import type { PublicOrgPrivacy } from '../../src/lib/types.ts';
 
 const unexpectedNavigation = () => { throw new Error('Render tidak boleh melakukan navigasi'); };
@@ -99,9 +99,46 @@ const RECEIPT_CTX: PublicContextData = {
   invitation: null,
 };
 
+const CONSENT: ConsentPayload = {
+  consent_id: 'c_org', respondent_click: true, basis: 'self', notice_version: '1.2',
+  guardian_evidence_status: 'not_required', guardian_evidence_ref: null,
+};
+
+const orgHref = 'href="/privacy?org=org_smk"';
+const countMatches = (html: string, pattern: string) => html.split(pattern).length - 1;
+
+test('SSR intro/consent survei organisasi mengarahkan kebijakan privasi ke query org', () => {
+  const html = render(createElement(IntroView, {
+    token: 'pl_org', ctx: RECEIPT_CTX, attempt: 'none', onChoose: () => {}, reload: () => {},
+  }), '/s/pl_org');
+  assert.ok(countMatches(html, orgHref) >= 2, `notice dan kartu consent harus memakai query org: ${html}`);
+  assert.match(html, /href="\/terms"/);
+  assert.doesNotMatch(html, /href="\/privacy"/, 'termasuk tautan footer shell, tidak boleh bocor ke dokumen generik');
+});
+
+test('SSR formulir survei organisasi memakai query org pada tautan privasi', () => {
+  const html = render(createElement(FormPage, {
+    token: 'pl_org', initialContext: RECEIPT_CTX, initialConsent: CONSENT,
+  }), '/s/pl_org/form');
+  assert.match(html, /href="\/privacy\?org=org_smk"/);
+  assert.match(html, /href="\/terms"/);
+  assert.doesNotMatch(html, /href="\/privacy"/, 'termasuk tautan footer shell, tidak boleh bocor ke dokumen generik');
+});
+
+test('survei personal tetap memakai /privacy generik di seluruh tautan bukti', () => {
+  const personalCtx: PublicContextData = {
+    ...RECEIPT_CTX,
+    survey: { ...RECEIPT_CTX.survey, organization_id: null },
+  };
+  const html = render(createElement(ReceiptView, { token: 'pl_personal', ctx: personalCtx, stored: null }), '/s/pl_personal/receipt');
+  assert.ok(countMatches(html, 'href="/privacy"') >= 2, 'PolicyLinks dan tautan baca kebijakan sama-sama tetap generik');
+  assert.doesNotMatch(html, /privacy\?org=/);
+});
+
 test('receipt survei organisasi membawa query org pada tautan kebijakan privasi', () => {
   const html = render(createElement(ReceiptView, { token: 'pl_org', ctx: RECEIPT_CTX, stored: null }), '/s/pl_org/receipt');
   assert.match(html, /href="\/privacy\?org=org_smk"/);
+  assert.doesNotMatch(html, /href="\/privacy"/, 'termasuk tautan footer shell, tidak boleh bocor ke dokumen generik');
 });
 
 test('file sumber fitur privasi organisasi valid UTF-8', async () => {
