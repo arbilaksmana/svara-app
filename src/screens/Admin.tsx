@@ -91,6 +91,7 @@ import {
   SheetTitle,
 } from "../components/ui/sheet";
 import { DataTable } from "../components/data-table";
+import { StaleDataWarning } from "../components/StaleDataWarning";
 import { Plus } from "runeicons-react/icons/Plus";
 import { ChartBar } from "runeicons-react/icons/ChartBar";
 import { ChartLine } from "runeicons-react/icons/ChartLine";
@@ -114,6 +115,7 @@ import {
   loadBootstrap,
   loadDataRequests,
   replayEvent,
+  refreshAfterWrite,
   refreshBootstrap,
   saveGrants,
   setIntegrationNote,
@@ -126,6 +128,7 @@ import {
   newGrantScopeProblem,
   type GrantPermissions,
 } from "../lib/grant-drafts";
+import { crossBorderTransferText, effectiveGrantAccess, isCrossOrgGrant } from "../lib/access-insights";
 import {
   adminCreateOrganization,
   adminSaveAccount,
@@ -934,7 +937,7 @@ function AdminDataGate({
   children: (data: AdminData) => ReactNode;
 }) {
   const { admin, error } = useStore();
-  if (admin) return <>{children(admin)}</>;
+  if (admin) return <><StaleDataWarning />{children(admin)}</>;
   if (error) {
     return (
       <ErrorState
@@ -1174,7 +1177,7 @@ function AccountList({
 /* ---------- Editor cakupan izin per organisasi ---------- */
 
 /** Kolom tabel cakupan izin: akun, survei, tiga izin, tujuan, dan masa berlaku. */
-function grantColumns({
+export function grantColumns({
   accounts,
   surveys,
   grants,
@@ -1256,8 +1259,8 @@ function grantColumns({
           export: g.can_export,
           text: g.can_read_free_text,
         };
-        // Centang ringkas untuk sel tabel: CheckboxField (min-h-11) membuat baris
-        // setinggi ~150px saat ter-wrap di kolom sempit.
+        // Target sentuh tetap memadai tanpa memakai satu CheckboxField penuh per izin:
+        // kotak 24px dan label setinggi 44px, tetapi ketiga izin tetap dapat wrap dalam satu sel.
         return (
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
             {(
@@ -1267,16 +1270,16 @@ function grantColumns({
                 ["text", "Teks bebas"],
               ] as Array<[keyof GrantPermissions, string]>
             ).map(([key, label]) => (
-              <span key={key} className="flex items-center gap-1.5">
+              <span key={key} className="flex items-center gap-1">
                 <Checkbox
                   id={`${g.id}-${key}`}
-                  className="size-3.5"
+                  className="size-6"
                   checked={current[key]}
                   onCheckedChange={(value) => toggle(g, key, value === true)}
                 />
                 <Label
                   htmlFor={`${g.id}-${key}`}
-                  className="cursor-pointer text-body-sm font-normal"
+                  className="inline-flex min-h-11 cursor-pointer items-center px-1.5 text-body-sm font-normal"
                 >
                   {label}
                 </Label>
@@ -1463,7 +1466,7 @@ function GrantsEditor({
       });
     void adminSaveGrants(target.account_id, rows)
       .then(async () => {
-        await refreshBootstrap();
+        await refreshAfterWrite();
         setRevokeTarget(null);
         notify("Cakupan izin dicabut.");
       })
@@ -1753,7 +1756,7 @@ function GrantsEditor({
                   setScopeBusy(true);
                   void adminSaveGrants(accountId, rows)
                     .then(async () => {
-                      await refreshBootstrap();
+                      await refreshAfterWrite();
                       const created = currentAdminData()?.accessGrants.find(
                         (grant) =>
                           grant.account_id === accountId &&
@@ -2135,20 +2138,7 @@ function OrgDetailDrawer({
         }
         const survey = surveyById.get(grant.survey_id);
         if (!survey) continue;
-        const permissions = [
-          grant.can_read_individual ? "Baca" : null,
-          grant.can_export ? "Ekspor" : null,
-          grant.can_read_free_text ? "Teks bebas" : null,
-        ].filter((permission): permission is string => permission !== null);
-        push(
-          survey,
-          "Cakupan",
-          permissions.length > 0
-            ? permissions.join(" · ")
-            : surveySettings[survey.id]?.allowResults
-              ? "Hasil agregat"
-              : "Metadata survei",
-        );
+        push(survey, "Cakupan", effectiveGrantAccess(grant, surveySettings[survey.id]));
       }
     }
     return rows.sort(
@@ -2402,7 +2392,7 @@ function OrgDetailDrawer({
                   {organization.data_request_contact ?? "—"}
                 </ProfileField>
                 <ProfileField label="Transfer data lintas batas">
-                  {organization.cross_border_transfer ? "Ya" : "Tidak"}
+                  {crossBorderTransferText(organization.cross_border_transfer)}
                 </ProfileField>
                 <ProfileField label="Versi notice">
                   {organization.notice_version ? (
@@ -2445,12 +2435,15 @@ function CrossOrgGrantsDrawer({
   const nowTs = Date.now();
   const isExpired = (g: AdminData["accessGrants"][number]) =>
     g.expires_at !== null && Date.parse(g.expires_at) <= nowTs;
-  const rows = accessGrants.filter((g) =>
-    filter === "expired" ? isExpired(g) : !isExpired(g),
-  );
   const accountById = new Map(accounts.map((a) => [a.id, a]));
   const orgById = new Map(organizations.map((o) => [o.id, o]));
   const surveyById = new Map(surveys.map((s) => [s.id, s]));
+  const rows = accessGrants.filter((g) => {
+    if (!isCrossOrgGrant(g, accountById.get(g.account_id), g.survey_id ? surveyById.get(g.survey_id) : undefined)) {
+      return false;
+    }
+    return filter === "expired" ? isExpired(g) : !isExpired(g);
+  });
 
   return (
     <Sheet
@@ -2594,10 +2587,19 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
     (a) => a.role === "creator" && a.organization_id === null,
   );
   const nowTs = Date.now();
-  const activeGrantCount = accessGrants.filter(
+  const accountById = new Map(accounts.map((account) => [account.id, account]));
+  const surveyById = new Map(surveys.map((survey) => [survey.id, survey]));
+  const crossOrgGrants = accessGrants.filter((grant) =>
+    isCrossOrgGrant(
+      grant,
+      accountById.get(grant.account_id),
+      grant.survey_id ? surveyById.get(grant.survey_id) : undefined,
+    ),
+  );
+  const activeGrantCount = crossOrgGrants.filter(
     (g) => !g.expires_at || Date.parse(g.expires_at) > nowTs,
   ).length;
-  const expiredGrantCount = accessGrants.length - activeGrantCount;
+  const expiredGrantCount = crossOrgGrants.length - activeGrantCount;
   const personalIds = new Set(personalAccounts.map((a) => a.id));
   const personalGrants = accessGrants.filter((g) => personalIds.has(g.account_id));
 
@@ -2627,7 +2629,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
     void adminSaveAccount(accountId, { role })
       .then(() => {
         notify(`Peran ${displayName} diperbarui.`);
-        return refreshBootstrap();
+        return refreshAfterWrite();
       })
       .catch((error: unknown) =>
         notify(
@@ -2649,7 +2651,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
     })
       .then(() => {
         notify(`Organisasi ${displayName} diperbarui.`);
-        return refreshBootstrap().then(() => true);
+        return refreshAfterWrite().then(() => true);
       })
       .catch((error: unknown) => {
         notify(
@@ -2693,7 +2695,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
     void adminSaveAccount(accountId, { status })
       .then(() => {
         notify(`Status ${displayName} diperbarui.`);
-        return refreshBootstrap();
+        return refreshAfterWrite();
       })
       .catch((error: unknown) =>
         notify(
@@ -2739,7 +2741,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
           adminPassword: "",
         });
         // Data sudah tersimpan di server; kegagalan menyegarkan snapshot tidak boleh tampil sebagai kegagalan pembuatan.
-        void refreshBootstrap().catch(() => undefined);
+        void refreshAfterWrite();
       })
       .catch((error: unknown) =>
         setOrgError(
@@ -2793,7 +2795,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
               className="cursor-pointer text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               <StatCard
-                label="Cakupan aktif"
+                label="Cakupan lintas-org aktif"
                 value={activeGrantCount}
                 icon={<ActiveAccountsIcon aria-hidden="true" className="size-4" />}
               />
@@ -2807,7 +2809,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
               className="cursor-pointer text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               <StatCard
-                label="Cakupan kedaluwarsa"
+                label="Cakupan lintas-org kedaluwarsa"
                 value={expiredGrantCount}
                 icon={<SuspendedAccountsIcon aria-hidden="true" className="size-4" />}
               />
@@ -3384,7 +3386,7 @@ function auditColumnDefs(names: ReadonlyMap<string, string>): ColumnDef<AuditLog
 
 export function AdminAuditPage() {
   useEffect(() => {
-    void refreshBootstrap();
+    void refreshBootstrap().catch(() => undefined);
   }, []);
   return (
     <Shell

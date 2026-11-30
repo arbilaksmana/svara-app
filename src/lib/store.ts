@@ -108,6 +108,7 @@ export interface Snapshot {
   revision: number;
   ready: boolean;
   error: string | null;
+  refreshError: string | null;
   session: Session | null;
   settings: Record<string, SettingsState>;
   grants: Record<string, GrantState>;
@@ -125,6 +126,7 @@ export interface Snapshot {
 let session: Session | null = null;
 let ready = false;
 let error: string | null = null;
+let refreshError: string | null = null;
 let stats: Snapshot['stats'] = null;
 let statsError: string | null = null;
 /** Nomor permintaan ringkasan terakhir; respons lama tidak boleh menimpa UI. */
@@ -160,6 +162,7 @@ function buildSnapshot(): Snapshot {
     revision,
     ready,
     error,
+    refreshError,
     session,
     settings,
     grants,
@@ -208,6 +211,7 @@ function mapSession(account: (Account & { email?: string }) | null): Session | n
 }
 
 function hydrate(data: api.BootstrapData): void {
+  refreshError = null;
   replace(surveys, data.surveys);
   replace(
     versions,
@@ -328,6 +332,19 @@ export async function refreshBootstrap(): Promise<void> {
   emit();
 }
 
+/**
+ * Refresh setelah mutasi yang sudah berhasil. Kegagalan baca ulang tidak mengubah hasil
+ * mutasi menjadi kegagalan; UI menampilkan peringatan data basi dengan CTA segarkan.
+ */
+export async function refreshAfterWrite(): Promise<void> {
+  try {
+    await refreshBootstrap();
+  } catch (cause) {
+    refreshError = cause instanceof Error ? cause.message : 'Data terbaru tidak dapat dimuat.';
+    emit();
+  }
+}
+
 export async function signIn(email: string, password: string): Promise<Session> {
   const result = await api.login(email, password);
   session = mapSession(result.account);
@@ -370,7 +387,7 @@ export async function signOut(): Promise<void> {
 
 export async function createSurvey(ownerScope: SurveyScope, title = 'Survei baru'): Promise<string> {
   const detail = await api.createSurvey(title, ownerScope);
-  await refreshBootstrap();
+  await refreshAfterWrite();
   return detail.survey.id;
 }
 
@@ -380,19 +397,19 @@ export async function saveDraft(surveyId: string, payload: api.SurveyPayload): P
   const codes: Record<string, string> = {};
   for (const question of detail.questions) codes[question.id] = question.code;
   drafts = { ...drafts, [surveyId]: { title: payload.title, codes, savedAt } };
-  await refreshBootstrap();
+  await refreshAfterWrite();
   return savedAt;
 }
 
 export async function publishVersion(surveyId: string): Promise<string | null> {
   const result = await api.publishSurvey(surveyId);
-  await refreshBootstrap();
+  await refreshAfterWrite();
   return result.publicLink.token || null;
 }
 
 export async function duplicateVersion(surveyId: string): Promise<string> {
   const detail = await api.duplicateSurvey(surveyId);
-  await refreshBootstrap();
+  await refreshAfterWrite();
   return detail.survey.id;
 }
 
@@ -402,23 +419,23 @@ export async function createInvitation(
   expiresAt: string,
 ): Promise<{ code: string; token: string }> {
   const result = await api.createInvitation(surveyId, label, expiresAt);
-  await refreshBootstrap();
+  await refreshAfterWrite();
   return { code: result.invitation.code, token: result.token };
 }
 
 export async function revokeInvitation(invitationId: string): Promise<void> {
   await api.revokeInvitation(invitationId);
-  await refreshBootstrap();
+  await refreshAfterWrite();
 }
 
 export async function closeVersion(surveyId: string): Promise<void> {
   await api.closeSurvey(surveyId);
-  await refreshBootstrap();
+  await refreshAfterWrite();
 }
 
 export async function archiveSurvey(surveyId: string): Promise<void> {
   await api.archiveSurvey(surveyId);
-  await refreshBootstrap();
+  await refreshAfterWrite();
 }
 
 export async function saveSettings(
@@ -479,7 +496,7 @@ export async function saveGrants(next: Record<string, GrantState>): Promise<void
   );
   if (bulkRows.length > 0) await api.adminSaveGrantsBulk(bulkRows);
   grants = { ...next };
-  await refreshBootstrap();
+  await refreshAfterWrite();
 }
 
 function patchIntegrationEvent(event: IntegrationEvent): void {

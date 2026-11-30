@@ -7,6 +7,7 @@ import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks
 import { AdminAccountsPage, AdminAuditPage, AdminIntegrationPage } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
+import { StaleDataWarning } from '../../src/components/StaleDataWarning.tsx';
 import * as store from '../../src/lib/store.ts';
 import { ApiError, integrationEventFromApiError, type BootstrapData } from '../../src/lib/api.ts';
 import type { Account, AccessGrant, AuditLog, IntegrationEvent, OrgAuditRow, OrgMember, OrgProfile, Survey } from '../../src/lib/types.ts';
@@ -121,9 +122,10 @@ const EVENTS: IntegrationEvent[] = [
 
 const BOOTSTRAP: BootstrapData = {
   account: ADMIN, surveys: [SURVEY], versions: [], profiles: [], notices: [], surveyProfiles: {}, questions: [], options: [],
-  invitations: [], publicLinks: [], assignments: [], settings: {}, grants: [GRANT],
+  invitations: [], publicLinks: [], assignments: [],
+  settings: { [SURVEY.id]: { allowResults: false, allowIndividual: false, consentRequired: 'tidak' } }, grants: [GRANT],
   accounts: [CREATOR, ADMIN, ORG_ADMIN],
-  organizations: [{ id: 'org_ead8ad625f808fcc', name: 'SMP Negeri 4 Sukamaju', organization_type: 'school' }],
+  organizations: [{ id: 'org_ead8ad625f808fcc', name: 'SMP Negeri 4 Sukamaju', organization_type: 'school', cross_border_transfer: null, retention_days: 365 }],
   auditLogs: AUDIT, integrationEvents: EVENTS, dataRequests: [], serverTime: '2026-11-23T03:20:00.000Z',
 };
 
@@ -227,8 +229,8 @@ test('NEW-UX-A/D: bootstrap berhasil hanya merender baris server dan aktor audit
   // Struktur baru: ringkasan cakupan + section akun pengelola/personal ter-render dari data server.
   // Kartu cakupan (tujuan/masa berlaku) kini berada di dalam drawer organisasi yang hanya dirender
   // saat dibuka di klien, sehingga verifikasinya dilakukan lewat verifikasi browser.
-  assert.match(accountsHtml, /Cakupan aktif/, 'kartu ringkasan cakupan aktif harus tampil');
-  assert.match(accountsHtml, /Cakupan kedaluwarsa/, 'kartu ringkasan cakupan kedaluwarsa harus tampil');
+  assert.match(accountsHtml, /Cakupan lintas-org aktif/, 'kartu ringkasan cakupan aktif harus tampil');
+  assert.match(accountsHtml, /Cakupan lintas-org kedaluwarsa/, 'kartu ringkasan cakupan kedaluwarsa harus tampil');
   assert.match(accountsHtml, /Akun pengelola/, 'section akun pengelola harus tampil');
   assert.match(accountsHtml, /Akun personal/, 'section akun personal harus tampil');
 });
@@ -301,4 +303,29 @@ test('PR30: helper retry mengekstrak event terbaru dari error terstruktur dan me
   assert.equal(integrationEventFromApiError(error)?.id, fresh.id);
   assert.equal(integrationEventFromApiError(new ApiError(409, { error: 'gagal', code: 'not_delivery_event', details: { event: { id: 'x' } } })), null);
   assert.equal(integrationEventFromApiError(new Error('gagal')), null);
+});
+
+
+test('PR30 tahap 3: mutasi grant yang berhasil tidak dianggap gagal ketika refresh bootstrap gagal', async (t) => {
+  let bootstrapAttempts = 0;
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('/admin/grants')) return Response.json({ data: { ok: true } });
+    if (url.includes('/bootstrap')) {
+      bootstrapAttempts += 1;
+      return Response.json({ error: 'snapshot tidak tersedia', code: 'test_refresh_failure' }, { status: 500 });
+    }
+    return Response.json({ data: BOOTSTRAP });
+  });
+
+  const outcome = await store.saveGrants({
+    [GRANT.id]: { read: false, export: true, text: false },
+  }).then(() => 'tersimpan', (error: unknown) => error);
+  assert.equal(outcome, 'tersimpan', 'kegagalan refresh tidak boleh membuat mutasi yang sudah ditulis menjadi reject');
+  assert.equal(bootstrapAttempts, 1);
+
+  const warning = render(StaleDataWarning, '/admin/accounts');
+  assert.match(warning, /Perubahan terakhir sudah tersimpan/);
+  assert.match(warning, /Segarkan data/);
+  assert.match(warning, /role="alert"/);
 });
