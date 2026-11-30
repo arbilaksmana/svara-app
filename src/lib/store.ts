@@ -472,11 +472,12 @@ export async function saveGrants(next: Record<string, GrantState>): Promise<void
     });
     byAccount.set(grant.account_id, list);
   }
-  // Akun tanpa perubahan tidak perlu di-PUT: replace semantics tetap menulis ulang barisnya.
-  for (const [accountId, list] of byAccount) {
-    if (!changedAccounts.has(accountId)) continue;
-    await api.adminSaveGrants(accountId, list);
-  }
+  // Satu PUT bulk transaksional: validasi yang gagal pada akun mana pun membatalkan seluruh batch,
+  // tidak meninggalkan keberhasilan parsial pada akun yang diproses lebih dulu.
+  const bulkRows = [...byAccount.entries()].flatMap(([accountId, list]) =>
+    changedAccounts.has(accountId) ? list.map((grant) => ({ account_id: accountId, ...grant })) : [],
+  );
+  if (bulkRows.length > 0) await api.adminSaveGrantsBulk(bulkRows);
   grants = { ...next };
   await refreshBootstrap();
 }
@@ -491,9 +492,17 @@ function patchIntegrationEvent(event: IntegrationEvent): void {
 }
 
 export async function replayEvent(eventId: string): Promise<IntegrationEvent | null> {
-  const result = await api.adminRetryEvent(eventId);
-  if (result.event) patchIntegrationEvent(result.event);
-  return result.event;
+  try {
+    const result = await api.adminRetryEvent(eventId);
+    if (result.event) patchIntegrationEvent(result.event);
+    return result.event;
+  } catch (error) {
+    // Retry yang ditolak tetap bisa menaikkan attempts/status menjadi failed; lampiran error adalah
+    // sumber kebenaran terbaru agar row utama tidak tetap menampilkan state lama.
+    const updated = api.integrationEventFromApiError(error);
+    if (updated) patchIntegrationEvent(updated);
+    throw error;
+  }
 }
 
 export async function loadAdminStats(range: ChartRange = '30d'): Promise<void> {

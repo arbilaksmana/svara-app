@@ -107,42 +107,47 @@ adminRouter.get('/admin/accounts', async (req: AuthedRequest, res: Response) => 
 
 adminRouter.patch('/admin/accounts/:id', async (req: AuthedRequest, res: Response) => {
   try {
-    const account = await get<AccountRow>('SELECT * FROM accounts WHERE id = ?', pathParam(req, 'id'));
-    if (!account) fail(404, 'account_not_found', 'Akun tidak ditemukan.');
-    const role = typeof req.body?.role === 'string' ? req.body.role : account.role;
-    const status = typeof req.body?.status === 'string' ? req.body.status : account.status;
-    if (!['super_admin', 'org_admin', 'creator'].includes(role)) {
-      fail(422, 'validation_error', 'Peran akun tidak dikenal.');
-    }
-    if (!['active', 'suspended'].includes(status)) {
-      fail(422, 'validation_error', 'Status akun tidak dikenal.');
-    }
-    // Lingkup akun menentukan organisasi survei yang dibuatnya dan akses /org/*.
-    let organizationId = account.organization_id;
-    if (req.body?.organization_id !== undefined) {
-      const raw = req.body.organization_id;
-      if (raw === null || raw === '') {
-        organizationId = null;
-      } else if (typeof raw !== 'string') {
-        fail(422, 'validation_error', 'organization_id harus berupa id organisasi atau null.');
-      } else {
-        const organization = await get<{ id: string }>('SELECT id FROM organizations WHERE id = ?', raw);
-        if (!organization) fail(422, 'unknown_organization', 'Organisasi tidak dikenal.');
-        organizationId = organization.id;
-      }
-    }
-    if (role === 'org_admin' && !organizationId) {
-      fail(422, 'organization_required', 'Akun org_admin harus terikat organisasi.');
-    }
-    if (role === 'super_admin' && organizationId) {
-      fail(422, 'super_admin_scope', 'Lepas organisasi akun sebelum menjadikannya super_admin.');
-    }
-    if (account.role === 'super_admin' && (role !== 'super_admin' || status !== 'active') && (await activeSuperAdmins()) <= 1) {
-      fail(409, 'last_super_admin', 'Tidak dapat menonaktifkan super admin terakhir.');
-    }
-    const leavesOrganization = account.organization_id !== null && account.organization_id !== organizationId;
-    const promotedToSuperAdmin = account.role !== 'super_admin' && role === 'super_admin';
+    let updated!: AccountRow;
     await withTx(async () => {
+      // Mutasi akun diserialkan dengan advisory lock transaksi: guard "super admin terakhir" membaca
+      // jumlah yang tidak bisa berubah di tengah jalan oleh PATCH akun lain. Row target tetap dikunci
+      // agar role/status/organization_id final dihitung dari keadaan terbaru, bukan snapshot luar transaksi.
+      await get('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', 'admin.accounts.patch');
+      const account = await get<AccountRow>('SELECT * FROM accounts WHERE id = ? FOR UPDATE', pathParam(req, 'id'));
+      if (!account) fail(404, 'account_not_found', 'Akun tidak ditemukan.');
+      const role = typeof req.body?.role === 'string' ? req.body.role : account.role;
+      const status = typeof req.body?.status === 'string' ? req.body.status : account.status;
+      if (!['super_admin', 'org_admin', 'creator'].includes(role)) {
+        fail(422, 'validation_error', 'Peran akun tidak dikenal.');
+      }
+      if (!['active', 'suspended'].includes(status)) {
+        fail(422, 'validation_error', 'Status akun tidak dikenal.');
+      }
+      // Lingkup akun menentukan organisasi survei yang dibuatnya dan akses /org/*.
+      let organizationId = account.organization_id;
+      if (req.body?.organization_id !== undefined) {
+        const raw = req.body.organization_id;
+        if (raw === null || raw === '') {
+          organizationId = null;
+        } else if (typeof raw !== 'string') {
+          fail(422, 'validation_error', 'organization_id harus berupa id organisasi atau null.');
+        } else {
+          const organization = await get<{ id: string }>('SELECT id FROM organizations WHERE id = ?', raw);
+          if (!organization) fail(422, 'unknown_organization', 'Organisasi tidak dikenal.');
+          organizationId = organization.id;
+        }
+      }
+      if (role === 'org_admin' && !organizationId) {
+        fail(422, 'organization_required', 'Akun org_admin harus terikat organisasi.');
+      }
+      if (role === 'super_admin' && organizationId) {
+        fail(422, 'super_admin_scope', 'Lepas organisasi akun sebelum menjadikannya super_admin.');
+      }
+      if (account.role === 'super_admin' && (role !== 'super_admin' || status !== 'active') && (await activeSuperAdmins()) <= 1) {
+        fail(409, 'last_super_admin', 'Tidak dapat menonaktifkan super admin terakhir.');
+      }
+      const leavesOrganization = account.organization_id !== null && account.organization_id !== organizationId;
+      const promotedToSuperAdmin = account.role !== 'super_admin' && role === 'super_admin';
       await run(
         'UPDATE accounts SET role = ?, status = ?, organization_id = ? WHERE id = ?',
         role,
@@ -193,8 +198,9 @@ adminRouter.patch('/admin/accounts/:id', async (req: AuthedRequest, res: Respons
             }
           : {}),
       });
+      updated = { ...account, role, status, organization_id: organizationId };
     });
-    res.json({ data: { ...account, role, status, organization_id: organizationId } });
+    res.json({ data: updated });
   } catch (error) {
     sendError(res, error);
   }
@@ -791,7 +797,10 @@ adminRouter.post('/admin/integration/:id/retry', async (req: AuthedRequest, res:
           event.id,
         );
         await audit(req, 'Retry integrasi', event.event_id, 'gagal', { reason: 'response_missing' });
-        fail(409, 'response_missing', 'Retry tidak dapat dilakukan karena respons sumber tidak ada.');
+        const updated = await get<IntegrationEventRecord>('SELECT * FROM integration_events WHERE id = ?', event.id);
+        fail(409, 'response_missing', 'Retry tidak dapat dilakukan karena respons sumber tidak ada.', {
+          event: updated ? normalizeIntegrationEvent(updated) : null,
+        });
       }
       await run(
         "UPDATE integration_events SET attempts = attempts + 1, status = 'delivered', last_error = NULL WHERE id = ?",
@@ -808,7 +817,10 @@ adminRouter.post('/admin/integration/:id/retry', async (req: AuthedRequest, res:
       event.id,
     );
     await audit(req, 'Retry integrasi', event.event_id, 'gagal', { reason: 'not_a_delivery_event' });
-    fail(409, 'not_delivery_event', 'Event baca-schema tidak dapat ditandai terkirim lewat retry. Gunakan endpoint integrasi.');
+    const updated = await get<IntegrationEventRecord>('SELECT * FROM integration_events WHERE id = ?', event.id);
+    fail(409, 'not_delivery_event', 'Event baca-schema tidak dapat ditandai terkirim lewat retry. Gunakan endpoint integrasi.', {
+      event: updated ? normalizeIntegrationEvent(updated) : null,
+    });
   } catch (error) {
     sendError(res, error);
   }

@@ -154,6 +154,34 @@ test('grant integrity: array wajib, duplikat 422, purpose warisan, rollback, dan
   assert.equal(existingCrossOrg.status, 200, existingCrossOrg.text);
 });
 
+test('bulk grants: satu akun invalid membatalkan seluruh batch tanpa menulis akun lain', async () => {
+  const admin = await session('admin@svara.local');
+  const before = await db<{ can_export: number; can_read_free_text: number }>(
+    'SELECT can_export, can_read_free_text FROM access_grants WHERE id=$1', ['g_02'],
+  );
+  const result = await call('/admin/grants', {
+    method: 'PUT', cookie: admin,
+    body: { grants: [
+      {
+        account_id: 'u_petugas', survey_id: 's_demo1',
+        can_read_individual: true, can_export: true, can_read_free_text: false,
+        purpose: 'Perubahan yang harus rollback', expires_at: '2027-12-31T00:00:00Z',
+      },
+      {
+        account_id: 'u_creator_a', survey_id: 's_demo1',
+        can_read_individual: true, can_export: false, can_read_free_text: false,
+        purpose: 'Owner redundan', expires_at: null,
+      },
+    ] },
+  });
+  assert.equal(result.status, 422, result.text);
+  assert.equal((result.json as { code?: string }).code, 'grant_owner_redundant');
+  const after = await db<{ can_export: number; can_read_free_text: number }>(
+    'SELECT can_export, can_read_free_text FROM access_grants WHERE id=$1', ['g_02'],
+  );
+  assert.deepEqual(after, before, 'validasi akun kedua tidak boleh meninggalkan perubahan akun pertama');
+});
+
 test('invariant akses: keluar organisasi dan promosi super_admin mencabut grant lama dengan audit', async () => {
   const admin = await session('admin@svara.local');
   const orgAdmin = await session('orgadmin@svara.local');
@@ -173,6 +201,43 @@ test('invariant akses: keluar organisasi dan promosi super_admin mencabut grant 
   const promoteAudit = await db<{ metadata: string }>(`SELECT metadata FROM audit_logs WHERE action='Ubah akun' AND object='u_promote' ORDER BY at DESC LIMIT 1`);
   assert.match(promoteAudit[0]?.metadata ?? '', /super_admin_promotion/);
   assert.match(promoteAudit[0]?.metadata ?? '', /can_read_individual/);
+});
+
+test('concurrency akun: patch paralel digabung dari row terkunci dan super admin terakhir tidak hilang', async () => {
+  const admin = await session('admin@svara.local');
+  const [suspend, move] = await Promise.all([
+    call('/admin/accounts/u_petugas', { method: 'PATCH', cookie: admin, body: { status: 'suspended' } }),
+    call('/admin/accounts/u_petugas', { method: 'PATCH', cookie: admin, body: { organization_id: 'org_perpus' } }),
+  ]);
+  assert.equal(suspend.status, 200, suspend.text);
+  assert.equal(move.status, 200, move.text);
+  const petugas = await db<{ status: string; organization_id: string | null }>(
+    'SELECT status, organization_id FROM accounts WHERE id=$1', ['u_petugas'],
+  );
+  assert.equal(petugas[0]?.status, 'suspended', 'patch organisasi paralel tidak boleh membatalkan suspend');
+  assert.equal(petugas[0]?.organization_id, 'org_perpus', 'patch suspend paralel tidak boleh membatalkan perubahan organisasi');
+
+  // Uji invariant sebelumnya menaikkan u_promote menjadi super_admin; kembalikan agar tepat dua
+  // super admin aktif berpartisipasi dalam balapan guard terakhir.
+  await db("UPDATE accounts SET role='creator' WHERE id='u_promote'");
+  await db(
+    `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id)
+     VALUES ('u_super2','super2@test.local','Super Kedua','super_admin','active',$1,$2,NULL)`,
+    [await hashPassword('SvaraDemo123!'), new Date().toISOString()],
+  );
+  try {
+    const demote = await Promise.all([
+      call('/admin/accounts/u_admin', { method: 'PATCH', cookie: admin, body: { role: 'creator' } }),
+      call('/admin/accounts/u_super2', { method: 'PATCH', cookie: admin, body: { role: 'creator' } }),
+    ]);
+    assert.deepEqual(demote.map((row) => row.status).sort((a, b) => a - b), [200, 409], demote.map((row) => row.text).join(' / '));
+    const active = await db<{ count: number }>(
+      "SELECT COUNT(*)::int AS count FROM accounts WHERE role='super_admin' AND status='active' AND id IN ('u_admin','u_super2')",
+    );
+    assert.equal(active[0]?.count, 1, 'dua demosi paralel tidak boleh meninggalkan nol super admin aktif');
+  } finally {
+    await db("UPDATE accounts SET role='super_admin', status='active' WHERE id IN ('u_admin','u_super2')");
+  }
 });
 
 test('bootstrap invariant: pemilik yang keluar organisasi tidak menerima operasional survei organisasi', async () => {
@@ -236,4 +301,12 @@ test('integration events: cursor deterministik untuk timestamp kembar, invalid c
   assert.equal(payload.event?.event_id, 'ev_zz_old');
   assert.equal(payload.event?.status, 'delivered');
   assert.equal(payload.event?.attempts, 5);
+
+  await db(`INSERT INTO integration_events (id,event_id,type,target,status,attempts,at,simulated) VALUES ('zz_read','ev_zz_read','survey-data.read','module_15','failed',1,$1,1)`, [at]);
+  const failed = await call('/admin/integration/ev_zz_read/retry', { method: 'POST', cookie: admin });
+  assert.equal(failed.status, 409, failed.text);
+  const details = (failed.json as { details?: { event?: { id: string; status: string; attempts: number } } }).details;
+  assert.equal(details?.event?.id, 'zz_read');
+  assert.equal(details?.event?.status, 'failed');
+  assert.equal(details?.event?.attempts, 2, 'error retry harus membawa event yang sudah berubah agar UI tidak basi');
 });

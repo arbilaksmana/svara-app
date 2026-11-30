@@ -45,6 +45,17 @@ export class ApiError extends Error {
   }
 }
 
+/** Event terbaru yang dilampirkan server pada kegagalan retry yang tetap mengubah attempts/status. */
+export function integrationEventFromApiError(error: unknown): IntegrationEvent | null {
+  if (!(error instanceof ApiError) || !error.details || typeof error.details !== 'object') return null;
+  const event = (error.details as { event?: unknown }).event;
+  if (!event || typeof event !== 'object') return null;
+  const row = event as Partial<IntegrationEvent>;
+  return typeof row.id === 'string' && typeof row.event_id === 'string' && typeof row.status === 'string'
+    ? (row as IntegrationEvent)
+    : null;
+}
+
 interface CallOptions {
   method?: string;
   body?: unknown;
@@ -369,18 +380,22 @@ export async function downloadExport(
   return { blob: await response.blob(), filename: match?.[1] ?? `ekspor-${id}.${format === 'csv' ? 'csv' : 'md'}` };
 }
 
-export async function adminSaveGrants(
-  accountId: string,
-  grants: Array<{
-    survey_id: string | null;
-    can_read_individual: boolean;
-    can_export: boolean;
-    can_read_free_text: boolean;
-    purpose: string | null;
-    expires_at: string | null;
-  }>,
-): Promise<void> {
+export interface AdminGrantInput {
+  survey_id: string | null;
+  can_read_individual: boolean;
+  can_export: boolean;
+  can_read_free_text: boolean;
+  purpose: string | null;
+  expires_at: string | null;
+}
+
+export async function adminSaveGrants(accountId: string, grants: AdminGrantInput[]): Promise<void> {
   await call(`/admin/grants/${encodeURIComponent(accountId)}`, { method: 'PUT', body: { grants } });
+}
+
+/** Replace atomik lintas akun: satu akun invalid membatalkan seluruh batch di server. */
+export async function adminSaveGrantsBulk(grants: Array<AdminGrantInput & { account_id: string }>): Promise<void> {
+  await call('/admin/grants', { method: 'PUT', body: { grants } });
 }
 
 export async function adminRetryEvent(id: string): Promise<{ ok: boolean; status: string; event: IntegrationEvent | null }> {

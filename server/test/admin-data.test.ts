@@ -8,7 +8,7 @@ import { AdminAccountsPage, AdminAuditPage, AdminIntegrationPage } from '../../s
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import * as store from '../../src/lib/store.ts';
-import type { BootstrapData } from '../../src/lib/api.ts';
+import { ApiError, integrationEventFromApiError, type BootstrapData } from '../../src/lib/api.ts';
 import type { Account, AccessGrant, AuditLog, IntegrationEvent, OrgAuditRow, OrgMember, OrgProfile, Survey } from '../../src/lib/types.ts';
 import { accounts, auditLogs, integrationEvents } from '../../src/lib/fixtures/records.ts';
 import { surveys } from '../../src/lib/fixtures/surveys.ts';
@@ -267,4 +267,38 @@ test('NEW-UX-D: kolom aktor log organisasi menampilkan nama anggota, ID untuk ak
   const outsider = cells(row(html, 'Ubah akun'))[1]!;
   assert.equal(text(outsider), ADMIN.id, 'Aktor di luar daftar anggota tampil sebagai ID');
   assert.match(outsider, /font-mono/);
+});
+
+
+test('PR30: saveGrants memakai satu PUT bulk transaksional dengan account_id pada setiap baris', async (t) => {
+  const grantCalls: Array<{ url: string; body: unknown }> = [];
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/admin/grants')) {
+      grantCalls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+      return Response.json({ data: { ok: true } });
+    }
+    return Response.json({ data: BOOTSTRAP });
+  });
+
+  await store.saveGrants({
+    [GRANT.id]: { read: false, export: true, text: false },
+  });
+  assert.equal(grantCalls.length, 1, 'satu batch bulk, bukan PUT berurutan per akun');
+  assert.ok(grantCalls[0]!.url.endsWith('/api/v1/admin/grants'), grantCalls[0]!.url);
+  const rows = (grantCalls[0]!.body as { grants: Array<Record<string, unknown>> }).grants;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.account_id, CREATOR.id);
+  assert.equal(rows[0]?.survey_id, SURVEY.id);
+  assert.equal(rows[0]?.can_read_individual, false);
+  assert.equal(rows[0]?.can_export, true);
+});
+
+
+test('PR30: helper retry mengekstrak event terbaru dari error terstruktur dan menolak payload asing', () => {
+  const fresh = { ...EVENTS[1]!, attempts: 2, status: 'failed' };
+  const error = new ApiError(409, { error: 'gagal', code: 'not_delivery_event', details: { event: fresh } });
+  assert.equal(integrationEventFromApiError(error)?.id, fresh.id);
+  assert.equal(integrationEventFromApiError(new ApiError(409, { error: 'gagal', code: 'not_delivery_event', details: { event: { id: 'x' } } })), null);
+  assert.equal(integrationEventFromApiError(new Error('gagal')), null);
 });

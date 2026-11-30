@@ -134,6 +134,7 @@ import {
   getPlatformProfile,
   savePlatformProfile,
   fetchIntegrationEvents,
+  integrationEventFromApiError,
   updateDataRequest,
   type AdminStats,
   type ChartRange,
@@ -3918,6 +3919,13 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
         notify(`Event ${event.event_id} diulang dengan ID yang sama.`);
       })
       .catch((error: unknown) => {
+        const updated = integrationEventFromApiError(error);
+        if (updated) {
+          const merge = (row: IntegrationEvent) =>
+            row.id === updated.id || row.event_id === updated.event_id ? { ...row, ...updated } : row;
+          setExtraEvents((current) => current.map(merge));
+          setDetailEvent((current) => (current ? merge(current) : current));
+        }
         const message =
           error instanceof Error ? error.message : "Event gagal diulang.";
         notify(message, "danger");
