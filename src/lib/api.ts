@@ -7,6 +7,7 @@ import type {
   OrgGuardianEvidence,
   OrgInvitation,
   OrgMember,
+  OrgNoticeInput,
   OrgNoticeVersion,
   OrgProfile,
   OrganizationSummary,
@@ -17,6 +18,7 @@ import type {
   Invitation,
   Notice,
   PublicLink,
+  PublicOrgPrivacy,
   Question,
   QuestionOption,
   Survey,
@@ -476,7 +478,7 @@ export interface PublicContextData {
   canSubmit: boolean;
   guardianRequired: boolean;
   retryOnly?: true;
-  survey: Pick<Survey, 'title' | 'purpose' | 'object_label' | 'instructions'>;
+  survey: Pick<Survey, 'title' | 'purpose' | 'object_label' | 'instructions' | 'organization_id'>;
   version: Pick<SurveyVersion, 'number' | 'notice_version'>;
   /** Token buram versi yang dirender; wajib dikirim balik saat mencatat persetujuan. */
   consent_version: string;
@@ -661,6 +663,46 @@ export type OrgProfileInput = Partial<
 
 export async function saveOrgProfile(input: OrgProfileInput): Promise<{ source: string; profile: OrgProfile }> {
   return call<{ source: string; profile: OrgProfile }>('/org/profile', { method: 'PUT', body: input });
+}
+
+export async function createOrgNotice(input: OrgNoticeInput): Promise<{ notice: OrgNoticeVersion }> {
+  return call<{ notice: OrgNoticeVersion }>('/org/notices', { method: 'POST', body: input });
+}
+
+/** Teks dokumen privasi organisasi; PDF memakai uploadOrgPrivacyFile (raw, bukan JSON). */
+export async function saveOrgPrivacyText(text: string): Promise<OrgProfile> {
+  return (await call<{ profile: OrgProfile }>('/org/privacy', { method: 'PUT', body: { mode: 'text', text } })).profile;
+}
+
+export async function clearOrgPrivacy(): Promise<OrgProfile> {
+  return (await call<{ profile: OrgProfile }>('/org/privacy', { method: 'PUT', body: { mode: 'clear' } })).profile;
+}
+
+/** Unggahan PDF mentah di route khusus sehingga tidak dibatasi parser JSON global 512 KB. */
+export async function uploadOrgPrivacyFile(file: File): Promise<OrgProfile> {
+  const response = await fetch(`/api/v1/org/privacy/file?file_name=${encodeURIComponent(file.name)}`, {
+    method: 'PUT',
+    credentials: 'same-origin',
+    headers: { Accept: 'application/json', 'X-Svara-Client': 'web', 'Content-Type': 'application/pdf' },
+    body: file,
+  });
+  const payload = await response.json().catch(() => null) as { data?: { profile?: OrgProfile }; error?: string; code?: string } | null;
+  if (!response.ok) throw new ApiError(response.status, payload ?? {});
+  const profile = payload?.data?.profile;
+  if (!profile) throw new ApiError(response.status, { code: 'invalid_response', error: 'Respons unggahan tidak lengkap.' });
+  return profile;
+}
+
+export function orgPrivacyFileUrl(): string {
+  return '/api/v1/org/privacy/file';
+}
+
+export async function getPublicOrgPrivacy(orgId: string): Promise<PublicOrgPrivacy> {
+  return call<PublicOrgPrivacy>(`/public/org-privacy/${encodeURIComponent(orgId)}`);
+}
+
+export function publicOrgPrivacyFileUrl(orgId: string): string {
+  return `/api/v1/public/org-privacy/${encodeURIComponent(orgId)}/file`;
 }
 
 export async function getPlatformProfile(): Promise<PlatformProfile> {

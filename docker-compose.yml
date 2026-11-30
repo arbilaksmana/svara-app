@@ -51,9 +51,11 @@ services:
       BOOTSTRAP_ADMIN_NAME: ${BOOTSTRAP_ADMIN_NAME:-}
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
       GUARDIAN_EVIDENCE_DIR: /app/var/guardian-evidence
+      ORG_PRIVACY_DIR: /app/var/org-privacy
     # Bukti wali harus bertahan saat image dibangun ulang; tanpa volume, berkas hilang bersama container.
     volumes:
       - svara_guardian_evidence:/app/var/guardian-evidence
+      - svara_org_privacy:/app/var/org-privacy
     healthcheck:
       test:
         [
@@ -107,3 +109,4 @@ services:
 volumes:
   svara_pgdata:
   svara_guardian_evidence:
+  svara_org_privacy:

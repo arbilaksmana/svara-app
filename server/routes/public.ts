@@ -22,6 +22,7 @@ import {
   writeGuardianEvidence,
   type GuardianEvidenceUpload,
 } from '../guardian-evidence.ts';
+import { orgPrivacyFileExists, orgPrivacyHash, readOrgPrivacyFile } from '../org-privacy.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
@@ -468,6 +469,7 @@ function publicPayload(context: PublicContext, includeQuestions = false) {
       purpose: context.survey.purpose,
       object_label: context.survey.object_label,
       instructions: context.survey.instructions,
+      organization_id: context.survey.organization_id,
     },
     version: {
       number: context.version.number,
@@ -1030,6 +1032,79 @@ publicRouter.get('/public/surveys/:token/receipt/:responseId', async (req: Authe
  * pembacaan historis. Kontak diambil dari profil yang sama; placeholder hanya bila tidak satu pun
  * organisasi mengisi kontak, dan ditandai `synthetic_placeholder`.
  */
+/** Dokumen privasi satu organisasi. Kontak sengaja scoped ke organisasi itu, bukan kontak pertama global. */
+publicRouter.get('/public/org-privacy/:orgId', async (req: AuthedRequest, res: Response) => {
+  try {
+    if (!rateLimit({ key: `org-privacy:${clientIp(req)}`, limit: 60, windowMs: 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak permintaan. Coba lagi sebentar.');
+    }
+    const orgId = pathParam(req, 'orgId');
+    const row = await get<{
+      id: string; name: string; data_request_contact: string | null;
+      document_id: string | null; version: number | null; kind: 'text' | 'file' | null;
+      content_text: string | null; file_name: string | null; file_mime: string | null;
+      file_sha256: string | null; file_size: number | null; created_at: string | null;
+    }>(
+      `SELECT o.id, o.name, o.data_request_contact, d.id AS document_id, d.version, d.kind, d.content_text,
+              d.file_name, d.file_mime, d.file_sha256, d.file_size, d.created_at
+         FROM organizations o LEFT JOIN organization_privacy_documents d
+           ON d.id = o.privacy_document_id AND d.organization_id = o.id
+        WHERE o.id = ?`,
+      orgId,
+    );
+    if (!row) fail(404, 'org_not_found', 'Organisasi tidak ditemukan.');
+    const type = row.kind ?? 'none';
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ data: {
+      organization_id: row.id,
+      organization_name: row.name,
+      type,
+      version: row.version,
+      text: type === 'text' ? row.content_text : null,
+      file_name: type === 'file' ? row.file_name : null,
+      file_mime: type === 'file' ? row.file_mime : null,
+      sha256: row.file_sha256,
+      file_size: row.file_size,
+      updated_at: row.created_at,
+      file_available: type === 'file' && row.document_id ? await orgPrivacyFileExists(row.id, row.document_id) : null,
+      data_request_contact: row.data_request_contact,
+    } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+publicRouter.get('/public/org-privacy/:orgId/file', async (req: AuthedRequest, res: Response) => {
+  try {
+    if (!rateLimit({ key: `org-privacy-file:${clientIp(req)}`, limit: 30, windowMs: 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak permintaan. Coba lagi sebentar.');
+    }
+    const orgId = pathParam(req, 'orgId');
+    const row = await get<{
+      document_id: string | null; kind: string | null; file_sha256: string | null; file_name: string | null;
+    }>(
+      `SELECT d.id AS document_id, d.kind, d.file_sha256, d.file_name
+         FROM organizations o LEFT JOIN organization_privacy_documents d
+           ON d.id = o.privacy_document_id AND d.organization_id = o.id
+        WHERE o.id = ?`,
+      orgId,
+    );
+    if (!row?.document_id || row.kind !== 'file') fail(404, 'privacy_file_not_found', 'Berkas kebijakan belum diunggah.');
+    const buffer = await readOrgPrivacyFile(orgId, row.document_id);
+    if (!buffer) fail(404, 'privacy_file_missing', 'Metadata berkas ada, tetapi berkas tidak ditemukan di penyimpanan.');
+    if (orgPrivacyHash(buffer) !== row.file_sha256) {
+      fail(409, 'privacy_file_mismatch', 'Isi berkas kebijakan tidak cocok dengan hash metadata.');
+    }
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', 'inline');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Length', String(buffer.length));
+    res.end(buffer);
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 publicRouter.get('/public/policy', async (_req: AuthedRequest, res: Response) => {
   try {
     const organizations = await all<{

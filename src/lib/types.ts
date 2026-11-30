@@ -224,6 +224,20 @@ export interface OrganizationSummary {
   created_at?: string;
 }
 
+export interface OrgPrivacyDocument {
+  id: string;
+  version: number;
+  kind: 'text' | 'file';
+  text: string | null;
+  file_name: string | null;
+  file_mime: string | null;
+  sha256: string;
+  file_size: number | null;
+  updated_at: string;
+  created_by: string | null;
+  file_available: boolean | null;
+}
+
 export interface OrgProfile {
   id: string;
   organization_name: string;
@@ -234,12 +248,50 @@ export interface OrgProfile {
   data_request_contact: string | null;
   cross_border_transfer: number | null;
   notice_version: string;
+  privacy_document?: OrgPrivacyDocument | null;
+}
+
+export interface PublicOrgPrivacy {
+  organization_id: string;
+  organization_name: string;
+  type: 'text' | 'file' | 'none';
+  version: number | null;
+  text: string | null;
+  file_name: string | null;
+  file_mime: string | null;
+  sha256: string | null;
+  file_size: number | null;
+  updated_at: string | null;
+  file_available: boolean | null;
+  data_request_contact: string | null;
 }
 
 /** Versi notice yang sah dipilih untuk notice_version profil; teksnya tampil ke responden di formulir publik. */
 export interface OrgNoticeVersion {
   version: string;
   effective_date: string;
+  purpose?: string;
+  data_categories?: string;
+  module15_usage?: string;
+  retention_text?: string;
+  recipients?: string;
+  contact?: string;
+  rights?: string;
+  child_data_text?: string;
+  cross_border_text?: string;
+}
+
+/** Sembilan bagian teks versi notice baru yang dibaca responden. */
+export interface OrgNoticeInput {
+  purpose: string;
+  data_categories: string;
+  module15_usage: string;
+  retention_text: string;
+  recipients: string;
+  contact: string;
+  rights: string;
+  child_data_text: string;
+  cross_border_text: string;
 }
 
 /** Profil platform dipakai akun tanpa organisasi; diedit super_admin lewat /admin/platform. */

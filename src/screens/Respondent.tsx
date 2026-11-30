@@ -86,9 +86,9 @@ interface PublicPage {
   reload: () => void;
 }
 
-function usePublicPage(token: string, view: 'intro' | 'form' | 'review' = 'intro'): PublicPage {
-  const [ctx, setCtx] = useState<PublicContextData | null>(null);
-  const [loading, setLoading] = useState(true);
+function usePublicPage(token: string, view: 'intro' | 'form' | 'review' = 'intro', initialContext?: PublicContextData): PublicPage {
+  const [ctx, setCtx] = useState<PublicContextData | null>(initialContext ?? null);
+  const [loading, setLoading] = useState(!initialContext);
   const [loadError, setLoadError] = useState<Error | null>(null);
   const [reloadCount, setReloadCount] = useState(0);
 
@@ -121,6 +121,12 @@ function usePublicPage(token: string, view: 'intro' | 'form' | 'review' = 'intro
 
 function isInvitationUsed(ctx: PublicContextData): boolean {
   return ctx.state === 'used' || ctx.invitation?.status === 'used';
+}
+
+/** Tautan privasi kontekstual responden; survei personal tetap memakai dokumen platform generik. */
+export function privacyRouteForContext(ctx: PublicContextData): string {
+  const organizationId = ctx.survey.organization_id;
+  return organizationId ? `${ROUTES.privacy}?org=${encodeURIComponent(organizationId)}` : ROUTES.privacy;
 }
 
 function serverState(ctx: PublicContextData): 'default' | 'closed' | 'expired' | 'revoked' {
@@ -408,7 +414,7 @@ export function IntroView({
   }, [choosing]);
 
   return (
-    <Shell kind="respondent" title={survey.title} subtitle={`Pengantar dan pemberitahuan · versi ${version.number}`}>
+    <Shell kind="respondent" title={survey.title} subtitle={`Pengantar dan pemberitahuan · versi ${version.number}`} privacyHref={privacyRouteForContext(ctx)}>
       <StateView
         routeId="respondent-intro"
         state={effectiveState}
@@ -461,7 +467,7 @@ export function IntroView({
             <Banner tone="info" title="Tentang pemberitahuan ini">
               Pemberitahuan dapat dibaca tanpa akun dan tetap tersedia setelah versi survei ditutup.
             </Banner>
-            <PolicyLinks className="border-t border-n200 pt-3" />
+            <PolicyLinks className="border-t border-n200 pt-3" privacyHref={privacyRouteForContext(ctx)} />
           </Card>
 
           {choosing ? (
@@ -610,7 +616,7 @@ export function IntroView({
                     Tombol dinonaktifkan sampai persetujuan lengkap{guardianRequired ? ', pernyataan bukti dicentang, dan referensi atau berkas bukti diisi' : ''}.
                   </p>
                 )}
-                <PolicyLinks className="mt-2" />
+                <PolicyLinks className="mt-2" privacyHref={privacyRouteForContext(ctx)} />
               </div>
             </>
           )}
@@ -731,16 +737,16 @@ export function ShortTextAnswer({
   );
 }
 
-export function FormPage({ token }: { token: string }) {
-  const { ctx, loading, loadError, reload } = usePublicPage(token, 'form');
+export function FormPage({ token, initialContext, initialConsent }: { token: string; initialContext?: PublicContextData; initialConsent?: ConsentPayload }) {
+  const { ctx, loading, loadError, reload } = usePublicPage(token, 'form', initialContext);
   const { state, link } = useScreenState('respondent-form');
   const router = useRouter();
   const items = ctx ? [...ctx.questions].sort((a, b) => a.order - b.order) : [];
   const { draft, setOption, setText } = useDraft(token, ctx?.version.number ?? null, items.map((q) => q.code));
   const [checked, setChecked] = useState(false);
   const summaryRef = useRef<HTMLDivElement>(null);
-  const [consent, setConsent] = useState<ConsentPayload | null>(null);
-  const [consentReady, setConsentReady] = useState(false);
+  const [consent, setConsent] = useState<ConsentPayload | null>(initialConsent ?? null);
+  const [consentReady, setConsentReady] = useState(initialConsent !== undefined);
   // Dibaca sekali saat mount; kedatangan berikutnya (reload/deep link) kembali digerbangi karena tanda alur
   // sekali pakai dihapus di effect di bawah. Render awal tetap memuat sampai persetujuan terbaca.
   const [attemptGate, setAttemptGate] = useState(() => attemptGateNeeded(token));
@@ -781,7 +787,7 @@ export function FormPage({ token }: { token: string }) {
 
   if (attemptGate && consent && effectiveState === 'default') {
     return (
-      <Shell kind="respondent" title={`Formulir · ${survey.title}`} subtitle="Isian sebelumnya belum diselesaikan.">
+      <Shell kind="respondent" title={`Formulir · ${survey.title}`} subtitle="Isian sebelumnya belum diselesaikan." privacyHref={privacyRouteForContext(ctx)}>
         <div className="mx-auto w-full max-w-[720px]">
           <UnsentAttemptChoice
             token={token}
@@ -802,7 +808,7 @@ export function FormPage({ token }: { token: string }) {
     return <PublicLoading />;
   }
   return (
-    <Shell kind="respondent" title={`Formulir · ${survey.title}`} subtitle={`Versi ${version.number} · ${items.length} item · ${isPublicLink ? 'tautan umum' : 'undangan individual'}`}>
+    <Shell kind="respondent" title={`Formulir · ${survey.title}`} subtitle={`Versi ${version.number} · ${items.length} item · ${isPublicLink ? 'tautan umum' : 'undangan individual'}`} privacyHref={privacyRouteForContext(ctx)}>
       <StateView
         routeId="respondent-form"
         state={effectiveState}
@@ -865,7 +871,7 @@ export function FormPage({ token }: { token: string }) {
             >
               Periksa kelengkapan
             </button>
-            <PolicyLinks />
+            <PolicyLinks privacyHref={privacyRouteForContext(ctx)} />
           </Card>
 
           <div className="flex flex-col gap-2">
@@ -896,8 +902,8 @@ export function FormPage({ token }: { token: string }) {
 
 /* ---------------- Tinjau ---------------- */
 
-export function ReviewPage({ token }: { token: string }) {
-  const { ctx, loading, loadError, reload } = usePublicPage(token, 'review');
+export function ReviewPage({ token, initialContext, initialConsent }: { token: string; initialContext?: PublicContextData; initialConsent?: ConsentPayload }) {
+  const { ctx, loading, loadError, reload } = usePublicPage(token, 'review', initialContext);
   const notify = useToast();
   const { state, link } = useScreenState('respondent-review');
   const router = useRouter();
@@ -905,8 +911,8 @@ export function ReviewPage({ token }: { token: string }) {
   const { draft } = useDraft(token, ctx?.version.number ?? null, items.map((q) => q.code));
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [consent, setConsent] = useState<ConsentPayload | null>(null);
-  const [consentReady, setConsentReady] = useState(false);
+  const [consent, setConsent] = useState<ConsentPayload | null>(initialConsent ?? null);
+  const [consentReady, setConsentReady] = useState(initialConsent !== undefined);
   // Sama dengan formulir: gerbang hanya untuk kedatangan langsung dengan isian tertinggal.
   const [attemptGate, setAttemptGate] = useState(() => attemptGateNeeded(token));
 
@@ -945,7 +951,7 @@ export function ReviewPage({ token }: { token: string }) {
 
   if (attemptGate && consent && effectiveState === 'default') {
     return (
-      <Shell kind="respondent" title="Tinjau jawaban" subtitle="Isian sebelumnya belum diselesaikan.">
+      <Shell kind="respondent" title="Tinjau jawaban" subtitle="Isian sebelumnya belum diselesaikan." privacyHref={privacyRouteForContext(ctx)}>
         <div className="mx-auto w-full max-w-[720px]">
           <UnsentAttemptChoice
             token={token}
@@ -1003,7 +1009,7 @@ export function ReviewPage({ token }: { token: string }) {
       .finally(() => setSubmitting(false));
   };
   return (
-    <Shell kind="respondent" title="Tinjau jawaban" subtitle="Periksa kembali jawaban sebelum mengirim. Respons final tidak dapat diubah setelah terkirim.">
+    <Shell kind="respondent" title="Tinjau jawaban" subtitle="Periksa kembali jawaban sebelum mengirim. Respons final tidak dapat diubah setelah terkirim." privacyHref={privacyRouteForContext(ctx)}>
       <StateView
         routeId="respondent-review"
         state={effectiveState}
@@ -1104,7 +1110,7 @@ export function ReviewPage({ token }: { token: string }) {
                 Kirim dinonaktifkan. {emptyCount > 0 ? `${emptyCount} item wajib masih kosong. ` : ''}Periksa status akses di atas.
               </p>
             )}
-            <PolicyLinks className="mt-2" />
+            <PolicyLinks className="mt-2" privacyHref={privacyRouteForContext(ctx)} />
           </Card>
         </div>
       </StateView>
@@ -1171,7 +1177,7 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
   };
 
   return (
-    <Shell kind="respondent" title="Bukti pengiriman" subtitle="ID bukti dan waktu server ditampilkan setelah transaksi final.">
+    <Shell kind="respondent" title="Bukti pengiriman" subtitle="ID bukti dan waktu server ditampilkan setelah transaksi final." privacyHref={privacyRouteForContext(ctx)}>
       <StateView
         routeId="respondent-receipt"
         state={state}
@@ -1276,10 +1282,10 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
             <p className="text-body-sm text-ink-muted">
               Jawaban final tidak dapat diubah oleh responden. Permintaan akses, koreksi, penarikan, atau penghapusan tetap diproses pihak berwenang melalui kanal resmi.
             </p>
-            <PolicyLinks className="mt-1" />
+            <PolicyLinks className="mt-1" privacyHref={privacyRouteForContext(ctx)} />
             <div className="flex flex-wrap gap-3">
               <PlainLink to={link(ROUTES.home)}>Kembali ke beranda</PlainLink>
-              <PlainLink to={ROUTES.privacy}>Baca kebijakan privasi</PlainLink>
+              <PlainLink to={privacyRouteForContext(ctx)}>Baca kebijakan privasi</PlainLink>
             </div>
           </Card>
         </div>

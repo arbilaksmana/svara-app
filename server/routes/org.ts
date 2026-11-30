@@ -1,8 +1,13 @@
 import { randomBytes } from 'node:crypto';
-import { Router } from 'express';
+import express, { Router } from 'express';
 import type { Response } from 'express';
 import { all, get, nowIso, run, withTx } from '../db.ts';
 import { readGuardianEvidence } from '../guardian-evidence.ts';
+import {
+  ORG_PRIVACY_MAX_BYTES, ORG_PRIVACY_MAX_TEXT, orgPrivacyFileExists, orgPrivacyHash,
+  readOrgPrivacyFile, removeOrgPrivacyFileIfPresent, sanitizeOrgPrivacyFileName,
+  validateOrgPrivacyPdf, writeOrgPrivacyFile,
+} from '../org-privacy.ts';
 import { redactAuditRow, revokeSessionsOnStatusChange, type AuthedRequest } from '../security.ts';
 import { asString, audit, fail, newId, pathParam, sendError } from '../http.ts';
 import { ORGANIZATION_TYPE_SET, ORGANIZATION_TYPES } from '../organization-types.ts';
@@ -47,23 +52,101 @@ const ORG_COLUMNS = `id, name AS organization_name, organization_type,
 const PLATFORM_COLUMNS = `id, organization_name, organization_type, policy_url, terms_url, retention_days,
   data_request_contact, cross_border_transfer, notice_version, updated_at`;
 
+
+interface OrgPrivacyDocumentRow {
+  id: string; organization_id: string; version: number; kind: 'text' | 'file';
+  content_text: string | null; file_name: string | null; file_mime: string | null;
+  file_sha256: string; file_size: number | null; created_by: string | null; created_at: string;
+}
+const ORG_PRIVACY_DOCUMENT_COLUMNS = `id, organization_id, version, kind, content_text, file_name, file_mime,
+  file_sha256, file_size, created_by, created_at`;
+
+async function activeOrgPrivacyDocument(organizationId: string): Promise<OrgPrivacyDocumentRow | undefined> {
+  const active = await get<{ privacy_document_id: string | null }>(
+    'SELECT privacy_document_id FROM organizations WHERE id = ?', organizationId,
+  );
+  if (!active?.privacy_document_id) return undefined;
+  return get<OrgPrivacyDocumentRow>(
+    `SELECT ${ORG_PRIVACY_DOCUMENT_COLUMNS} FROM organization_privacy_documents WHERE id = ? AND organization_id = ?`,
+    active.privacy_document_id, organizationId,
+  );
+}
+
+async function orgPrivacyDocumentPayload(row: OrgPrivacyDocumentRow) {
+  return {
+    id: row.id, version: row.version, kind: row.kind,
+    text: row.kind === 'text' ? row.content_text : null,
+    file_name: row.kind === 'file' ? row.file_name : null,
+    file_mime: row.kind === 'file' ? row.file_mime : null,
+    sha256: row.file_sha256, file_size: row.file_size,
+    updated_at: row.created_at, created_by: row.created_by,
+    file_available: row.kind === 'file' ? await orgPrivacyFileExists(row.organization_id, row.id) : null,
+  };
+}
+
+async function orgProfileWithPrivacy(organizationId: string) {
+  const row = await get<OrgProfileRow>(`SELECT ${ORG_COLUMNS} FROM organizations WHERE id = ?`, organizationId);
+  if (!row) return undefined;
+  const privacy = await activeOrgPrivacyDocument(organizationId);
+  return { ...row, privacy_document: privacy ? await orgPrivacyDocumentPayload(privacy) : null };
+}
+
+interface NoticeDraftChange {
+  from: string; to: string; drafts_followed: string[];
+  drafts_kept: Array<{ version_id: string; survey_id: string; responses: number }>;
+}
+
+async function followDraftsToNotice(organizationId: string, fromVersion: string, toVersion: string): Promise<NoticeDraftChange | null> {
+  if (toVersion === fromVersion) return null;
+  const drafts = await all<{ id: string; survey_id: string; responses: number }>(
+    `SELECT v.id, v.survey_id, (SELECT COUNT(*) FROM responses r WHERE r.version_id = v.id) AS responses
+       FROM survey_versions v JOIN surveys s ON s.id = v.survey_id
+      WHERE s.organization_id = ? AND v.status = 'draft' ORDER BY v.survey_id, v.number`,
+    organizationId,
+  );
+  const followed: string[] = [];
+  const kept: Array<{ version_id: string; survey_id: string; responses: number }> = [];
+  for (const draft of drafts) {
+    if (Number(draft.responses) > 0) {
+      kept.push({ version_id: draft.id, survey_id: draft.survey_id, responses: Number(draft.responses) });
+      continue;
+    }
+    await run('UPDATE survey_versions SET notice_version = ? WHERE id = ?', toVersion, draft.id);
+    followed.push(draft.id);
+  }
+  return { from: fromVersion, to: toVersion, drafts_followed: followed, drafts_kept: kept };
+}
+
+function nextNoticeVersion(versions: string[]): string {
+  let major = 0; let minor = -1;
+  for (const version of versions) {
+    const match = /^(\d+)\.(\d+)$/u.exec(version.trim());
+    if (!match) continue;
+    const mj = Number(match[1]); const mn = Number(match[2]);
+    if (mj > major || (mj === major && mn > minor)) { major = mj; minor = mn; }
+  }
+  return minor < 0 ? '1.0' : `${major}.${minor + 1}`;
+}
+
 orgRouter.get('/org/profile', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
     const row = req.account.organization_id
-      ? await get<OrgProfileRow>(`SELECT ${ORG_COLUMNS} FROM organizations WHERE id = ?`, req.account.organization_id)
+      ? await orgProfileWithPrivacy(req.account.organization_id)
       : await get<PlatformProfileRow>(`SELECT ${PLATFORM_COLUMNS} FROM platform_profile WHERE id = 'platform'`);
     if (!row) fail(404, 'profile_missing', 'Profil organisasi belum dikonfigurasi.');
     // Katalog versi notice yang sah untuk notice_version: organisasi membaca salinannya sendiri,
     // pemilik profil platform membaca katalog platform. Teks notice tidak dibocorkan di sini; daftar
     // ini hanya memuat versi + tanggal efektif untuk pemilih di formulir profil.
+    const noticeColumns = `version, effective_date, purpose, data_categories, module15_usage,
+      retention_text, recipients, contact, rights, child_data_text, cross_border_text`;
     const notices = req.account.organization_id
-      ? await all<{ version: string; effective_date: string }>(
-          'SELECT version, effective_date FROM organization_notices WHERE organization_id = ? ORDER BY version',
+      ? await all<Record<string, string>>(
+          `SELECT ${noticeColumns} FROM organization_notices WHERE organization_id = ? ORDER BY version`,
           req.account.organization_id,
         )
-      : await all<{ version: string; effective_date: string }>(
-          'SELECT version, effective_date FROM platform_notices ORDER BY version',
+      : await all<Record<string, string>>(
+          `SELECT ${noticeColumns} FROM platform_notices ORDER BY version`,
         );
     res.setHeader('Cache-Control', 'no-store');
     res.json({ data: { source: req.account.organization_id ? 'organization' : 'platform', profile: row, notices } });
@@ -78,70 +161,79 @@ orgRouter.put('/org/profile', async (req: AuthedRequest, res: Response) => {
     if (req.account.role !== 'org_admin') fail(403, 'forbidden_role', 'Hanya admin organisasi yang dapat mengubah profil.');
     const organizationId = req.account.organization_id;
     if (!organizationId) fail(403, 'no_organization', 'Akun ini tidak terikat organisasi.');
-    const current = await get<OrgProfileRow>(`SELECT ${ORG_COLUMNS} FROM organizations WHERE id = ?`, organizationId);
-    if (!current) fail(404, 'profile_missing', 'Profil organisasi belum dikonfigurasi.');
 
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const text = (key: string, max: number): string => asString(body[key] ?? '', key, max);
-    /** Field yang tidak dikirim mempertahankan nilai tersimpan. */
-    const merged = (key: string, stored: string, max: number): string =>
-      body[key] === undefined ? stored : text(key, max);
-    const required = (key: string, stored: string, max: number): string => {
-      const value = merged(key, stored, max);
-      if (!value) fail(422, 'validation_error', `${key} wajib diisi.`);
-      return value;
-    };
-
-    const organizationType = required('organization_type', current.organization_type, 50);
-    if (!ORGANIZATION_TYPE_SET.has(organizationType)) {
-      fail(422, 'validation_error', `organization_type harus salah satu: ${ORGANIZATION_TYPES.join(', ')}.`);
-    }
-
-    let retentionDays: number | null = current.retention_days;
-    if (body.retention_days !== undefined) {
-      const value = body.retention_days;
-      if (value !== null && (typeof value !== 'number' || !Number.isInteger(value) || value < 0)) {
-        fail(422, 'validation_error', 'retention_days harus bilangan bulat >= 0.');
-      }
-      const next = value as number | null;
-      // BF-06: retensi memakai kebijakan TERKINI, jadi memperpendek masa simpan langsung menghapus data
-      // yang dikumpulkan di bawah kebijakan lama pada run retensi berikutnya. Wajib dikonfirmasi eksplisit.
-      const shortened = next !== null && (current.retention_days === null || next < current.retention_days);
-      if (shortened && body.confirm_retention_shrink !== true) {
-        fail(409, 'retention_shrink_confirmation_required', 'Memperpendek retention_days akan menghapus data yang lebih tua dari batas baru pada run retensi berikutnya. Kirim confirm_retention_shrink: true untuk melanjutkan.');
-      }
-      retentionDays = next;
-    }
-    let crossBorder: number | null = current.cross_border_transfer;
-    if (body.cross_border_transfer !== undefined) {
-      if (typeof body.cross_border_transfer !== 'boolean') {
-        fail(422, 'validation_error', 'cross_border_transfer harus boolean.');
-      }
-      crossBorder = body.cross_border_transfer ? 1 : 0;
-    }
-    // BF-05: naik versi notice hanya boleh ke teks yang sudah ada di katalog organisasi; tidak ada
-    // teks yang dikarang atau fallback ke versi lain.
-    const requestedNotice = body.notice_version === undefined ? null : asString(body.notice_version, 'notice_version', 20);
-    if (requestedNotice === '') fail(422, 'validation_error', 'notice_version wajib diisi.');
-    const noticeVersion = requestedNotice ?? current.notice_version;
-    if (!(await get<{ ok: number }>(
-      'SELECT 1 AS ok FROM organization_notices WHERE organization_id = ? AND version = ?',
-      organizationId,
-      noticeVersion,
-    ))) {
-      const versions = (await all<{ version: string }>(
-        'SELECT version FROM organization_notices WHERE organization_id = ? ORDER BY version',
-        organizationId,
-      )).map((row) => row.version);
-      fail(
-        422,
-        'notice_version_unavailable',
-        `Notice organisasi versi ${noticeVersion} belum tersedia. ` +
-          (versions.length ? `Versi yang tersedia: ${versions.join(', ')}.` : 'Belum ada notice organisasi sama sekali.'),
-        { notice_version: noticeVersion, available_versions: versions },
-      );
-    }
     const noticeChange = await withTx(async () => {
+      // Kunci row organisasi sebelum membaca nilai campuran. SELECT FOR UPDATE di READ COMMITTED
+      // menunggu transaksi lain dan membaca versi terbaru sesudah lock diperoleh, sehingga update
+      // parsial paralel tidak saling menimpa (lost update) dan audit ikut commit/rollback atomik.
+      const current = await get<OrgProfileRow>(
+        `SELECT ${ORG_COLUMNS} FROM organizations WHERE id = ? FOR UPDATE`,
+        organizationId,
+      );
+      if (!current) fail(404, 'profile_missing', 'Profil organisasi belum dikonfigurasi.');
+
+      const text = (key: string, max: number): string => asString(body[key] ?? '', key, max);
+      /** Field yang tidak dikirim mempertahankan nilai tersimpan pada row yang sudah terkunci. */
+      const merged = (key: string, stored: string, max: number): string =>
+        body[key] === undefined ? stored : text(key, max);
+      const required = (key: string, stored: string, max: number): string => {
+        const value = merged(key, stored, max);
+        if (!value) fail(422, 'validation_error', `${key} wajib diisi.`);
+        return value;
+      };
+
+      const organizationType = required('organization_type', current.organization_type, 50);
+      if (!ORGANIZATION_TYPE_SET.has(organizationType)) {
+        fail(422, 'validation_error', `organization_type harus salah satu: ${ORGANIZATION_TYPES.join(', ')}.`);
+      }
+
+      let retentionDays: number | null = current.retention_days;
+      if (body.retention_days !== undefined) {
+        const value = body.retention_days;
+        if (value !== null && (typeof value !== 'number' || !Number.isInteger(value) || value < 0)) {
+          fail(422, 'validation_error', 'retention_days harus bilangan bulat >= 0.');
+        }
+        const next = value as number | null;
+        // BF-06: retensi memakai kebijakan TERKINI, jadi memperpendek masa simpan langsung menghapus data
+        // yang dikumpulkan di bawah kebijakan lama pada run retensi berikutnya. Wajib dikonfirmasi eksplisit.
+        const shortened = next !== null && (current.retention_days === null || next < current.retention_days);
+        if (shortened && body.confirm_retention_shrink !== true) {
+          fail(409, 'retention_shrink_confirmation_required', 'Memperpendek retention_days akan menghapus data yang lebih tua dari batas baru pada run retensi berikutnya. Kirim confirm_retention_shrink: true untuk melanjutkan.');
+        }
+        retentionDays = next;
+      }
+      let crossBorder: number | null = current.cross_border_transfer;
+      if (body.cross_border_transfer !== undefined) {
+        if (typeof body.cross_border_transfer !== 'boolean') {
+          fail(422, 'validation_error', 'cross_border_transfer harus boolean.');
+        }
+        crossBorder = body.cross_border_transfer ? 1 : 0;
+      }
+      // BF-05: naik versi notice hanya boleh ke teks yang sudah ada di katalog organisasi; tidak ada
+      // teks yang dikarang atau fallback ke versi lain. Bila field tidak dikirim, nilai hasil row
+      // terkunci dipakai apa adanya — termasuk perubahan request lain yang sudah commit lebih dulu.
+      const requestedNotice = body.notice_version === undefined ? null : asString(body.notice_version, 'notice_version', 20);
+      if (requestedNotice === '') fail(422, 'validation_error', 'notice_version wajib diisi.');
+      const noticeVersion = requestedNotice ?? current.notice_version;
+      if (!(await get<{ ok: number }>(
+        'SELECT 1 AS ok FROM organization_notices WHERE organization_id = ? AND version = ?',
+        organizationId,
+        noticeVersion,
+      ))) {
+        const versions = (await all<{ version: string }>(
+          'SELECT version FROM organization_notices WHERE organization_id = ? ORDER BY version',
+          organizationId,
+        )).map((row) => row.version);
+        fail(
+          422,
+          'notice_version_unavailable',
+          `Notice organisasi versi ${noticeVersion} belum tersedia. ` +
+            (versions.length ? `Versi yang tersedia: ${versions.join(', ')}.` : 'Belum ada notice organisasi sama sekali.'),
+          { notice_version: noticeVersion, available_versions: versions },
+        );
+      }
+
       await run(
         `UPDATE organizations
             SET name = ?, organization_type = ?, policy_url = ?, terms_url = ?, retention_days = ?,
@@ -157,41 +249,198 @@ orgRouter.put('/org/profile', async (req: AuthedRequest, res: Response) => {
         noticeVersion,
         organizationId,
       );
-      if (noticeVersion === current.notice_version) return null;
-      // Draf tanpa jawaban belum pernah ditampilkan ke responden: mengikuti notice baru. Draf yang
-      // sudah punya jawaban tetap pada versi notice yang disetujui responden dan dilaporkan di respons.
-      const drafts = await all<{ id: string; survey_id: string; responses: number }>(
-        `SELECT v.id, v.survey_id,
-                (SELECT COUNT(*) FROM responses r WHERE r.version_id = v.id) AS responses
-           FROM survey_versions v JOIN surveys s ON s.id = v.survey_id
-          WHERE s.organization_id = ? AND v.status = 'draft'
-          ORDER BY v.survey_id, v.number`,
-        organizationId,
-      );
-      const followed: string[] = [];
-      const kept: Array<{ version_id: string; survey_id: string; responses: number }> = [];
-      for (const draft of drafts) {
-        if (Number(draft.responses) > 0) {
-          kept.push({ version_id: draft.id, survey_id: draft.survey_id, responses: Number(draft.responses) });
-          continue;
-        }
-        await run('UPDATE survey_versions SET notice_version = ? WHERE id = ?', noticeVersion, draft.id);
-        followed.push(draft.id);
-      }
-      return { from: current.notice_version, to: noticeVersion, drafts_followed: followed, drafts_kept: kept };
-    });
-    await audit(req, 'Ubah profil organisasi', organizationId, 'berhasil', {
-      notice_version: noticeVersion,
-      drafts_followed: noticeChange?.drafts_followed.length ?? 0,
-      drafts_kept: noticeChange?.drafts_kept.length ?? 0,
+      const change = await followDraftsToNotice(organizationId, current.notice_version, noticeVersion);
+      await audit(req, 'Ubah profil organisasi', organizationId, 'berhasil', {
+        notice_version: noticeVersion,
+        drafts_followed: change?.drafts_followed.length ?? 0,
+        drafts_kept: change?.drafts_kept.length ?? 0,
+      });
+      return change;
     });
     res.json({
       data: {
         source: 'organization',
-        profile: await get<OrgProfileRow>(`SELECT ${ORG_COLUMNS} FROM organizations WHERE id = ?`, organizationId),
+        profile: await orgProfileWithPrivacy(organizationId),
         notice_change: noticeChange,
       },
     });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+const NOTICE_TEXT_FIELDS = [
+  'purpose', 'data_categories', 'module15_usage', 'retention_text',
+  'recipients', 'contact', 'rights', 'child_data_text', 'cross_border_text',
+] as const;
+
+/** Versi notice baru; versi lama immutable karena consent terikat pada teks yang dibaca responden. */
+orgRouter.post('/org/notices', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const values: Record<string, string> = {};
+    for (const field of NOTICE_TEXT_FIELDS) {
+      const value = asString(body[field] ?? '', field, 2000).trim();
+      if (!value) fail(422, 'validation_error', `${field} wajib diisi.`, { field });
+      values[field] = value;
+    }
+    const now = nowIso();
+    const id = newId('on');
+    const { version, noticeChange } = await withTx(async () => {
+      // SELECT FOR UPDATE adalah serialisasi per organisasi: publish paralel menunggu satu sama lain
+      // sebelum membaca daftar versi dan menghitung nomor berikutnya. Unique(org,version) tetap pagar
+      // integritas, bukan mekanisme utama yang membuat satu request gagal.
+      const current = await get<{ notice_version: string }>(
+        'SELECT notice_version FROM organizations WHERE id = ? FOR UPDATE',
+        organizationId,
+      );
+      if (!current) fail(404, 'profile_missing', 'Profil organisasi belum dikonfigurasi.');
+      const existing = (await all<{ version: string }>(
+        'SELECT version FROM organization_notices WHERE organization_id = ?',
+        organizationId,
+      )).map((row) => row.version);
+      const version = nextNoticeVersion(existing);
+      await run(
+        `INSERT INTO organization_notices (id, organization_id, version, effective_date, purpose, data_categories,
+           module15_usage, retention_text, recipients, contact, rights, child_data_text, cross_border_text, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        id, organizationId, version, now.slice(0, 10), values.purpose, values.data_categories,
+        values.module15_usage, values.retention_text, values.recipients, values.contact,
+        values.rights, values.child_data_text, values.cross_border_text, now,
+      );
+      await run('UPDATE organizations SET notice_version = ? WHERE id = ?', version, organizationId);
+      await audit(req, 'Terbitkan versi notice organisasi', version, 'berhasil', {});
+      const noticeChange = await followDraftsToNotice(organizationId, current.notice_version, version);
+      return { version, noticeChange };
+    });
+    res.status(201).json({ data: { notice: { version, effective_date: now.slice(0, 10), ...values }, notice_change: noticeChange } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+async function createOrgPrivacyDocument(
+  req: AuthedRequest,
+  organizationId: string,
+  input:
+    | { kind: 'text'; text: string }
+    | { kind: 'file'; fileName: string | null; size: number; sha256: string; documentId: string },
+): Promise<void> {
+  const documentId = input.kind === 'file' ? input.documentId : newId('opd');
+  const createdAt = nowIso();
+  await withTx(async () => {
+    await get('SELECT pg_advisory_xact_lock(hashtext(?))', `org-privacy:${organizationId}`);
+    const version = Number((await get<{ next: number }>(
+      'SELECT COALESCE(MAX(version), 0) + 1 AS next FROM organization_privacy_documents WHERE organization_id = ?',
+      organizationId,
+    ))?.next ?? 1);
+    const sha256 = input.kind === 'text' ? orgPrivacyHash(input.text) : input.sha256;
+    await run(
+      `INSERT INTO organization_privacy_documents (id, organization_id, version, kind, content_text, file_name,
+         file_mime, file_sha256, file_size, created_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      documentId, organizationId, version, input.kind,
+      input.kind === 'text' ? input.text : null,
+      input.kind === 'file' ? input.fileName : null,
+      input.kind === 'file' ? 'application/pdf' : null,
+      sha256,
+      input.kind === 'file' ? input.size : null,
+      req.account!.id,
+      createdAt,
+    );
+    await run('UPDATE organizations SET privacy_document_id = ? WHERE id = ?', documentId, organizationId);
+    await audit(req, 'Simpan kebijakan privasi organisasi', organizationId, 'berhasil', {
+      document_id: documentId, version, kind: input.kind, sha256,
+    });
+  });
+}
+
+/** Teks atau penghapusan dokumen privasi. PDF bukan JSON agar tidak terkena parser global 512 KB. */
+orgRouter.put('/org/privacy', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const mode = asString(body.mode, 'mode');
+    if (mode === 'text') {
+      const text = asString(body.text ?? '', 'text', ORG_PRIVACY_MAX_TEXT);
+      if (!text.trim()) fail(422, 'validation_error', 'Isi kebijakan privasi tidak boleh kosong.', { field: 'text' });
+      await createOrgPrivacyDocument(req, organizationId, { kind: 'text', text });
+    } else if (mode === 'clear') {
+      const current = await activeOrgPrivacyDocument(organizationId);
+      await withTx(async () => {
+        await run('UPDATE organizations SET privacy_document_id = NULL WHERE id = ?', organizationId);
+        await audit(req, 'Hapus kebijakan privasi organisasi', organizationId, 'berhasil', {
+          previous_document_id: current?.id ?? null,
+          previous_version: current?.version ?? null,
+          previous_sha256: current?.file_sha256 ?? null,
+        });
+      });
+    } else if (mode === 'file') {
+      fail(422, 'privacy_file_raw_required', 'Unggah PDF sebagai application/pdf ke /org/privacy/file, bukan JSON.', { field: 'file' });
+    } else {
+      fail(422, 'validation_error', 'mode wajib text atau clear.', { field: 'mode' });
+    }
+    res.json({ data: { profile: await orgProfileWithPrivacy(organizationId) } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+/** Parser raw khusus route: batas eksplisit 10 MB, lalu MIME, ukuran, header PDF, dan EOF divalidasi. */
+orgRouter.put(
+  '/org/privacy/file',
+  express.raw({ type: () => true, limit: ORG_PRIVACY_MAX_BYTES }),
+  async (req: AuthedRequest, res: Response) => {
+    let cleanup: (() => Promise<void>) | null = null;
+    try {
+      const organizationId = requireOrgScope(req, 'org_admin');
+      const contentType = (req.get('content-type') ?? '').split(';', 1)[0]!.trim().toLowerCase();
+      if (contentType !== 'application/pdf') {
+        fail(422, 'validation_error', 'Unggahan kebijakan harus memakai Content-Type application/pdf.', { field: 'file' });
+      }
+      if (!Buffer.isBuffer(req.body)) fail(422, 'validation_error', 'Isi berkas kebijakan tidak dapat dibaca.', { field: 'file' });
+      validateOrgPrivacyPdf(req.body);
+      const filenameValue = req.query.file_name ?? req.query.filename;
+      const fileName = sanitizeOrgPrivacyFileName(typeof filenameValue === 'string' ? filenameValue : undefined);
+      const documentId = newId('opd');
+      await writeOrgPrivacyFile(organizationId, documentId, req.body);
+      cleanup = () => removeOrgPrivacyFileIfPresent(organizationId, documentId);
+      await createOrgPrivacyDocument(req, organizationId, {
+        kind: 'file', fileName, size: req.body.length, sha256: orgPrivacyHash(req.body), documentId,
+      });
+      // Metadata sudah commit: berkas kini milik versi dokumen yang sah. Kegagalan saat membaca
+      // profil atau menulis respons sesudah titik ini tidak boleh menghapusnya lagi.
+      cleanup = null;
+      res.status(201).json({ data: { profile: await orgProfileWithPrivacy(organizationId) } });
+    } catch (error) {
+      if (cleanup) await cleanup().catch(() => undefined);
+      sendError(res, error);
+    }
+  },
+);
+
+async function activePrivacyFileOrFail(organizationId: string): Promise<{ row: OrgPrivacyDocumentRow; buffer: Buffer }> {
+  const row = await activeOrgPrivacyDocument(organizationId);
+  if (!row || row.kind !== 'file') fail(404, 'privacy_file_not_found', 'Berkas kebijakan belum diunggah.');
+  const buffer = await readOrgPrivacyFile(organizationId, row.id);
+  if (!buffer) fail(404, 'privacy_file_missing', 'Metadata berkas ada, tetapi berkas tidak ditemukan di penyimpanan.');
+  if (orgPrivacyHash(buffer) !== row.file_sha256) {
+    fail(409, 'privacy_file_mismatch', 'Isi berkas kebijakan tidak cocok dengan hash metadata.');
+  }
+  return { row, buffer };
+}
+
+/** Pratinjau/unduhan PDF aktif milik organisasi sendiri untuk org_admin yang masuk. */
+orgRouter.get('/org/privacy/file', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const { row, buffer } = await activePrivacyFileOrFail(organizationId);
+    res.setHeader('Content-Type', 'application/pdf');
+    res.setHeader('Content-Disposition', attachmentDisposition(row.file_name ?? `kebijakan-privasi-v${row.version}.pdf`));
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Length', String(buffer.length));
+    res.end(buffer);
   } catch (error) {
     sendError(res, error);
   }
