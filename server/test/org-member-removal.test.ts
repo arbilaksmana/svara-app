@@ -69,7 +69,7 @@ after(async () => {
   await closeTestDatabase();
 });
 
-test('penolakan remove member: creator, organisasi lain, non-creator, dan akun tidak dikenal', async () => {
+test('penolakan remove member: creator, organisasi lain, akun sendiri, dan akun tidak dikenal', async () => {
   const orgAdmin = await login('orgadmin@svara.local');
   const creator = await login('creator.a@svara.local');
 
@@ -80,9 +80,9 @@ test('penolakan remove member: creator, organisasi lain, non-creator, dan akun t
   const crossOrg = await removeMember(orgAdmin, 'u_creator_b');
   assert.equal(crossOrg.status, 404, 'anggota organisasi lain tidak boleh terlihat');
 
-  const nonCreator = await removeMember(orgAdmin, 'u_orgadmin');
-  assert.equal(nonCreator.status, 403);
-  assert.equal(nonCreator.json?.code, 'forbidden_member_role');
+  const self = await removeMember(orgAdmin, 'u_orgadmin');
+  assert.equal(self.status, 403);
+  assert.equal(self.json?.code, 'forbidden_self_action');
 
   const missing = await removeMember(orgAdmin, 'u_tidak_ada');
   assert.equal(missing.status, 404);

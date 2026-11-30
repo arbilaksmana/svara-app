@@ -80,6 +80,12 @@ function row(html: string, text: string): string {
   return match[0];
 }
 
+function tableRow(html: string, text: string): string {
+  const match = [...html.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].find(([markup]) => markup.includes(text));
+  assert.ok(match, `Baris tabel dengan ${text} harus dirender`);
+  return match[0];
+}
+
 const ISO_DATE = /\d{4}-\d{2}-\d{2}/;
 
 /* ---------- UIX-18: organisasi (dijalankan pertama agar store organisasi masih kosong) ---------- */
@@ -189,19 +195,46 @@ test('UIX-26: pemilih versi notice menampilkan versi terpasang dan kode undangan
   assert.doesNotMatch(privacyHtml, /Kontak permintaan data tidak boleh kosong/, 'Copy validasi lama yang tidak akurat harus hilang');
 });
 
-test('UIX: creator organisasi menawarkan aksi promosi dan keluarkan dengan nama yang jelas', async (t) => {
+test('UIX: creator dan admin organisasi lain menawarkan aksi tata kelola dengan nama yang jelas', async (t) => {
   orgFetch(t.mock);
   await store.loadOrgWorkspace();
 
   const html = renderOrgMembers();
   assert.match(html, /Creator aktif dapat diangkat menjadi admin organisasi/);
-  assert.match(row(html, 'Anggota Creator'), /aria-label="Jadikan Anggota Creator admin organisasi"/);
-  assert.match(row(html, 'Anggota Creator'), /aria-label="Keluarkan Anggota Creator dari organisasi"/);
-  assert.doesNotMatch(row(html, 'Admin Sekolah'), /Jadikan Admin Sekolah admin organisasi/);
+  assert.match(html, /Anda tidak dapat mengubah akun Anda sendiri/);
+  assert.match(tableRow(html, 'Anggota Creator'), /aria-label="Jadikan Anggota Creator admin organisasi"/);
+  assert.match(tableRow(html, 'Anggota Creator'), /aria-label="Keluarkan Anggota Creator dari organisasi"/);
+  assert.doesNotMatch(tableRow(html, 'Admin Sekolah'), /Jadikan Admin Sekolah admin organisasi/);
+  assert.match(tableRow(html, 'Admin Sekolah'), /aria-label="Turunkan Admin Sekolah menjadi creator"/);
+  assert.match(tableRow(html, 'Admin Sekolah'), /aria-label="Aktifkan Admin Sekolah"/);
   assert.match(
-    row(html, 'Admin Sekolah'),
-    /<button\b(?=[^>]*aria-label="Keluarkan Admin Sekolah dari organisasi")(?=[^>]*disabled)[^>]*>/u,
-    'Aksi keluarkan untuk non-creator harus ada tetapi dinonaktifkan',
+    tableRow(html, 'Admin Sekolah'),
+    /<button\b(?=[^>]*aria-label="Keluarkan Admin Sekolah dari organisasi")(?![^>]*\sdisabled(?:\s*=|\s|>))[^>]*>/u,
+    'Admin organisasi lain harus dapat dikeluarkan',
+  );
+});
+
+test('UIX: org_admin tidak dapat menurunkan, menonaktifkan, atau mengeluarkan akunnya sendiri', async (t) => {
+  orgFetch(t.mock);
+  await store.loadOrgWorkspace();
+  await hydrate(t.mock, {
+    account: {
+      id: 'u_orgadmin', display_name: 'Admin Sekolah', email: 'orgadmin@contoh.test',
+      role: 'org_admin', status: 'active', organization_id: 'org_smk',
+    },
+  });
+
+  const adminRow = tableRow(renderOrgMembers(), 'Admin Sekolah');
+  assert.doesNotMatch(adminRow, /aria-label="Turunkan Admin Sekolah menjadi creator"/);
+  assert.match(
+    adminRow,
+    /<button\b(?=[^>]*aria-label="Aktifkan Admin Sekolah")(?=[^>]*\sdisabled(?:\s*=|\s|>))[^>]*>/u,
+    'Aksi status pada akun sendiri harus dinonaktifkan',
+  );
+  assert.match(
+    adminRow,
+    /<button\b(?=[^>]*aria-label="Keluarkan Admin Sekolah dari organisasi")(?=[^>]*\sdisabled(?:\s*=|\s|>))[^>]*>/u,
+    'Aksi keluarkan pada akun sendiri harus dinonaktifkan',
   );
 });
 

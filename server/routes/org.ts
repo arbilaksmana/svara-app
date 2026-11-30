@@ -450,7 +450,7 @@ orgRouter.get('/org/members', async (req: AuthedRequest, res: Response) => {
   }
 });
 
-/** Hanya status anggota creator dalam organisasi sendiri; peran tidak dapat diubah di sini. */
+/** Status creator dan org_admin lain dalam organisasi sendiri; akun sendiri tidak dapat diubah. */
 orgRouter.patch('/org/members/:id', async (req: AuthedRequest, res: Response) => {
   try {
     const organizationId = requireOrgScope(req, 'org_admin');
@@ -464,8 +464,11 @@ orgRouter.patch('/org/members/:id', async (req: AuthedRequest, res: Response) =>
     );
     // 404 untuk akun di luar organisasi: jangan membocorkan keberadaan akun organisasi lain.
     if (!member || member.organization_id !== organizationId) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
-    if (member.role !== 'creator') {
-      fail(403, 'forbidden_member_role', 'Hanya status creator di organisasi ini yang dapat diubah.');
+    if (!['creator', 'org_admin'].includes(member.role)) {
+      fail(403, 'forbidden_member_role', 'Hanya status creator atau admin organisasi di organisasi ini yang dapat diubah.');
+    }
+    if (member.id === req.account!.id) {
+      fail(403, 'forbidden_self_action', 'Anda tidak dapat mengubah status akun Anda sendiri dari halaman ini.');
     }
     await withTx(async () => {
       await run('UPDATE accounts SET status = ? WHERE id = ?', status, member.id);
@@ -512,6 +515,39 @@ orgRouter.post('/org/members/:id/promote', async (req: AuthedRequest, res: Respo
   }
 });
 
+orgRouter.post('/org/members/:id/demote', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const member = await get<{ id: string; role: string; status: string; organization_id: string | null }>(
+      'SELECT id, role, status, organization_id FROM accounts WHERE id = ?',
+      pathParam(req, 'id'),
+    );
+    if (!member || member.organization_id !== organizationId) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
+    if (member.role !== 'org_admin') {
+      fail(403, 'forbidden_member_role', 'Hanya admin organisasi lain yang dapat diturunkan menjadi creator.');
+    }
+    if (member.id === req.account!.id) {
+      fail(403, 'forbidden_self_action', 'Anda tidak dapat menurunkan peran akun Anda sendiri.');
+    }
+    const demoted = await run(
+      'UPDATE accounts SET role = \'creator\' WHERE id = ? AND organization_id = ? AND role = \'org_admin\'',
+      member.id,
+      organizationId,
+    );
+    if (!demoted) fail(409, 'member_role_changed', 'Peran anggota berubah sebelum penurunan selesai. Muat ulang daftar anggota.');
+    await audit(req, 'Turunkan admin organisasi', member.id, 'berhasil', {
+      organization_id: organizationId,
+      previous_role: 'org_admin',
+      role: 'creator',
+      status: member.status,
+    });
+    const row = await get<Record<string, unknown>>(`SELECT ${MEMBER_COLUMNS} FROM accounts WHERE id = ?`, member.id);
+    res.json({ data: { member: row } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 orgRouter.post('/org/members/:id/remove', async (req: AuthedRequest, res: Response) => {
   try {
     const organizationId = requireOrgScope(req, 'org_admin');
@@ -520,17 +556,24 @@ orgRouter.post('/org/members/:id/remove', async (req: AuthedRequest, res: Respon
       pathParam(req, 'id'),
     );
     if (!member || member.organization_id !== organizationId) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
-    if (member.role !== 'creator') {
-      fail(403, 'forbidden_member_role', 'Hanya creator di organisasi ini yang dapat dikeluarkan.');
+    if (!['creator', 'org_admin'].includes(member.role)) {
+      fail(403, 'forbidden_member_role', 'Hanya creator atau admin organisasi di organisasi ini yang dapat dikeluarkan.');
     }
+    if (member.id === req.account!.id) {
+      fail(403, 'forbidden_self_action', 'Anda tidak dapat mengeluarkan akun Anda sendiri dari organisasi.');
+    }
+    // org_admin tanpa organisasi bukan keadaan valid; keluar dari organisasi berarti kembali menjadi creator individual.
+    const nextRole = member.role === 'org_admin' ? 'creator' : member.role;
     let grantsRevoked = 0;
     await withTx(async () => {
       const removed = await run(
-        'UPDATE accounts SET organization_id = NULL WHERE id = ? AND organization_id = ? AND role = \'creator\'',
+        'UPDATE accounts SET organization_id = NULL, role = ? WHERE id = ? AND organization_id = ? AND role = ?',
+        nextRole,
         member.id,
         organizationId,
+        member.role,
       );
-      if (!removed) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
+      if (!removed) fail(409, 'member_state_changed', 'Peran atau keanggotaan anggota berubah sebelum pengeluaran selesai. Muat ulang daftar anggota.');
       grantsRevoked = await run(
         `DELETE FROM access_grants
           WHERE account_id = ?
@@ -542,6 +585,8 @@ orgRouter.post('/org/members/:id/remove', async (req: AuthedRequest, res: Respon
     await audit(req, 'Keluarkan anggota organisasi', member.id, 'berhasil', {
       organization_id: organizationId,
       status: member.status,
+      previous_role: member.role,
+      role: nextRole,
       grants_revoked: grantsRevoked,
     });
     const row = await get<Record<string, unknown>>(`SELECT ${MEMBER_COLUMNS} FROM accounts WHERE id = ?`, member.id);

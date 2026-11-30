@@ -751,6 +751,10 @@ export async function promoteOrgMember(id: string): Promise<OrgMember> {
   return (await call<{ member: OrgMember }>(`/org/members/${encodeURIComponent(id)}/promote`, { method: 'POST' })).member;
 }
 
+export async function demoteOrgMember(id: string): Promise<OrgMember> {
+  return (await call<{ member: OrgMember }>(`/org/members/${encodeURIComponent(id)}/demote`, { method: 'POST' })).member;
+}
+
 export async function removeOrgMember(id: string): Promise<OrgMember> {
   return (await call<{ member: OrgMember }>(`/org/members/${encodeURIComponent(id)}/remove`, { method: 'POST' })).member;
 }

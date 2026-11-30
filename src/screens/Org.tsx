@@ -38,6 +38,7 @@ import { Check } from 'runeicons-react/icons/Check';
 import { Copy } from 'runeicons-react/icons/Copy';
 import { LogOut } from 'runeicons-react/icons/LogOut';
 import { ShieldCheck } from 'runeicons-react/icons/ShieldCheck';
+import { ShieldX } from 'runeicons-react/icons/ShieldX';
 import { UserMinus } from 'runeicons-react/icons/UserMinus';
 import { UserPlus } from 'runeicons-react/icons/UserPlus';
 import { X } from 'runeicons-react/icons/X';
@@ -48,6 +49,7 @@ import { useToast } from '../components/Toast';
 import {
   ApiError,
   createOrgNotice,
+  demoteOrgMember,
   inviteOrgMember,
   publicOrgPrivacyFileUrl,
   promoteOrgMember,
@@ -77,6 +79,7 @@ const SuspendedMemberIcon = withIconClass(UserMinus);
 const ActivatedMemberIcon = withIconClass(UserPlus);
 const RemoveMemberIcon = withIconClass(LogOut);
 const PromoteMemberIcon = withIconClass(ShieldCheck);
+const DemoteMemberIcon = withIconClass(ShieldX);
 const CopyIcon = withIconClass(Copy);
 const CheckIcon = withIconClass(Check);
 const XIcon = withIconClass(X);
@@ -143,14 +146,27 @@ const NOTICE_SECTIONS: Array<{ key: string; label: string }> = [
   { key: 'cross_border_text', label: 'Transfer lintas negara' },
 ];
 
-function memberColumns(
-  toggle: (member: OrgMember) => void,
-  askPromote: (member: OrgMember) => void,
-  askRemove: (member: OrgMember) => void,
-  busyId: string | null,
-  promoteBusyId: string | null,
-  removeBusyId: string | null,
-): ColumnDef<OrgMember>[] {
+function memberColumns({
+  toggle,
+  askPromote,
+  askDemote,
+  askRemove,
+  busyId,
+  promoteBusyId,
+  demoteBusyId,
+  removeBusyId,
+  currentAccountId,
+}: {
+  toggle: (member: OrgMember) => void;
+  askPromote: (member: OrgMember) => void;
+  askDemote: (member: OrgMember) => void;
+  askRemove: (member: OrgMember) => void;
+  busyId: string | null;
+  promoteBusyId: string | null;
+  demoteBusyId: string | null;
+  removeBusyId: string | null;
+  currentAccountId: string | undefined;
+}): ColumnDef<OrgMember>[] {
   return [
     {
       accessorKey: 'display_name',
@@ -211,6 +227,8 @@ function memberColumns(
       meta: { className: 'sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0' },
       cell: ({ row }) => {
         const member = row.original;
+        const manageable = ['creator', 'org_admin'].includes(member.role) && member.id !== currentAccountId;
+        const rowBusy = busyId === member.id || promoteBusyId === member.id || demoteBusyId === member.id || removeBusyId === member.id;
         return (
           <div className="flex justify-end gap-1">
             {member.role === 'creator' && member.status === 'active' ? (
@@ -221,10 +239,24 @@ function memberColumns(
                 aria-label={`Jadikan ${member.display_name} admin organisasi`}
                 title={`Jadikan ${member.display_name} admin organisasi`}
                 loading={promoteBusyId === member.id}
-                disabled={busyId === member.id || promoteBusyId === member.id || removeBusyId === member.id}
+                disabled={rowBusy}
                 onClick={() => askPromote(member)}
               >
                 <PromoteMemberIcon className="size-4" />
+              </BusyButton>
+            ) : null}
+            {member.role === 'org_admin' && member.id !== currentAccountId ? (
+              <BusyButton
+                variant="ghost"
+                size="icon"
+                className="text-amber-700 hover:bg-amber-50 hover:text-amber-800"
+                aria-label={`Turunkan ${member.display_name} menjadi creator`}
+                title={`Turunkan ${member.display_name} menjadi creator`}
+                loading={demoteBusyId === member.id}
+                disabled={rowBusy}
+                onClick={() => askDemote(member)}
+              >
+                <DemoteMemberIcon className="size-4" />
               </BusyButton>
             ) : null}
             <BusyButton
@@ -238,7 +270,7 @@ function memberColumns(
               aria-label={`${member.status === 'active' ? 'Nonaktifkan' : 'Aktifkan'} ${member.display_name}`}
               title={`${member.status === 'active' ? 'Nonaktifkan' : 'Aktifkan'} ${member.display_name}`}
               loading={busyId === member.id}
-              disabled={member.role !== 'creator' || busyId === member.id || promoteBusyId === member.id || removeBusyId === member.id}
+              disabled={!manageable || rowBusy}
               onClick={() => toggle(member)}
             >
               {member.status === 'active' ? (
@@ -254,7 +286,7 @@ function memberColumns(
               aria-label={`Keluarkan ${member.display_name} dari organisasi`}
               title={`Keluarkan ${member.display_name} dari organisasi`}
               loading={removeBusyId === member.id}
-              disabled={member.role !== 'creator' || busyId === member.id || promoteBusyId === member.id || removeBusyId === member.id}
+              disabled={!manageable || rowBusy}
               onClick={() => askRemove(member)}
             >
               <RemoveMemberIcon className="size-4" />
@@ -382,7 +414,7 @@ type OrgSection = 'identity' | 'retention' | 'consent' | 'privacydoc' | 'members
 function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; title: string; subtitle: string }) {
   const notify = useToast();
   const { state } = useScreenState('admin-org');
-  const { org, orgError } = useStore();
+  const { org, orgError, session } = useStore();
   const profile = org?.profile ?? null;
   const [draft, setDraft] = useState<FormState | null>(null);
   // Formulir mengikuti profil server sampai pengguna mengubahnya.
@@ -392,11 +424,13 @@ function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; t
   const [saved, setSaved] = useState(false);
   const [memberBusy, setMemberBusy] = useState<string | null>(null);
   const [promoteBusy, setPromoteBusy] = useState<string | null>(null);
+  const [demoteBusy, setDemoteBusy] = useState<string | null>(null);
   const [removeBusy, setRemoveBusy] = useState<string | null>(null);
   const [invitationBusy, setInvitationBusy] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<OrgInvitation | null>(null);
   const [suspendTarget, setSuspendTarget] = useState<OrgMember | null>(null);
   const [promoteTarget, setPromoteTarget] = useState<OrgMember | null>(null);
+  const [demoteTarget, setDemoteTarget] = useState<OrgMember | null>(null);
   const [removeTarget, setRemoveTarget] = useState<OrgMember | null>(null);
   const [shrinkPayload, setShrinkPayload] = useState<OrgProfileInput | null>(null);
   const [freshInvitation, setFreshInvitation] = useState<OrgInvitation | null>(null);
@@ -616,6 +650,20 @@ function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; t
       })
       .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Anggota gagal diangkat menjadi admin organisasi.', 'danger'))
       .finally(() => setPromoteBusy(null));
+  };
+
+  const confirmDemote = () => {
+    const target = demoteTarget;
+    if (!target) return;
+    setDemoteBusy(target.id);
+    void demoteOrgMember(target.id)
+      .then((updated) => {
+        notify(`${updated.display_name} kini menjadi creator.`);
+        setDemoteTarget(null);
+        return loadOrgWorkspace();
+      })
+      .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Admin organisasi gagal diturunkan.', 'danger'))
+      .finally(() => setDemoteBusy(null));
   };
 
   const confirmRemove = () => {
@@ -1111,14 +1159,24 @@ function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; t
             <CardHeader>
               <CardTitle>Anggota</CardTitle>
               <CardDescription>
-                Creator aktif dapat diangkat menjadi admin organisasi. Creator juga dapat
-                dinonaktifkan, diaktifkan kembali, atau dikeluarkan dari organisasi. Penurunan peran
-                atau pengelolaan status admin tidak tersedia di sini.
+                Creator aktif dapat diangkat menjadi admin organisasi. Creator dan admin organisasi
+                lain dapat dinonaktifkan, diaktifkan kembali, diturunkan, atau dikeluarkan. Anda tidak
+                dapat mengubah akun Anda sendiri.
               </CardDescription>
             </CardHeader>
             <CardContent>
               <DataTable
-                columns={memberColumns(toggleMember, setPromoteTarget, setRemoveTarget, memberBusy, promoteBusy, removeBusy)}
+                columns={memberColumns({
+                  toggle: toggleMember,
+                  askPromote: setPromoteTarget,
+                  askDemote: setDemoteTarget,
+                  askRemove: setRemoveTarget,
+                  busyId: memberBusy,
+                  promoteBusyId: promoteBusy,
+                  demoteBusyId: demoteBusy,
+                  removeBusyId: removeBusy,
+                  currentAccountId: session?.id,
+                })}
                 data={members}
                 caption="Anggota organisasi: peran, status, dan aksi"
                 emptyMessage="Belum ada anggota."
@@ -1225,8 +1283,8 @@ function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; t
                   Mereka akan mendapatkan akses administratif penuh terhadap organisasi ini, termasuk
                   mengelola survei organisasi, anggota, persetujuan, privasi, bukti pendukung, dan
                   permintaan data. Mereka tidak lagi dapat membuat survei baru sebagai creator, tetapi
-                  survei yang sudah mereka buat tetap dapat mereka kelola. Penurunan menjadi creator,
-                  penonaktifan, atau pengeluaran admin tersebut saat ini hanya dapat dilakukan super admin.
+                  survei yang sudah mereka buat tetap dapat mereka kelola. Admin organisasi lain dapat
+                  menurunkan, menonaktifkan, atau mengeluarkan mereka bila diperlukan.
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>
@@ -1244,6 +1302,34 @@ function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; t
             </DialogContent>
           </Dialog>
 
+          <Dialog open={demoteTarget !== null} onOpenChange={(next) => !next && demoteBusy === null && setDemoteTarget(null)}>
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>
+                  {demoteTarget ? `Turunkan ${demoteTarget.display_name} menjadi creator?` : ''}
+                </DialogTitle>
+                <DialogDescription>
+                  Mereka kehilangan akses admin organisasi pada permintaan berikutnya, tetapi tetap
+                  menjadi anggota organisasi dan dapat membuat serta mengelola survei sebagai creator.
+                  Survei yang sudah mereka buat tetap ada. Mereka dapat diangkat kembali menjadi admin
+                  organisasi nanti.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <BusyButton variant="outline" onClick={() => setDemoteTarget(null)} disabled={demoteBusy !== null}>
+                  Batal
+                </BusyButton>
+                <BusyButton
+                  variant="destructive"
+                  loading={demoteTarget !== null && demoteBusy === demoteTarget.id}
+                  onClick={confirmDemote}
+                >
+                  Turunkan menjadi creator
+                </BusyButton>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
           <Dialog open={removeTarget !== null} onOpenChange={(next) => !next && removeBusy === null && setRemoveTarget(null)}>
             <DialogContent className="sm:max-w-md">
               <DialogHeader>
@@ -1252,7 +1338,9 @@ function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; t
                 </DialogTitle>
                 <DialogDescription>
                   {removeTarget
-                    ? `${removeTarget.status === 'active'
+                    ? `${removeTarget.role === 'org_admin'
+                        ? 'Mereka juga diturunkan menjadi creator karena admin organisasi harus terikat organisasi. '
+                        : ''}${removeTarget.status === 'active'
                         ? 'Akun mereka tetap aktif dan masih bisa masuk sebagai akun individual.'
                         : 'Status akun mereka tetap nonaktif.'} Survei individual tetap milik mereka. Survei organisasi yang mereka buat tetap milik organisasi, tetapi tidak lagi dapat mereka kelola. Izin akses khusus mereka ke survei organisasi juga dicabut. Mereka dapat bergabung kembali melalui undangan baru.`
                     : ''}

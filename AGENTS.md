@@ -22,11 +22,10 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - Bila database dev kosong/ter-reset, pulihkan data demo dengan `SEED_DEMO=1 npm run db:seed`.
 
 ### Keputusan produk organisasi (ditetapkan pengguna)
-- org_admin boleh mengeluarkan anggota creator dari organisasi; suspend saja belum cukup. Yang dimaksud adalah mencabut keanggotaan/`organization_id`, bukan menghapus atau menonaktifkan akun sepenuhnya. Survei individual tetap milik anggota; survei organisasi tetap milik organisasi; grant akses anggota ke survei organisasi ikut dicabut.
-- org_admin boleh mengangkat creator aktif yang sudah menjadi anggota organisasinya menjadi org_admin. Ini promosi satu arah di UI organisasi; penurunan, penonaktifan, atau pengeluaran org_admin tetap melalui super_admin. Survei individual yang sudah dimiliki tetap milik/dapat dikelola akun yang dipromosikan, tetapi org_admin tidak bisa membuat survei baru sebagai creator.
+- org_admin boleh mengeluarkan anggota creator atau org_admin lain dari organisasi; suspend saja belum cukup. Yang dimaksud adalah mencabut keanggotaan/`organization_id`, bukan menghapus atau menonaktifkan akun sepenuhnya. org_admin yang dikeluarkan otomatis turun menjadi creator individual karena org_admin harus terikat organisasi. Survei individual tetap milik anggota; survei organisasi tetap milik organisasi; grant akses anggota ke survei organisasi ikut dicabut.
+- org_admin boleh mengangkat creator aktif yang sudah menjadi anggota organisasinya menjadi org_admin. org_admin juga boleh menurunkan org_admin lain menjadi creator serta menonaktifkan/mengaktifkan org_admin lain dalam organisasi yang sama. Self-action dilarang: org_admin tidak dapat menurunkan, menonaktifkan, atau mengeluarkan akunnya sendiri. Karena actor selalu tersisa, aturan itu sekaligus menjadi perlindungan admin terakhir tanpa hitungan tambahan. Survei individual yang sudah dimiliki tetap milik/dapat dikelola akun yang dipromosikan/diturunkan, tetapi org_admin tidak bisa membuat survei baru sebagai creator.
 - Survei individual tidak boleh ditransfer menjadi survei organisasi. Bila ingin menjadi survei organisasi, harus dibuat baru dalam lingkup organisasi.
 - org_admin tidak membuat survei organisasi dari nol; survei organisasi dibuat oleh creator anggota organisasi dengan `owner_scope=organization`.
 
 ### Sisa rencana besar lain
 - E — infrastruktur email (arah: Brevo gratis 300/hari; menunggu akun + domain, urusan luar worktree)
-- F — tata kelola org_admin cadangan lanjutan (demosi/pengeluaran org_admin dan perlindungan admin terakhir belum diputuskan)
