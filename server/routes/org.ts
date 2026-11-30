@@ -409,6 +409,9 @@ orgRouter.put(
       await createOrgPrivacyDocument(req, organizationId, {
         kind: 'file', fileName, size: req.body.length, sha256: orgPrivacyHash(req.body), documentId,
       });
+      // Metadata sudah commit: berkas kini milik versi dokumen yang sah. Kegagalan saat membaca
+      // profil atau menulis respons sesudah titik ini tidak boleh menghapusnya lagi.
+      cleanup = null;
       res.status(201).json({ data: { profile: await orgProfileWithPrivacy(organizationId) } });
     } catch (error) {
       if (cleanup) await cleanup().catch(() => undefined);
