@@ -30,10 +30,10 @@ const MOCK_ORGANIZATIONS = [
 ];
 
 const MOCK_GRANTS = [
-  { id: 'g_1', account_id: 'u_creator_a', survey_id: 's_1', can_read_individual: true, can_export: true, can_read_free_text: false },
-  { id: 'g_2', account_id: 'u_creator_b', survey_id: 's_2', can_read_individual: false, can_export: true, can_read_free_text: true },
-  { id: 'g_3', account_id: 'u_petugas', survey_id: 's_3', can_read_individual: false, can_export: false, can_read_free_text: false },
-  { id: 'g_4', account_id: 'u_admin_org', survey_id: null, can_read_individual: true, can_export: true, can_read_free_text: true },
+  { id: 'g_1', account_id: 'u_creator_a', survey_id: 's_1', can_read_individual: true, can_export: true, can_read_free_text: false, purpose: 'Pendampingan pengisian kelas uji', expires_at: null },
+  { id: 'g_2', account_id: 'u_creator_b', survey_id: 's_2', can_read_individual: false, can_export: true, can_read_free_text: true, purpose: 'Tinjauan mutu lintas sekolah', expires_at: '2027-12-31T00:00:00Z' },
+  { id: 'g_3', account_id: 'u_petugas', survey_id: 's_3', can_read_individual: false, can_export: false, can_read_free_text: false, purpose: 'Pendampingan pengisian kelas uji', expires_at: null },
+  { id: 'g_4', account_id: 'u_admin_org', survey_id: null, can_read_individual: true, can_export: true, can_read_free_text: true, purpose: 'Tinjauan mutu lintas sekolah', expires_at: '2027-12-31T00:00:00Z' },
 ];
 
 /** Jam WIB (UTC+7) untuk stempel waktu mock, agar formatWIB menampilkan jam kerja. */

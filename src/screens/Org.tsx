@@ -14,7 +14,6 @@ import {
   CardHeader,
   CardTitle,
 } from '../components/ui/card';
-import { CheckboxField } from '../components/ui/checkbox';
 import { DataTable } from '../components/data-table';
 import {
   Dialog,
@@ -85,7 +84,7 @@ interface FormState {
   terms_url: string;
   retention_days: string;
   data_request_contact: string;
-  cross_border_transfer: boolean;
+  cross_border_transfer: boolean | null;
   notice_version: string;
 }
 
@@ -97,7 +96,7 @@ function formFrom(profile: OrgProfile): FormState {
     terms_url: profile.terms_url,
     retention_days: profile.retention_days === null ? '' : String(profile.retention_days),
     data_request_contact: profile.data_request_contact ?? '',
-    cross_border_transfer: profile.cross_border_transfer === 1,
+    cross_border_transfer: profile.cross_border_transfer === null ? null : profile.cross_border_transfer === 1,
     notice_version: profile.notice_version,
   };
 }
@@ -112,8 +111,10 @@ function payloadFrom(form: FormState, profile: OrgProfile): OrgProfileInput {
     terms_url: form.terms_url.trim(),
     retention_days: retention === '' ? null : Number(retention),
     data_request_contact: form.data_request_contact.trim() || null,
-    cross_border_transfer: form.cross_border_transfer,
   };
+  // undefined berarti "jangan ubah": profil yang belum memutuskan transfer lintas batas tidak
+  // berubah menjadi "Tidak" hanya karena pengelola menyimpan field lain.
+  if (form.cross_border_transfer !== null) payload.cross_border_transfer = form.cross_border_transfer;
   if (form.notice_version !== profile.notice_version) payload.notice_version = form.notice_version;
   return payload;
 }
@@ -623,19 +624,30 @@ export function AdminOrgPage() {
                     </Field>
                   )}
                   <div className="md:col-span-2">
-                    <CheckboxField
+                    <Field
                       id="org-cross-border"
-                      label="Ada transfer data lintas negara"
-                      checked={form.cross_border_transfer}
-                      onChange={(next) => setField('cross_border_transfer', next)}
-                      invalid={Boolean(fieldErrors.cross_border_transfer)}
-                      describedBy={fieldErrors.cross_border_transfer ? 'org-cross-border-error' : undefined}
-                    />
-                    {fieldErrors.cross_border_transfer && (
-                      <p id="org-cross-border-error" role="alert" className="text-caption font-bold text-destructive">
-                        {fieldErrors.cross_border_transfer}
-                      </p>
-                    )}
+                      label="Transfer data lintas negara"
+                      hint={form.cross_border_transfer === null ? 'Belum diputuskan. Pilih Ya atau Tidak saat keputusan sudah dibuat; menyimpan field lain tidak mengubah status ini.' : 'Pilih sesuai keputusan organisasi.'}
+                      error={fieldErrors.cross_border_transfer}
+                    >
+                      {(aria) => (
+                        <Select
+                          value={form.cross_border_transfer === null ? 'undecided' : form.cross_border_transfer ? 'yes' : 'no'}
+                          onValueChange={(value) => setField('cross_border_transfer', value === 'undecided' ? null : value === 'yes')}
+                        >
+                          <SelectTrigger {...aria} aria-label="Transfer data lintas negara" className="h-11 w-full">
+                            <SelectValue>{form.cross_border_transfer === null ? 'Belum diputuskan' : form.cross_border_transfer ? 'Ya, ada transfer' : 'Tidak ada transfer'}</SelectValue>
+                          </SelectTrigger>
+                          <SelectContent>
+                            {(form.cross_border_transfer === null || profile?.cross_border_transfer === null) && (
+                              <SelectItem value="undecided">Belum diputuskan</SelectItem>
+                            )}
+                            <SelectItem value="yes">Ya, ada transfer</SelectItem>
+                            <SelectItem value="no">Tidak ada transfer</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      )}
+                    </Field>
                   </div>
                 </div>
               ) : (

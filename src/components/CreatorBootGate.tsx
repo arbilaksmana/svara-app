@@ -3,11 +3,12 @@
 import type { ReactNode } from 'react';
 import { loadBootstrap, useStore } from '../lib/store';
 import { Button, ErrorState, LoadingState } from './ui';
+import { StaleDataWarning } from './StaleDataWarning';
 import { Shell } from './Shell';
 
 /** Menahan layar creator sampai bootstrap selesai agar fixture tidak tampil sebagai data server. */
 export function CreatorBootGate({ children }: { children: ReactNode }) {
-  const { ready, error } = useStore();
+  const { ready, error, refreshError } = useStore();
 
   if (!ready) {
     return (
@@ -29,5 +30,5 @@ export function CreatorBootGate({ children }: { children: ReactNode }) {
     );
   }
 
-  return <>{children}</>;
+  return <>{refreshError ? <div className="mx-auto w-full max-w-[1200px] px-4 pt-4 lg:px-6"><StaleDataWarning /></div> : null}{children}</>;
 }

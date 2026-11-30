@@ -7,8 +7,9 @@ import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks
 import { AdminAccountsPage, AdminAuditPage, AdminIntegrationPage } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
+import { StaleDataWarning } from '../../src/components/StaleDataWarning.tsx';
 import * as store from '../../src/lib/store.ts';
-import type { BootstrapData } from '../../src/lib/api.ts';
+import { ApiError, integrationEventFromApiError, type BootstrapData } from '../../src/lib/api.ts';
 import type { Account, AccessGrant, AuditLog, IntegrationEvent, OrgAuditRow, OrgMember, OrgProfile, Survey } from '../../src/lib/types.ts';
 import { accounts, auditLogs, integrationEvents } from '../../src/lib/fixtures/records.ts';
 import { surveys } from '../../src/lib/fixtures/surveys.ts';
@@ -96,7 +97,7 @@ const ORG_ADMIN = {
   id: 'u_807f1f2f77770738', display_name: 'Yoga Prasetyo', role: 'org_admin', status: 'active', organization_id: 'org_ead8ad625f808fcc',
 } as const satisfies Account;
 const CREATOR = {
-  id: 'u_ce6e3d6ad4e1cff8', display_name: 'Maya Kartika', role: 'creator', status: 'suspended', organization_id: 'org_ead8ad625f808fcc',
+  id: 'u_ce6e3d6ad4e1cff8', display_name: 'Maya Kartika', role: 'creator', status: 'suspended', organization_id: null,
 } as const satisfies Account;
 /** Akun yang sudah dihapus: masih menjadi aktor audit, tetapi tidak ada di daftar akun bootstrap. */
 const REMOVED_ACCOUNT_ID = 'u_3c9f00d1e2b4a5c6';
@@ -105,6 +106,7 @@ const SURVEY: Survey = { ...baseSurvey, id: 's_9627c9239055bedf', owner_id: CREA
 const GRANT: AccessGrant = {
   id: 'g_4b1d0c9e2a7f3e11', account_id: CREATOR.id, survey_id: SURVEY.id,
   can_read_individual: true, can_export: false, can_read_free_text: false,
+  purpose: 'Pendampingan pengisian kelas uji', expires_at: '2027-12-31T00:00:00Z',
 };
 const AUDIT: AuditLog[] = [
   { id: 'log_c0a1e2', actor: ADMIN.id, action: 'Masuk akun', object: ADMIN.id, outcome: 'berhasil', at: '2026-11-23T03:19:42.759Z' },
@@ -114,13 +116,16 @@ const AUDIT: AuditLog[] = [
 ];
 const EVENTS: IntegrationEvent[] = [
   { id: 'ie_be1784d2ac456f40', event_id: 'ev_8b75f080e96e18ec', type: 'survey.submitted', target: 'module_13', status: 'pending', attempts: 2, at: '2026-11-22T08:00:02.000Z', simulated: true },
+  // Event non-pengiriman: backend selalu menolak retry-nya, jadi tombol Ulangi harus nonaktif (regresi audit).
+  { id: 'ie_cc9d0e1f2a3b4c5d', event_id: 'ev_1c2d3e4f5a6b7c8d', type: 'survey-data.read', target: 'module_15', status: 'failed', attempts: 1, at: '2026-11-22T09:00:02.000Z', simulated: true },
 ];
 
 const BOOTSTRAP: BootstrapData = {
   account: ADMIN, surveys: [SURVEY], versions: [], profiles: [], notices: [], surveyProfiles: {}, questions: [], options: [],
-  invitations: [], publicLinks: [], assignments: [], settings: {}, grants: [GRANT],
+  invitations: [], publicLinks: [], assignments: [],
+  settings: { [SURVEY.id]: { allowResults: false, allowIndividual: false, consentRequired: 'tidak' } }, grants: [GRANT],
   accounts: [CREATOR, ADMIN, ORG_ADMIN],
-  organizations: [{ id: 'org_ead8ad625f808fcc', name: 'SMP Negeri 4 Sukamaju', organization_type: 'school' }],
+  organizations: [{ id: 'org_ead8ad625f808fcc', name: 'SMP Negeri 4 Sukamaju', organization_type: 'school', cross_border_transfer: null, retention_days: 365 }],
   auditLogs: AUDIT, integrationEvents: EVENTS, dataRequests: [], serverTime: '2026-11-23T03:20:00.000Z',
 };
 
@@ -195,7 +200,7 @@ test('NEW-UX-A/D: bootstrap berhasil hanya merender baris server dan aktor audit
 
   const accountsHtml = render(AdminAccountsPage, '/admin/accounts');
   assertNoFixture(accountsHtml, '/admin/accounts');
-  for (const name of ['Lestari Wulandari', 'Yoga Prasetyo', 'Maya Kartika', 'SMP Negeri 4 Sukamaju', 'Survei Iklim Kelas 2026']) {
+  for (const name of ['Lestari Wulandari', 'Yoga Prasetyo', 'Maya Kartika', 'SMP Negeri 4 Sukamaju']) {
     assert.ok(accountsHtml.includes(name), `${name} dari bootstrap harus tampil di akun dan izin`);
   }
   const activate = /<button\b([^>]*aria-label="Aktifkan Maya Kartika"[^>]*)>/.exec(row(accountsHtml, 'Maya Kartika'));
@@ -215,6 +220,19 @@ test('NEW-UX-A/D: bootstrap berhasil hanya merender baris server dan aktor audit
   // Tabel desktop dan daftar mobile sama-sama dirender (disembunyikan via CSS), jadi tiap event muncul dua kali.
   const ulangi = [...main(integration).matchAll(/<button\b[^>]*>Ulangi<\/button>/g)].length;
   assert.equal(ulangi / EVENTS.length, 2, 'Hanya event server yang dirender');
+  // Regresi audit: retry event non-survey.submitted selalu ditolak backend, jadi tombolnya nonaktif.
+  const deliveryReplay = /<button\b([^>]*)>Ulangi<\/button>/.exec(row(integration, 'ev_8b75f080e96e18ec'))?.[1] ?? '';
+  assert.doesNotMatch(deliveryReplay, /\sdisabled=""/, 'event survey.submitted tetap dapat diulang');
+  const readReplay = /<button\b([^>]*)>Ulangi<\/button>/.exec(row(integration, 'ev_1c2d3e4f5a6b7c8d'))?.[1] ?? '';
+  assert.match(readReplay, /\sdisabled=""/, 'event survey-data.read tidak menawarkan retry yang pasti gagal');
+
+  // Struktur baru: ringkasan cakupan + section akun pengelola/personal ter-render dari data server.
+  // Kartu cakupan (tujuan/masa berlaku) kini berada di dalam drawer organisasi yang hanya dirender
+  // saat dibuka di klien, sehingga verifikasinya dilakukan lewat verifikasi browser.
+  assert.match(accountsHtml, /Cakupan lintas-org aktif/, 'kartu ringkasan cakupan aktif harus tampil');
+  assert.match(accountsHtml, /Cakupan lintas-org kedaluwarsa/, 'kartu ringkasan cakupan kedaluwarsa harus tampil');
+  assert.match(accountsHtml, /Akun pengelola/, 'section akun pengelola harus tampil');
+  assert.match(accountsHtml, /Akun personal/, 'section akun personal harus tampil');
 });
 
 /* ---------- 4. Log organisasi (NEW-UX-D) ---------- */
@@ -251,4 +269,63 @@ test('NEW-UX-D: kolom aktor log organisasi menampilkan nama anggota, ID untuk ak
   const outsider = cells(row(html, 'Ubah akun'))[1]!;
   assert.equal(text(outsider), ADMIN.id, 'Aktor di luar daftar anggota tampil sebagai ID');
   assert.match(outsider, /font-mono/);
+});
+
+
+test('PR30: saveGrants memakai satu PUT bulk transaksional dengan account_id pada setiap baris', async (t) => {
+  const grantCalls: Array<{ url: string; body: unknown }> = [];
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('/admin/grants')) {
+      grantCalls.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null });
+      return Response.json({ data: { ok: true } });
+    }
+    return Response.json({ data: BOOTSTRAP });
+  });
+
+  await store.saveGrants({
+    [GRANT.id]: { read: false, export: true, text: false },
+  });
+  assert.equal(grantCalls.length, 1, 'satu batch bulk, bukan PUT berurutan per akun');
+  assert.ok(grantCalls[0]!.url.endsWith('/api/v1/admin/grants'), grantCalls[0]!.url);
+  const rows = (grantCalls[0]!.body as { grants: Array<Record<string, unknown>> }).grants;
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]?.account_id, CREATOR.id);
+  assert.equal(rows[0]?.survey_id, SURVEY.id);
+  assert.equal(rows[0]?.can_read_individual, false);
+  assert.equal(rows[0]?.can_export, true);
+});
+
+
+test('PR30: helper retry mengekstrak event terbaru dari error terstruktur dan menolak payload asing', () => {
+  const fresh = { ...EVENTS[1]!, attempts: 2, status: 'failed' };
+  const error = new ApiError(409, { error: 'gagal', code: 'not_delivery_event', details: { event: fresh } });
+  assert.equal(integrationEventFromApiError(error)?.id, fresh.id);
+  assert.equal(integrationEventFromApiError(new ApiError(409, { error: 'gagal', code: 'not_delivery_event', details: { event: { id: 'x' } } })), null);
+  assert.equal(integrationEventFromApiError(new Error('gagal')), null);
+});
+
+
+test('PR30 tahap 3: mutasi grant yang berhasil tidak dianggap gagal ketika refresh bootstrap gagal', async (t) => {
+  let bootstrapAttempts = 0;
+  t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+    const url = String(input);
+    if (url.includes('/admin/grants')) return Response.json({ data: { ok: true } });
+    if (url.includes('/bootstrap')) {
+      bootstrapAttempts += 1;
+      return Response.json({ error: 'snapshot tidak tersedia', code: 'test_refresh_failure' }, { status: 500 });
+    }
+    return Response.json({ data: BOOTSTRAP });
+  });
+
+  const outcome = await store.saveGrants({
+    [GRANT.id]: { read: false, export: true, text: false },
+  }).then(() => 'tersimpan', (error: unknown) => error);
+  assert.equal(outcome, 'tersimpan', 'kegagalan refresh tidak boleh membuat mutasi yang sudah ditulis menjadi reject');
+  assert.equal(bootstrapAttempts, 1);
+
+  const warning = render(StaleDataWarning, '/admin/accounts');
+  assert.match(warning, /Perubahan terakhir sudah tersimpan/);
+  assert.match(warning, /Segarkan data/);
+  assert.match(warning, /role="alert"/);
 });

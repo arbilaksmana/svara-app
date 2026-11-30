@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
 import { randomBytes, scryptSync } from 'node:crypto';
 import { once } from 'node:events';
 import type { Server } from 'node:http';
 import { after, before, test } from 'node:test';
-import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
+import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
@@ -12,7 +13,7 @@ process.env.SEED_PASSWORD = 'SvaraDemo123!';
 const { app } = await import('../app.ts');
 const { get } = await import('../db.ts');
 const { seedDemoIfEmpty } = await import('../seed-data.ts');
-const { hashPassword, parseCookies, rateLimitBucketCount, resetRateLimits, trustProxySetting, verifyPassword } = await import('../security.ts');
+const { hashPassword, parseCookies, rateLimitBucketCount, resetRateLimits, sessionCookieName, trustProxySetting, verifyPassword } = await import('../security.ts');
 
 const DEMO_PASSWORD = 'SvaraDemo123!';
 
@@ -186,6 +187,71 @@ test('SEC-13: tanpa TRUST_PROXY, X-Forwarded-Proto dari klien tidak memberi Secu
     app.set('trust proxy', trustProxy);
     if (previous === undefined) delete process.env.COOKIE_SECURE;
     else process.env.COOKIE_SECURE = previous;
+  }
+});
+
+test('SESSION_COOKIE_NAME divalidasi ketat dengan default tetap svara_session', () => {
+  assert.equal(sessionCookieName({}), 'svara_session');
+  assert.equal(sessionCookieName({ SESSION_COOKIE_NAME: '  svara_session_3101  ' }), 'svara_session_3101');
+  assert.equal(sessionCookieName({ SESSION_COOKIE_NAME: '   ' }), 'svara_session', 'nilai kosong setelah trim berarti default');
+  for (const value of ['nama cookie', 'nama;cookie', 'x'.repeat(65)]) {
+    assert.throws(() => sessionCookieName({ SESSION_COOKIE_NAME: value }), /SESSION_COOKIE_NAME/);
+  }
+});
+
+test('nama cookie sesi bisa dipisah per instance agar instance lokal tidak saling menimpa', async () => {
+  const port = 3294;
+  const child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
+    env: {
+      ...process.env,
+      PORT: String(port),
+      DATABASE_URL: databaseUrl,
+      COOKIE_SECURE: '0',
+      ENABLE_HSTS: '0',
+      NODE_ENV: 'test',
+      SEED_DEMO: '1',
+      SEED_PASSWORD: DEMO_PASSWORD,
+      SESSION_COOKIE_NAME: 'svara_session_3101',
+    },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  child.stdout?.on('data', (chunk) => { output += String(chunk); });
+  child.stderr?.on('data', (chunk) => { output += String(chunk); });
+  try {
+    const base = `http://127.0.0.1:${port}/api/v1`;
+    let ready = false;
+    for (let attempt = 0; attempt < 60; attempt += 1) {
+      try {
+        if ((await fetch(`${base}/health`)).status === 200) {
+          ready = true;
+          break;
+        }
+      } catch {
+        // Server belum mendengarkan; coba lagi singkat.
+      }
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    assert.ok(ready, `server uji tidak siap: ${output}`);
+
+    const loginResponse = await fetch(`${base}/auth/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Svara-Client': 'web' },
+      body: JSON.stringify({ email: 'admin@svara.local', password: DEMO_PASSWORD }),
+    });
+    assert.equal(loginResponse.status, 200, await loginResponse.clone().text());
+    const rawCookie = loginResponse.headers.get('set-cookie') ?? '';
+    assert.match(rawCookie, /^svara_session_3101=/, 'instance memakai nama cookie dari env');
+    const cookie = rawCookie.split(';')[0]!;
+
+    const valid = await fetch(`${base}/auth/me`, { headers: { Cookie: cookie } });
+    assert.equal(valid.status, 200, 'cookie dengan nama instance terbaca');
+    const defaultName = await fetch(`${base}/auth/me`, {
+      headers: { Cookie: cookie.replace('svara_session_3101=', 'svara_session=') },
+    });
+    assert.equal(defaultName.status, 401, 'token yang sama tidak dibaca lewat nama cookie instance lain');
+  } finally {
+    child.kill();
   }
 });
 

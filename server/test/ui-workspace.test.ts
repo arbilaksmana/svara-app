@@ -6,12 +6,16 @@ import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
 import { CreatorListPage, PublishPage } from '../../src/screens/CreatorCore.tsx';
 import { HistoryPage, ResultsPage, SharePage } from '../../src/screens/CreatorData.tsx';
-import { AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage } from '../../src/screens/Admin.tsx';
+import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
+import { DataTable } from '../../src/components/data-table.tsx';
+import { TooltipProvider } from '../../src/components/ui/tooltip.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import * as store from '../../src/lib/store.ts';
 import type { BootstrapData, DataRequest } from '../../src/lib/api.ts';
-import type { Account, OrgAuditRow, OrgInvitation, OrgMember, OrgProfile, PublicLink, Survey, SurveyVersion } from '../../src/lib/types.ts';
+import type { AccessGrant, Account, OrgAuditRow, OrgInvitation, OrgMember, OrgProfile, PublicLink, Survey, SurveyVersion } from '../../src/lib/types.ts';
+import { countDirtyGrantDrafts, mergeGrantDrafts, newGrantScopeProblem, serverGrantPermissions } from '../../src/lib/grant-drafts.ts';
+import { crossBorderTransferText, effectiveGrantAccess, isCrossOrgGrant } from '../../src/lib/access-insights.ts';
 import { surveys, versions } from '../../src/lib/fixtures/surveys.ts';
 
 const unexpectedNavigation = () => { throw new Error('Render tidak boleh melakukan navigasi'); };
@@ -88,7 +92,7 @@ const ORG_EMPTY_COPY = /Belum ada anggota|Belum ada kode undangan|Belum ada akti
 const ORG_PROFILE: OrgProfile = {
   id: 'org_smk', organization_name: 'SMK Contoh', organization_type: 'school',
   policy_url: 'https://contoh.test/privasi', terms_url: 'https://contoh.test/ketentuan',
-  retention_days: 365, data_request_contact: 'dpo@contoh.test', cross_border_transfer: 0, notice_version: '1.0',
+  retention_days: 365, data_request_contact: 'dpo@contoh.test', cross_border_transfer: null, notice_version: '1.0',
 };
 const ORG_MEMBERS: OrgMember[] = [
   { id: 'u_anggota', email: 'anggota@contoh.test', display_name: 'Anggota Creator', role: 'creator', status: 'active', created_at: '2026-11-01T01:00:00Z' },
@@ -150,6 +154,7 @@ test('UIX-18/UIX-20: Coba lagi yang berhasil memulihkan data dan peran anggota m
   const html = renderOrg();
   assert.doesNotMatch(html, /gagal dimuat/);
   assert.match(html, /Simpan profil/);
+  assert.match(html, /Belum diputuskan/, 'cross_border_transfer null tidak boleh tampil sebagai Tidak');
   assert.match(row(html, 'Anggota Creator'), /<td\b[^>]*>Creator<\/td>/);
   assert.match(row(html, 'Admin Sekolah'), /<td\b[^>]*>Admin organisasi<\/td>/);
   assert.match(row(html, 'Admin Sekolah'), /Dinonaktifkan/);
@@ -294,7 +299,8 @@ test('UIX-20: pemilih peran akun memakai label manusiawi, bukan enum mentah', as
     account: SUPER_ADMIN,
     accounts: [
       SUPER_ADMIN,
-      { id: 'u_creator', display_name: 'Creator Lapangan', role: 'creator', status: 'active', organization_id: 'org_smk' },
+      // Akun personal (tanpa organisasi) dirender langsung di halaman; anggota organisasi berada di dalam drawer.
+      { id: 'u_creator', display_name: 'Creator Lapangan', role: 'creator', status: 'active', organization_id: null },
       { id: 'u_admin_org', display_name: 'Admin Sekolah', role: 'org_admin', status: 'suspended', organization_id: 'org_smk' },
     ],
   });
@@ -312,6 +318,42 @@ test('UIX-20: pemilih peran akun memakai label manusiawi, bukan enum mentah', as
   for (const name of ['Super Admin', 'Creator Lapangan', 'Admin Sekolah']) {
     assert.match(html, new RegExp(`aria-label="Peran ${name}"`), `Pemilih peran ${name} punya label aksesibel`);
   }
+});
+
+const AccountDataTable = DataTable<Account, unknown>;
+
+test('UIX-20: anggota creator organisasi punya aksi keluar organisasi yang bernama aksesibel', () => {
+  const creator: Account = {
+    id: 'u_creator_org', display_name: 'Creator Organisasi', role: 'creator', status: 'active', organization_id: 'org_smk',
+  };
+  const orgAdmin: Account = {
+    id: 'u_orgadmin', display_name: 'Admin Sekolah', role: 'org_admin', status: 'active', organization_id: 'org_smk',
+  };
+  const columns = accountColumns({
+    organizations: [{ id: 'org_smk', name: 'SMK Contoh', organization_type: 'school' }],
+    grantCounts: {},
+    sessionId: 'u_super',
+    accountBusy: null,
+    mutationsBlocked: false,
+    onChangeRole: () => undefined,
+    onChangeOrganization: () => undefined,
+    onToggleStatus: () => undefined,
+    includeOrganization: false,
+    onRemoveOrganization: () => undefined,
+  });
+
+  const html = render(createElement(TooltipProvider, null,
+    createElement(AccountDataTable, {
+      columns,
+      data: [creator, orgAdmin],
+      caption: 'Anggota organisasi uji',
+      emptyMessage: 'Tidak ada anggota',
+      compact: true,
+    })), '/admin/accounts');
+
+  assert.match(html, /aria-label="Keluarkan Creator Organisasi dari organisasi"/);
+  assert.doesNotMatch(html, /aria-label="Keluarkan Admin Sekolah dari organisasi"/, 'org_admin tidak boleh dikeluarkan tanpa mengubah perannya dulu');
+  assert.match(html, /aria-label="Nonaktifkan Creator Organisasi"/, 'aksi status anggota harus tetap tersedia');
 });
 
 test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bukan ISO', async (t) => {
@@ -345,4 +387,102 @@ test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bu
   assert.doesNotMatch(first, ISO_DATE, 'Riwayat versi tidak boleh menampilkan tanggal ISO');
   assert.match(first, /3 November 2026 pukul 10\.00 WIB/);
   assert.match(first, /10 November 2026 pukul 12\.30 WIB/);
+});
+
+test('PR30: sinkronisasi ulang grant mempertahankan draft dirty dan membersihkan baris bersih', () => {
+  const grant: AccessGrant = {
+    id: 'g_unit', account_id: 'u_target', survey_id: 's_unit',
+    can_read_individual: true, can_export: false, can_read_free_text: false,
+    purpose: 'Uji', expires_at: null,
+  };
+  const server = serverGrantPermissions(grant);
+  const merged = mergeGrantDrafts([grant], {
+    g_unit: { ...server, export: true },
+    g_lama_dihapus: { read: false, export: true, text: true },
+  }, new Set(['g_unit']));
+  assert.deepEqual(merged.g_unit, { read: true, export: true, text: false }, 'draft dirty tetap ada setelah re-sync');
+  assert.equal(merged.g_lama_dihapus, undefined, 'draft untuk grant yang sudah tidak ada tidak dipertahankan');
+  assert.equal(countDirtyGrantDrafts([grant], merged), 1);
+
+  const cleanResync = mergeGrantDrafts([grant], { g_unit: { read: false, export: false, text: false } }, new Set());
+  assert.deepEqual(cleanResync.g_unit, server, 'baris yang tidak dirty mengikuti nilai server terbaru');
+  assert.equal(countDirtyGrantDrafts([grant], cleanResync), 0);
+});
+
+test('PR30: validasi cakupan baru menolak owner, org_admin se-organisasi, dan duplikat', () => {
+  const surveyRow = { id: 's_unit', owner_id: 'u_owner', organization_id: 'org_a' };
+  const grant: AccessGrant = {
+    id: 'g_existing', account_id: 'u_target', survey_id: 's_unit',
+    can_read_individual: true, can_export: false, can_read_free_text: false,
+    purpose: 'Uji', expires_at: null,
+  };
+  assert.equal(newGrantScopeProblem({ id: 'u_owner', role: 'creator', organization_id: 'org_a' }, surveyRow, []), 'owner_redundant');
+  assert.equal(newGrantScopeProblem({ id: 'u_orgadmin', role: 'org_admin', organization_id: 'org_a' }, surveyRow, []), 'org_admin_redundant');
+  assert.equal(newGrantScopeProblem({ id: 'u_target', role: 'creator', organization_id: null }, surveyRow, [grant]), 'duplicate');
+  assert.equal(newGrantScopeProblem({ id: 'u_lain', role: 'creator', organization_id: 'org_a' }, surveyRow, []), null);
+});
+
+
+test('PR30 tahap 3: akses efektif grant membedakan metadata, agregat, individual, dan ekspor sesuai pengaturan', () => {
+  const noFlags = { can_read_individual: false, can_export: false, can_read_free_text: false };
+  assert.equal(effectiveGrantAccess(noFlags, { allowResults: false, allowIndividual: false }), 'Metadata');
+  assert.equal(effectiveGrantAccess(noFlags, { allowResults: true, allowIndividual: false }), 'Metadata · Agregat');
+
+  const limited = effectiveGrantAccess(
+    { can_read_individual: true, can_export: true, can_read_free_text: true },
+    { allowResults: true, allowIndividual: false },
+  );
+  assert.equal(limited, 'Metadata · Agregat · Ekspor kodebook', 'allowIndividual=false tidak boleh menyatakan akses individual/ekspor data');
+  assert.ok(!limited.includes('Jawaban individual'));
+  assert.ok(!limited.includes('Teks bebas'), 'teks bebas tidak efektif tanpa akses individual');
+
+  assert.equal(
+    effectiveGrantAccess(
+      { can_read_individual: true, can_export: true, can_read_free_text: true },
+      { allowResults: false, allowIndividual: true },
+    ),
+    'Metadata · Jawaban individual · Teks bebas · Ekspor data',
+  );
+});
+
+test('PR30 tahap 3: cakupan lintas organisasi hanya dihitung bila survei organisasi dan pemegang grant berbeda organisasi', () => {
+  const grant = { survey_id: 's_org' };
+  const orgSurvey = { organization_id: 'org_a' };
+  assert.equal(isCrossOrgGrant(grant, { organization_id: 'org_b' }, orgSurvey), true);
+  assert.equal(isCrossOrgGrant(grant, { organization_id: null }, orgSurvey), true);
+  assert.equal(isCrossOrgGrant(grant, undefined, orgSurvey), false, 'akun yang tidak diketahui tidak dapat dibuktikan lintas-org');
+  assert.equal(isCrossOrgGrant(grant, { organization_id: 'org_a' }, orgSurvey), false);
+  assert.equal(isCrossOrgGrant(grant, { organization_id: 'org_b' }, { organization_id: null }), false, 'survei personal tidak punya batas organisasi untuk dilintasi');
+  assert.equal(isCrossOrgGrant({ survey_id: null }, { organization_id: 'org_b' }, orgSurvey), false, 'grant warisan tanpa survei tidak dapat diklasifikasikan sebagai lintas-org');
+});
+
+
+test('PR30 tahap 3: cross_border_transfer null adalah belum diisi, bukan Tidak', () => {
+  assert.equal(crossBorderTransferText(null), 'Belum diisi');
+  assert.equal(crossBorderTransferText(undefined), 'Belum diisi');
+  assert.equal(crossBorderTransferText(0), 'Tidak');
+  assert.equal(crossBorderTransferText(1), 'Ya');
+});
+
+
+test('PR30 tahap 3: checkbox dan label tabel izin memiliki hit-area memadai', () => {
+  const account: Account = { id: 'u_target', display_name: 'Petugas Uji', role: 'creator', status: 'active', organization_id: null };
+  const survey: Survey = { ...baseSurvey, id: 's_grant_ui', owner_id: 'u_owner', title: 'Survei Hit Area' };
+  const grant: AccessGrant = {
+    id: 'g_hit_area', account_id: account.id, survey_id: survey.id,
+    can_read_individual: true, can_export: false, can_read_free_text: false,
+    purpose: 'Uji hit area', expires_at: null,
+  };
+  const GrantDataTable = DataTable<AccessGrant, unknown>;
+  const html = render(createElement(TooltipProvider, null,
+    createElement(GrantDataTable, {
+      columns: grantColumns({
+        accounts: [account], surveys: [survey], grants: {},
+        onToggle: () => undefined, onRevoke: () => undefined,
+        revokeBusyId: null, revokeDisabled: false,
+      }),
+      data: [grant], caption: 'Cakupan uji', emptyMessage: 'Kosong', compact: true,
+    })), '/admin/accounts');
+  assert.match(html, /<button(?=[^>]*id="g_hit_area-read")(?=[^>]*class="[^"]*size-6)[^>]*>/, 'checkbox berukuran minimal 24px');
+  assert.match(html, /<label(?=[^>]*for="g_hit_area-read")(?=[^>]*class="[^"]*min-h-11)[^>]*>/, 'label punya hit-area 44px');
 });

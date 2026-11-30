@@ -214,6 +214,14 @@ export interface OrganizationSummary {
   id: string;
   name: string;
   organization_type: OrganizationType;
+  /** Field profil lengkap hanya ada pada payload bootstrap super_admin. */
+  policy_url?: string;
+  terms_url?: string;
+  retention_days?: number | null;
+  data_request_contact?: string | null;
+  cross_border_transfer?: number | null;
+  notice_version?: string;
+  created_at?: string;
 }
 
 export interface OrgProfile {
@@ -305,6 +313,8 @@ export interface AccessGrant {
   can_read_individual: boolean;
   can_export: boolean;
   can_read_free_text: boolean;
+  purpose: string | null;
+  expires_at: string | null;
 }
 
 export type IntegrationTarget = 'module_13' | 'module_15';
@@ -321,6 +331,7 @@ export interface IntegrationEvent {
   simulated: boolean;
   response_id?: string | null;
   last_error?: string | null;
+  payload?: string | null;
 }
 
 /** Notice yang tampil untuk satu survei; sumbernya kebijakan organisasi survei atau platform. */

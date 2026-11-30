@@ -65,6 +65,7 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
       ['u_creator_b', 'creator.b@svara.local', 'Sinta Maharani', 'creator', 'active', SEED_PASSWORD, 'org_perpus'],
       ['u_petugas', 'officer@svara.local', 'Dedi Kurniawan', 'creator', 'active', SEED_PASSWORD, 'org_smk'],
       ['u_orgadmin', 'orgadmin@svara.local', 'Maya Kusuma', 'org_admin', 'active', SEED_PASSWORD, 'org_smk'],
+      ['u_personal', 'personal@svara.local', 'Raka Pradana', 'creator', 'active', SEED_PASSWORD, null],
       ['u_nonaktif', 'suspended@svara.local', 'Bayu Setiawan', 'creator', 'suspended', SEED_PASSWORD, null],
     ];
     for (const [id, email, name, role, status, password, organizationId] of accounts) {
@@ -525,19 +526,18 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
       );
     }
 
+    // Konsisten dengan akses nyata: pemilik survei dan org_admin sudah mengelola semua survei lingkupnya
+    // (canManageSurvey), jadi cakupan hanya diberikan kepada creator biasa yang bukan pemiliknya.
+    // g_02 aktif untuk keperluan demo; g_04 sengaja kedaluwarsa lintas organisasi agar jalur grant
+    // kedaluwarsa tetap terwakili di data seed.
     const grants: Array<[string, string, string, boolean, boolean, boolean]> = [
-      ['g_01', 'u_creator_a', 's_demo1', false, true, false],
       ['g_02', 'u_petugas', 's_demo1', true, true, true],
-      ['g_03', 'u_creator_b', 's_demo3', false, false, false],
-      ['g_04', 'u_creator_a', 's_demo2', false, true, false],
+      ['g_04', 'u_creator_b', 's_demo1', true, true, false],
     ];
-    // BR-06: data demo mencatat pemberi, tujuan, dan masa berlaku. g_04 kedaluwarsa agar jalur grant
-    // kedaluwarsa ikut terwakili di data seed; sisa kolom bermakna untuk setiap baris.
+    // BR-06: data demo mencatat pemberi, tujuan, dan masa berlaku.
     const grantProvenance: Record<string, { purpose: string; expiresAt: string | null }> = {
-      g_01: { purpose: 'Ekspor hasil survei organisasi', expiresAt: '2027-12-31T00:00:00Z' },
       g_02: { purpose: 'Pendampingan pengisian kelas uji', expiresAt: '2027-12-31T00:00:00Z' },
-      g_03: { purpose: 'Tinjauan mutu lintas sekolah', expiresAt: '2027-12-31T00:00:00Z' },
-      g_04: { purpose: 'Evaluasi perpustakaan (berakhir)', expiresAt: '2026-01-01T00:00:00Z' },
+      g_04: { purpose: 'Tinjauan mutu lintas sekolah', expiresAt: '2026-01-01T00:00:00Z' },
     };
     for (const [id, account, surveyId, read, exportData, text] of grants) {
       const provenance = grantProvenance[id]!;

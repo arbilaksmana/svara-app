@@ -48,6 +48,8 @@ async function hydrateOfficer(mock: TestContext['mock'], canReadFreeText: boolea
       survey_id: grantedSurvey.id,
       can_read_individual: true,
       can_export: false,
+      purpose: 'Pendampingan pengisian kelas uji',
+      expires_at: null,
       can_read_free_text: canReadFreeText,
     }],
     accounts: [], organizations: [], auditLogs: [], integrationEvents: [], dataRequests: [], serverTime: '2026-11-21T00:00:00Z',

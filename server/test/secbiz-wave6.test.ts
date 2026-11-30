@@ -442,9 +442,12 @@ test('BR-06/SEC-14: grant lintas tenant mencatat pemberi, tujuan, dan kedaluwars
     "SELECT metadata FROM audit_logs WHERE action = 'Ubah izin akses' AND account_id = 'u_admin' ORDER BY at DESC LIMIT 1",
   );
   const rawMeta: unknown = JSON.parse(latestAudit.rows[0]?.metadata ?? 'null');
-  const meta = rawMeta as { grants?: Array<{ survey_id: string | null; purpose: string | null; expires_at: string | null; granted_by: string }> };
+  const meta = rawMeta as { grants?: Array<{ survey_id: string | null; can_read_individual: boolean; can_export: boolean; can_read_free_text: boolean; purpose: string | null; expires_at: string | null; granted_by: string }> };
   assert.deepEqual(meta.grants?.find((grant) => grant.survey_id === surveyId), {
     survey_id: surveyId,
+    can_read_individual: true,
+    can_export: false,
+    can_read_free_text: false,
     purpose,
     expires_at: future,
     granted_by: 'u_admin',
@@ -526,26 +529,33 @@ test('SEC-09: kode undangan tidak dapat ditebak dan resolver tidak menyajikan to
 });
 
 test('BR-06/SEC-14: grant seed membawa pemberi dan tujuan; super admin tidak diberi grant', async () => {
-  // Seed demo ditulis dengan provenance yang sama seperti API, dan bootstrap hanya membawa grant milik
-  // akun itu sendiri (SEC-15): super admin tidak pernah menerima grant milik akun lain.
+  // Seed demo ditulis dengan provenance yang sama seperti API. Bootstrap super admin membawa seluruh
+  // grant non-super-admin agar layar akun dapat meninjaunya; akun biasa tetap hanya menerima grant
+  // miliknya sendiri (SEC-15) dan super admin tidak pernah diberi grant untuk dirinya.
   const admin = await session('admin@svara.local');
   const creator = await session('creator.b@svara.local');
   const adminBootstrap = data<{ grants: Array<{ account_id: string }> }>(await call('/bootstrap', { cookie: admin }));
-  assert.deepEqual(adminBootstrap.grants, []);
+  assert.ok(adminBootstrap.grants.length > 0, 'bootstrap super admin memuat grant seluruh akun non-super-admin');
+  assert.ok(
+    adminBootstrap.grants.every((grant) => grant.account_id !== 'u_admin'),
+    'super admin tidak pernah menerima grant untuk dirinya sendiri',
+  );
   const own = data<{ grants: Array<{ survey_id: string; purpose: string | null; granted_by: string | null; expires_at: string | null }> }>(
     await call('/bootstrap', { cookie: creator }),
   );
-  // s_demo3 milik creator.b (org_perpus); grant g_03 adalah grant lintas sekolah yang dibatasi waktunya.
-  const seeded = own.grants.find((grant) => grant.survey_id === 's_demo3');
+  // Seed hanya memberi cakupan kepada creator non-pemilik: creator.b (org_perpus) punya satu grant
+  // lintas organisasi ke survei org_smk yang sengaja kedaluwarsa — barisnya terbaca beserta
+  // pemberi dan tujuannya, tetapi tidak lagi memberi izin apa pun.
+  assert.equal(own.grants.length, 1, 'creator.b hanya menerima satu grant seed');
+  const expiredGrant = own.grants.find((grant) => grant.survey_id === 's_demo1');
   assert.deepEqual(
-    { purpose: seeded?.purpose, granted_by: seeded?.granted_by },
+    { purpose: expiredGrant?.purpose, granted_by: expiredGrant?.granted_by },
     { purpose: 'Tinjauan mutu lintas sekolah', granted_by: 'u_admin' },
   );
-  const { get: dbGet } = await import('../db.ts');
-  console.log('DBG owner', await dbGet('SELECT owner_id, organization_id FROM surveys WHERE id = ?', 's_demo2'));
-  // g_04 sengaja kedaluwarsa: barisnya terbaca, tetapi tidak lagi memberi izin apa pun.
-  const expiredGrant = own.grants.find((grant) => grant.survey_id === 's_demo3');
-  assert.ok(expiredGrant && expiredGrant.expires_at, 'grant kedaluwarsa tetap terbaca beserta tanggalnya');
+  assert.ok(
+    expiredGrant?.expires_at && Date.parse(expiredGrant.expires_at) <= Date.now(),
+    'grant kedaluwarsa tetap terbaca beserta tanggalnya',
+  );
   const expired = await call('/surveys/s_demo1/responses?version=v_demo1_1', { cookie: creator });
   assert.equal(expired.status, 403, 'grant kedaluwarsa tidak memberi akses jawaban individual');
 });

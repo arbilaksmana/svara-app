@@ -42,7 +42,7 @@ import {
   closeVersion,
   createInvitation,
   localGrantsFor,
-  refreshBootstrap,
+  refreshAfterWrite,
   revokeInvitation,
   saveSettings,
   surveyNoticeOf,
@@ -91,7 +91,7 @@ export function SharePage({ id }: { id: string }) {
       .then((issued) => {
         setPrintedLink(issued.token);
         notify('Token tautan umum baru diterbitkan; tautan lama tidak berlaku lagi.');
-        return refreshBootstrap();
+        return refreshAfterWrite();
       })
       .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Token gagal diterbitkan.', 'danger'))
       .finally(() => setPrintBusy(false));

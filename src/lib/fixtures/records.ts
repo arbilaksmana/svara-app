@@ -111,9 +111,9 @@ export const accounts: Account[] = [
 
 /** Izin baca individual, ekspor, dan teks bebas dipisah (PRD §3 / §9.1). */
 export const accessGrants: AccessGrant[] = [
-  { id: 'g_01', account_id: 'u_creator_a', survey_id: 's_demo1', can_read_individual: false, can_export: true, can_read_free_text: false },
-  { id: 'g_02', account_id: 'u_petugas', survey_id: 's_demo1', can_read_individual: true, can_export: true, can_read_free_text: true },
-  { id: 'g_03', account_id: 'u_creator_b', survey_id: 's_demo3', can_read_individual: false, can_export: false, can_read_free_text: false },
+  { id: 'g_01', account_id: 'u_creator_a', survey_id: 's_demo1', can_read_individual: false, can_export: true, can_read_free_text: false, purpose: 'Ekspor hasil survei organisasi', expires_at: '2027-12-31T00:00:00Z' },
+  { id: 'g_02', account_id: 'u_petugas', survey_id: 's_demo1', can_read_individual: true, can_export: true, can_read_free_text: true, purpose: 'Pendampingan pengisian kelas uji', expires_at: '2027-12-31T00:00:00Z' },
+  { id: 'g_03', account_id: 'u_creator_b', survey_id: 's_demo3', can_read_individual: false, can_export: false, can_read_free_text: false, purpose: 'Tinjauan mutu lintas sekolah', expires_at: null },
 ];
 
 export const integrationEvents: IntegrationEvent[] = [

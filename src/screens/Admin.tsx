@@ -1,6 +1,12 @@
 "use client";
 
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+  type ReactNode,
+} from "react";
 import { Shell } from "../components/Shell";
 import {
   ActionLink,
@@ -8,7 +14,8 @@ import {
   Spinner,
 } from "../components/ui";
 import { Alert, AlertDescription, AlertTitle } from "../components/ui/alert";
-import { CheckboxField } from "../components/ui/checkbox";
+import { Checkbox, CheckboxField } from "../components/ui/checkbox";
+import { Label } from "../components/ui/label";
 import {
   Dialog,
   DialogContent,
@@ -76,7 +83,15 @@ import {
   ChartTooltip,
   ChartTooltipContent,
 } from "../components/ui/chart";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+} from "../components/ui/sheet";
 import { DataTable } from "../components/data-table";
+import { StaleDataWarning } from "../components/StaleDataWarning";
 import { Plus } from "runeicons-react/icons/Plus";
 import { ChartBar } from "runeicons-react/icons/ChartBar";
 import { ChartLine } from "runeicons-react/icons/ChartLine";
@@ -87,8 +102,10 @@ import { ShieldCheck } from "runeicons-react/icons/ShieldCheck";
 import { Check } from "runeicons-react/icons/Check";
 import { UserMinus } from "runeicons-react/icons/UserMinus";
 import { UserPlus } from "runeicons-react/icons/UserPlus";
+import { LogOut } from "runeicons-react/icons/LogOut";
 import { Eye } from "runeicons-react/icons/Eye";
 import { EyeClosed } from "runeicons-react/icons/EyeClosed";
+import { Trash2 } from "runeicons-react/icons/Trash2";
 import { withIconClass } from "../components/rune-icon";
 import {
   cancelAdminStatsLoad,
@@ -98,6 +115,7 @@ import {
   loadBootstrap,
   loadDataRequests,
   replayEvent,
+  refreshAfterWrite,
   refreshBootstrap,
   saveGrants,
   setIntegrationNote,
@@ -105,12 +123,21 @@ import {
   type AdminData,
 } from "../lib/store";
 import {
+  countDirtyGrantDrafts,
+  mergeGrantDrafts,
+  newGrantScopeProblem,
+  type GrantPermissions,
+} from "../lib/grant-drafts";
+import { crossBorderTransferText, effectiveGrantAccess, isCrossOrgGrant } from "../lib/access-insights";
+import {
   adminCreateOrganization,
   adminSaveAccount,
   adminSaveGrants,
   ApiError,
   getPlatformProfile,
   savePlatformProfile,
+  fetchIntegrationEvents,
+  integrationEventFromApiError,
   updateDataRequest,
   type AdminStats,
   type ChartRange,
@@ -130,6 +157,7 @@ import {
   ROLE_LABEL,
 } from "../lib/labels";
 import type {
+  AccessGrant,
   Account,
   AuditLog,
   AuditOutcome,
@@ -148,11 +176,13 @@ const AccountsIcon = withIconClass(Users);
 const ActiveAccountsIcon = withIconClass(ShieldCheck);
 const SuspendedAccountsIcon = withIconClass(UserMinus);
 const ActivatedAccountsIcon = withIconClass(UserPlus);
+const RemoveOrganizationIcon = withIconClass(LogOut);
 const ActiveStatusIcon = withIconClass(Check);
 const EyeIcon = withIconClass(Eye);
 const EyeClosedIcon = withIconClass(EyeClosed);
 const OrganizationsIcon = withIconClass(Group);
 const PendingIcon = withIconClass(Clock);
+const TrashIcon = withIconClass(Trash2);
 
 /**
  * Dialog modal bawaan browser: fokus terperangkap, Esc menutup, dan latar
@@ -258,7 +288,7 @@ function initials(name: string): string {
 }
 
 /** Kolom daftar akun: identitas ber-avatar, select peran/organisasi, status, jumlah cakupan, dan aksi status. */
-function accountColumns({
+export function accountColumns({
   organizations,
   grantCounts,
   sessionId,
@@ -267,6 +297,8 @@ function accountColumns({
   onChangeRole,
   onChangeOrganization,
   onToggleStatus,
+  includeOrganization = true,
+  onRemoveOrganization,
 }: {
   organizations: OrganizationSummary[];
   /** Jumlah grant baca/ekspor per ID akun, dihitung sekali oleh pemanggil. */
@@ -277,6 +309,9 @@ function accountColumns({
   onChangeRole: (accountId: string, displayName: string, chosen: string) => void;
   onChangeOrganization: (accountId: string, displayName: string, chosen: string) => void;
   onToggleStatus: (accountId: string, displayName: string, current: string) => void;
+  /** False: tanpa kolom Organisasi, untuk tabel anggota di dalam drawer satu organisasi. */
+  includeOrganization?: boolean;
+  onRemoveOrganization?: (account: Account) => void;
 }): ColumnDef<Account>[] {
   return [
     {
@@ -339,46 +374,50 @@ function accountColumns({
         );
       },
     },
-    {
-      accessorKey: "organization_id",
-      header: "Organisasi",
-      cell: ({ row }) => {
-        const account = row.original;
-        return (
-          <Select
-            value={account.organization_id ?? "__none"}
-            onValueChange={(value) =>
-              onChangeOrganization(
-                account.id,
-                account.display_name,
-                value === "__none" ? "" : value,
-              )
-            }
-            disabled={
-              accountBusy === account.id ||
-              sessionId === account.id ||
-              mutationsBlocked ||
-              account.role === "super_admin"
-            }
-          >
-            <SelectTrigger
-              aria-label={`Organisasi ${account.display_name}`}
-              className="h-11 w-56"
-            >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="__none">Tanpa organisasi</SelectItem>
-              {organizations.map((organization) => (
-                <SelectItem key={organization.id} value={organization.id}>
-                  {organization.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        );
-      },
-    },
+    ...(includeOrganization
+      ? [
+          {
+            accessorKey: "organization_id",
+            header: "Organisasi",
+            cell: ({ row }) => {
+              const account = row.original;
+              return (
+                <Select
+                  value={account.organization_id ?? "__none"}
+                  onValueChange={(value) =>
+                    onChangeOrganization(
+                      account.id,
+                      account.display_name,
+                      value === "__none" ? "" : value,
+                    )
+                  }
+                  disabled={
+                    accountBusy === account.id ||
+                    sessionId === account.id ||
+                    mutationsBlocked ||
+                    account.role === "super_admin"
+                  }
+                >
+                  <SelectTrigger
+                    aria-label={`Organisasi ${account.display_name}`}
+                    className="h-11 w-56"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none">Tanpa organisasi</SelectItem>
+                    {organizations.map((organization) => (
+                      <SelectItem key={organization.id} value={organization.id}>
+                        {organization.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              );
+            },
+          } satisfies ColumnDef<Account>,
+        ]
+      : []),
     {
       accessorKey: "status",
       header: "Status",
@@ -417,38 +456,66 @@ function accountColumns({
       cell: ({ row }) => {
         const account = row.original;
         return (
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <BusyButton
-                variant="ghost"
-                size="icon"
-                className={
-                  account.status === "active"
-                    ? "text-destructive hover:bg-destructive/10 hover:text-destructive"
-                    : "text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
-                }
-                aria-label={`${account.status === "active" ? "Nonaktifkan" : "Aktifkan"} ${account.display_name}`}
-                loading={accountBusy === account.id}
-                disabled={
-                  accountBusy === account.id ||
-                  sessionId === account.id ||
-                  mutationsBlocked
-                }
-                onClick={() =>
-                  onToggleStatus(account.id, account.display_name, account.status)
-                }
-              >
-                {account.status === "active" ? (
-                  <SuspendedAccountsIcon className="size-4" />
-                ) : (
-                  <ActivatedAccountsIcon className="size-4" />
-                )}
-              </BusyButton>
-            </TooltipTrigger>
-            <TooltipContent side="left">
-              {account.status === "active" ? "Nonaktifkan akun" : "Aktifkan akun"}
-            </TooltipContent>
-          </Tooltip>
+          <div className="flex items-center gap-1">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <BusyButton
+                  variant="ghost"
+                  size="icon"
+                  className={
+                    account.status === "active"
+                      ? "text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      : "text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
+                  }
+                  aria-label={`${account.status === "active" ? "Nonaktifkan" : "Aktifkan"} ${account.display_name}`}
+                  loading={accountBusy === account.id}
+                  disabled={
+                    accountBusy === account.id ||
+                    sessionId === account.id ||
+                    mutationsBlocked
+                  }
+                  onClick={() =>
+                    onToggleStatus(account.id, account.display_name, account.status)
+                  }
+                >
+                  {account.status === "active" ? (
+                    <SuspendedAccountsIcon className="size-4" />
+                  ) : (
+                    <ActivatedAccountsIcon className="size-4" />
+                  )}
+                </BusyButton>
+              </TooltipTrigger>
+              <TooltipContent side="left">
+                {account.status === "active" ? "Nonaktifkan akun" : "Aktifkan akun"}
+              </TooltipContent>
+            </Tooltip>
+            {onRemoveOrganization &&
+            account.role === "creator" &&
+            account.organization_id !== null ? (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <BusyButton
+                    variant="ghost"
+                    size="icon"
+                    className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    aria-label={`Keluarkan ${account.display_name} dari organisasi`}
+                    loading={accountBusy === account.id}
+                    disabled={
+                      accountBusy === account.id ||
+                      sessionId === account.id ||
+                      mutationsBlocked
+                    }
+                    onClick={() => onRemoveOrganization(account)}
+                  >
+                    <RemoveOrganizationIcon className="size-4" />
+                  </BusyButton>
+                </TooltipTrigger>
+                <TooltipContent side="left">
+                  Keluarkan dari organisasi
+                </TooltipContent>
+              </Tooltip>
+            ) : null}
+          </div>
         );
       },
     },
@@ -534,9 +601,13 @@ export function AdminSummaryPage() {
                       </TabsList>
                     </CardAction>
                   </CardHeader>
-                  <CardContent className="px-2 sm:px-6">
+                  <CardContent className="flex flex-1 flex-col px-2 sm:px-6">
                     {RANGE_OPTIONS.map((option) => (
-                      <TabsContent key={option.value} value={option.value}>
+                      <TabsContent
+                        key={option.value}
+                        value={option.value}
+                        className="flex flex-1 flex-col"
+                      >
                         <ResponsesAreaChart stats={stats} range={option.value} />
                       </TabsContent>
                     ))}
@@ -551,7 +622,7 @@ export function AdminSummaryPage() {
                       Total respons final tiap survei.
                     </CardDescription>
                   </CardHeader>
-                  <CardContent>
+                  <CardContent className="flex flex-1 flex-col">
                     <ResponsesPerSurveyChart stats={stats} />
                   </CardContent>
                 </Card>
@@ -710,13 +781,13 @@ function ResponsesAreaChart({
   const summary = `Respons ${windowLabel} (total ${total}): ${data.map((row) => `${row.label} ${row.responses}`).join(", ")}.`;
   return (
     <>
-      <div role="img" aria-label={summary}>
+      <div role="img" aria-label={summary} className="flex flex-1 flex-col">
         {ready && (
           <ChartContainer
             config={{
               responses: { label: "Respons", color: "var(--color-chart-1)" },
             }}
-            className="aspect-auto h-[250px] w-full"
+            className="aspect-auto min-h-[250px] w-full flex-1"
           >
             <AreaChart
               data={data}
@@ -772,13 +843,13 @@ function ResponsesPerSurveyChart({ stats }: { stats: AdminStats }) {
   const summary = `Respons per survei: ${data.map((row) => `${row.name} ${row.responses}`).join(", ")}.`;
   return (
     <>
-      <div role="img" aria-label={summary}>
+      <div role="img" aria-label={summary} className="flex flex-1 flex-col">
         {ready && (
           <ChartContainer
             config={{
               responses: { label: "Respons", color: "var(--color-chart-2)" },
             }}
-            className="aspect-auto h-64 min-w-[20rem]"
+            className="aspect-auto min-h-64 min-w-[20rem] flex-1"
           >
             <BarChart
               data={data}
@@ -866,7 +937,7 @@ function AdminDataGate({
   children: (data: AdminData) => ReactNode;
 }) {
   const { admin, error } = useStore();
-  if (admin) return <>{children(admin)}</>;
+  if (admin) return <><StaleDataWarning />{children(admin)}</>;
   if (error) {
     return (
       <ErrorState
@@ -908,266 +979,42 @@ export function AuditActor({
 
 /* ---------------- Akun dan izin ---------------- */
 
-export function AdminAccountsPage() {
-  return (
-    <Shell
-      kind="admin"
-      title="Akun dan izin"
-      subtitle="Atur siapa yang boleh membaca jawaban, mengunduh data, dan melihat teks bebas."
-    >
-      <AdminDataGate subject="Akun dan izin">
-        {(data) => <AdminAccountsContent data={data} />}
-      </AdminDataGate>
-    </Shell>
-  );
-}
 
-/** Dipasang setelah data server tersedia, sehingga state awal formulir tidak pernah diisi dari fixture. */
-function AdminAccountsContent({ data }: { data: AdminData }) {
-  const { accounts, accessGrants, organizations, surveys } = data;
-  const { state } = useScreenState("admin-accounts");
-  const notify = useToast();
-  const { grants: storedGrants, session } = useStore();
-  const [accountBusy, setAccountBusy] = useState<string | null>(null);
-  const [grants, setGrants] = useState(() =>
-    Object.fromEntries(
-      accessGrants.map((g) => [
-        g.id,
-        {
-      read: storedGrants[g.id]?.read ?? g.can_read_individual,
-      export: storedGrants[g.id]?.export ?? g.can_export,
-      text: storedGrants[g.id]?.text ?? g.can_read_free_text,
-        },
-      ]),
-    ),
-  );
-  const [saved, setSaved] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [scopeAccount, setScopeAccount] = useState<string | null>(null);
-  const [scopeSurvey, setScopeSurvey] = useState(surveys[0]?.id ?? "");
-  const [scopeRead, setScopeRead] = useState(false);
-  const [scopeExport, setScopeExport] = useState(false);
-  const [scopeText, setScopeText] = useState(false);
-  const [scopeBusy, setScopeBusy] = useState(false);
-  const [orgTypeFilter, setOrgTypeFilter] = useState<"all" | OrganizationType>(
-    "all",
-  );
-  const [orgDialogOpen, setOrgDialogOpen] = useState(false);
-  const [orgForm, setOrgForm] = useState({
-    name: "",
-    organization_type: "school" as OrganizationType,
-    adminName: "",
-    adminEmail: "",
-    adminPassword: "",
-  });
-  const [orgBusy, setOrgBusy] = useState(false);
-  const [orgPasswordVisible, setOrgPasswordVisible] = useState(false);
-  const [orgError, setOrgError] = useState<string | null>(null);
-  const organizationsShown = organizations.filter(
-    (organization) =>
-      orgTypeFilter === "all" ||
-      organization.organization_type === orgTypeFilter,
-  );
-  const grantCounts = accessGrants.reduce<Record<string, number>>(
-    (counts, grant) => ({
-      ...counts,
-      [grant.account_id]: (counts[grant.account_id] ?? 0) + 1,
-    }),
-    {},
-  );
-  const mutationsBlocked = [
-    "loading",
-    "validation",
-    "closed",
-    "permission-denied",
-  ].includes(state);
-  const activeCount = accounts.filter(
-    (account) => account.status === "active",
-  ).length;
+/* ---------- Daftar akun bersama (dipakai pengelola, personal, dan anggota organisasi) ---------- */
 
-  useEffect(() => {
-    setGrants(
-      Object.fromEntries(
-        accessGrants.map((grant) => [
-          grant.id,
-          {
-      read: storedGrants[grant.id]?.read ?? grant.can_read_individual,
-      export: storedGrants[grant.id]?.export ?? grant.can_export,
-      text: storedGrants[grant.id]?.text ?? grant.can_read_free_text,
-          },
-        ]),
-      ),
-    );
-  }, [accessGrants, storedGrants]);
-
-  const changeRole = (
+type AccountListProps = {
+  accounts: AdminData["accounts"];
+  organizations: OrganizationSummary[];
+  grantCounts: Record<string, number>;
+  session: { id: string } | null;
+  accountBusy: string | null;
+  mutationsBlocked: boolean;
+  changeRole: (accountId: string, displayName: string, chosen: string) => void;
+  changeOrganization: (
     accountId: string,
     displayName: string,
     chosen: string,
-  ) => {
-    const role = chosen === "admin" ? "super_admin" : chosen;
-    setAccountBusy(accountId);
-    void adminSaveAccount(accountId, { role })
-      .then(() => {
-        notify(`Peran ${displayName} diperbarui.`);
-        return refreshBootstrap();
-      })
-      .catch((error: unknown) =>
-        notify(
-          error instanceof Error ? error.message : "Peran gagal diubah.",
-          "danger",
-        ),
-      )
-      .finally(() => setAccountBusy(null));
-  };
-
-  const changeOrganization = (
-    accountId: string,
-    displayName: string,
-    chosen: string,
-  ) => {
-    setAccountBusy(accountId);
-    void adminSaveAccount(accountId, {
-      organization_id: chosen === "" ? null : chosen,
-    })
-      .then(() => {
-        notify(`Organisasi ${displayName} diperbarui.`);
-        return refreshBootstrap();
-      })
-      .catch((error: unknown) =>
-        notify(
-          error instanceof Error ? error.message : "Organisasi gagal diubah.",
-          "danger",
-        ),
-      )
-      .finally(() => setAccountBusy(null));
-  };
-
-  const toggleStatus = (
+  ) => void;
+  toggleStatus: (
     accountId: string,
     displayName: string,
     current: string,
-  ) => {
-    const status = current === "active" ? "suspended" : "active";
-    setAccountBusy(accountId);
-    void adminSaveAccount(accountId, { status })
-      .then(() => {
-        notify(`Status ${displayName} diperbarui.`);
-        return refreshBootstrap();
-      })
-      .catch((error: unknown) =>
-        notify(
-          error instanceof Error ? error.message : "Status gagal diubah.",
-          "danger",
-        ),
-      )
-      .finally(() => setAccountBusy(null));
-  };
+  ) => void;
+};
 
-  const submitOrganization = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    setOrgError(null);
-    const name = orgForm.name.trim();
-    const displayName = orgForm.adminName.trim().replace(/\s+/g, " ");
-    const email = orgForm.adminEmail.trim().toLowerCase();
-    if (!name || !displayName || !email || !orgForm.adminPassword) {
-      setOrgError(
-        "Nama organisasi, nama admin, email, dan kata sandi awal wajib diisi.",
-      );
-      return;
-    }
-    setOrgBusy(true);
-    void adminCreateOrganization({
-      name,
-      organization_type: orgForm.organization_type,
-      admin: {
-        display_name: displayName,
-        email,
-        password: orgForm.adminPassword,
-      },
-    })
-      .then((created) => {
-        notify(
-          `Organisasi ${created.organization.name} dibuat dengan admin ${created.account.display_name}.`,
-        );
-        setOrgDialogOpen(false);
-        setOrgForm({
-          name: "",
-          organization_type: "school",
-          adminName: "",
-          adminEmail: "",
-          adminPassword: "",
-        });
-        // Data sudah tersimpan di server; kegagalan menyegarkan snapshot tidak boleh tampil sebagai kegagalan pembuatan.
-        void refreshBootstrap().catch(() => undefined);
-      })
-      .catch((error: unknown) =>
-        setOrgError(
-          error instanceof Error ? error.message : "Organisasi gagal dibuat.",
-        ),
-      )
-      .finally(() => setOrgBusy(false));
-  };
-
+function AccountList({
+  accounts,
+  organizations,
+  grantCounts,
+  session,
+  accountBusy,
+  mutationsBlocked,
+  changeRole,
+  changeOrganization,
+  toggleStatus,
+}: AccountListProps) {
   return (
     <>
-      <StateView
-        routeId="admin-accounts"
-        state={state}
-        emptyTitle="Belum ada akun"
-        emptyDetail="Tambahkan akun pengelola untuk mulai mengatur izin."
-        permissionDetail="Hanya super admin yang dapat mengubah peran dan izin."
-      >
-        <div className="flex flex-col gap-5">
-          {state === "success" && (
-            <SuccessBanner title="Izin diperbarui">
-              Perubahan dicatat pada log audit tanpa memuat jawaban atau token.
-            </SuccessBanner>
-          )}
-          {state === "validation" && (
-            <ValidationSummary
-              items={[
-                "Setiap izin harus ditetapkan secara eksplisit.",
-                "Cakupan survei harus dipilih untuk petugas berizin.",
-              ]}
-            />
-          )}
-
-          <section
-            aria-label="Ringkasan akun dan izin"
-            className="grid grid-cols-2 gap-3 *:data-[slot=card]:bg-gradient-to-t *:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card *:data-[slot=card]:shadow-xs sm:gap-4 xl:grid-cols-4"
-          >
-            <StatCard
-              label="Total akun"
-              value={accounts.length}
-              icon={<AccountsIcon aria-hidden="true" className="size-4" />}
-            />
-            <StatCard
-              label="Akun aktif"
-              value={activeCount}
-              icon={<ActiveAccountsIcon aria-hidden="true" className="size-4" />}
-            />
-            <StatCard
-              label="Akun nonaktif"
-              value={accounts.length - activeCount}
-              icon={<SuspendedAccountsIcon aria-hidden="true" className="size-4" />}
-            />
-            <StatCard
-              label="Organisasi"
-              value={organizations.length}
-              icon={<OrganizationsIcon aria-hidden="true" className="size-4" />}
-            />
-          </section>
-
-          <Card>
-            <CardHeader>
-              <CardTitle>Akun pengelola</CardTitle>
-              <CardDescription>
-                Peran, organisasi, dan status menentukan apa yang bisa dibaca tiap
-                akun. Akun Anda sendiri tidak dapat diubah.
-              </CardDescription>
-            </CardHeader>
-            <CardContent>
               <div className="hidden lg:block">
                 <DataTable
                   columns={accountColumns({
@@ -1323,6 +1170,1675 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                 </li>
               ))}
             </ul>
+    </>
+  );
+}
+
+/* ---------- Editor cakupan izin per organisasi ---------- */
+
+/** Kolom tabel cakupan izin: akun, survei, tiga izin, tujuan, dan masa berlaku. */
+export function grantColumns({
+  accounts,
+  surveys,
+  grants,
+  onToggle,
+  onRevoke,
+  revokeBusyId,
+  revokeDisabled,
+}: {
+  accounts: AdminData["accounts"];
+  surveys: AdminData["surveys"];
+  grants: Record<string, GrantPermissions>;
+  onToggle: (grant: AccessGrant, key: keyof GrantPermissions, value: boolean) => void;
+  onRevoke: (grant: AccessGrant) => void;
+  revokeBusyId: string | null;
+  revokeDisabled: boolean;
+}): ColumnDef<AccessGrant>[] {
+  const accountById = new Map(accounts.map((a) => [a.id, a]));
+  const surveyById = new Map(surveys.map((s) => [s.id, s]));
+  const toggle = (g: AccessGrant, key: keyof GrantPermissions, value: boolean) => {
+    onToggle(g, key, value);
+  };
+  return [
+    {
+      id: "account",
+      accessorFn: (g) =>
+        accountById.get(g.account_id)?.display_name ?? g.account_id,
+      header: "Akun",
+      cell: ({ row }) => {
+        const g = row.original;
+        const acc = accountById.get(g.account_id);
+        return (
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Avatar className="size-8 bg-muted">
+              <AvatarFallback className="text-annotation font-bold text-muted-foreground">
+                {initials(acc?.display_name ?? g.account_id)}
+              </AvatarFallback>
+            </Avatar>
+            <div className="min-w-0">
+              <p className="truncate font-bold text-foreground">
+                {acc?.display_name ?? g.account_id}
+              </p>
+              <p className="text-caption text-muted-foreground">
+                {acc ? ROLE_LABEL[acc.role] : "Akun tidak ditemukan"}
+              </p>
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      id: "survey",
+      accessorFn: (g) =>
+        g.survey_id
+          ? (surveyById.get(g.survey_id)?.title ?? g.survey_id)
+          : "Tanpa survei",
+      header: "Survei",
+      cell: ({ row }) => {
+        const g = row.original;
+        const title = g.survey_id
+          ? (surveyById.get(g.survey_id)?.title ?? g.survey_id)
+          : "Tanpa survei";
+        return (
+          <span
+            className="block max-w-52 whitespace-normal text-body-sm"
+            title={title}
+          >
+            {title}
+          </span>
+        );
+      },
+    },
+    {
+      id: "permissions",
+      header: "Izin",
+      cell: ({ row }) => {
+        const g = row.original;
+        const current = grants[g.id] ?? {
+          read: g.can_read_individual,
+          export: g.can_export,
+          text: g.can_read_free_text,
+        };
+        // Target sentuh tetap memadai tanpa memakai satu CheckboxField penuh per izin:
+        // kotak 24px dan label setinggi 44px, tetapi ketiga izin tetap dapat wrap dalam satu sel.
+        return (
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
+            {(
+              [
+                ["read", "Baca"],
+                ["export", "Ekspor"],
+                ["text", "Teks bebas"],
+              ] as Array<[keyof GrantPermissions, string]>
+            ).map(([key, label]) => (
+              <span key={key} className="flex items-center gap-1">
+                <Checkbox
+                  id={`${g.id}-${key}`}
+                  className="size-6"
+                  checked={current[key]}
+                  onCheckedChange={(value) => toggle(g, key, value === true)}
+                />
+                <Label
+                  htmlFor={`${g.id}-${key}`}
+                  className="inline-flex min-h-11 cursor-pointer items-center px-1.5 text-body-sm font-normal"
+                >
+                  {label}
+                </Label>
+              </span>
+            ))}
+          </div>
+        );
+      },
+    },
+    {
+      accessorKey: "purpose",
+      header: "Tujuan & berlaku",
+      cell: ({ row }) => {
+        const g = row.original;
+        const expired =
+          g.expires_at !== null && Date.parse(g.expires_at) <= Date.now();
+        return (
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span
+              className="block max-w-52 whitespace-normal text-body-sm text-muted-foreground"
+              title={g.purpose ?? undefined}
+            >
+              {g.purpose ?? "—"}
+            </span>
+            <span className="flex items-center gap-1.5 text-caption text-muted-foreground">
+              {g.expires_at
+                ? formatWIBDate(g.expires_at)
+                : "Tanpa batas waktu"}
+              {expired && <Badge variant="danger">Kedaluwarsa</Badge>}
+            </span>
+          </div>
+        );
+      },
+    },
+    {
+      id: "actions",
+      header: "Aksi",
+      enableSorting: false,
+      enableHiding: false,
+      meta: {
+        className:
+          "sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0",
+      },
+      cell: ({ row }) => {
+        const g = row.original;
+        const acc = accountById.get(g.account_id);
+        const surveyTitle = g.survey_id
+          ? (surveyById.get(g.survey_id)?.title ?? g.survey_id)
+          : "tanpa survei";
+        return (
+          <div className="flex justify-end">
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <BusyButton
+                  variant="ghost"
+                  size="icon"
+                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                  aria-label={`Cabut cakupan ${acc?.display_name ?? g.account_id} untuk ${surveyTitle}`}
+                  loading={revokeBusyId === g.id}
+                  disabled={revokeDisabled || revokeBusyId !== null}
+                  onClick={() => onRevoke(g)}
+                >
+                  <TrashIcon aria-hidden="true" className="size-4" />
+                </BusyButton>
+              </TooltipTrigger>
+              <TooltipContent side="left">Cabut cakupan</TooltipContent>
+            </Tooltip>
+          </div>
+        );
+      },
+    },
+  ];
+}
+
+function GrantsEditor({
+  accessGrants,
+  accounts,
+  allAccounts,
+  surveys,
+  mutationsBlocked,
+  state,
+  scopeKind = "org",
+}: {
+  accessGrants: AdminData["accessGrants"];
+  accounts: AdminData["accounts"];
+  allAccounts: AdminData["accounts"];
+  surveys: AdminData["surveys"];
+  mutationsBlocked: boolean;
+  state: string;
+  scopeKind?: "org" | "personal";
+}) {
+  const ownerById = new Map(allAccounts.map((a) => [a.id, a.display_name]));
+  const notify = useToast();
+  const { grants: storedGrants } = useStore();
+  const [grants, setGrants] = useState(() =>
+    Object.fromEntries(
+      accessGrants.map((g) => [
+        g.id,
+        {
+      read: storedGrants[g.id]?.read ?? g.can_read_individual,
+      export: storedGrants[g.id]?.export ?? g.can_export,
+      text: storedGrants[g.id]?.text ?? g.can_read_free_text,
+        },
+      ]),
+    ),
+  );
+  const [dirtyGrantIds, setDirtyGrantIds] = useState<ReadonlySet<string>>(new Set());
+  const [saved, setSaved] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [scopeAccount, setScopeAccount] = useState<string | null>(null);
+  const memberIds = new Set(accounts.map((a) => a.id));
+  const scopedSurveys = surveys.filter((s) => memberIds.has(s.owner_id));
+  const [scopeSurvey, setScopeSurvey] = useState(scopedSurveys[0]?.id ?? "");
+  const scopeSurveyRow = scopedSurveys.find((s) => s.id === scopeSurvey);
+  const scopeOwnerId = scopeSurveyRow?.owner_id ?? null;
+  const scopeSurveyOrgId = scopeSurveyRow?.organization_id ?? null;
+  const [scopeRead, setScopeRead] = useState(false);
+  const [scopeExport, setScopeExport] = useState(false);
+  const [scopeText, setScopeText] = useState(false);
+  const [scopeBusy, setScopeBusy] = useState(false);
+  const [scopePurpose, setScopePurpose] = useState("");
+  const [scopeExpiry, setScopeExpiry] = useState("");
+  const [revokeTarget, setRevokeTarget] = useState<AccessGrant | null>(null);
+  const [revokeBusyId, setRevokeBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    // Refresh bootstrap tidak boleh menghapus draft yang masih dirty; baris bersih mengikuti server.
+    setGrants((current) => mergeGrantDrafts(accessGrants, current, dirtyGrantIds));
+  }, [accessGrants, storedGrants, dirtyGrantIds]);
+
+  const toggleGrantPermission = (grant: AccessGrant, key: keyof GrantPermissions, value: boolean) => {
+    const server = {
+      read: grant.can_read_individual,
+      export: grant.can_export,
+      text: grant.can_read_free_text,
+    };
+    const current = grants[grant.id] ?? server;
+    const next = { ...current, [key]: value };
+    setGrants((previous) => ({ ...previous, [grant.id]: next }));
+    setDirtyGrantIds((previous) => {
+      const updated = new Set(previous);
+      if (next.read === server.read && next.export === server.export && next.text === server.text) {
+        updated.delete(grant.id);
+      } else {
+        updated.add(grant.id);
+      }
+      return updated;
+    });
+    setSaved(false);
+  };
+
+  const revokeAccount = revokeTarget
+    ? accounts.find((a) => a.id === revokeTarget.account_id)
+    : undefined;
+  const revokeSurvey = revokeTarget?.survey_id
+    ? surveys.find((s) => s.id === revokeTarget.survey_id)
+    : undefined;
+  const dirtyGrantCount = countDirtyGrantDrafts(accessGrants, grants);
+
+  /**
+   * Pencabutan = PUT replace tanpa baris grant tersebut (BR-06: expires_at lampau ditolak,
+   * jadi cabut = hapus baris). Baris lain akun yang sama dikirim dengan nilai server sehingga
+   * draft checkbox yang belum disimpan tidak ikut tertulis diam-diam.
+   */
+  const confirmRevoke = () => {
+    const target = revokeTarget;
+    if (!target || revokeBusyId !== null) return;
+    if (dirtyGrantCount > 0) {
+      notify("Simpan atau batalkan perubahan izin yang belum disimpan sebelum mencabut cakupan.", "danger");
+      return;
+    }
+    setRevokeBusyId(target.id);
+    const rows = accessGrants
+      .filter((g) => g.account_id === target.account_id && g.id !== target.id)
+      .map((g) => {
+        return {
+          survey_id: g.survey_id,
+          can_read_individual: g.can_read_individual,
+          can_export: g.can_export,
+          can_read_free_text: g.can_read_free_text,
+          purpose: g.purpose,
+          expires_at: g.expires_at,
+        };
+      });
+    void adminSaveGrants(target.account_id, rows)
+      .then(async () => {
+        await refreshAfterWrite();
+        setRevokeTarget(null);
+        notify("Cakupan izin dicabut.");
+      })
+      .catch((error: unknown) =>
+        notify(
+          error instanceof Error ? error.message : "Pencabutan gagal.",
+          "danger",
+        ),
+      )
+      .finally(() => setRevokeBusyId(null));
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      {scopedSurveys.length === 0 && accounts.length > 0 && (
+        <p className="rounded-lg border border-dashed border-border p-4 text-center text-body-sm text-muted-foreground">
+          Anggota belum memiliki survei. Cakupan baru hanya bisa dibuat untuk
+          survei milik{" "}
+          {scopeKind === "personal"
+            ? "akun personal lain"
+            : "anggota organisasi ini"}
+          .
+        </p>
+      )}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-caption text-muted-foreground">
+                {Array.from(new Set(accessGrants.map((g) => g.account_id)))
+                  .map((id) => {
+                    const acc = accounts.find((a) => a.id === id);
+                    const count = accessGrants.filter(
+                      (g) => g.account_id === id,
+                    ).length;
+                    return `${acc?.display_name ?? id} — ${count} izin`;
+                  })
+                  .join(" · ") || "Belum ada cakupan"}
+              </p>
+              <BusyButton
+                disabled={dirtyGrantCount > 0}
+                onClick={() =>
+                  setScopeAccount(
+                    accounts.find(
+                      (a) => a.role !== "super_admin" && a.id !== scopeOwnerId,
+                    )?.id ?? null,
+                  )
+                }
+              >
+                <PlusIcon aria-hidden="true" className="size-4" />
+                Tambah cakupan
+              </BusyButton>
+            </div>
+            {accessGrants.length === 0 && (
+              <p className="rounded-lg border border-dashed border-border p-6 text-center text-body-sm text-muted-foreground">
+                Belum ada cakupan. Tambahkan cakupan untuk memberi satu akun akses
+                ke satu survei.
+              </p>
+            )}
+            {accessGrants.length > 0 && (
+              <DataTable
+                columns={grantColumns({
+                  accounts,
+                  surveys,
+                  grants,
+                  onToggle: toggleGrantPermission,
+                  onRevoke: setRevokeTarget,
+                  revokeBusyId,
+                  revokeDisabled:
+                    mutationsBlocked ||
+                    dirtyGrantCount > 0 ||
+                    state === "loading" ||
+                    state === "validation" ||
+                    state === "closed",
+                })}
+                data={accessGrants}
+                compact
+                filterPlaceholder="Cari akun atau survei"
+                filterText={(g) => {
+                  const acc = accounts.find((a) => a.id === g.account_id);
+                  const survey = surveys.find((s) => s.id === g.survey_id);
+                  return `${acc?.display_name ?? g.account_id} ${acc ? ROLE_LABEL[acc.role] : ""} ${survey?.title ?? "tanpa survei"} ${g.purpose ?? ""} ${g.can_read_individual ? "baca" : ""} ${g.can_export ? "ekspor" : ""} ${g.can_read_free_text ? "teks bebas" : ""}`;
+                }}
+                caption="Cakupan izin: akun, survei, izin, tujuan, dan masa berlaku"
+                emptyMessage="Tidak ada cakupan yang cocok dengan pencarian."
+              />
+            )}
+            {dirtyGrantCount > 0 && (
+              <p className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-body-sm text-amber-900" role="status">
+                {dirtyGrantCount} perubahan izin belum disimpan. Simpan atau batalkan perubahan ini sebelum menambah atau mencabut cakupan.
+              </p>
+            )}
+
+            <FormDialog
+              open={scopeAccount !== null}
+              title="Tambah cakupan izin"
+              description="Pilih akun dan survei, lalu tentukan akses baca, ekspor, dan teks bebasnya."
+              onClose={() => setScopeAccount(null)}
+            >
+              <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
+                <label className="flex min-w-0 flex-col gap-1 text-caption font-bold text-muted-foreground">
+                  Akun
+                  <Select
+                    value={scopeAccount ?? ""}
+                    onValueChange={(value) => {
+                      setScopeAccount(value);
+                      // Survei milik akun terpilih tidak ditawarkan; bila sedang terpilih,
+                      // pindahkan ke survei pertama yang bukan miliknya.
+                      if (
+                        scopedSurveys.find((s) => s.id === scopeSurvey)
+                          ?.owner_id === value
+                      ) {
+                        setScopeSurvey(
+                          scopedSurveys.find((s) => s.owner_id !== value)?.id ??
+                            "",
+                        );
+                      }
+                    }}
+                  >
+                    <SelectTrigger
+                      aria-label="Akun untuk cakupan baru"
+                      className="h-11 w-full min-w-0 font-normal"
+                    >
+                      <SelectValue placeholder="Pilih akun" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {accounts
+                        .filter((a) => {
+                          if (a.role === "super_admin" || a.id === scopeOwnerId) {
+                            return false;
+                          }
+                          // org_admin sudah mengelola seluruh survei organisasinya;
+                          // grant untuk survei itu tidak menambah akses apa pun.
+                          return !(
+                            a.role === "org_admin" &&
+                            a.organization_id != null &&
+                            scopeSurveyOrgId != null &&
+                            a.organization_id === scopeSurveyOrgId
+                          );
+                        })
+                        .map((a) => (
+                          <SelectItem key={a.id} value={a.id}>
+                            {a.display_name}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                </label>
+                <label className="flex min-w-0 flex-col gap-1 text-caption font-bold text-muted-foreground">
+                  Survei
+                  <Select value={scopeSurvey} onValueChange={setScopeSurvey}>
+                    <SelectTrigger
+                      aria-label="Survei untuk cakupan baru"
+                      className="h-11 w-full min-w-0 font-normal"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {scopedSurveys
+                        .filter((s) => s.owner_id !== scopeAccount)
+                        .map((survey) => (
+                          <SelectItem key={survey.id} value={survey.id}>
+                            {survey.title} — {ownerById.get(survey.owner_id) ?? "pemilik tidak dikenal"}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                </label>
+              </div>
+              <div className="mt-3 grid gap-2 sm:grid-cols-3">
+                <CheckboxField
+                  id="scope-read"
+                  label="Baca jawaban individual"
+                  checked={scopeRead}
+                  onChange={setScopeRead}
+                />
+                <CheckboxField
+                  id="scope-export"
+                  label="Ekspor data"
+                  checked={scopeExport}
+                  onChange={setScopeExport}
+                />
+                <CheckboxField
+                  id="scope-text"
+                  label="Baca teks bebas"
+                  checked={scopeText}
+                  onChange={setScopeText}
+                />
+              </div>
+              <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
+                <Field
+                  id="scope-purpose"
+                  label="Tujuan akses"
+                  required
+                  hint="3-300 karakter; tercatat di audit dan wajib menurut kontrak server."
+                >
+                  {(aria) => (
+                    <Input
+                      {...aria}
+                      value={scopePurpose}
+                      maxLength={300}
+                      onChange={(event) => setScopePurpose(event.target.value)}
+                      placeholder="Mis. pendampingan pengisian kelas uji"
+                    />
+                  )}
+                </Field>
+                <Field
+                  id="scope-expiry"
+                  label="Berlaku hingga"
+                  hint="Opsional. Kosongkan untuk cakupan tanpa batas waktu."
+                >
+                  {(aria) => (
+                    <Input
+                      {...aria}
+                      type="date"
+                      min={new Date().toISOString().slice(0, 10)}
+                      value={scopeExpiry}
+                      onChange={(event) => setScopeExpiry(event.target.value)}
+                    />
+                  )}
+                </Field>
+              </div>
+              <BusyButton
+                className="mt-3"
+                variant="secondary"
+                loading={scopeBusy}
+                disabled={
+                  scopeBusy ||
+                  mutationsBlocked ||
+                  !scopeAccount ||
+                  !scopeSurvey ||
+                  scopePurpose.trim().length < 3
+                }
+                onClick={() => {
+                  if (!scopeAccount) return;
+                  const accountId = scopeAccount;
+                  const surveyId = scopeSurvey;
+                  if (!scopedSurveys.some((survey) => survey.id === surveyId)) {
+                    notify("Survei cakupan tidak lagi termasuk lingkup ini. Pilih ulang survei.", "danger");
+                    return;
+                  }
+                  const grantAccount = allAccounts.find((account) => account.id === accountId) ?? accounts.find((account) => account.id === accountId);
+                  const scopeProblem = newGrantScopeProblem(grantAccount, scopeSurveyRow, accessGrants);
+                  if (scopeProblem === 'duplicate') {
+                    notify("Akun ini sudah memiliki cakupan untuk survei tersebut.", "danger");
+                    return;
+                  }
+                  if (scopeProblem === 'owner_redundant') {
+                    notify("Pemilik survei sudah mengelola surveinya; cakupan baru tidak diperlukan.", "danger");
+                    return;
+                  }
+                  if (scopeProblem === 'org_admin_redundant') {
+                    notify("org_admin organisasi survei sudah mengelola survei ini; cakupan baru tidak diperlukan.", "danger");
+                    return;
+                  }
+                  const rows = accessGrants
+                    .filter(
+                      (grant) =>
+                        grant.account_id === accountId &&
+                        grant.survey_id !== surveyId,
+                    )
+                    .map((grant) => {
+                      return {
+                        survey_id: grant.survey_id,
+                        can_read_individual: grant.can_read_individual,
+                        can_export: grant.can_export,
+                        can_read_free_text: grant.can_read_free_text,
+                        purpose: grant.purpose,
+                        expires_at: grant.expires_at,
+                      };
+                    });
+                  const purpose = scopePurpose.trim();
+                  if (purpose.length < 3 || purpose.length > 300) {
+                    notify(
+                      "Tujuan cakupan wajib diisi 3-300 karakter.",
+                      "danger",
+                    );
+                    return;
+                  }
+                  rows.push({
+                    survey_id: surveyId,
+                    can_read_individual: scopeRead,
+                    can_export: scopeExport,
+                    can_read_free_text: scopeText,
+                    purpose,
+                    expires_at: scopeExpiry
+                      ? new Date(scopeExpiry + "T23:59:59").toISOString()
+                      : null,
+                  });
+                  setScopeBusy(true);
+                  void adminSaveGrants(accountId, rows)
+                    .then(async () => {
+                      await refreshAfterWrite();
+                      const created = currentAdminData()?.accessGrants.find(
+                        (grant) =>
+                          grant.account_id === accountId &&
+                          grant.survey_id === surveyId,
+                      );
+                      if (created) {
+                        setGrants((prev) => ({
+                          ...prev,
+                          [created.id]: {
+                            read: scopeRead,
+                            export: scopeExport,
+                            text: scopeText,
+                          },
+                        }));
+                      }
+                      setScopeAccount(null);
+                      setScopePurpose("");
+                      setScopeExpiry("");
+                      notify("Cakupan izin berhasil disimpan.");
+                    })
+                    .catch((error: unknown) =>
+                      notify(
+                        error instanceof Error
+                          ? error.message
+                          : "Cakupan gagal disimpan.",
+                        "danger",
+                      ),
+                    )
+                    .finally(() => setScopeBusy(false));
+                }}
+              >
+                Simpan cakupan
+              </BusyButton>
+            </FormDialog>
+            <FormDialog
+              open={revokeTarget !== null}
+              title="Cabut cakupan izin?"
+              description={
+                revokeTarget
+                  ? `${revokeAccount?.display_name ?? revokeTarget.account_id} — ${revokeSurvey?.title ?? revokeTarget.survey_id ?? "tanpa survei"}. Akses langsung dicabut dan tindakan ini tercatat di log audit.`
+                  : ""
+              }
+              onClose={() => {
+                if (revokeBusyId === null) setRevokeTarget(null);
+              }}
+            >
+              <div className="mt-4 flex justify-end gap-2">
+                <BusyButton
+                  variant="secondary"
+                  disabled={revokeBusyId !== null}
+                  onClick={() => setRevokeTarget(null)}
+                >
+                  Batal
+                </BusyButton>
+                <BusyButton
+                  variant="danger"
+                  loading={revokeBusyId !== null}
+                  onClick={confirmRevoke}
+                >
+                  Cabut cakupan
+                </BusyButton>
+              </div>
+            </FormDialog>
+            <Separator />
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <p className="text-caption text-muted-foreground">
+                Perubahan berlaku pada workspace ini setelah disimpan.
+                {dirtyGrantCount > 0 ? ` ${dirtyGrantCount} perubahan belum disimpan.` : " Tidak ada perubahan belum disimpan."}
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <BusyButton
+                  variant="secondary"
+                  disabled={dirtyGrantCount === 0 || busy}
+                  onClick={() => {
+                    setGrants(mergeGrantDrafts(accessGrants, {}, new Set()));
+                    setDirtyGrantIds(new Set());
+                    setSaved(false);
+                    notify("Perubahan izin yang belum disimpan dibatalkan.");
+                  }}
+                >
+                  Batalkan perubahan
+                </BusyButton>
+              <BusyButton
+                onClick={() => {
+                  setBusy(true);
+                  void saveGrants(grants)
+                    .then(() => {
+                      setDirtyGrantIds(new Set());
+                      setSaved(true);
+                      notify("Izin akun berhasil disimpan.");
+                    })
+                    .catch((error: unknown) =>
+                      notify(
+                        error instanceof Error
+                          ? error.message
+                          : "Izin gagal disimpan.",
+                        "danger",
+                      ),
+                    )
+                    .finally(() => setBusy(false));
+                }}
+                disabled={
+                  state === "loading" ||
+                  state === "validation" ||
+                  state === "closed" ||
+                  busy ||
+                  accessGrants.length === 0 ||
+                  dirtyGrantCount === 0
+                }
+                loading={busy}
+              >
+                Simpan izin
+              </BusyButton>
+              </div>
+            </div>
+            {saved && dirtyGrantCount === 0 && (
+              <SuccessBanner title="Izin tersimpan">
+                Perubahan berlaku pada workspace ini.
+              </SuccessBanner>
+            )}
+    </div>
+  );
+}
+
+/* ---------- Drawer detail organisasi ---------- */
+
+/** Satu sel profil organisasi: label kecil di atas nilai. */
+function ProfileField({
+  label,
+  children,
+  className,
+}: {
+  label: string;
+  children: ReactNode;
+  className?: string;
+}) {
+  return (
+    <div className={cn("flex min-w-0 flex-col gap-1", className)}>
+      <dt className="text-caption text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-body-sm text-foreground">{children}</dd>
+    </div>
+  );
+}
+
+/** Tautan kebijakan organisasi; kosong ditampilkan sebagai garis. */
+function ProfileUrl({ value }: { value?: string }) {
+  if (!value) return <span className="text-muted-foreground">—</span>;
+  return (
+    <a
+      href={value}
+      target="_blank"
+      rel="noreferrer"
+      className="break-all text-primary underline-offset-4 hover:underline"
+    >
+      {value}
+    </a>
+  );
+}
+
+/* ---------------- Tab Survei: akses efektif anggota ---------------- */
+
+type MemberSurveyAccess = {
+  id: string;
+  account: AdminData["accounts"][number];
+  survey: AdminData["surveys"][number];
+  source: "Milik" | "Organisasi" | "Cakupan";
+  access: string;
+};
+
+const SURVEY_ACCESS_SOURCE_VARIANT: Record<
+  MemberSurveyAccess["source"],
+  "success" | "info" | "secondary"
+> = {
+  Milik: "success",
+  Organisasi: "info",
+  Cakupan: "secondary",
+};
+
+/** Kolom akses survei per anggota: identitas, judul survei (dengan pemilik bila berbeda), sumber, dan izin. */
+function memberSurveyColumns({
+  allAccounts,
+}: {
+  allAccounts: AdminData["accounts"];
+}): ColumnDef<MemberSurveyAccess>[] {
+  const ownerById = new Map(allAccounts.map((a) => [a.id, a.display_name]));
+  return [
+    {
+      id: "account",
+      accessorFn: (row) => row.account.display_name,
+      header: "Anggota",
+      cell: ({ row }) => {
+        const { account } = row.original;
+        return (
+          <div className="flex min-w-0 items-center gap-2.5">
+            <Avatar className="size-8 bg-muted">
+              <AvatarFallback className="text-annotation font-bold text-muted-foreground">
+                {initials(account.display_name)}
+              </AvatarFallback>
+            </Avatar>
+            <div className="min-w-0">
+              <p className="truncate font-bold text-foreground">
+                {account.display_name}
+              </p>
+              <p className="text-caption text-muted-foreground">
+                {ROLE_LABEL[account.role]}
+              </p>
+            </div>
+          </div>
+        );
+      },
+    },
+    {
+      id: "survey",
+      accessorFn: (row) => row.survey.title,
+      header: "Survei",
+      cell: ({ row }) => {
+        const { account, survey } = row.original;
+        const ownerName = ownerById.get(survey.owner_id);
+        return (
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span
+              className="block max-w-64 whitespace-normal text-body-sm"
+              title={survey.title}
+            >
+              {survey.title}
+            </span>
+            {survey.owner_id !== account.id && ownerName && (
+              <span className="text-caption text-muted-foreground">
+                Pemilik: {ownerName}
+              </span>
+            )}
+          </div>
+        );
+      },
+    },
+    {
+      id: "source",
+      header: "Sumber",
+      enableSorting: false,
+      cell: ({ row }) => (
+        <Badge variant={SURVEY_ACCESS_SOURCE_VARIANT[row.original.source]}>
+          {row.original.source}
+        </Badge>
+      ),
+    },
+    {
+      accessorKey: "access",
+      header: "Akses",
+      cell: ({ row }) => (
+        <span className="text-body-sm">{row.original.access}</span>
+      ),
+    },
+  ];
+}
+
+function OrgDetailDrawer({
+  orgId,
+  onClose,
+  onOpenOrg,
+  organizations,
+  accounts,
+  accessGrants,
+  surveys,
+  grantCounts,
+  session,
+  accountBusy,
+  mutationsBlocked,
+  changeRole,
+  changeOrganization,
+  toggleStatus,
+  removeOrganization,
+  state,
+}: {
+  orgId: string | null;
+  onClose: () => void;
+  onOpenOrg: (orgId: string) => void;
+  organizations: AdminData["organizations"];
+  accounts: AdminData["accounts"];
+  accessGrants: AdminData["accessGrants"];
+  surveys: AdminData["surveys"];
+  grantCounts: Record<string, number>;
+  session: { id: string } | null;
+  accountBusy: string | null;
+  mutationsBlocked: boolean;
+  changeRole: (accountId: string, displayName: string, chosen: string) => void;
+  changeOrganization: (
+    accountId: string,
+    displayName: string,
+    chosen: string,
+  ) => void;
+  toggleStatus: (
+    accountId: string,
+    displayName: string,
+    current: string,
+  ) => void;
+  removeOrganization: (account: Account) => void;
+  state: string;
+}) {
+  const organization = organizations.find((o) => o.id === orgId) ?? null;
+  const members = useMemo(
+    () =>
+      organization
+        ? accounts.filter((a) => a.organization_id === organization.id)
+        : [],
+    [organization, accounts],
+  );
+  const memberIds = useMemo(() => new Set(members.map((m) => m.id)), [members]);
+  const orgGrants = useMemo(
+    () => accessGrants.filter((g) => memberIds.has(g.account_id)),
+    [accessGrants, memberIds],
+  );
+  const activeMemberCount = members.filter(
+    (m) => m.status === "active",
+  ).length;
+  const expiredGrantCount = orgGrants.filter(
+    (g) => g.expires_at !== null && Date.parse(g.expires_at) <= Date.now(),
+  ).length;
+
+  /**
+   * Survei yang benar-benar dapat diakses anggota, selaras canManageSurvey + grantFor di
+   * server: survei miliknya (selama masih anggota organisasi), seluruh survei organisasi
+   * untuk org_admin, dan grant yang masih berlaku. Grant tanpa centang izin tetap memberi
+   * akses metadata dan — selama survei mengizinkan hasil — agregat, jadi tetap ditampilkan.
+   * Sumber yang lebih kuat menutupi yang lebih lemah untuk survei yang sama; grant
+   * kedaluwarsa tidak memberi akses sehingga tidak dihitung.
+   */
+  const { settings: surveySettings } = useStore();
+  const memberSurveyRows = useMemo(() => {
+    if (!organization) return [];
+    const surveyById = new Map(surveys.map((s) => [s.id, s]));
+    const now = Date.now();
+    const rows: MemberSurveyAccess[] = [];
+    const orderedMembers = [...members].sort((a, b) =>
+      a.display_name.localeCompare(b.display_name, "id"),
+    );
+    for (const member of orderedMembers) {
+      const covered = new Set<string>();
+      const push = (
+        survey: AdminData["surveys"][number],
+        source: MemberSurveyAccess["source"],
+        access: string,
+      ) => {
+        if (covered.has(survey.id)) return;
+        covered.add(survey.id);
+        rows.push({
+          id: `${member.id}|${survey.id}|${source}`,
+          account: member,
+          survey,
+          source,
+          access,
+        });
+      };
+      for (const survey of surveys) {
+        if (
+          survey.owner_id === member.id &&
+          (survey.organization_id === null ||
+            survey.organization_id === organization.id)
+        ) {
+          push(survey, "Milik", "Akses penuh");
+        }
+      }
+      if (member.role === "org_admin") {
+        for (const survey of surveys) {
+          if (survey.organization_id === organization.id) {
+            push(survey, "Organisasi", "Akses penuh");
+          }
+        }
+      }
+      for (const grant of orgGrants) {
+        if (
+          grant.account_id !== member.id ||
+          !grant.survey_id ||
+          covered.has(grant.survey_id)
+        ) {
+          continue;
+        }
+        if (grant.expires_at !== null && Date.parse(grant.expires_at) <= now) {
+          continue;
+        }
+        const survey = surveyById.get(grant.survey_id);
+        if (!survey) continue;
+        push(survey, "Cakupan", effectiveGrantAccess(grant, surveySettings[survey.id]));
+      }
+    }
+    return rows.sort(
+      (a, b) =>
+        a.account.display_name.localeCompare(b.account.display_name, "id") ||
+        a.survey.title.localeCompare(b.survey.title, "id"),
+    );
+  }, [organization, members, surveys, orgGrants, surveySettings]);
+
+  /**
+   * Grant yang dipegang akun di luar anggota organisasi ke survei organisasi ini. Tabel
+   * Cakupan hanya memuat grant milik anggota, jadi cakupan masuk perlu ditampilkan terpisah
+   * agar akses ke survei organisasi dapat ditinjau penuh dari satu tempat.
+   */
+  const incomingGrants = useMemo(() => {
+    if (!organization) return [];
+    const orgBySurvey = new Map(
+      surveys.map((s) => [s.id, s.organization_id ?? null] as const),
+    );
+    return accessGrants
+      .filter((g) => {
+        if (memberIds.has(g.account_id) || !g.survey_id) return false;
+        return orgBySurvey.get(g.survey_id) === organization.id;
+      })
+      .sort(
+        (a, b) =>
+          (accounts.find((x) => x.id === a.account_id)?.display_name ?? "")
+            .localeCompare(
+              accounts.find((x) => x.id === b.account_id)?.display_name ?? "",
+              "id",
+            ) ||
+          (a.survey_id ?? "").localeCompare(b.survey_id ?? "", "id"),
+      );
+  }, [organization, accessGrants, memberIds, surveys, accounts]);
+
+  return (
+    <Sheet
+      open={orgId !== null}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <SheetContent
+        side="right"
+        className="w-full overflow-y-auto [scrollbar-gutter:stable] sm:max-w-3xl"
+      >
+        <SheetHeader>
+          <SheetTitle>{organization?.name ?? "Organisasi"}</SheetTitle>
+          <SheetDescription>
+            {organization
+              ? `${ORGANIZATION_TYPE_TEXT[organization.organization_type] ?? organization.organization_type} · ${members.length} akun`
+              : ""}
+          </SheetDescription>
+        </SheetHeader>
+        {organization && (
+          <Tabs defaultValue="anggota" className="mt-4 flex flex-col gap-4 px-4 pb-4">
+            <TabsList className="w-full">
+              <TabsTrigger value="anggota" className="flex-1">
+                Anggota
+              </TabsTrigger>
+              <TabsTrigger value="survei" className="flex-1">
+                Survei
+              </TabsTrigger>
+              <TabsTrigger value="cakupan" className="flex-1">
+                Cakupan izin
+              </TabsTrigger>
+              <TabsTrigger value="profil" className="flex-1">
+                Profil
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value="anggota">
+              <DataTable
+                columns={accountColumns({
+                  organizations,
+                  grantCounts,
+                  sessionId: session?.id ?? null,
+                  accountBusy,
+                  mutationsBlocked,
+                  onChangeRole: changeRole,
+                  onChangeOrganization: changeOrganization,
+                  onToggleStatus: toggleStatus,
+                  includeOrganization: false,
+                  onRemoveOrganization: removeOrganization,
+                })}
+                data={members}
+                compact
+                filterPlaceholder="Cari nama atau peran"
+                filterText={(account) =>
+                  `${account.display_name} ${account.id} ${ROLE_LABEL[account.role]} ${ACCOUNT_STATUS_LABEL[account.status]}`
+                }
+                caption="Anggota organisasi: peran, status, cakupan, dan aksi"
+                emptyMessage="Belum ada akun dalam organisasi ini."
+                cellClassName="px-3"
+              />
+            </TabsContent>
+            <TabsContent value="survei">
+              {members.length === 0 && (
+                <p className="mb-3 rounded-lg border border-dashed border-border p-4 text-center text-body-sm text-muted-foreground">
+                  Organisasi ini belum memiliki anggota. Survei yang dapat diakses
+                  baru berarti setelah ada anggota.
+                </p>
+              )}
+              <DataTable
+                columns={memberSurveyColumns({ allAccounts: accounts })}
+                data={memberSurveyRows}
+                compact
+                filterPlaceholder="Cari anggota atau survei"
+                filterText={(row) => {
+                  const owner = accounts.find(
+                    (a) => a.id === row.survey.owner_id,
+                  );
+                  return `${row.account.display_name} ${ROLE_LABEL[row.account.role]} ${row.survey.title} ${owner?.display_name ?? ""} ${row.source} ${row.access}`;
+                }}
+                caption="Survei yang dapat diakses anggota organisasi beserta sumber aksesnya"
+                emptyMessage="Belum ada survei yang dapat diakses anggota organisasi ini."
+              />
+            </TabsContent>
+            <TabsContent value="cakupan">
+              {members.length === 0 && (
+                <p className="mb-3 rounded-lg border border-dashed border-border p-4 text-center text-body-sm text-muted-foreground">
+                  Organisasi ini belum memiliki anggota. Tambahkan anggota
+                  terlebih dahulu melalui tab Anggota atau tabel akun.
+                </p>
+              )}
+              <GrantsEditor
+                key={`org-grants-${organization.id}`}
+                accessGrants={orgGrants}
+                accounts={members}
+                allAccounts={accounts}
+                surveys={surveys}
+                mutationsBlocked={mutationsBlocked}
+                state={state}
+              />
+              {incomingGrants.length > 0 && (
+                <div className="mt-5 flex flex-col gap-3">
+                  <div className="flex flex-col gap-1">
+                    <p className="text-body-sm font-bold text-foreground">
+                      Cakupan masuk dari luar organisasi
+                    </p>
+                    <p className="text-caption text-muted-foreground">
+                      Akun di luar anggota organisasi ini memegang grant ke
+                      survei organisasi. Perubahannya dilakukan dari drawer
+                      organisasi pemegang akun.
+                    </p>
+                  </div>
+                  <ul className="flex flex-col gap-2">
+                    {incomingGrants.map((g) => {
+                      const account = accounts.find((a) => a.id === g.account_id);
+                      const accountOrg = account?.organization_id
+                        ? organizations.find(
+                            (o) => o.id === account.organization_id,
+                          )
+                        : null;
+                      const survey = surveys.find((s) => s.id === g.survey_id);
+                      const expired =
+                        g.expires_at !== null &&
+                        Date.parse(g.expires_at) <= Date.now();
+                      return (
+                        <li
+                          key={g.id}
+                          className="flex flex-col gap-2 rounded-lg border border-border p-3"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="font-bold text-foreground">
+                              {account?.display_name ?? g.account_id}
+                            </p>
+                            <span className="text-body-sm text-foreground">
+                              {survey?.title ?? g.survey_id}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-caption text-muted-foreground">
+                              {accountOrg?.name ?? "Tanpa organisasi"}
+                            </p>
+                            {accountOrg && (
+                              <DashButton
+                                type="button"
+                                variant="link"
+                                className="h-auto p-0 text-caption"
+                                onClick={() => onOpenOrg(accountOrg.id)}
+                              >
+                                Buka drawer {accountOrg.name}
+                              </DashButton>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-1">
+                            {g.can_read_individual && (
+                              <Badge variant="outline">Baca respons</Badge>
+                            )}
+                            {g.can_export && (
+                              <Badge variant="outline">Ekspor</Badge>
+                            )}
+                            {g.can_read_free_text && (
+                              <Badge variant="outline">Teks bebas</Badge>
+                            )}
+                          </div>
+                          <p className="text-body-sm text-muted-foreground">
+                            {g.purpose ?? "—"}
+                          </p>
+                          <p className="text-caption text-muted-foreground">
+                            {g.expires_at
+                              ? `Berlaku hingga ${formatWIBDate(g.expires_at)}`
+                              : "Tanpa batas waktu"}
+                            {expired && (
+                              <Badge variant="danger" className="ml-2">
+                                Kedaluwarsa
+                              </Badge>
+                            )}
+                          </p>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </div>
+              )}
+            </TabsContent>
+            <TabsContent value="profil" className="flex flex-col gap-4">
+              <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
+                <ProfileField label="Nama" className="sm:col-span-2">
+                  <span className="font-bold">{organization.name}</span>
+                </ProfileField>
+                <ProfileField label="ID organisasi">
+                  <Code>{organization.id}</Code>
+                </ProfileField>
+                <ProfileField label="Tipe">
+                  {ORGANIZATION_TYPE_TEXT[organization.organization_type] ??
+                    organization.organization_type}
+                </ProfileField>
+                <ProfileField label="Jumlah akun">
+                  {members.length} akun
+                  {activeMemberCount === members.length
+                    ? ""
+                    : ` · ${activeMemberCount} aktif`}
+                </ProfileField>
+                <ProfileField label="Cakupan izin anggota">
+                  {orgGrants.length} cakupan
+                  {expiredGrantCount > 0 ? " · ada yang kedaluwarsa" : ""}
+                </ProfileField>
+                <ProfileField label="Kebijakan privasi">
+                  <ProfileUrl value={organization.policy_url} />
+                </ProfileField>
+                <ProfileField label="Syarat &amp; ketentuan">
+                  <ProfileUrl value={organization.terms_url} />
+                </ProfileField>
+                <ProfileField label="Retensi data">
+                  {organization.retention_days != null
+                    ? `${organization.retention_days} hari`
+                    : "Tidak diatur"}
+                </ProfileField>
+                <ProfileField label="Kontak permintaan data">
+                  {organization.data_request_contact ?? "—"}
+                </ProfileField>
+                <ProfileField label="Transfer data lintas batas">
+                  {crossBorderTransferText(organization.cross_border_transfer)}
+                </ProfileField>
+                <ProfileField label="Versi notice">
+                  {organization.notice_version ? (
+                    <Code>{organization.notice_version}</Code>
+                  ) : (
+                    "—"
+                  )}
+                </ProfileField>
+                <ProfileField label="Tanggal dibuat">
+                  {organization.created_at
+                    ? formatWIBDate(organization.created_at)
+                    : "—"}
+                </ProfileField>
+              </dl>
+            </TabsContent>
+          </Tabs>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+/* ---------- Drawer audit cakupan lintas organisasi (baca-saja) ---------- */
+
+function CrossOrgGrantsDrawer({
+  filter,
+  onClose,
+  accessGrants,
+  accounts,
+  surveys,
+  organizations,
+}: {
+  filter: "active" | "expired" | null;
+  onClose: () => void;
+  accessGrants: AdminData["accessGrants"];
+  accounts: AdminData["accounts"];
+  surveys: AdminData["surveys"];
+  organizations: AdminData["organizations"];
+}) {
+  const nowTs = Date.now();
+  const isExpired = (g: AdminData["accessGrants"][number]) =>
+    g.expires_at !== null && Date.parse(g.expires_at) <= nowTs;
+  const accountById = new Map(accounts.map((a) => [a.id, a]));
+  const orgById = new Map(organizations.map((o) => [o.id, o]));
+  const surveyById = new Map(surveys.map((s) => [s.id, s]));
+  const rows = accessGrants.filter((g) => {
+    if (!isCrossOrgGrant(g, accountById.get(g.account_id), g.survey_id ? surveyById.get(g.survey_id) : undefined)) {
+      return false;
+    }
+    return filter === "expired" ? isExpired(g) : !isExpired(g);
+  });
+
+  return (
+    <Sheet
+      open={filter !== null}
+      onOpenChange={(open) => {
+        if (!open) onClose();
+      }}
+    >
+      <SheetContent
+        side="right"
+        className="w-full overflow-y-auto [scrollbar-gutter:stable] sm:max-w-3xl"
+      >
+        <SheetHeader>
+          <SheetTitle>
+            {filter === "expired" ? "Cakupan kedaluwarsa" : "Cakupan aktif"}
+          </SheetTitle>
+          <SheetDescription>
+            Daftar baca-saja seluruh cakupan lintas organisasi. Perubahan
+            dilakukan dari kartu organisasi masing-masing.
+          </SheetDescription>
+        </SheetHeader>
+        {rows.length === 0 ? (
+          <p className="px-4 pb-4 pt-6 text-center text-body-sm text-muted-foreground">
+            Tidak ada cakupan dalam kategori ini.
+          </p>
+        ) : (
+          <ul className="mt-4 flex flex-col gap-3 px-4 pb-4">
+            {rows.map((g) => {
+              const account = accountById.get(g.account_id);
+              const org = account?.organization_id
+                ? orgById.get(account.organization_id)
+                : null;
+              return (
+                <li
+                  key={g.id}
+                  className="flex flex-col gap-2 rounded-lg border border-border p-4"
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-bold text-foreground">
+                      {account?.display_name ?? g.account_id}
+                    </p>
+                    <Badge variant="secondary">
+                      {g.survey_id
+                        ? (surveyById.get(g.survey_id)?.title ?? g.survey_id)
+                        : "Tanpa survei"}
+                    </Badge>
+                  </div>
+                  <p className="text-caption text-muted-foreground">
+                    {org ? org.name : "Tanpa organisasi"}
+                  </p>
+                  <div className="flex flex-wrap gap-1">
+                    {g.can_read_individual && (
+                      <Badge variant="outline">Baca respons</Badge>
+                    )}
+                    {g.can_export && <Badge variant="outline">Ekspor</Badge>}
+                    {g.can_read_free_text && (
+                      <Badge variant="outline">Teks bebas</Badge>
+                    )}
+                  </div>
+                  <p className="text-body-sm text-muted-foreground">
+                    {g.purpose}
+                  </p>
+                  <p className="text-caption text-muted-foreground">
+                    {g.expires_at
+                      ? `Berlaku hingga ${formatWIBDate(g.expires_at)}`
+                      : "Tanpa batas waktu"}
+                    {isExpired(g) && (
+                      <Badge variant="danger" className="ml-2">
+                        Kedaluwarsa
+                      </Badge>
+                    )}
+                  </p>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </SheetContent>
+    </Sheet>
+  );
+}
+
+export function AdminAccountsPage() {
+  return (
+    <Shell
+      kind="admin"
+      title="Akun dan izin"
+      subtitle="Atur siapa yang boleh membaca jawaban, mengunduh data, dan melihat teks bebas."
+    >
+      <AdminDataGate subject="Akun dan izin">
+        {(data) => <AdminAccountsContent data={data} />}
+      </AdminDataGate>
+    </Shell>
+  );
+}
+
+/** Dipasang setelah data server tersedia, sehingga state awal formulir tidak pernah diisi dari fixture. */
+function AdminAccountsContent({ data }: { data: AdminData }) {
+  const { accounts, accessGrants, organizations, surveys } = data;
+  const { state } = useScreenState("admin-accounts");
+  const notify = useToast();
+  const { session } = useStore();
+  const [accountBusy, setAccountBusy] = useState<string | null>(null);
+  const [orgTypeFilter, setOrgTypeFilter] = useState<"all" | OrganizationType>(
+    "all",
+  );
+  const [orgDialogOpen, setOrgDialogOpen] = useState(false);
+  const [orgForm, setOrgForm] = useState({
+    name: "",
+    organization_type: "school" as OrganizationType,
+    adminName: "",
+    adminEmail: "",
+    adminPassword: "",
+  });
+  const [orgBusy, setOrgBusy] = useState(false);
+  const [orgPasswordVisible, setOrgPasswordVisible] = useState(false);
+  const [orgError, setOrgError] = useState<string | null>(null);
+  const [selectedOrg, setSelectedOrg] = useState<string | null>(null);
+  const [crossOrgFilter, setCrossOrgFilter] = useState<
+    "active" | "expired" | null
+  >(null);
+  const [personalGrantsOpen, setPersonalGrantsOpen] = useState(false);
+  const [removeOrgTarget, setRemoveOrgTarget] = useState<{
+    account: Account;
+    organizationName: string;
+  } | null>(null);
+  const organizationsShown = organizations.filter(
+    (organization) =>
+      orgTypeFilter === "all" ||
+      organization.organization_type === orgTypeFilter,
+  );
+  const grantCounts = accessGrants.reduce<Record<string, number>>(
+    (counts, grant) => ({
+      ...counts,
+      [grant.account_id]: (counts[grant.account_id] ?? 0) + 1,
+    }),
+    {},
+  );
+  const pengelolaAccounts = accounts.filter((a) => a.role !== "creator");
+  const personalAccounts = accounts.filter(
+    (a) => a.role === "creator" && a.organization_id === null,
+  );
+  const nowTs = Date.now();
+  const accountById = new Map(accounts.map((account) => [account.id, account]));
+  const surveyById = new Map(surveys.map((survey) => [survey.id, survey]));
+  const crossOrgGrants = accessGrants.filter((grant) =>
+    isCrossOrgGrant(
+      grant,
+      accountById.get(grant.account_id),
+      grant.survey_id ? surveyById.get(grant.survey_id) : undefined,
+    ),
+  );
+  const activeGrantCount = crossOrgGrants.filter(
+    (g) => !g.expires_at || Date.parse(g.expires_at) > nowTs,
+  ).length;
+  const expiredGrantCount = crossOrgGrants.length - activeGrantCount;
+  const personalIds = new Set(personalAccounts.map((a) => a.id));
+  const personalGrants = accessGrants.filter((g) => personalIds.has(g.account_id));
+
+  const mutationsBlocked = [
+    "loading",
+    "validation",
+    "closed",
+    "permission-denied",
+  ].includes(state);
+  const changeRole = (
+    accountId: string,
+    displayName: string,
+    chosen: string,
+  ) => {
+    const role = chosen === "admin" ? "super_admin" : chosen;
+    if (
+      role === "org_admin" &&
+      !accounts.find((a) => a.id === accountId)?.organization_id
+    ) {
+      notify(
+        `${displayName} belum terikat organisasi. Tetapkan organisasi terlebih dahulu, baru ubah perannya menjadi admin organisasi.`,
+        "danger",
+      );
+      return;
+    }
+    setAccountBusy(accountId);
+    void adminSaveAccount(accountId, { role })
+      .then(() => {
+        notify(`Peran ${displayName} diperbarui.`);
+        return refreshAfterWrite();
+      })
+      .catch((error: unknown) =>
+        notify(
+          error instanceof Error ? error.message : "Peran gagal diubah.",
+          "danger",
+        ),
+      )
+      .finally(() => setAccountBusy(null));
+  };
+
+  const changeOrganization = (
+    accountId: string,
+    displayName: string,
+    chosen: string,
+  ) => {
+    setAccountBusy(accountId);
+    return adminSaveAccount(accountId, {
+      organization_id: chosen === "" ? null : chosen,
+    })
+      .then(() => {
+        notify(`Organisasi ${displayName} diperbarui.`);
+        return refreshAfterWrite().then(() => true);
+      })
+      .catch((error: unknown) => {
+        notify(
+          error instanceof Error ? error.message : "Organisasi gagal diubah.",
+          "danger",
+        );
+        return false;
+      })
+      .finally(() => setAccountBusy(null));
+  };
+
+  const requestRemoveOrganization = (account: Account) => {
+    const organizationName =
+      organizations.find(
+        (organization) => organization.id === account.organization_id,
+      )?.name ??
+      account.organization_id ??
+      "organisasi ini";
+    setRemoveOrgTarget({ account, organizationName });
+  };
+
+  const confirmRemoveOrganization = () => {
+    const target = removeOrgTarget;
+    if (!target || accountBusy === target.account.id) return;
+    void changeOrganization(
+      target.account.id,
+      target.account.display_name,
+      "",
+    ).then((changed) => {
+      if (changed) setRemoveOrgTarget(null);
+    });
+  };
+
+  const toggleStatus = (
+    accountId: string,
+    displayName: string,
+    current: string,
+  ) => {
+    const status = current === "active" ? "suspended" : "active";
+    setAccountBusy(accountId);
+    void adminSaveAccount(accountId, { status })
+      .then(() => {
+        notify(`Status ${displayName} diperbarui.`);
+        return refreshAfterWrite();
+      })
+      .catch((error: unknown) =>
+        notify(
+          error instanceof Error ? error.message : "Status gagal diubah.",
+          "danger",
+        ),
+      )
+      .finally(() => setAccountBusy(null));
+  };
+
+  const submitOrganization = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setOrgError(null);
+    const name = orgForm.name.trim();
+    const displayName = orgForm.adminName.trim().replace(/\s+/g, " ");
+    const email = orgForm.adminEmail.trim().toLowerCase();
+    if (!name || !displayName || !email || !orgForm.adminPassword) {
+      setOrgError(
+        "Nama organisasi, nama admin, email, dan kata sandi awal wajib diisi.",
+      );
+      return;
+    }
+    setOrgBusy(true);
+    void adminCreateOrganization({
+      name,
+      organization_type: orgForm.organization_type,
+      admin: {
+        display_name: displayName,
+        email,
+        password: orgForm.adminPassword,
+      },
+    })
+      .then((created) => {
+        notify(
+          `Organisasi ${created.organization.name} dibuat dengan admin ${created.account.display_name}.`,
+        );
+        setOrgDialogOpen(false);
+        setOrgForm({
+          name: "",
+          organization_type: "school",
+          adminName: "",
+          adminEmail: "",
+          adminPassword: "",
+        });
+        // Data sudah tersimpan di server; kegagalan menyegarkan snapshot tidak boleh tampil sebagai kegagalan pembuatan.
+        void refreshAfterWrite();
+      })
+      .catch((error: unknown) =>
+        setOrgError(
+          error instanceof Error ? error.message : "Organisasi gagal dibuat.",
+        ),
+      )
+      .finally(() => setOrgBusy(false));
+  };
+
+  return (
+    <>
+      <StateView
+        routeId="admin-accounts"
+        state={state}
+        emptyTitle="Belum ada akun"
+        emptyDetail="Tambahkan akun pengelola untuk mulai mengatur izin."
+        permissionDetail="Hanya super admin yang dapat mengubah peran dan izin."
+      >
+        <div className="flex flex-col gap-5">
+          {state === "success" && (
+            <SuccessBanner title="Izin diperbarui">
+              Perubahan dicatat pada log audit tanpa memuat jawaban atau token.
+            </SuccessBanner>
+          )}
+          {state === "validation" && (
+            <ValidationSummary
+              items={[
+                "Setiap izin harus ditetapkan secara eksplisit.",
+                "Cakupan survei harus dipilih untuk petugas berizin.",
+              ]}
+            />
+          )}
+
+          <section
+            aria-label="Ringkasan akun dan izin"
+            className="grid grid-cols-2 gap-3 *:data-[slot=card]:bg-gradient-to-t *:data-[slot=card]:from-primary/5 *:data-[slot=card]:to-card *:data-[slot=card]:shadow-xs sm:gap-4 xl:grid-cols-4"
+          >
+            <StatCard
+              label="Total akun"
+              value={accounts.length}
+              icon={<AccountsIcon aria-hidden="true" className="size-4" />}
+            />
+            <StatCard
+              label="Organisasi"
+              value={organizations.length}
+              icon={<OrganizationsIcon aria-hidden="true" className="size-4" />}
+            />
+            <button
+              type="button"
+              onClick={() => setCrossOrgFilter("active")}
+              className="cursor-pointer text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              <StatCard
+                label="Cakupan lintas-org aktif"
+                value={activeGrantCount}
+                icon={<ActiveAccountsIcon aria-hidden="true" className="size-4" />}
+              />
+              <span className="mt-1 block text-caption font-bold text-primary">
+                Lihat daftar &rarr;
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCrossOrgFilter("expired")}
+              className="cursor-pointer text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            >
+              <StatCard
+                label="Cakupan lintas-org kedaluwarsa"
+                value={expiredGrantCount}
+                icon={<SuspendedAccountsIcon aria-hidden="true" className="size-4" />}
+              />
+              <span className="mt-1 block text-caption font-bold text-primary">
+                Lihat daftar &rarr;
+              </span>
+            </button>
+          </section>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>Akun pengelola</CardTitle>
+              <CardDescription>
+                Peran, organisasi, dan status menentukan apa yang bisa dibaca tiap
+                akun. Akun Anda sendiri tidak dapat diubah.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+            <AccountList
+              accounts={pengelolaAccounts}
+              organizations={organizations}
+              grantCounts={grantCounts}
+              session={session}
+              accountBusy={accountBusy}
+              mutationsBlocked={mutationsBlocked}
+              changeRole={changeRole}
+              changeOrganization={changeOrganization}
+              toggleStatus={toggleStatus}
+            />
             </CardContent>
           </Card>
 
@@ -1380,8 +2896,13 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                   return (
                     <li
                       key={organization.id}
-                      className="flex flex-col gap-3 rounded-lg border border-border p-4"
+                      className="flex flex-col rounded-lg border border-border transition-colors hover:border-primary/50"
                     >
+                      <button
+                        type="button"
+                        onClick={() => setSelectedOrg(organization.id)}
+                        className="flex flex-1 cursor-pointer flex-col gap-3 p-4 text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      >
                       <div className="flex items-start gap-3">
                         <Avatar className="size-10 rounded-md bg-muted">
                           <AvatarFallback className="rounded-md text-muted-foreground">
@@ -1406,6 +2927,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                           {memberCount} akun
                         </span>
                       </div>
+                      </button>
                     </li>
                   );
                 })}
@@ -1572,297 +3094,145 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
 
           <Card>
             <CardHeader>
-              <CardTitle>Cakupan izin</CardTitle>
+              <CardTitle>Akun personal</CardTitle>
               <CardDescription>
-                Satu cakupan menghubungkan satu akun dengan satu survei. Atur akses
-                baca, ekspor, dan teks bebasnya secara terpisah.
+                Creator yang tidak tergabung dalam organisasi mana pun.
               </CardDescription>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-caption text-muted-foreground">
-                {accessGrants.length} cakupan untuk{" "}
-                {new Set(accessGrants.map((grant) => grant.account_id)).size} akun
-              </p>
-              <BusyButton
-                onClick={() =>
-                  setScopeAccount(
-                    accounts.find((a) => a.role !== "super_admin")?.id ?? null,
-                  )
-                }
-              >
-                <PlusIcon aria-hidden="true" className="size-4" />
-                Tambah cakupan
-              </BusyButton>
-            </div>
-            {accessGrants.length === 0 && (
-              <p className="rounded-lg border border-dashed border-border p-6 text-center text-body-sm text-muted-foreground">
-                Belum ada cakupan. Tambahkan cakupan untuk memberi satu akun akses
-                ke satu survei.
-              </p>
-            )}
-            <div className="grid gap-3 xl:grid-cols-2">
-            {accessGrants.map((g) => {
-              const acc = accounts.find((a) => a.id === g.account_id);
-              const survey = surveys.find((s) => s.id === g.survey_id);
-              const current = grants[g.id] ?? {
-                read: false,
-                export: false,
-                text: false,
-              };
-              return (
-                <article
-                  key={g.id}
-                  className="flex flex-col gap-3 rounded-lg border border-border p-4"
+              <div>
+                <BusyButton
+                  variant="secondary"
+                  onClick={() => setPersonalGrantsOpen(true)}
+                  disabled={mutationsBlocked || personalAccounts.length === 0}
                 >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2.5">
-                      <Avatar className="size-8 bg-muted">
-                        <AvatarFallback className="text-annotation font-bold text-muted-foreground">
-                          {initials(acc?.display_name ?? g.account_id)}
-                        </AvatarFallback>
-                      </Avatar>
-                      <div className="min-w-0">
-                        <p className="truncate text-body font-bold text-foreground">
-                          {acc?.display_name ?? g.account_id}
-                        </p>
-                        <p className="text-caption text-muted-foreground">
-                          {acc ? ROLE_LABEL[acc.role] : "Akun tidak ditemukan"}
-                        </p>
-                      </div>
-                    </div>
-                    <Badge variant="outline" className="max-w-60">
-                      <span className="truncate">
-                        {survey?.title ?? "Semua survei"}
-                      </span>
-                    </Badge>
-                  </div>
-                  <Separator />
-                  <div className="grid gap-2 sm:grid-cols-3">
-                    <CheckboxField
-                      id={`${g.id}-read`}
-                      label="Baca jawaban individual"
-                      checked={current.read}
-                      onChange={(v) =>
-                        setGrants((prev) => ({
-                          ...prev,
-                          [g.id]: { ...current, read: v },
-                        }))
-                      }
-                    />
-                    <CheckboxField
-                      id={`${g.id}-export`}
-                      label="Ekspor data"
-                      checked={current.export}
-                      onChange={(v) =>
-                        setGrants((prev) => ({
-                          ...prev,
-                          [g.id]: { ...current, export: v },
-                        }))
-                      }
-                    />
-                    <CheckboxField
-                      id={`${g.id}-text`}
-                      label="Baca teks bebas"
-                      checked={current.text}
-                      onChange={(v) =>
-                        setGrants((prev) => ({
-                          ...prev,
-                          [g.id]: { ...current, text: v },
-                        }))
-                      }
-                    />
-                  </div>
-                </article>
-              );
-            })}
-            </div>
-
-            <FormDialog
-              open={scopeAccount !== null}
-              title="Tambah cakupan izin"
-              description="Pilih akun dan survei, lalu tentukan akses baca, ekspor, dan teks bebasnya."
-              onClose={() => setScopeAccount(null)}
-            >
-              <div className="mt-3 grid min-w-0 gap-3 sm:grid-cols-2">
-                <label className="flex min-w-0 flex-col gap-1 text-caption font-bold text-muted-foreground">
-                  Akun
-                  <Select
-                    value={scopeAccount ?? undefined}
-                    onValueChange={setScopeAccount}
-                  >
-                    <SelectTrigger
-                      aria-label="Akun untuk cakupan baru"
-                      className="h-11 w-full min-w-0 font-normal"
-                    >
-                      <SelectValue placeholder="Pilih akun" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {accounts
-                        .filter((a) => a.role !== "super_admin")
-                        .map((a) => (
-                          <SelectItem key={a.id} value={a.id}>
-                            {a.display_name}
-                          </SelectItem>
-                        ))}
-                    </SelectContent>
-                  </Select>
-                </label>
-                <label className="flex min-w-0 flex-col gap-1 text-caption font-bold text-muted-foreground">
-                  Survei
-                  <Select
-                    value={scopeSurvey}
-                    onValueChange={setScopeSurvey}
-                  >
-                    <SelectTrigger
-                      aria-label="Survei untuk cakupan baru"
-                      className="h-11 w-full min-w-0 font-normal"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {surveys.map((survey) => (
-                        <SelectItem key={survey.id} value={survey.id}>
-                          {survey.title}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </label>
+                  Kelola cakupan izin
+                </BusyButton>
               </div>
-              <div className="mt-3 grid gap-2 sm:grid-cols-3">
-                <CheckboxField
-                  id="scope-read"
-                  label="Baca jawaban individual"
-                  checked={scopeRead}
-                  onChange={setScopeRead}
-                />
-                <CheckboxField
-                  id="scope-export"
-                  label="Ekspor data"
-                  checked={scopeExport}
-                  onChange={setScopeExport}
-                />
-                <CheckboxField
-                  id="scope-text"
-                  label="Baca teks bebas"
-                  checked={scopeText}
-                  onChange={setScopeText}
-                />
-              </div>
-              <BusyButton
-                className="mt-3"
-                variant="secondary"
-                loading={scopeBusy}
-                disabled={
-                  scopeBusy || mutationsBlocked || !scopeAccount || !scopeSurvey
-                }
-                onClick={() => {
-                  if (!scopeAccount) return;
-                  const accountId = scopeAccount;
-                  const surveyId = scopeSurvey;
-                  const rows = accessGrants
-                    .filter(
-                      (grant) =>
-                        grant.account_id === accountId &&
-                        grant.survey_id !== surveyId,
-                    )
-                    .map((grant) => {
-                      const current = grants[grant.id] ?? {
-                        read: grant.can_read_individual,
-                        export: grant.can_export,
-                        text: grant.can_read_free_text,
-                      };
-                      return {
-                        survey_id: grant.survey_id,
-                        can_read_individual: current.read,
-                        can_export: current.export,
-                        can_read_free_text: current.text,
-                      };
-                    });
-                  rows.push({
-                    survey_id: surveyId,
-                    can_read_individual: scopeRead,
-                    can_export: scopeExport,
-                    can_read_free_text: scopeText,
-                  });
-                  setScopeBusy(true);
-                  void adminSaveGrants(accountId, rows)
-                    .then(async () => {
-                      await refreshBootstrap();
-                      const created = currentAdminData()?.accessGrants.find(
-                        (grant) =>
-                          grant.account_id === accountId &&
-                          grant.survey_id === surveyId,
-                      );
-                      if (created) {
-                        setGrants((prev) => ({
-                          ...prev,
-                          [created.id]: {
-                            read: scopeRead,
-                            export: scopeExport,
-                            text: scopeText,
-                          },
-                        }));
-                      }
-                      setScopeAccount(null);
-                      notify("Cakupan izin berhasil disimpan.");
-                    })
-                    .catch((error: unknown) =>
-                      notify(
-                        error instanceof Error
-                          ? error.message
-                          : "Cakupan gagal disimpan.",
-                        "danger",
-                      ),
-                    )
-                    .finally(() => setScopeBusy(false));
-                }}
-              >
-                Simpan cakupan
-              </BusyButton>
-            </FormDialog>
-            <Separator />
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <p className="text-caption text-muted-foreground">
-                Perubahan berlaku pada workspace ini setelah disimpan.
-              </p>
-              <BusyButton
-                onClick={() => {
-                  setBusy(true);
-                  void saveGrants(grants)
-                    .then(() => {
-                      setSaved(true);
-                      notify("Izin akun berhasil disimpan.");
-                    })
-                    .catch((error: unknown) =>
-                      notify(
-                        error instanceof Error
-                          ? error.message
-                          : "Izin gagal disimpan.",
-                        "danger",
-                      ),
-                    )
-                    .finally(() => setBusy(false));
-                }}
-                disabled={
-                  state === "loading" ||
-                  state === "validation" ||
-                  state === "closed" ||
-                  busy
-                }
-                loading={busy}
-              >
-                Simpan izin
-              </BusyButton>
-            </div>
-            {saved && (
-              <SuccessBanner title="Izin tersimpan">
-                Perubahan berlaku pada workspace ini.
-              </SuccessBanner>
-            )}
+            </CardHeader>
+            <CardContent>
+              <AccountList
+                accounts={personalAccounts}
+                organizations={organizations}
+                grantCounts={grantCounts}
+                session={session}
+                accountBusy={accountBusy}
+                mutationsBlocked={mutationsBlocked}
+                changeRole={changeRole}
+                changeOrganization={changeOrganization}
+                toggleStatus={toggleStatus}
+              />
+              {personalAccounts.length === 0 && (
+                <p className="py-6 text-center text-body-sm text-muted-foreground">
+                  Tidak ada akun personal.
+                </p>
+              )}
             </CardContent>
           </Card>
+
+          <Sheet
+            open={personalGrantsOpen}
+            onOpenChange={(open) => {
+              if (!open) setPersonalGrantsOpen(false);
+            }}
+          >
+            <SheetContent
+              side="right"
+              className="w-full overflow-y-auto [scrollbar-gutter:stable] sm:max-w-3xl"
+            >
+              <SheetHeader>
+                <SheetTitle>Cakupan izin akun personal</SheetTitle>
+                <SheetDescription>
+                  Cakupan untuk creator yang tidak tergabung dalam organisasi.
+                </SheetDescription>
+              </SheetHeader>
+              <div className="mt-4 px-4 pb-4">
+                <GrantsEditor
+                  key="personal-grants-editor"
+                  accessGrants={personalGrants}
+                  accounts={personalAccounts}
+                  allAccounts={accounts}
+                  surveys={surveys}
+                  mutationsBlocked={mutationsBlocked}
+                  state={state}
+                  scopeKind="personal"
+                />
+              </div>
+            </SheetContent>
+          </Sheet>
+
+          <OrgDetailDrawer
+            orgId={selectedOrg}
+            onClose={() => setSelectedOrg(null)}
+            onOpenOrg={(id) => setSelectedOrg(id)}
+            organizations={organizations}
+            accounts={accounts}
+            accessGrants={accessGrants}
+            surveys={surveys}
+            grantCounts={grantCounts}
+            session={session}
+            accountBusy={accountBusy}
+            mutationsBlocked={mutationsBlocked}
+            changeRole={changeRole}
+            changeOrganization={changeOrganization}
+            toggleStatus={toggleStatus}
+            removeOrganization={requestRemoveOrganization}
+            state={state}
+          />
+          <CrossOrgGrantsDrawer
+            filter={crossOrgFilter}
+            onClose={() => setCrossOrgFilter(null)}
+            accessGrants={accessGrants}
+            accounts={accounts}
+            surveys={surveys}
+            organizations={organizations}
+          />
+          <FormDialog
+            open={removeOrgTarget !== null}
+            title="Keluarkan akun dari organisasi?"
+            description={
+              removeOrgTarget
+                ? `${removeOrgTarget.account.display_name} — ${removeOrgTarget.organizationName}. Tindakan ini tercatat di log audit.`
+                : ""
+            }
+            onClose={() => {
+              if (
+                !removeOrgTarget ||
+                accountBusy !== removeOrgTarget.account.id
+              ) {
+                setRemoveOrgTarget(null);
+              }
+            }}
+          >
+            <div className="flex flex-col gap-4">
+              <p className="text-body-sm text-muted-foreground">
+                Akun menjadi akun personal. Survei organisasi miliknya tetap
+                tercatat pada organisasi, tetapi hak kelola yang berasal dari
+                keanggotaan berhenti; cakupan izin eksplisit yang masih berlaku
+                tidak dihapus.
+              </p>
+              <div className="flex justify-end gap-2">
+                <BusyButton
+                  variant="secondary"
+                  disabled={
+                    removeOrgTarget !== null &&
+                    accountBusy === removeOrgTarget.account.id
+                  }
+                  onClick={() => setRemoveOrgTarget(null)}
+                >
+                  Batal
+                </BusyButton>
+                <BusyButton
+                  variant="danger"
+                  loading={
+                    removeOrgTarget !== null &&
+                    accountBusy === removeOrgTarget.account.id
+                  }
+                  onClick={confirmRemoveOrganization}
+                >
+                  Keluarkan dari organisasi
+                </BusyButton>
+              </div>
+            </div>
+          </FormDialog>
         </div>
       </StateView>
     </>
@@ -2016,7 +3386,7 @@ function auditColumnDefs(names: ReadonlyMap<string, string>): ColumnDef<AuditLog
 
 export function AdminAuditPage() {
   useEffect(() => {
-    void refreshBootstrap();
+    void refreshBootstrap().catch(() => undefined);
   }, []);
   return (
     <Shell
@@ -2097,13 +3467,17 @@ function RetentionCard() {
                 setRaw(event.target.value);
               }}
             />
-            {error && (
+            {error ? (
               <p
                 id="platform-retention-error"
                 role="alert"
                 className="text-caption font-bold text-destructive"
               >
                 {error}
+              </p>
+            ) : (
+              <p className="text-caption text-muted-foreground">
+                Bilangan bulat 0 atau lebih.
               </p>
             )}
           </div>
@@ -2345,16 +3719,27 @@ function EventStatusSelect({
 }
 
 /** Kolom event integrasi; aksi ulang dinonaktifkan saat muat atau saat event itu sendiri sedang diulang. */
+function prettyPayload(raw: string | null | undefined): string {
+  if (!raw) return "—";
+  try {
+    return JSON.stringify(JSON.parse(raw), null, 2);
+  } catch {
+    return raw;
+  }
+}
+
 function integrationColumns({
   busyEvent,
   replayed,
   locked,
   onReplay,
+  onDetail,
 }: {
   busyEvent: string | null;
   replayed: string | null;
   locked: boolean;
   onReplay: (event: IntegrationEvent) => void;
+  onDetail: (event: IntegrationEvent) => void;
 }): ColumnDef<IntegrationEvent>[] {
   return [
     {
@@ -2406,18 +3791,37 @@ function integrationColumns({
       cell: ({ row }) => {
         const event = row.original;
         return (
-          <DashButton
-            variant="outline"
-            size="sm"
-            onClick={() => onReplay(event)}
-            disabled={locked || busyEvent === event.id}
-          >
-            {busyEvent === event.id
-              ? "Mengulang…"
-              : replayed === event.id
-                ? "Diulang"
-                : "Ulangi"}
-          </DashButton>
+          <div className="flex items-center gap-2">
+            <DashButton
+              variant="outline"
+              size="sm"
+              onClick={() => onReplay(event)}
+              disabled={
+                locked ||
+                busyEvent === event.id ||
+                event.type !== "survey.submitted"
+              }
+              title={
+                event.type !== "survey.submitted"
+                  ? "Hanya event pengiriman survey.submitted yang dapat diulang."
+                  : undefined
+              }
+            >
+              {busyEvent === event.id
+                ? "Mengulang…"
+                : replayed === event.id
+                  ? "Diulang"
+                  : "Ulangi"}
+            </DashButton>
+            <DashButton
+              variant="ghost"
+              size="sm"
+              onClick={() => onDetail(event)}
+              aria-label={`Lihat detail ${event.event_id}`}
+            >
+              Detail
+            </DashButton>
+          </div>
         );
       },
     },
@@ -2447,7 +3851,38 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
   const [busyEvent, setBusyEvent] = useState<string | null>(null);
   const [status, setStatus] = useState<EventFilter>("all");
   const [query, setQuery] = useState("");
-  const statusCounts = integrationEvents.reduce<Record<EventStatus, number>>(
+  const [extraEvents, setExtraEvents] = useState<IntegrationEvent[]>([]);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [nextCursor, setNextCursor] = useState<string | null>(data.integrationEventsNextCursor);
+  const [hasMore, setHasMore] = useState(data.integrationEventsHasMore);
+  const [detailEvent, setDetailEvent] = useState<IntegrationEvent | null>(null);
+  const allEvents = useMemo(() => {
+    const seen = new Set<string>();
+    return [...integrationEvents, ...extraEvents].filter((event) => {
+      if (seen.has(event.id)) return false;
+      seen.add(event.id);
+      return true;
+    });
+  }, [integrationEvents, extraEvents]);
+  const mayHaveMore = hasMore && nextCursor !== null;
+  const loadMore = () => {
+    if (!nextCursor) return;
+    setLoadingMore(true);
+    void fetchIntegrationEvents(nextCursor)
+      .then((page) => {
+        setHasMore(page.has_more);
+        setNextCursor(page.next_cursor);
+        setExtraEvents((current) => [...current, ...page.events]);
+      })
+      .catch((error: unknown) =>
+        notify(
+          error instanceof Error ? error.message : "Event lama gagal dimuat.",
+          "danger",
+        ),
+      )
+      .finally(() => setLoadingMore(false));
+  };
+  const statusCounts = allEvents.reduce<Record<EventStatus, number>>(
     (counts, event) => {
       counts[event.status] += 1;
       return counts;
@@ -2456,8 +3891,8 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
   );
   const byStatus =
     status === "all"
-      ? integrationEvents
-      : integrationEvents.filter((event) => event.status === status);
+      ? allEvents
+      : allEvents.filter((event) => event.status === status);
   const haystack = (event: IntegrationEvent) =>
     `${event.event_id} ${event.type} ${event.target} ${EVENT_STATUS_LABEL[event.status]} ${formatWIBDate(event.at)} ${formatWIBTime(event.at)}`;
   const needle = query.trim().toLowerCase();
@@ -2475,11 +3910,24 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
   const handleReplay = (event: IntegrationEvent) => {
     setBusyEvent(event.id);
     void replayEvent(event.id)
-      .then(() => {
+      .then((updated) => {
+        if (updated) {
+          const merge = (row: IntegrationEvent) =>
+            row.id === updated.id || row.event_id === updated.event_id ? { ...row, ...updated } : row;
+          setExtraEvents((current) => current.map(merge));
+          setDetailEvent((current) => (current ? merge(current) : current));
+        }
         setReplayed(event.id);
         notify(`Event ${event.event_id} diulang dengan ID yang sama.`);
       })
       .catch((error: unknown) => {
+        const updated = integrationEventFromApiError(error);
+        if (updated) {
+          const merge = (row: IntegrationEvent) =>
+            row.id === updated.id || row.event_id === updated.event_id ? { ...row, ...updated } : row;
+          setExtraEvents((current) => current.map(merge));
+          setDetailEvent((current) => (current ? merge(current) : current));
+        }
         const message =
           error instanceof Error ? error.message : "Event gagal diulang.";
         notify(message, "danger");
@@ -2519,6 +3967,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                     replayed,
                     locked: state === "loading",
                     onReplay: handleReplay,
+                    onDetail: setDetailEvent,
                   })}
                   data={byStatus}
                   caption="Event integrasi: kejadian, waktu, tujuan, status, dan aksi"
@@ -2532,7 +3981,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                     <EventStatusSelect
                       status={status}
                       counts={statusCounts}
-                      total={integrationEvents.length}
+                      total={allEvents.length}
                       onStatus={setStatus}
                       className="w-40"
                     />
@@ -2551,7 +4000,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                 <EventStatusSelect
                   status={status}
                   counts={statusCounts}
-                  total={integrationEvents.length}
+                  total={allEvents.length}
                   onStatus={setStatus}
                   className="w-full"
                 />
@@ -2584,6 +4033,14 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                         </span>
                       </div>
                       <div className="flex items-center justify-between gap-2">
+                        <button
+                          type="button"
+                          className="text-caption font-bold text-primary underline-offset-2 hover:underline"
+                          onClick={() => setDetailEvent(event)}
+                          aria-label={`Lihat detail ${event.event_id}`}
+                        >
+                          Detail
+                        </button>
                         <span className="text-caption text-muted-foreground">
                           {event.attempts} percobaan
                         </span>
@@ -2592,7 +4049,14 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                           size="sm"
                           onClick={() => handleReplay(event)}
                           disabled={
-                            state === "loading" || busyEvent === event.id
+                            state === "loading" ||
+                            busyEvent === event.id ||
+                            event.type !== "survey.submitted"
+                          }
+                          title={
+                            event.type !== "survey.submitted"
+                              ? "Hanya event pengiriman survey.submitted yang dapat diulang."
+                              : undefined
                           }
                         >
                           {busyEvent === event.id
@@ -2606,8 +4070,93 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                   ))}
                 </ul>
               )}
+              {mayHaveMore && (
+                <div className="mt-3 flex justify-center">
+                  <DashButton
+                    variant="outline"
+                    size="sm"
+                    onClick={loadMore}
+                    disabled={loadingMore}
+                  >
+                    {loadingMore ? "Memuat…" : "Muat event lebih lama"}
+                  </DashButton>
+                </div>
+              )}
             </CardContent>
           </Card>
+
+          <Sheet
+            open={detailEvent !== null}
+            onOpenChange={(open) => {
+              if (!open) setDetailEvent(null);
+            }}
+          >
+            <SheetContent
+              side="right"
+              className="w-full overflow-y-auto [scrollbar-gutter:stable] sm:max-w-xl"
+            >
+              <SheetHeader>
+                <SheetTitle>Detail event integrasi</SheetTitle>
+                <SheetDescription>
+                  Salinan lengkap satu catatan event, termasuk muatan yang
+                  tercatat.
+                </SheetDescription>
+              </SheetHeader>
+              {detailEvent && (
+                <div className="mt-4 flex flex-col gap-4 px-4 pb-4">
+                  <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                    <ProfileField label="Kejadian">
+                      <Code>{detailEvent.event_id}</Code>
+                    </ProfileField>
+                    <ProfileField label="Tipe">
+                      <Code>{detailEvent.type}</Code>
+                    </ProfileField>
+                    <ProfileField label="Tujuan">
+                      <Code>{detailEvent.target}</Code>
+                    </ProfileField>
+                    <ProfileField label="Status">
+                      <EventStatusBadge status={detailEvent.status} />
+                    </ProfileField>
+                    <ProfileField label="Percobaan">
+                      {detailEvent.attempts}
+                    </ProfileField>
+                    <ProfileField label="Waktu">
+                      {formatWIBTime(detailEvent.at)} ·{" "}
+                      {formatWIBDate(detailEvent.at)}
+                    </ProfileField>
+                    <ProfileField label="Pengiriman">
+                      {detailEvent.simulated
+                        ? "Simulasi — belum ada pengiriman HTTP nyata"
+                        : "Nyata"}
+                    </ProfileField>
+                    <ProfileField label="Respons terkait">
+                      {detailEvent.response_id ? (
+                        <Code>{detailEvent.response_id}</Code>
+                      ) : (
+                        "—"
+                      )}
+                    </ProfileField>
+                  </dl>
+                  <div className="flex flex-col gap-1">
+                    <p className="text-caption font-bold text-muted-foreground">
+                      Error terakhir
+                    </p>
+                    <p className="text-body-sm text-foreground">
+                      {detailEvent.last_error ?? "—"}
+                    </p>
+                  </div>
+                  <div className="flex flex-col gap-1">
+                    <p className="text-caption font-bold text-muted-foreground">
+                      Muatan tercatat
+                    </p>
+                    <pre className="overflow-x-auto rounded-lg border border-border bg-muted p-3 text-caption whitespace-pre-wrap">
+                      {prettyPayload(detailEvent.payload)}
+                    </pre>
+                  </div>
+                </div>
+              )}
+            </SheetContent>
+          </Sheet>
 
           <Card>
             <CardHeader>
@@ -3000,7 +4549,7 @@ function RequestForm({
             >
               {(aria) => (
                 <Select
-                  value={channel || undefined}
+                  value={channel}
                   onValueChange={(value) => {
                     setChannel(value);
                     setChannelError(null);

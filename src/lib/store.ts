@@ -99,6 +99,8 @@ export interface AdminData {
   accessGrants: AccessGrant[];
   auditLogs: AuditLog[];
   integrationEvents: IntegrationEvent[];
+  integrationEventsNextCursor: string | null;
+  integrationEventsHasMore: boolean;
   surveys: Survey[];
 }
 
@@ -106,6 +108,7 @@ export interface Snapshot {
   revision: number;
   ready: boolean;
   error: string | null;
+  refreshError: string | null;
   session: Session | null;
   settings: Record<string, SettingsState>;
   grants: Record<string, GrantState>;
@@ -123,6 +126,7 @@ export interface Snapshot {
 let session: Session | null = null;
 let ready = false;
 let error: string | null = null;
+let refreshError: string | null = null;
 let stats: Snapshot['stats'] = null;
 let statsError: string | null = null;
 /** Nomor permintaan ringkasan terakhir; respons lama tidak boleh menimpa UI. */
@@ -158,6 +162,7 @@ function buildSnapshot(): Snapshot {
     revision,
     ready,
     error,
+    refreshError,
     session,
     settings,
     grants,
@@ -206,6 +211,7 @@ function mapSession(account: (Account & { email?: string }) | null): Session | n
 }
 
 function hydrate(data: api.BootstrapData): void {
+  refreshError = null;
   replace(surveys, data.surveys);
   replace(
     versions,
@@ -268,6 +274,8 @@ function hydrate(data: api.BootstrapData): void {
     accessGrants: [...accessGrants],
     auditLogs: [...auditLogs],
     integrationEvents: [...integrationEvents],
+    integrationEventsNextCursor: data.integrationEventsNextCursor ?? null,
+    integrationEventsHasMore: data.integrationEventsHasMore ?? false,
     surveys: [...surveys],
   };
 
@@ -324,6 +332,19 @@ export async function refreshBootstrap(): Promise<void> {
   emit();
 }
 
+/**
+ * Refresh setelah mutasi yang sudah berhasil. Kegagalan baca ulang tidak mengubah hasil
+ * mutasi menjadi kegagalan; UI menampilkan peringatan data basi dengan CTA segarkan.
+ */
+export async function refreshAfterWrite(): Promise<void> {
+  try {
+    await refreshBootstrap();
+  } catch (cause) {
+    refreshError = cause instanceof Error ? cause.message : 'Data terbaru tidak dapat dimuat.';
+    emit();
+  }
+}
+
 export async function signIn(email: string, password: string): Promise<Session> {
   const result = await api.login(email, password);
   session = mapSession(result.account);
@@ -366,7 +387,7 @@ export async function signOut(): Promise<void> {
 
 export async function createSurvey(ownerScope: SurveyScope, title = 'Survei baru'): Promise<string> {
   const detail = await api.createSurvey(title, ownerScope);
-  await refreshBootstrap();
+  await refreshAfterWrite();
   return detail.survey.id;
 }
 
@@ -376,19 +397,19 @@ export async function saveDraft(surveyId: string, payload: api.SurveyPayload): P
   const codes: Record<string, string> = {};
   for (const question of detail.questions) codes[question.id] = question.code;
   drafts = { ...drafts, [surveyId]: { title: payload.title, codes, savedAt } };
-  await refreshBootstrap();
+  await refreshAfterWrite();
   return savedAt;
 }
 
 export async function publishVersion(surveyId: string): Promise<string | null> {
   const result = await api.publishSurvey(surveyId);
-  await refreshBootstrap();
+  await refreshAfterWrite();
   return result.publicLink.token || null;
 }
 
 export async function duplicateVersion(surveyId: string): Promise<string> {
   const detail = await api.duplicateSurvey(surveyId);
-  await refreshBootstrap();
+  await refreshAfterWrite();
   return detail.survey.id;
 }
 
@@ -398,23 +419,23 @@ export async function createInvitation(
   expiresAt: string,
 ): Promise<{ code: string; token: string }> {
   const result = await api.createInvitation(surveyId, label, expiresAt);
-  await refreshBootstrap();
+  await refreshAfterWrite();
   return { code: result.invitation.code, token: result.token };
 }
 
 export async function revokeInvitation(invitationId: string): Promise<void> {
   await api.revokeInvitation(invitationId);
-  await refreshBootstrap();
+  await refreshAfterWrite();
 }
 
 export async function closeVersion(surveyId: string): Promise<void> {
   await api.closeSurvey(surveyId);
-  await refreshBootstrap();
+  await refreshAfterWrite();
 }
 
 export async function archiveSurvey(surveyId: string): Promise<void> {
   await api.archiveSurvey(surveyId);
-  await refreshBootstrap();
+  await refreshAfterWrite();
 }
 
 export async function saveSettings(
@@ -438,32 +459,67 @@ export async function saveGrants(next: Record<string, GrantState>): Promise<void
     can_read_individual: boolean;
     can_export: boolean;
     can_read_free_text: boolean;
+    purpose: string | null;
+    expires_at: string | null;
   }>>();
+  const changedAccounts = new Set<string>();
   for (const grant of adminData.accessGrants) {
     const state = next[grant.id] ?? {
       read: grant.can_read_individual,
       export: grant.can_export,
       text: grant.can_read_free_text,
     };
+    if (
+      state.read !== grant.can_read_individual ||
+      state.export !== grant.can_export ||
+      state.text !== grant.can_read_free_text
+    ) {
+      changedAccounts.add(grant.account_id);
+    }
     const list = byAccount.get(grant.account_id) ?? [];
     list.push({
       survey_id: grant.survey_id,
       can_read_individual: state.read,
       can_export: state.export,
       can_read_free_text: state.text,
+      // Replace semantics memvalidasi ulang setiap baris: purpose/expires_at grant lama wajib ikut.
+      // purpose NULL warisan dikirim apa adanya — server mewarisinya dari baris tersimpan.
+      purpose: grant.purpose,
+      expires_at: grant.expires_at,
     });
     byAccount.set(grant.account_id, list);
   }
-  for (const [accountId, list] of byAccount) {
-    await api.adminSaveGrants(accountId, list);
-  }
+  // Satu PUT bulk transaksional: validasi yang gagal pada akun mana pun membatalkan seluruh batch,
+  // tidak meninggalkan keberhasilan parsial pada akun yang diproses lebih dulu.
+  const bulkRows = [...byAccount.entries()].flatMap(([accountId, list]) =>
+    changedAccounts.has(accountId) ? list.map((grant) => ({ account_id: accountId, ...grant })) : [],
+  );
+  if (bulkRows.length > 0) await api.adminSaveGrantsBulk(bulkRows);
   grants = { ...next };
-  await refreshBootstrap();
+  await refreshAfterWrite();
 }
 
-export async function replayEvent(eventId: string): Promise<void> {
-  await api.adminRetryEvent(eventId);
-  await refreshBootstrap();
+function patchIntegrationEvent(event: IntegrationEvent): void {
+  const merge = (row: IntegrationEvent) => (row.id === event.id || row.event_id === event.event_id ? { ...row, ...event } : row);
+  replace(integrationEvents, integrationEvents.map(merge));
+  if (adminData) {
+    adminData = { ...adminData, integrationEvents: adminData.integrationEvents.map(merge) };
+  }
+  emit();
+}
+
+export async function replayEvent(eventId: string): Promise<IntegrationEvent | null> {
+  try {
+    const result = await api.adminRetryEvent(eventId);
+    if (result.event) patchIntegrationEvent(result.event);
+    return result.event;
+  } catch (error) {
+    // Retry yang ditolak tetap bisa menaikkan attempts/status menjadi failed; lampiran error adalah
+    // sumber kebenaran terbaru agar row utama tidak tetap menampilkan state lama.
+    const updated = api.integrationEventFromApiError(error);
+    if (updated) patchIntegrationEvent(updated);
+    throw error;
+  }
 }
 
 export async function loadAdminStats(range: ChartRange = '30d'): Promise<void> {

@@ -45,6 +45,17 @@ export class ApiError extends Error {
   }
 }
 
+/** Event terbaru yang dilampirkan server pada kegagalan retry yang tetap mengubah attempts/status. */
+export function integrationEventFromApiError(error: unknown): IntegrationEvent | null {
+  if (!(error instanceof ApiError) || !error.details || typeof error.details !== 'object') return null;
+  const event = (error.details as { event?: unknown }).event;
+  if (!event || typeof event !== 'object') return null;
+  const row = event as Partial<IntegrationEvent>;
+  return typeof row.id === 'string' && typeof row.event_id === 'string' && typeof row.status === 'string'
+    ? (row as IntegrationEvent)
+    : null;
+}
+
 interface CallOptions {
   method?: string;
   body?: unknown;
@@ -107,6 +118,8 @@ export interface BootstrapData {
   organizations: OrganizationSummary[];
   auditLogs: AuditLog[];
   integrationEvents: IntegrationEvent[];
+  integrationEventsNextCursor?: string | null;
+  integrationEventsHasMore?: boolean;
   dataRequests: Array<Record<string, unknown>>;
   serverTime: string;
 }
@@ -116,6 +129,17 @@ export async function bootstrap(): Promise<BootstrapData> {
 }
 
 /** Akun dari cookie sesi saja, tanpa data bootstrap. Tetap berdiri sendiri saat bootstrap gagal. */
+export interface IntegrationEventPage {
+  events: IntegrationEvent[];
+  next_cursor: string | null;
+  has_more: boolean;
+}
+
+export async function fetchIntegrationEvents(cursor?: string): Promise<IntegrationEventPage> {
+  const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
+  return call<IntegrationEventPage>(`/admin/integration${query}`);
+}
+
 export async function me(): Promise<{ account: (Account & { email: string }) | null }> {
   return call<{ account: (Account & { email: string }) | null }>('/auth/me');
 }
@@ -356,20 +380,26 @@ export async function downloadExport(
   return { blob: await response.blob(), filename: match?.[1] ?? `ekspor-${id}.${format === 'csv' ? 'csv' : 'md'}` };
 }
 
-export async function adminSaveGrants(
-  accountId: string,
-  grants: Array<{
-    survey_id: string | null;
-    can_read_individual: boolean;
-    can_export: boolean;
-    can_read_free_text: boolean;
-  }>,
-): Promise<void> {
+export interface AdminGrantInput {
+  survey_id: string | null;
+  can_read_individual: boolean;
+  can_export: boolean;
+  can_read_free_text: boolean;
+  purpose: string | null;
+  expires_at: string | null;
+}
+
+export async function adminSaveGrants(accountId: string, grants: AdminGrantInput[]): Promise<void> {
   await call(`/admin/grants/${encodeURIComponent(accountId)}`, { method: 'PUT', body: { grants } });
 }
 
-export async function adminRetryEvent(id: string): Promise<void> {
-  await call(`/admin/integration/${encodeURIComponent(id)}/retry`, { method: 'POST' });
+/** Replace atomik lintas akun: satu akun invalid membatalkan seluruh batch di server. */
+export async function adminSaveGrantsBulk(grants: Array<AdminGrantInput & { account_id: string }>): Promise<void> {
+  await call('/admin/grants', { method: 'PUT', body: { grants } });
+}
+
+export async function adminRetryEvent(id: string): Promise<{ ok: boolean; status: string; event: IntegrationEvent | null }> {
+  return call(`/admin/integration/${encodeURIComponent(id)}/retry`, { method: 'POST' });
 }
 
 /** Rentang agregat grafik respons: hari ini (per jam), 7/30 hari (per hari), 6 bulan (per bulan). */

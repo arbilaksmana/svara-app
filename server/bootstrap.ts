@@ -1,11 +1,13 @@
 import { all, get, nowIso } from './db.ts';
 import { redactAuditRow, type AccountRow } from './security.ts';
+import { integrationEventsPage, type IntegrationEventRecord } from './integration-events-page.ts';
 import {
   accessibleSurveys,
   surveyNoticesFor,
   surveyProfilesFor,
   type SurveyNotice,
   type SurveyProfile,
+  canManageSurvey,
 } from './http.ts';
 
 interface ProfileRow {
@@ -126,6 +128,13 @@ interface OrganizationRow {
   id: string;
   name: string;
   organization_type: string;
+  policy_url: string;
+  terms_url: string;
+  retention_days: number | null;
+  data_request_contact: string | null;
+  cross_border_transfer: number | null;
+  notice_version: string;
+  created_at: string;
 }
 
 interface AuditRow {
@@ -138,18 +147,6 @@ interface AuditRow {
   metadata: string | null;
 }
 
-interface IntegrationRow {
-  id: string;
-  event_id: string;
-  type: string;
-  target: string;
-  status: string;
-  attempts: number;
-  at: string;
-  simulated: number;
-  response_id: string | null;
-  last_error: string | null;
-}
 
 interface DataRequestRow {
   id: string;
@@ -192,9 +189,11 @@ export interface BootstrapPayload {
   settings: Record<string, { allowResults: boolean; allowIndividual: boolean; consentRequired: string }>;
   grants: unknown[];
   accounts: unknown[];
-  organizations: Array<{ id: string; name: string; organization_type: string }>;
+  organizations: OrganizationRow[];
   auditLogs: unknown[];
   integrationEvents: unknown[];
+  integrationEventsNextCursor: string | null;
+  integrationEventsHasMore: boolean;
   dataRequests: unknown[];
   serverTime: string;
 }
@@ -230,6 +229,8 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
       organizations: [],
       auditLogs: [],
       integrationEvents: [],
+      integrationEventsNextCursor: null,
+      integrationEventsHasMore: false,
       dataRequests: [],
       serverTime: nowIso(),
     };
@@ -272,7 +273,7 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
   }
 
   const manageableSurveyIds = surveys
-    .filter((survey) => account.role === 'super_admin' || survey.owner_id === account.id)
+    .filter((survey) => canManageSurvey(account, survey))
     .map((survey) => survey.id);
   const versionStatus = new Map(versions.map((row) => [row.id, row.status]));
   // Status tampilan saja (baris DB tidak diubah), urutannya sama dengan formulir publik: kedaluwarsa
@@ -327,9 +328,17 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
       )
     : [];
 
-  // Grant hanya untuk akun penerimanya. Super admin tidak menerima grant akun lain: grant adalah izin
-  // baca data (SEC-15) dan sudah dapat ditinjau di /admin/accounts.
-  const grants = await all<GrantRow>('SELECT * FROM access_grants WHERE account_id = ? ORDER BY survey_id', account.id);
+  // Grant akun lain hanya untuk super_admin — cakupan izin memang ditinjau dari layar akunnya. Untuk
+  // akun biasa grant tetap milik penerimanya saja: grant adalah izin baca data (SEC-15).
+  const grants =
+    account.role === 'super_admin'
+      ? await all<GrantRow>(
+          `SELECT g.* FROM access_grants g
+             LEFT JOIN accounts a ON a.id = g.account_id
+            WHERE a.role <> 'super_admin'
+            ORDER BY g.account_id, g.survey_id`,
+        )
+      : await all<GrantRow>('SELECT * FROM access_grants WHERE account_id = ? ORDER BY survey_id', account.id);
   const accounts =
     account.role === 'super_admin'
       ? await all<AccountAdminRow>(
@@ -339,16 +348,19 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
   // Daftar organisasi hanya untuk super_admin: dipakai layar akun untuk menetapkan lingkup akun.
   const organizations =
     account.role === 'super_admin'
-      ? await all<OrganizationRow>('SELECT id, name, organization_type FROM organizations ORDER BY name')
+      ? await all<OrganizationRow>(
+          'SELECT id, name, organization_type, policy_url, terms_url, retention_days, data_request_contact, cross_border_transfer, notice_version, created_at FROM organizations ORDER BY name',
+        )
       : [];
   const auditLogs =
     account.role === 'super_admin'
       ? (await all<AuditRow>('SELECT * FROM audit_logs ORDER BY at DESC LIMIT 250')).map(redactAuditRow)
       : [];
-  const integrationEvents =
+  const integrationPage =
     account.role === 'super_admin'
-      ? await all<IntegrationRow>('SELECT * FROM integration_events ORDER BY at DESC LIMIT 250')
-      : [];
+      ? await integrationEventsPage(250)
+      : { events: [] as IntegrationEventRecord[], next_cursor: null, has_more: false };
+  const integrationEvents = integrationPage.events;
   const dataRequests =
     account.role === 'super_admin'
       ? await all<DataRequestRow>('SELECT * FROM data_requests ORDER BY created_at DESC LIMIT 250')
@@ -407,6 +419,8 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
     organizations,
     auditLogs,
     integrationEvents: integrationEvents.map((row) => ({ ...row, simulated: boolean(row.simulated) })),
+    integrationEventsNextCursor: integrationPage.next_cursor,
+    integrationEventsHasMore: integrationPage.has_more,
     dataRequests,
     serverTime: nowIso(),
   };
