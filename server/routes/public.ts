@@ -23,6 +23,7 @@ import {
   type GuardianEvidenceUpload,
 } from '../guardian-evidence.ts';
 import { orgPrivacyFileExists, orgPrivacyHash, readOrgPrivacyFile } from '../org-privacy.ts';
+import { createDataRequest, normalizeTrackingCode, trackingCodeHash, validTrackingCodeShape } from '../data-requests.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
@@ -1032,6 +1033,25 @@ publicRouter.get('/public/surveys/:token/receipt/:responseId', async (req: Authe
  * pembacaan historis. Kontak diambil dari profil yang sama; placeholder hanya bila tidak satu pun
  * organisasi mengisi kontak, dan ditandai `synthetic_placeholder`.
  */
+/**
+ * Daftar organisasi untuk pemilih routing permintaan data publik. Sengaja hanya id+nama:
+ * kontak, retensi, dan metadata pengendali lain tidak diperlukan untuk memilih tujuan permintaan.
+ */
+publicRouter.get('/public/organizations', async (req: AuthedRequest, res: Response) => {
+  try {
+    if (!rateLimit({ key: `public-organizations:${clientIp(req)}`, limit: 60, windowMs: 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak permintaan. Coba lagi sebentar lagi.');
+    }
+    const organizations = await all<{ id: string; name: string }>(
+      'SELECT id, name FROM organizations ORDER BY name, id',
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ data: organizations });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 /** Dokumen privasi satu organisasi. Kontak sengaja scoped ke organisasi itu, bukan kontak pertama global. */
 publicRouter.get('/public/org-privacy/:orgId', async (req: AuthedRequest, res: Response) => {
   try {
@@ -1180,6 +1200,38 @@ publicRouter.get('/public/policy', async (_req: AuthedRequest, res: Response) =>
   }
 });
 
+// Lacak status publik: sengaja minim — tanpa kontak, catatan, identitas organisasi, atau ID internal
+// agar halaman publik tidak menjadi saluran kebocoran data pribadi. Kode tidak dikenal, tidak valid,
+// atau sudah dianonimkan memperoleh 404 yang seragam.
+publicRouter.get('/data-requests/track/:code', async (req: AuthedRequest, res: Response) => {
+  try {
+    if (!rateLimit({ key: `data-request-track:${clientIp(req)}`, limit: 30, windowMs: 60 * 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak percobaan. Coba lagi nanti.');
+    }
+    const code = normalizeTrackingCode(pathParam(req, 'code'));
+    const row = validTrackingCodeShape(code)
+      ? await get<{ type: string; status: string; created_at: string }>(
+        `SELECT type, status, created_at FROM data_requests
+          WHERE tracking_code_hash = ? AND anonymized_at IS NULL`,
+        trackingCodeHash(code),
+      )
+      : undefined;
+    if (!row) {
+      fail(404, 'not_found', 'Kode pelacakan tidak ditemukan. Periksa kembali penulisannya.');
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      data: {
+        type: row.type,
+        status: row.status,
+        created_at: row.created_at,
+      },
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 publicRouter.post('/data-requests', async (req: AuthedRequest, res: Response) => {
   try {
     if (!rateLimit({ key: `data-request:${clientIp(req)}`, limit: 10, windowMs: 60 * 60 * 1000 })) {
@@ -1190,26 +1242,28 @@ publicRouter.post('/data-requests', async (req: AuthedRequest, res: Response) =>
     const note = asString(req.body?.note ?? '', 'note', 2000);
     if (!type) fail(422, 'validation_error', 'Jenis permintaan wajib diisi.');
     if (!contact) fail(422, 'validation_error', 'Kontak wajib diisi agar pengelola dapat menindaklanjuti.');
-    const id = newId('dr');
-    const at = nowIso();
-    await run(
-      `INSERT INTO data_requests (id, type, contact, note, status, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'pending', ?, ?)`,
-      id,
+    // Tautan organisasi adalah petunjuk routing dari halaman privasi organisasi. Id yang tidak dikenal
+    // dibuang ke NULL (platform-level) alih-alih menolak permintaan responden atas konteks di luar kendalinya.
+    const rawOrg = asString(req.body?.organization_id ?? '', 'organization_id', 80).trim();
+    const organizationId = rawOrg
+      ? (await get<{ id: string }>('SELECT id FROM organizations WHERE id = ?', rawOrg))?.id ?? null
+      : null;
+    const created = await createDataRequest({
       type,
       contact,
-      note || null,
-      at,
-      at,
-    );
-    await auditPublic('Permintaan data', id, 'berhasil', { type });
+      note: note || null,
+      organizationId,
+    });
+    // Audit publik sengaja tidak memuat contact, note, organization_id, maupun kode pelacakan plaintext.
+    await auditPublic('Permintaan data', created.id, 'berhasil', { type });
     res.status(201).json({
       data: {
-        id,
-        type,
-        status: 'pending',
-        created_at: at,
-        message: 'Permintaan diterima dan akan diverifikasi pengelola. Log tidak memuat jawaban atau token.',
+        id: created.id,
+        type: created.type,
+        status: created.status,
+        created_at: created.created_at,
+        tracking_code: created.tracking_code,
+        message: 'Permintaan diterima dan akan diverifikasi pengelola. Simpan kode pelacakan ini; kode hanya ditampilkan sekali.',
       },
     });
   } catch (error) {

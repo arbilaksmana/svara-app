@@ -3,6 +3,7 @@ import express, { Router } from 'express';
 import type { Response } from 'express';
 import { all, get, nowIso, run, withTx } from '../db.ts';
 import { readGuardianEvidence } from '../guardian-evidence.ts';
+import { DATA_REQUEST_COLUMNS } from '../data-requests.ts';
 import {
   ORG_PRIVACY_MAX_BYTES, ORG_PRIVACY_MAX_TEXT, orgPrivacyFileExists, orgPrivacyHash,
   readOrgPrivacyFile, removeOrgPrivacyFileIfPresent, sanitizeOrgPrivacyFileName,
@@ -785,6 +786,115 @@ orgRouter.patch('/org/guardian-evidence/:consentId', async (req: AuthedRequest, 
     const updated = await evidenceForOrg(organizationId, consentId);
     res.setHeader('Cache-Control', 'no-store');
     res.json({ data: { evidence: updated ? withFileFlag(updated) : null } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+
+/* ---------- Permintaan data responden scoped organisasi ---------- */
+
+const DATA_REQUEST_STATUSES = ['pending', 'in_progress', 'handled', 'rejected'] as const;
+const DATA_REQUEST_LIST_LIMIT = 250;
+
+orgRouter.get('/org/data-requests', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const rows = await all<Record<string, unknown>>(
+      `SELECT ${DATA_REQUEST_COLUMNS} FROM data_requests
+        WHERE organization_id = ? ORDER BY created_at DESC, id DESC LIMIT ?`,
+      organizationId,
+      DATA_REQUEST_LIST_LIMIT,
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ data: rows });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+/**
+ * Ringkasan lencana navigasi organisasi. Dua agregat kecil ini no-store agar jumlah pending
+ * tidak basi setelah petugas menindaklanjuti di tab lain.
+ */
+orgRouter.get('/org/pending-counts', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const evidence = await get<{ count: number }>(
+      `SELECT COUNT(*) AS count
+         FROM consent_records cr JOIN surveys s ON s.id = cr.survey_id
+        WHERE s.organization_id = ? AND cr.guardian_evidence_status = 'self_attested'`,
+      organizationId,
+    );
+    const requests = await get<{ count: number }>(
+      `SELECT COUNT(*) AS count FROM data_requests
+        WHERE organization_id = ? AND status = 'pending'`,
+      organizationId,
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      data: {
+        evidencePending: evidence?.count ?? 0,
+        dataRequestsPending: requests?.count ?? 0,
+      },
+    });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+/**
+ * Tindak lanjut permintaan hanya untuk baris organisasi sesi. Baris milik organisasi lain atau
+ * platform-level diperlakukan 404 agar keberadaannya tidak bocor. Lock baris, update, dan audit
+ * berada dalam satu transaksi sehingga kegagalan audit tidak meninggalkan status setengah jadi.
+ */
+orgRouter.patch('/org/data-requests/:id', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const updated = await withTx(async () => {
+      const row = await get<{ id: string }>(
+        'SELECT id FROM data_requests WHERE id = ? AND organization_id = ? FOR UPDATE',
+        pathParam(req, 'id'),
+        organizationId,
+      );
+      if (!row) fail(404, 'request_not_found', 'Permintaan data tidak ditemukan.');
+      const status = typeof req.body?.status === 'string' ? req.body.status : 'handled';
+      if (!DATA_REQUEST_STATUSES.includes(status as (typeof DATA_REQUEST_STATUSES)[number])) {
+        fail(422, 'validation_error', 'Status permintaan tidak dikenal.');
+      }
+      const note = typeof req.body?.outcome_note === 'string' ? req.body.outcome_note.trim() : null;
+      const responseChannel = asString(req.body?.response_channel ?? '', 'response_channel', 80).trim();
+      if (status === 'handled' && !responseChannel) {
+        fail(422, 'response_evidence_required', 'Status handled wajib mencatat response_channel sebagai bukti balasan.');
+      }
+      const at = nowIso();
+      const actor = req.account!.id;
+      const changed = await run(
+        `UPDATE data_requests
+            SET status = ?, outcome_note = ?, handled_by = ?, updated_at = ?,
+                responded_at = CASE WHEN ? = '' THEN responded_at ELSE ? END,
+                responded_by = CASE WHEN ? = '' THEN responded_by ELSE ? END,
+                response_channel = CASE WHEN ? = '' THEN response_channel ELSE ? END
+          WHERE id = ?`,
+        status,
+        note,
+        actor,
+        at,
+        responseChannel,
+        at,
+        responseChannel,
+        actor,
+        responseChannel,
+        responseChannel,
+        row.id,
+      );
+      if (changed !== 1) fail(409, 'conflict', 'Permintaan data berubah saat diproses. Muat ulang dan coba lagi.');
+      // Audit memuat status/kanal bukti, tetapi tidak contact/note/outcome_note pemohon.
+      await audit(req, 'Tangani permintaan data', row.id, 'berhasil', { status, response_channel: responseChannel });
+      return get<Record<string, unknown>>(`SELECT ${DATA_REQUEST_COLUMNS} FROM data_requests WHERE id = ?`, row.id);
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ data: updated });
   } catch (error) {
     sendError(res, error);
   }

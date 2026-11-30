@@ -30,11 +30,13 @@ const KEPT_CHANNELS = `'email', 'phone', 'messaging', 'letter', 'in_person', '${
 
 /**
  * Baris lewat masa simpan yang belum dianonimkan, ditambah baris yang ditandai versi job sebelumnya tanpa
- * mengosongkan `outcome_note` dan kanal balasan teks bebas.
+ * mengosongkan `outcome_note`, kanal balasan teks bebas, atau hash kode pelacakan. Hash pelacakan dibersihkan
+ * supaya kode lama tidak lagi mengungkap status/metadata setelah masa retensi.
  */
 const NEEDS_ANONYMIZATION = `(anonymized_at IS NULL AND created_at < ?)
    OR (anonymized_at IS NOT NULL AND (note IS NOT NULL OR outcome_note IS NOT NULL
-       OR (response_channel IS NOT NULL AND response_channel NOT IN (${KEPT_CHANNELS}))))`;
+       OR (response_channel IS NOT NULL AND response_channel NOT IN (${KEPT_CHANNELS}))
+       OR tracking_code_hash IS NOT NULL))`;
 
 export async function anonymizeExpiredDataRequests(
   options: { days?: number; now?: Date } = {},
@@ -50,7 +52,7 @@ export async function anonymizeExpiredDataRequests(
           SET contact = ?, note = NULL, outcome_note = NULL,
               response_channel = CASE WHEN response_channel IS NULL OR response_channel IN (${KEPT_CHANNELS})
                                       THEN response_channel ELSE ? END,
-              anonymized_at = ?, updated_at = ?
+              tracking_code_hash = NULL, anonymized_at = ?, updated_at = ?
         WHERE id = ? AND (${NEEDS_ANONYMIZATION})`,
       anonymizedContact(row.id),
       ANONYMIZED_CHANNEL,

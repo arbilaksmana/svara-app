@@ -57,6 +57,26 @@ test('SSR /privacy?org menampilkan dokumen teks, nama organisasi, dan kontak sco
   assert.doesNotMatch(html, /Kanal kontak pengendali belum ditetapkan/);
 });
 
+
+test('SSR /privacy?org memakai organisasi sebagai konteks tetap form permintaan dan menyediakan tracker', () => {
+  const html = render(
+    createElement(PrivacyPage, { initialOrgPrivacy: orgPrivacy({}) }),
+    '/privacy',
+    'org=org_smk',
+  );
+  assert.match(html, /Permintaan ini ditujukan kepada/);
+  assert.match(html, /SMK Nusantara/);
+  assert.match(html, /Lacak status permintaan/);
+  assert.match(html, /TD-XXXX-XXXX/);
+  assert.doesNotMatch(html, /Organisasi tujuan/, 'konteks fixed tidak menampilkan pemilih organisasi');
+});
+
+test('SSR /privacy generik punya fallback platform-level saat daftar organisasi belum termuat/gagal', () => {
+  const html = render(createElement(PrivacyPage), '/privacy');
+  assert.match(html, /Permintaan akan diteruskan ke pengelola platform/);
+  assert.match(html, /Lacak status permintaan/);
+});
+
 test('SSR /privacy?org dokumen PDF memberi tautan tab baru, bukan iframe', () => {
   const html = render(
     createElement(PrivacyPage, {
@@ -144,6 +164,7 @@ test('receipt survei organisasi membawa query org pada tautan kebijakan privasi'
 test('file sumber fitur privasi organisasi valid UTF-8', async () => {
   const files = [
     'src/screens/Public.tsx',
+    'src/screens/OrgDataRequests.tsx',
     'src/screens/OrgPrivacyNoticePanel.tsx',
     'src/screens/Org.tsx',
     'src/screens/Respondent.tsx',

@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import type { Response } from 'express';
 import { all, get, nowIso, run, withTx } from '../db.ts';
+import { DATA_REQUEST_COLUMNS } from '../data-requests.ts';
 import { ORGANIZATION_TYPE_SET, ORGANIZATION_TYPES } from '../organization-types.ts';
 import { noticeVersionForNewOrganization, provisionNoticesForNewOrganization } from '../notice-provisioning.ts';
 import type { AuthedRequest } from '../security.ts';
@@ -828,7 +829,7 @@ adminRouter.post('/admin/integration/:id/retry', async (req: AuthedRequest, res:
 
 adminRouter.get('/admin/data-requests', async (_req: AuthedRequest, res: Response) => {
   try {
-    res.json({ data: await all<Record<string, unknown>>('SELECT * FROM data_requests ORDER BY created_at DESC LIMIT 250') });
+    res.json({ data: await all<Record<string, unknown>>(`SELECT ${DATA_REQUEST_COLUMNS} FROM data_requests ORDER BY created_at DESC LIMIT 250`) });
   } catch (error) {
     sendError(res, error);
   }

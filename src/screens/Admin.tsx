@@ -4351,6 +4351,9 @@ function requestColumns(
           <span className="text-caption text-muted-foreground">
             {DATA_REQUEST_TYPE_LABEL[row.original.type] ?? row.original.type}
           </span>
+          <span className="text-caption text-muted-foreground">
+            {row.original.organization_id ? `Organisasi: ${row.original.organization_id}` : "Platform"}
+          </span>
           <span className="break-all whitespace-normal text-body-sm text-muted-foreground">
             {row.original.contact}
           </span>

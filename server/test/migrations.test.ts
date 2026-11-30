@@ -54,6 +54,8 @@ const VERSIONS = [
   '025_drop_profile_legacy_consent_columns.sql',
   '026_assignments_survey_participant_uq.sql',
   '027_org_privacy_document.sql',
+  '028_data_request_org_link.sql',
+  '029_data_request_tracking.sql',
 ];
 
 test('migrasi membuat 31 tabel aplikasi dan mencatat versi', async () => {
