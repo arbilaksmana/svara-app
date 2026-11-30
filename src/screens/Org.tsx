@@ -306,11 +306,14 @@ function invitationColumns(
           <div className="flex justify-end">
             <BusyButton
               variant="ghost"
+              size="icon"
               className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              aria-label={`Cabut kode undangan ${row.original.code}`}
+              title={`Cabut kode undangan ${row.original.code}`}
               disabled={busy}
               onClick={() => askRevoke(row.original)}
             >
-              Cabut
+              <XIcon className="size-4" />
             </BusyButton>
           </div>
         ) : (

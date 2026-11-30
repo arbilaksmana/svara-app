@@ -185,6 +185,7 @@ test('UIX-26: pemilih versi notice menampilkan versi terpasang dan kode undangan
 
   const membersHtml = renderOrgMembers();
   assert.match(membersHtml, /aria-label="Salin kode undangan ORG-KODE-1"/, 'Kode aktif menawarkan tombol salin');
+  assert.match(membersHtml, /aria-label="Cabut kode undangan ORG-KODE-1"/, 'Kode aktif menawarkan aksi cabut dengan nama yang jelas');
   assert.doesNotMatch(privacyHtml, /Kontak permintaan data tidak boleh kosong/, 'Copy validasi lama yang tidak akurat harus hilang');
 });
 
