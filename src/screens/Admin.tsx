@@ -2423,11 +2423,11 @@ function CrossOrgGrantsDrawer({
           </SheetDescription>
         </SheetHeader>
         {rows.length === 0 ? (
-          <p className="py-6 text-center text-body-sm text-muted-foreground">
+          <p className="px-4 pb-4 pt-6 text-center text-body-sm text-muted-foreground">
             Tidak ada cakupan dalam kategori ini.
           </p>
         ) : (
-          <ul className="mt-4 flex flex-col gap-3">
+          <ul className="mt-4 flex flex-col gap-3 px-4 pb-4">
             {rows.map((g) => {
               const account = accountById.get(g.account_id);
               const org = account?.organization_id
@@ -3082,7 +3082,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                   Cakupan untuk creator yang tidak tergabung dalam organisasi.
                 </SheetDescription>
               </SheetHeader>
-              <div className="mt-4">
+              <div className="mt-4 px-4 pb-4">
                 <GrantsEditor
                   accessGrants={personalGrants}
                   accounts={personalAccounts}
