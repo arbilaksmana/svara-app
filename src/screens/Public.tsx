@@ -282,20 +282,26 @@ function DataRequestForm() {
   );
 }
 
-function LegalPage({ which }: { which: 'privacy' | 'terms' }) {
+function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; initialOrgPrivacy?: PublicOrgPrivacy }) {
   const routeId = which;
   const { state } = useScreenState(routeId);
   const isPrivacy = which === 'privacy';
   const title = isPrivacy ? 'Kebijakan privasi' : 'Ketentuan layanan';
   const sections = isPrivacy ? PRIVACY_SECTIONS : TERMS_SECTIONS;
   // UIX-08: kanal kontak deployment dibaca dari server; tidak ada alamat contoh yang ditebak di klien.
-  const [contact, setContact] = useState<string | null | undefined>(undefined);
   const searchParams = useSearchParams();
   const orgId = isPrivacy ? searchParams.get('org') : null;
-  const [orgPrivacy, setOrgPrivacy] = useState<PublicOrgPrivacy | null>(null);
+  const initialForQuery = orgId && initialOrgPrivacy?.organization_id === orgId ? initialOrgPrivacy : null;
+  const [contact, setContact] = useState<string | null | undefined>(initialForQuery?.data_request_contact);
+  const [orgPrivacy, setOrgPrivacy] = useState<PublicOrgPrivacy | null>(initialForQuery);
   useEffect(() => {
     if (!isPrivacy) return;
     let cancelled = false;
+    if (orgId && initialOrgPrivacy?.organization_id === orgId) {
+      setOrgPrivacy(initialOrgPrivacy);
+      setContact(initialOrgPrivacy.data_request_contact);
+      return;
+    }
     setContact(undefined);
     setOrgPrivacy(null);
     const load = orgId
@@ -314,7 +320,7 @@ function LegalPage({ which }: { which: 'privacy' | 'terms' }) {
     return () => {
       cancelled = true;
     };
-  }, [isPrivacy, orgId]);
+  }, [isPrivacy, orgId, initialOrgPrivacy]);
 
   return (
     <Shell kind="public" title={title} subtitle="Kebijakan dan ketentuan berlaku untuk seluruh survei pada workspace ini.">
@@ -324,7 +330,7 @@ function LegalPage({ which }: { which: 'privacy' | 'terms' }) {
             {orgPrivacy?.type === 'text' ? (
               <section aria-labelledby="legal-org-document">
                 <h2 id="legal-org-document" className="text-h3 font-bold text-ink">Kebijakan privasi {orgPrivacy.organization_name}</h2>
-                <p className="mt-1 text-caption text-ink-muted">Versi {orgPrivacy.version} · diperbarui {orgPrivacy.updated_at ? new Date(orgPrivacy.updated_at).toLocaleString('id-ID') : '—'}</p>
+                <p className="mt-1 text-caption text-ink-muted">Versi {orgPrivacy.version} Â· diperbarui {orgPrivacy.updated_at ? new Date(orgPrivacy.updated_at).toLocaleString('id-ID') : 'â€”'}</p>
                 <p className="mt-3 max-w-[70ch] whitespace-pre-wrap text-body text-ink-muted">{orgPrivacy.text}</p>
               </section>
             ) : orgPrivacy?.type === 'file' ? (
@@ -377,5 +383,11 @@ function LegalPage({ which }: { which: 'privacy' | 'terms' }) {
   );
 }
 
-export function PrivacyPage() { return <LegalPage which="privacy" />; }
+export interface PrivacyPageProps {
+  initialOrgPrivacy?: PublicOrgPrivacy;
+}
+
+export function PrivacyPage(props: PrivacyPageProps) {
+  return <LegalPage which="privacy" initialOrgPrivacy={props.initialOrgPrivacy} />;
+}
 export function TermsPage() { return <LegalPage which="terms" />; }

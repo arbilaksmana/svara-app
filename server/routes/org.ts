@@ -161,70 +161,79 @@ orgRouter.put('/org/profile', async (req: AuthedRequest, res: Response) => {
     if (req.account.role !== 'org_admin') fail(403, 'forbidden_role', 'Hanya admin organisasi yang dapat mengubah profil.');
     const organizationId = req.account.organization_id;
     if (!organizationId) fail(403, 'no_organization', 'Akun ini tidak terikat organisasi.');
-    const current = await get<OrgProfileRow>(`SELECT ${ORG_COLUMNS} FROM organizations WHERE id = ?`, organizationId);
-    if (!current) fail(404, 'profile_missing', 'Profil organisasi belum dikonfigurasi.');
 
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const text = (key: string, max: number): string => asString(body[key] ?? '', key, max);
-    /** Field yang tidak dikirim mempertahankan nilai tersimpan. */
-    const merged = (key: string, stored: string, max: number): string =>
-      body[key] === undefined ? stored : text(key, max);
-    const required = (key: string, stored: string, max: number): string => {
-      const value = merged(key, stored, max);
-      if (!value) fail(422, 'validation_error', `${key} wajib diisi.`);
-      return value;
-    };
-
-    const organizationType = required('organization_type', current.organization_type, 50);
-    if (!ORGANIZATION_TYPE_SET.has(organizationType)) {
-      fail(422, 'validation_error', `organization_type harus salah satu: ${ORGANIZATION_TYPES.join(', ')}.`);
-    }
-
-    let retentionDays: number | null = current.retention_days;
-    if (body.retention_days !== undefined) {
-      const value = body.retention_days;
-      if (value !== null && (typeof value !== 'number' || !Number.isInteger(value) || value < 0)) {
-        fail(422, 'validation_error', 'retention_days harus bilangan bulat >= 0.');
-      }
-      const next = value as number | null;
-      // BF-06: retensi memakai kebijakan TERKINI, jadi memperpendek masa simpan langsung menghapus data
-      // yang dikumpulkan di bawah kebijakan lama pada run retensi berikutnya. Wajib dikonfirmasi eksplisit.
-      const shortened = next !== null && (current.retention_days === null || next < current.retention_days);
-      if (shortened && body.confirm_retention_shrink !== true) {
-        fail(409, 'retention_shrink_confirmation_required', 'Memperpendek retention_days akan menghapus data yang lebih tua dari batas baru pada run retensi berikutnya. Kirim confirm_retention_shrink: true untuk melanjutkan.');
-      }
-      retentionDays = next;
-    }
-    let crossBorder: number | null = current.cross_border_transfer;
-    if (body.cross_border_transfer !== undefined) {
-      if (typeof body.cross_border_transfer !== 'boolean') {
-        fail(422, 'validation_error', 'cross_border_transfer harus boolean.');
-      }
-      crossBorder = body.cross_border_transfer ? 1 : 0;
-    }
-    // BF-05: naik versi notice hanya boleh ke teks yang sudah ada di katalog organisasi; tidak ada
-    // teks yang dikarang atau fallback ke versi lain.
-    const requestedNotice = body.notice_version === undefined ? null : asString(body.notice_version, 'notice_version', 20);
-    if (requestedNotice === '') fail(422, 'validation_error', 'notice_version wajib diisi.');
-    const noticeVersion = requestedNotice ?? current.notice_version;
-    if (!(await get<{ ok: number }>(
-      'SELECT 1 AS ok FROM organization_notices WHERE organization_id = ? AND version = ?',
-      organizationId,
-      noticeVersion,
-    ))) {
-      const versions = (await all<{ version: string }>(
-        'SELECT version FROM organization_notices WHERE organization_id = ? ORDER BY version',
-        organizationId,
-      )).map((row) => row.version);
-      fail(
-        422,
-        'notice_version_unavailable',
-        `Notice organisasi versi ${noticeVersion} belum tersedia. ` +
-          (versions.length ? `Versi yang tersedia: ${versions.join(', ')}.` : 'Belum ada notice organisasi sama sekali.'),
-        { notice_version: noticeVersion, available_versions: versions },
-      );
-    }
     const noticeChange = await withTx(async () => {
+      // Kunci row organisasi sebelum membaca nilai campuran. SELECT FOR UPDATE di READ COMMITTED
+      // menunggu transaksi lain dan membaca versi terbaru sesudah lock diperoleh, sehingga update
+      // parsial paralel tidak saling menimpa (lost update) dan audit ikut commit/rollback atomik.
+      const current = await get<OrgProfileRow>(
+        `SELECT ${ORG_COLUMNS} FROM organizations WHERE id = ? FOR UPDATE`,
+        organizationId,
+      );
+      if (!current) fail(404, 'profile_missing', 'Profil organisasi belum dikonfigurasi.');
+
+      const text = (key: string, max: number): string => asString(body[key] ?? '', key, max);
+      /** Field yang tidak dikirim mempertahankan nilai tersimpan pada row yang sudah terkunci. */
+      const merged = (key: string, stored: string, max: number): string =>
+        body[key] === undefined ? stored : text(key, max);
+      const required = (key: string, stored: string, max: number): string => {
+        const value = merged(key, stored, max);
+        if (!value) fail(422, 'validation_error', `${key} wajib diisi.`);
+        return value;
+      };
+
+      const organizationType = required('organization_type', current.organization_type, 50);
+      if (!ORGANIZATION_TYPE_SET.has(organizationType)) {
+        fail(422, 'validation_error', `organization_type harus salah satu: ${ORGANIZATION_TYPES.join(', ')}.`);
+      }
+
+      let retentionDays: number | null = current.retention_days;
+      if (body.retention_days !== undefined) {
+        const value = body.retention_days;
+        if (value !== null && (typeof value !== 'number' || !Number.isInteger(value) || value < 0)) {
+          fail(422, 'validation_error', 'retention_days harus bilangan bulat >= 0.');
+        }
+        const next = value as number | null;
+        // BF-06: retensi memakai kebijakan TERKINI, jadi memperpendek masa simpan langsung menghapus data
+        // yang dikumpulkan di bawah kebijakan lama pada run retensi berikutnya. Wajib dikonfirmasi eksplisit.
+        const shortened = next !== null && (current.retention_days === null || next < current.retention_days);
+        if (shortened && body.confirm_retention_shrink !== true) {
+          fail(409, 'retention_shrink_confirmation_required', 'Memperpendek retention_days akan menghapus data yang lebih tua dari batas baru pada run retensi berikutnya. Kirim confirm_retention_shrink: true untuk melanjutkan.');
+        }
+        retentionDays = next;
+      }
+      let crossBorder: number | null = current.cross_border_transfer;
+      if (body.cross_border_transfer !== undefined) {
+        if (typeof body.cross_border_transfer !== 'boolean') {
+          fail(422, 'validation_error', 'cross_border_transfer harus boolean.');
+        }
+        crossBorder = body.cross_border_transfer ? 1 : 0;
+      }
+      // BF-05: naik versi notice hanya boleh ke teks yang sudah ada di katalog organisasi; tidak ada
+      // teks yang dikarang atau fallback ke versi lain. Bila field tidak dikirim, nilai hasil row
+      // terkunci dipakai apa adanya — termasuk perubahan request lain yang sudah commit lebih dulu.
+      const requestedNotice = body.notice_version === undefined ? null : asString(body.notice_version, 'notice_version', 20);
+      if (requestedNotice === '') fail(422, 'validation_error', 'notice_version wajib diisi.');
+      const noticeVersion = requestedNotice ?? current.notice_version;
+      if (!(await get<{ ok: number }>(
+        'SELECT 1 AS ok FROM organization_notices WHERE organization_id = ? AND version = ?',
+        organizationId,
+        noticeVersion,
+      ))) {
+        const versions = (await all<{ version: string }>(
+          'SELECT version FROM organization_notices WHERE organization_id = ? ORDER BY version',
+          organizationId,
+        )).map((row) => row.version);
+        fail(
+          422,
+          'notice_version_unavailable',
+          `Notice organisasi versi ${noticeVersion} belum tersedia. ` +
+            (versions.length ? `Versi yang tersedia: ${versions.join(', ')}.` : 'Belum ada notice organisasi sama sekali.'),
+          { notice_version: noticeVersion, available_versions: versions },
+        );
+      }
+
       await run(
         `UPDATE organizations
             SET name = ?, organization_type = ?, policy_url = ?, terms_url = ?, retention_days = ?,
@@ -240,12 +249,13 @@ orgRouter.put('/org/profile', async (req: AuthedRequest, res: Response) => {
         noticeVersion,
         organizationId,
       );
-      return followDraftsToNotice(organizationId, current.notice_version, noticeVersion);
-    });
-    await audit(req, 'Ubah profil organisasi', organizationId, 'berhasil', {
-      notice_version: noticeVersion,
-      drafts_followed: noticeChange?.drafts_followed.length ?? 0,
-      drafts_kept: noticeChange?.drafts_kept.length ?? 0,
+      const change = await followDraftsToNotice(organizationId, current.notice_version, noticeVersion);
+      await audit(req, 'Ubah profil organisasi', organizationId, 'berhasil', {
+        notice_version: noticeVersion,
+        drafts_followed: change?.drafts_followed.length ?? 0,
+        drafts_kept: change?.drafts_kept.length ?? 0,
+      });
+      return change;
     });
     res.json({
       data: {
@@ -275,15 +285,22 @@ orgRouter.post('/org/notices', async (req: AuthedRequest, res: Response) => {
       if (!value) fail(422, 'validation_error', `${field} wajib diisi.`, { field });
       values[field] = value;
     }
-    const current = await get<{ notice_version: string }>('SELECT notice_version FROM organizations WHERE id = ?', organizationId);
-    if (!current) fail(404, 'profile_missing', 'Profil organisasi belum dikonfigurasi.');
-    const existing = (await all<{ version: string }>(
-      'SELECT version FROM organization_notices WHERE organization_id = ?', organizationId,
-    )).map((row) => row.version);
-    const version = nextNoticeVersion(existing);
     const now = nowIso();
     const id = newId('on');
-    const noticeChange = await withTx(async () => {
+    const { version, noticeChange } = await withTx(async () => {
+      // SELECT FOR UPDATE adalah serialisasi per organisasi: publish paralel menunggu satu sama lain
+      // sebelum membaca daftar versi dan menghitung nomor berikutnya. Unique(org,version) tetap pagar
+      // integritas, bukan mekanisme utama yang membuat satu request gagal.
+      const current = await get<{ notice_version: string }>(
+        'SELECT notice_version FROM organizations WHERE id = ? FOR UPDATE',
+        organizationId,
+      );
+      if (!current) fail(404, 'profile_missing', 'Profil organisasi belum dikonfigurasi.');
+      const existing = (await all<{ version: string }>(
+        'SELECT version FROM organization_notices WHERE organization_id = ?',
+        organizationId,
+      )).map((row) => row.version);
+      const version = nextNoticeVersion(existing);
       await run(
         `INSERT INTO organization_notices (id, organization_id, version, effective_date, purpose, data_categories,
            module15_usage, retention_text, recipients, contact, rights, child_data_text, cross_border_text, created_at)
@@ -294,7 +311,8 @@ orgRouter.post('/org/notices', async (req: AuthedRequest, res: Response) => {
       );
       await run('UPDATE organizations SET notice_version = ? WHERE id = ?', version, organizationId);
       await audit(req, 'Terbitkan versi notice organisasi', version, 'berhasil', {});
-      return followDraftsToNotice(organizationId, current.notice_version, version);
+      const noticeChange = await followDraftsToNotice(organizationId, current.notice_version, version);
+      return { version, noticeChange };
     });
     res.status(201).json({ data: { notice: { version, effective_date: now.slice(0, 10), ...values }, notice_change: noticeChange } });
   } catch (error) {

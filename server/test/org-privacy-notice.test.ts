@@ -1,15 +1,17 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { Server } from 'node:http';
-import { mkdtemp, rm, unlink } from 'node:fs/promises';
+import { mkdtemp, readdir, rm, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { after, before, test } from 'node:test';
+import { Client } from 'pg';
+import { databaseUrl, resetTestDatabase } from './test-db.ts';
 import { app } from '../app.ts';
 import { closePool, get } from '../db.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
 import { orgPrivacyPath } from '../org-privacy.ts';
-import { resetTestDatabase } from './test-db.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
@@ -37,6 +39,20 @@ async function request(path: string, method = 'GET', body?: unknown, headers: Re
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const json = (() => { try { return JSON.parse(bytes.toString('utf8')) as { code?: string; error?: string; data?: any } } catch { return {} as never } })();
   return { status: response.status, json, bytes, headers: response.headers };
+}
+
+
+async function waitForOrgProfileRowLock(): Promise<boolean> {
+  for (let attempt = 0; attempt < 50; attempt += 1) {
+    const waiting = await get<{ c: number }>(
+      `SELECT COUNT(*)::int AS c FROM pg_stat_activity
+        WHERE wait_event_type = 'Lock' AND state = 'active'
+          AND query ILIKE '%from organizations where id%for update%'`,
+    );
+    if ((waiting?.c ?? 0) > 0) return true;
+    await delay(20);
+  }
+  return false;
 }
 
 async function login(): Promise<string> {
@@ -131,4 +147,94 @@ test('versi notice baru immutable, langsung aktif, dan selector profil dapat men
   assert.equal(saved.status, 200, JSON.stringify(saved.json));
   const reread = await get<{ notice_version: string }>('SELECT notice_version FROM organizations WHERE id = ?', 'org_smk');
   assert.equal(reread!.notice_version, '1.2', 'pilihan selector versi katalog benar-benar tersimpan');
+});
+
+
+test('PUT /org/profile paralel tidak kehilangan update parsial satu sama lain', async () => {
+  const cookie = await login();
+  const [contactSave, policySave] = await Promise.all([
+    request('/org/profile', 'PUT', { data_request_contact: 'concurrent-contact@smk.example' }, { Cookie: cookie }),
+    request('/org/profile', 'PUT', { policy_url: 'https://smk.example/kebijakan-paralel' }, { Cookie: cookie }),
+  ]);
+  assert.equal(contactSave.status, 200, JSON.stringify(contactSave.json));
+  assert.equal(policySave.status, 200, JSON.stringify(policySave.json));
+  const row = await get<{ data_request_contact: string | null; policy_url: string }>(
+    'SELECT data_request_contact, policy_url FROM organizations WHERE id = ?',
+    'org_smk',
+  );
+  assert.equal(row!.data_request_contact, 'concurrent-contact@smk.example');
+  assert.equal(row!.policy_url, 'https://smk.example/kebijakan-paralel', 'update parsial request pertama tidak boleh ditimpa request kedua');
+});
+
+
+test('PUT /org/profile menunggu row lock dan membaca ulang perubahan transaksi lain', async () => {
+  const cookie = await login();
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  let committed = false;
+  let savePromise: ReturnType<typeof request> | null = null;
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT id FROM organizations WHERE id = $1 FOR UPDATE', ['org_smk']);
+    savePromise = request('/org/profile', 'PUT', { data_request_contact: 'row-lock@smk.example' }, { Cookie: cookie });
+    assert.equal(
+      await waitForOrgProfileRowLock(),
+      true,
+      'request profil harus menunggu di SELECT ... FOR UPDATE, bukan membaca snapshot lama lalu menimpa',
+    );
+    await client.query('UPDATE organizations SET policy_url = $1 WHERE id = $2', ['https://smk.example/kebijakan-row-lock', 'org_smk']);
+    await client.query('COMMIT');
+    committed = true;
+    const save = await savePromise;
+    assert.equal(save.status, 200, JSON.stringify(save.json));
+  } finally {
+    if (!committed) await client.query('ROLLBACK').catch(() => undefined);
+    await client.end();
+  }
+  const row = await get<{ data_request_contact: string | null; policy_url: string }>(
+    'SELECT data_request_contact, policy_url FROM organizations WHERE id = ?',
+    'org_smk',
+  );
+  assert.equal(row!.data_request_contact, 'row-lock@smk.example');
+  assert.equal(row!.policy_url, 'https://smk.example/kebijakan-row-lock', 'update yang commit saat request menunggu tidak boleh hilang');
+});
+
+test('POST /org/notices paralel diserialkan per organisasi dan menghasilkan versi berbeda', async () => {
+  const cookie = await login();
+  const body = (marker: string) => ({
+    purpose: `Tujuan ${marker}`, data_categories: 'Data paralel', module15_usage: 'Modul paralel',
+    retention_text: 'Retensi paralel', recipients: 'Penerima paralel', contact: 'privacy@smk.example',
+    rights: 'Hak paralel', child_data_text: 'Anak paralel', cross_border_text: 'Lintas negara paralel',
+  });
+  const [first, second] = await Promise.all([
+    request('/org/notices', 'POST', body('A'), { Cookie: cookie }),
+    request('/org/notices', 'POST', body('B'), { Cookie: cookie }),
+  ]);
+  assert.equal(first.status, 201, JSON.stringify(first.json));
+  assert.equal(second.status, 201, JSON.stringify(second.json));
+  const versions = [first.json.data!.notice.version as string, second.json.data!.notice.version as string];
+  assert.notEqual(versions[0], versions[1], 'publish paralel tidak boleh menghitung nomor versi yang sama');
+  const count = await get<{ c: number }>(
+    'SELECT COUNT(*)::int AS c FROM organization_notices WHERE organization_id = ? AND version IN (?, ?)',
+    'org_smk',
+    versions[0]!,
+    versions[1]!,
+  );
+  assert.equal(count!.c, 2);
+});
+
+test('PDF di atas 10 MB ditolak terstruktur dan tidak menulis file baru', async () => {
+  const cookie = await login();
+  const directory = join(process.env.ORG_PRIVACY_DIR!, 'org_smk');
+  const beforeFiles = await readdir(directory).catch(() => [] as string[]);
+  const oversized = pdf(10 * 1024 * 1024 + 1);
+  const rejected = await request('/org/privacy/file?file_name=terlalu-besar.pdf', 'PUT', oversized, {
+    Cookie: cookie,
+    'Content-Type': 'application/pdf',
+  });
+  assert.equal(rejected.status, 413, JSON.stringify(rejected.json));
+  assert.equal(rejected.json.code, 'payload_too_large');
+  assert.match(rejected.json.error ?? '', /10 MB/);
+  const afterFiles = await readdir(directory).catch(() => [] as string[]);
+  assert.deepEqual(afterFiles.sort(), beforeFiles.sort(), 'parser harus menolak sebelum satu byte pun ditulis');
 });

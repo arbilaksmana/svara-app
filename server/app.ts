@@ -86,7 +86,10 @@ app.use((error: Error & { status?: unknown; type?: unknown }, _req: Request, res
     console.warn(`[api] body permintaan ditolak: ${error.status} ${error.type}`);
     if (res.headersSent) return;
     const known = BODY_ERRORS[error.type];
-    res.status(error.status).json({ error: known?.message ?? 'Isi permintaan tidak dapat dibaca.', code: known?.code ?? 'invalid_body' });
+    const message = error.type === 'entity.too.large' && _req.originalUrl.includes('/org/privacy/file')
+      ? 'Berkas kebijakan privasi terlalu besar (maksimal 10 MB).'
+      : known?.message ?? 'Isi permintaan tidak dapat dibaca.';
+    res.status(error.status).json({ error: message, code: known?.code ?? 'invalid_body' });
     return;
   }
   console.error('[api] unhandled', error.message);
