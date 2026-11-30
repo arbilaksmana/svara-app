@@ -6,10 +6,10 @@ import { fileURLToPath } from 'node:url';
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { Client } from 'pg';
+import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
 import { anonymizeExpiredDataRequests, retentionDays } from '../data-request-retention.ts';
 import { provisionOrganizationNotice } from '../notice-provisioning.ts';
 import { hashPassword } from '../security.ts';
-import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
 
 const PORT = 3191;
 const BASE = `http://127.0.0.1:${PORT}/api/v1`;

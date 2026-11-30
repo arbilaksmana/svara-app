@@ -4,6 +4,7 @@ import { networkInterfaces } from 'node:os';
 import { mock, test } from 'node:test';
 import assert from 'node:assert/strict';
 import express, { type Request } from 'express';
+import './test-db.ts';
 import { app } from '../app.ts';
 import { clientIp, rateLimit, rateLimitBucketCount, resetRateLimits, trustProxySetting } from '../security.ts';
 

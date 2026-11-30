@@ -2,8 +2,8 @@ import { after, before, test } from 'node:test';
 import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { Client } from 'pg';
-import { provisionOrganizationNotice } from '../notice-provisioning.ts';
 import { closeTestDatabase, databaseUrl, indexExists, resetTestDatabase, tableCount } from './test-db.ts';
+import { provisionOrganizationNotice } from '../notice-provisioning.ts';
 
 async function appliedVersions(): Promise<string[]> {
   const client = new Client({ connectionString: databaseUrl });

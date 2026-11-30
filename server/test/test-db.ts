@@ -1,13 +1,26 @@
 import { Client } from 'pg';
 
+// test-db harus bisa menjadi impor pertama tanpa bergantung pada modul server yang kebetulan
+// memuat `.env`. Simpan nilai shell seperti di db.ts: loadEnvFile menimpa variabel yang sudah ada.
+const sebelumEnvFile = { ...process.env };
+try {
+  process.loadEnvFile('.env');
+  for (const [key, value] of Object.entries(sebelumEnvFile)) {
+    if (value !== undefined) process.env[key] = value;
+  }
+} catch {
+  // Tanpa .env, TEST_DATABASE_URL/DATABASE_URL wajib datang dari shell.
+}
+
 /**
  * Basis data uji wajib terpisah. `TEST_DATABASE_URL` menang atas DATABASE_URL,
  * dan nama basis data harus memuat "test" agar reset schema tidak menyentuh data nyata.
  */
-const url = process.env.TEST_DATABASE_URL?.trim() || process.env.DATABASE_URL?.trim();
-if (!url) {
+const configuredUrl = process.env.TEST_DATABASE_URL?.trim() || process.env.DATABASE_URL?.trim();
+if (!configuredUrl) {
   throw new Error('TEST_DATABASE_URL (atau DATABASE_URL) wajib menunjuk basis data uji Postgres.');
 }
+const url: string = configuredUrl;
 if (!process.env.TEST_DATABASE_URL && !/test/i.test(new URL(url).pathname)) {
   throw new Error('Basis data uji wajib diberi nama yang memuat "test", atau set TEST_DATABASE_URL.');
 }
@@ -15,7 +28,30 @@ process.env.DATABASE_URL = url;
 
 export const databaseUrl = url;
 
+function expectedDatabaseName(): string {
+  return decodeURIComponent(new URL(url).pathname.replace(/^\//, ''));
+}
+
+/**
+ * Pagar terakhir sebelum reset destruktif: walau urutan impor test keliru dan pool keburu
+ * terinisialisasi ke DATABASE_URL dev, query read-only ini membuat reset gagal keras alih-alih
+ * menyentuh database non-test. Nama basis data uji memang diwajibkan memuat "test" di atas.
+ */
+async function assertPoolTargetsTestDatabase(): Promise<void> {
+  const { pool } = await import('../db.ts');
+  const result = await pool.query<{ current_database: string }>('SELECT current_database()');
+  const actual = result.rows[0]?.current_database;
+  const expected = expectedDatabaseName();
+  if (actual !== expected) {
+    throw new Error(
+      `Reset basis data uji ditolak: pool mengarah ke "${actual}", bukan "${expected}". ` +
+        'Pastikan ./test-db.ts diimpor sebelum modul server mana pun.',
+    );
+  }
+}
+
 export async function resetTestDatabase(): Promise<void> {
+  await assertPoolTargetsTestDatabase();
   const { resetSchema, migrate } = await import('../migrate.ts');
   await resetSchema();
   await migrate();
@@ -32,6 +68,7 @@ export async function closeTestDatabase(): Promise<void> {
  * ("no schema has been selected") bagi pengujian yang memakai jaring koneksi bersama, bukan request server.
  */
 export async function resetAndAttachTestDatabase(): Promise<void> {
+  await assertPoolTargetsTestDatabase();
   const { resetSchema, migrate } = await import('../migrate.ts');
   await resetSchema();
   await migrate();

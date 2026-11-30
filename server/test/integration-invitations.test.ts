@@ -3,10 +3,10 @@ import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import type { Server } from 'node:http';
 import { after, before, test } from 'node:test';
+import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
 import { app } from '../app.ts';
 import { all, get, run } from '../db.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
-import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
 
 /**
  * Modul 13 (BeCraft) memakai kredensial layanan tanpa sesi pengelola: membuat undangan per peserta,

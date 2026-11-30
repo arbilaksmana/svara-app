@@ -2,9 +2,9 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 
+import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
 import { hashPassword } from '../security.ts';
 import { all, get, run } from '../db.ts';
-import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
 
 const PORT = '3193';
 const BASE = `http://127.0.0.1:${PORT}/api/v1`;
