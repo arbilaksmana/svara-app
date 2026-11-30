@@ -1365,6 +1365,7 @@ function GrantsEditor({
   surveys,
   mutationsBlocked,
   state,
+  scopeKind = "org",
 }: {
   accessGrants: AdminData["accessGrants"];
   accounts: AdminData["accounts"];
@@ -1372,6 +1373,7 @@ function GrantsEditor({
   surveys: AdminData["surveys"];
   mutationsBlocked: boolean;
   state: string;
+  scopeKind?: "org" | "personal";
 }) {
   const ownerById = new Map(allAccounts.map((a) => [a.id, a.display_name]));
   const notify = useToast();
@@ -1474,7 +1476,11 @@ function GrantsEditor({
       {scopedSurveys.length === 0 && accounts.length > 0 && (
         <p className="rounded-lg border border-dashed border-border p-4 text-center text-body-sm text-muted-foreground">
           Anggota belum memiliki survei. Cakupan baru hanya bisa dibuat untuk
-          survei milik anggota organisasi ini.
+          survei milik{" "}
+          {scopeKind === "personal"
+            ? "akun personal lain"
+            : "anggota organisasi ini"}
+          .
         </p>
       )}
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2564,6 +2570,16 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
     chosen: string,
   ) => {
     const role = chosen === "admin" ? "super_admin" : chosen;
+    if (
+      role === "org_admin" &&
+      !accounts.find((a) => a.id === accountId)?.organization_id
+    ) {
+      notify(
+        `${displayName} belum terikat organisasi. Tetapkan organisasi terlebih dahulu, baru ubah perannya menjadi admin organisasi.`,
+        "danger",
+      );
+      return;
+    }
     setAccountBusy(accountId);
     void adminSaveAccount(accountId, { role })
       .then(() => {
@@ -3091,6 +3107,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                   surveys={surveys}
                   mutationsBlocked={mutationsBlocked}
                   state={state}
+                  scopeKind="personal"
                 />
               </div>
             </SheetContent>
