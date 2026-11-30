@@ -240,7 +240,7 @@ export function OrgSurveysPage() {
         routeId="creator-list"
         state={state}
         emptyTitle="Belum memiliki survei"
-        emptyDetail="Survei organisasi Anda akan tampil di sini."
+        emptyDetail="Survei organisasi atau survei individual milik Anda akan tampil di sini."
         permissionDetail="Daftar survei milik creator lain tidak dapat dibaca."
       >
         <div className="flex flex-col gap-5">
@@ -260,7 +260,7 @@ export function OrgSurveysPage() {
               </CardTitle>
               <CardDescription>
                 {session?.organizationId
-                  ? 'Admin organisasi melihat dan mengelola survei lingkup organisasi; survei lingkup individu tetap milik creator-nya.'
+                  ? 'Admin organisasi melihat dan mengelola survei lingkup organisasi. Survei individu hanya tampil bila Anda pemiliknya; survei individu anggota lain tidak dapat dibaca.'
                   : 'Daftar instrumen yang Anda kelola.'}
               </CardDescription>
             </CardHeader>

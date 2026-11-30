@@ -23,9 +23,10 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 ### Keputusan produk organisasi (ditetapkan pengguna)
 - org_admin boleh mengeluarkan anggota creator dari organisasi; suspend saja belum cukup. Yang dimaksud adalah mencabut keanggotaan/`organization_id`, bukan menghapus atau menonaktifkan akun sepenuhnya. Survei individual tetap milik anggota; survei organisasi tetap milik organisasi; grant akses anggota ke survei organisasi ikut dicabut.
+- org_admin boleh mengangkat creator aktif yang sudah menjadi anggota organisasinya menjadi org_admin. Ini promosi satu arah di UI organisasi; penurunan, penonaktifan, atau pengeluaran org_admin tetap melalui super_admin. Survei individual yang sudah dimiliki tetap milik/dapat dikelola akun yang dipromosikan, tetapi org_admin tidak bisa membuat survei baru sebagai creator.
 - Survei individual tidak boleh ditransfer menjadi survei organisasi. Bila ingin menjadi survei organisasi, harus dibuat baru dalam lingkup organisasi.
 - org_admin tidak membuat survei organisasi dari nol; survei organisasi dibuat oleh creator anggota organisasi dengan `owner_scope=organization`.
 
 ### Sisa rencana besar lain
 - E — infrastruktur email (arah: Brevo gratis 300/hari; menunggu akun + domain, urusan luar worktree)
-- F — org_admin cadangan (tiga opsi keamanan di meja, belum diputuskan)
+- F — tata kelola org_admin cadangan lanjutan (demosi/pengeluaran org_admin dan perlindungan admin terakhir belum diputuskan)

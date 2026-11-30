@@ -189,13 +189,15 @@ test('UIX-26: pemilih versi notice menampilkan versi terpasang dan kode undangan
   assert.doesNotMatch(privacyHtml, /Kontak permintaan data tidak boleh kosong/, 'Copy validasi lama yang tidak akurat harus hilang');
 });
 
-test('UIX: creator organisasi menawarkan aksi keluarkan dari organisasi dengan nama yang jelas', async (t) => {
+test('UIX: creator organisasi menawarkan aksi promosi dan keluarkan dengan nama yang jelas', async (t) => {
   orgFetch(t.mock);
   await store.loadOrgWorkspace();
 
   const html = renderOrgMembers();
-  assert.match(html, /Creator dapat dinonaktifkan, diaktifkan kembali, atau dikeluarkan dari organisasi/);
+  assert.match(html, /Creator aktif dapat diangkat menjadi admin organisasi/);
+  assert.match(row(html, 'Anggota Creator'), /aria-label="Jadikan Anggota Creator admin organisasi"/);
   assert.match(row(html, 'Anggota Creator'), /aria-label="Keluarkan Anggota Creator dari organisasi"/);
+  assert.doesNotMatch(row(html, 'Admin Sekolah'), /Jadikan Admin Sekolah admin organisasi/);
   assert.match(
     row(html, 'Admin Sekolah'),
     /<button\b(?=[^>]*aria-label="Keluarkan Admin Sekolah dari organisasi")(?=[^>]*disabled)[^>]*>/u,

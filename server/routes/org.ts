@@ -479,6 +479,39 @@ orgRouter.patch('/org/members/:id', async (req: AuthedRequest, res: Response) =>
   }
 });
 
+orgRouter.post('/org/members/:id/promote', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const member = await get<{ id: string; role: string; status: string; organization_id: string | null }>(
+      'SELECT id, role, status, organization_id FROM accounts WHERE id = ?',
+      pathParam(req, 'id'),
+    );
+    if (!member || member.organization_id !== organizationId) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
+    if (member.role !== 'creator') {
+      fail(403, 'forbidden_member_role', 'Hanya creator di organisasi ini yang dapat diangkat menjadi admin organisasi.');
+    }
+    if (member.status !== 'active') {
+      fail(409, 'invalid_member_status', 'Aktifkan creator terlebih dahulu sebelum mengangkatnya menjadi admin organisasi.');
+    }
+    const promoted = await run(
+      'UPDATE accounts SET role = \'org_admin\' WHERE id = ? AND organization_id = ? AND role = \'creator\' AND status = \'active\'',
+      member.id,
+      organizationId,
+    );
+    if (!promoted) fail(409, 'member_role_changed', 'Peran atau status anggota berubah sebelum promosi selesai. Muat ulang daftar anggota.');
+    await audit(req, 'Promosikan anggota organisasi', member.id, 'berhasil', {
+      organization_id: organizationId,
+      previous_role: 'creator',
+      role: 'org_admin',
+      status: member.status,
+    });
+    const row = await get<Record<string, unknown>>(`SELECT ${MEMBER_COLUMNS} FROM accounts WHERE id = ?`, member.id);
+    res.json({ data: { member: row } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 orgRouter.post('/org/members/:id/remove', async (req: AuthedRequest, res: Response) => {
   try {
     const organizationId = requireOrgScope(req, 'org_admin');

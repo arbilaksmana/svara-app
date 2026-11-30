@@ -37,6 +37,7 @@ import {
 import { Check } from 'runeicons-react/icons/Check';
 import { Copy } from 'runeicons-react/icons/Copy';
 import { LogOut } from 'runeicons-react/icons/LogOut';
+import { ShieldCheck } from 'runeicons-react/icons/ShieldCheck';
 import { UserMinus } from 'runeicons-react/icons/UserMinus';
 import { UserPlus } from 'runeicons-react/icons/UserPlus';
 import { X } from 'runeicons-react/icons/X';
@@ -49,6 +50,7 @@ import {
   createOrgNotice,
   inviteOrgMember,
   publicOrgPrivacyFileUrl,
+  promoteOrgMember,
   removeOrgMember,
   revokeOrgInvitation,
   saveOrgPrivacy,
@@ -74,6 +76,7 @@ import type { OrgAuditRow, OrgInvitation, OrgMember, OrgProfile, OrganizationTyp
 const SuspendedMemberIcon = withIconClass(UserMinus);
 const ActivatedMemberIcon = withIconClass(UserPlus);
 const RemoveMemberIcon = withIconClass(LogOut);
+const PromoteMemberIcon = withIconClass(ShieldCheck);
 const CopyIcon = withIconClass(Copy);
 const CheckIcon = withIconClass(Check);
 const XIcon = withIconClass(X);
@@ -142,8 +145,10 @@ const NOTICE_SECTIONS: Array<{ key: string; label: string }> = [
 
 function memberColumns(
   toggle: (member: OrgMember) => void,
+  askPromote: (member: OrgMember) => void,
   askRemove: (member: OrgMember) => void,
   busyId: string | null,
+  promoteBusyId: string | null,
   removeBusyId: string | null,
 ): ColumnDef<OrgMember>[] {
   return [
@@ -208,6 +213,20 @@ function memberColumns(
         const member = row.original;
         return (
           <div className="flex justify-end gap-1">
+            {member.role === 'creator' && member.status === 'active' ? (
+              <BusyButton
+                variant="ghost"
+                size="icon"
+                className="text-primary hover:bg-primary/10 hover:text-primary"
+                aria-label={`Jadikan ${member.display_name} admin organisasi`}
+                title={`Jadikan ${member.display_name} admin organisasi`}
+                loading={promoteBusyId === member.id}
+                disabled={busyId === member.id || promoteBusyId === member.id || removeBusyId === member.id}
+                onClick={() => askPromote(member)}
+              >
+                <PromoteMemberIcon className="size-4" />
+              </BusyButton>
+            ) : null}
             <BusyButton
               variant="ghost"
               size="icon"
@@ -219,7 +238,7 @@ function memberColumns(
               aria-label={`${member.status === 'active' ? 'Nonaktifkan' : 'Aktifkan'} ${member.display_name}`}
               title={`${member.status === 'active' ? 'Nonaktifkan' : 'Aktifkan'} ${member.display_name}`}
               loading={busyId === member.id}
-              disabled={member.role !== 'creator' || busyId === member.id || removeBusyId === member.id}
+              disabled={member.role !== 'creator' || busyId === member.id || promoteBusyId === member.id || removeBusyId === member.id}
               onClick={() => toggle(member)}
             >
               {member.status === 'active' ? (
@@ -235,7 +254,7 @@ function memberColumns(
               aria-label={`Keluarkan ${member.display_name} dari organisasi`}
               title={`Keluarkan ${member.display_name} dari organisasi`}
               loading={removeBusyId === member.id}
-              disabled={member.role !== 'creator' || busyId === member.id || removeBusyId === member.id}
+              disabled={member.role !== 'creator' || busyId === member.id || promoteBusyId === member.id || removeBusyId === member.id}
               onClick={() => askRemove(member)}
             >
               <RemoveMemberIcon className="size-4" />
@@ -372,10 +391,12 @@ function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; t
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [memberBusy, setMemberBusy] = useState<string | null>(null);
+  const [promoteBusy, setPromoteBusy] = useState<string | null>(null);
   const [removeBusy, setRemoveBusy] = useState<string | null>(null);
   const [invitationBusy, setInvitationBusy] = useState(false);
   const [revokeTarget, setRevokeTarget] = useState<OrgInvitation | null>(null);
   const [suspendTarget, setSuspendTarget] = useState<OrgMember | null>(null);
+  const [promoteTarget, setPromoteTarget] = useState<OrgMember | null>(null);
   const [removeTarget, setRemoveTarget] = useState<OrgMember | null>(null);
   const [shrinkPayload, setShrinkPayload] = useState<OrgProfileInput | null>(null);
   const [freshInvitation, setFreshInvitation] = useState<OrgInvitation | null>(null);
@@ -581,6 +602,20 @@ function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; t
 
   const confirmSuspend = () => {
     if (suspendTarget) applyMemberStatus(suspendTarget, 'suspended');
+  };
+
+  const confirmPromote = () => {
+    const target = promoteTarget;
+    if (!target) return;
+    setPromoteBusy(target.id);
+    void promoteOrgMember(target.id)
+      .then((updated) => {
+        notify(`${updated.display_name} kini menjadi admin organisasi.`);
+        setPromoteTarget(null);
+        return loadOrgWorkspace();
+      })
+      .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Anggota gagal diangkat menjadi admin organisasi.', 'danger'))
+      .finally(() => setPromoteBusy(null));
   };
 
   const confirmRemove = () => {
@@ -1076,13 +1111,14 @@ function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; t
             <CardHeader>
               <CardTitle>Anggota</CardTitle>
               <CardDescription>
-                Creator dapat dinonaktifkan, diaktifkan kembali, atau dikeluarkan dari organisasi.
-                Peran tidak dapat diubah di sini.
+                Creator aktif dapat diangkat menjadi admin organisasi. Creator juga dapat
+                dinonaktifkan, diaktifkan kembali, atau dikeluarkan dari organisasi. Penurunan peran
+                atau pengelolaan status admin tidak tersedia di sini.
               </CardDescription>
             </CardHeader>
             <CardContent>
               <DataTable
-                columns={memberColumns(toggleMember, setRemoveTarget, memberBusy, removeBusy)}
+                columns={memberColumns(toggleMember, setPromoteTarget, setRemoveTarget, memberBusy, promoteBusy, removeBusy)}
                 data={members}
                 caption="Anggota organisasi: peran, status, dan aksi"
                 emptyMessage="Belum ada anggota."
@@ -1174,6 +1210,35 @@ function OrgWorkspace({ sections, title, subtitle }: { sections: OrgSection[]; t
                   onClick={confirmSuspend}
                 >
                   Nonaktifkan anggota
+                </BusyButton>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
+
+          <Dialog open={promoteTarget !== null} onOpenChange={(next) => !next && promoteBusy === null && setPromoteTarget(null)}>
+            <DialogContent className="sm:max-w-md">
+              <DialogHeader>
+                <DialogTitle>
+                  {promoteTarget ? `Jadikan ${promoteTarget.display_name} admin organisasi?` : ''}
+                </DialogTitle>
+                <DialogDescription>
+                  Mereka akan mendapatkan akses administratif penuh terhadap organisasi ini, termasuk
+                  mengelola survei organisasi, anggota, persetujuan, privasi, bukti pendukung, dan
+                  permintaan data. Mereka tidak lagi dapat membuat survei baru sebagai creator, tetapi
+                  survei yang sudah mereka buat tetap dapat mereka kelola. Penurunan menjadi creator,
+                  penonaktifan, atau pengeluaran admin tersebut saat ini hanya dapat dilakukan super admin.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <BusyButton variant="outline" onClick={() => setPromoteTarget(null)} disabled={promoteBusy !== null}>
+                  Batal
+                </BusyButton>
+                <BusyButton
+                  variant="destructive"
+                  loading={promoteTarget !== null && promoteBusy === promoteTarget.id}
+                  onClick={confirmPromote}
+                >
+                  Jadikan admin organisasi
                 </BusyButton>
               </DialogFooter>
             </DialogContent>

@@ -158,8 +158,10 @@ export async function accessibleSurveys(account: AccountRow): Promise<SurveyRow[
     return all<SurveyRow>(
       `SELECT s.* FROM surveys s
         WHERE s.organization_id = ?
+           OR (s.owner_id = ? AND s.organization_id IS NULL)
         ORDER BY s.updated_at DESC, s.id`,
       account.organization_id,
+      account.id,
     );
   }
   // Grant kedaluwarsa tidak ikut menyumbang survei, baik bagi creator maupun peran lain.
