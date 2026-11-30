@@ -173,7 +173,14 @@ function memberColumns({
       header: 'Nama',
       cell: ({ row }) => (
         <div className="min-w-0">
-          <p className="font-bold text-foreground">{row.original.display_name}</p>
+          <p className="flex items-center gap-2 font-bold text-foreground">
+            <span className="truncate">{row.original.display_name}</span>
+            {row.original.id === currentAccountId ? (
+              <Badge variant="outline" className="px-1.5 text-annotation">
+                Anda
+              </Badge>
+            ) : null}
+          </p>
           <p className="font-mono text-annotation tracking-mono text-muted-foreground">
             <Code>{row.original.id}</Code>
           </p>

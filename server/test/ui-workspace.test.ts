@@ -207,6 +207,7 @@ test('UIX: creator dan admin organisasi lain menawarkan aksi tata kelola dengan 
   assert.doesNotMatch(tableRow(html, 'Admin Sekolah'), /Jadikan Admin Sekolah admin organisasi/);
   assert.match(tableRow(html, 'Admin Sekolah'), /aria-label="Turunkan Admin Sekolah menjadi creator"/);
   assert.match(tableRow(html, 'Admin Sekolah'), /aria-label="Aktifkan Admin Sekolah"/);
+  assert.doesNotMatch(tableRow(html, 'Admin Sekolah'), />\s*Anda\s*</, 'Badge Anda hanya tampil untuk akun yang sedang login');
   assert.match(
     tableRow(html, 'Admin Sekolah'),
     /<button\b(?=[^>]*aria-label="Keluarkan Admin Sekolah dari organisasi")(?![^>]*\sdisabled(?:\s*=|\s|>))[^>]*>/u,
@@ -225,6 +226,7 @@ test('UIX: org_admin tidak dapat menurunkan, menonaktifkan, atau mengeluarkan ak
   });
 
   const adminRow = tableRow(renderOrgMembers(), 'Admin Sekolah');
+  assert.match(adminRow, />\s*Anda\s*</, 'Akun yang sedang login harus diberi badge Anda');
   assert.doesNotMatch(adminRow, /aria-label="Turunkan Admin Sekolah menjadi creator"/);
   assert.match(
     adminRow,
