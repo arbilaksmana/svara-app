@@ -53,10 +53,11 @@ const VERSIONS = [
   '024_survey_consent_requirement.sql',
   '025_drop_profile_legacy_consent_columns.sql',
   '026_assignments_survey_participant_uq.sql',
+  '027_org_privacy_document.sql',
 ];
 
-test('migrasi membuat 30 tabel aplikasi dan mencatat versi', async () => {
-  assert.equal(await tableCount(), 30);
+test('migrasi membuat 31 tabel aplikasi dan mencatat versi', async () => {
+  assert.equal(await tableCount(), 31);
   const versions = await appliedVersions();
   assert.deepEqual(versions, VERSIONS);
 });
@@ -65,7 +66,7 @@ test('migrasi kedua idempoten dan tidak menerapkan ulang', async () => {
   const { migrate } = await import('../migrate.ts');
   const applied = await migrate();
   assert.deepEqual(applied, []);
-  assert.equal(await tableCount(), 30);
+  assert.equal(await tableCount(), 31);
   assert.deepEqual(await appliedVersions(), VERSIONS);
 });
 

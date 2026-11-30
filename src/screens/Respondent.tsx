@@ -1279,7 +1279,7 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
             <PolicyLinks className="mt-1" />
             <div className="flex flex-wrap gap-3">
               <PlainLink to={link(ROUTES.home)}>Kembali ke beranda</PlainLink>
-              <PlainLink to={ROUTES.privacy}>Baca kebijakan privasi</PlainLink>
+              <PlainLink to={ctx.survey.organization_id ? `${ROUTES.privacy}?org=${encodeURIComponent(ctx.survey.organization_id)}` : ROUTES.privacy}>Baca kebijakan privasi</PlainLink>
             </div>
           </Card>
         </div>

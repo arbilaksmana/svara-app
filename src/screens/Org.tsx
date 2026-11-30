@@ -60,6 +60,7 @@ import {
 } from '../lib/labels';
 import { cancelOrgWorkspaceLoad, loadOrgWorkspace, useStore } from '../lib/store';
 import { AuditActor } from './Admin';
+import { OrgPrivacyNoticePanel } from './OrgPrivacyNoticePanel';
 import { formatWIB } from '../lib/summary';
 import { cn } from '../lib/utils';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -660,6 +661,14 @@ export function AdminOrgPage() {
               </div>
             </CardContent>
           </Card>
+
+          {profile && (
+            <OrgPrivacyNoticePanel
+              profile={profile}
+              notices={noticeVersions}
+              reload={() => loadOrgWorkspace()}
+            />
+          )}
 
           <Dialog open={shrinkPayload !== null} onOpenChange={(next) => !next && !busy && setShrinkPayload(null)}>
             <DialogContent className="sm:max-w-md">

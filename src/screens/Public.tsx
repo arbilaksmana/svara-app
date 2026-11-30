@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { useRouter, useSearchParams } from 'next/navigation';
 import { BrandMark } from '../components/Brand';
 import { Shell } from '../components/Shell';
 import {
@@ -21,8 +21,9 @@ import { StateView, SuccessBanner, ValidationSummary } from '../components/State
 import { useScreenState } from '../lib/state';
 import { useToast } from '../components/Toast';
 import { signIn } from '../lib/store';
-import { ApiError, getPublicPolicy, submitDataRequest } from '../lib/api';
+import { ApiError, getPublicOrgPrivacy, getPublicPolicy, publicOrgPrivacyFileUrl, submitDataRequest } from '../lib/api';
 import { ROUTES, homeForRole } from '../lib/routes';
+import type { PublicOrgPrivacy } from '../lib/types';
 
 /* ---------------- Login ---------------- */
 
@@ -289,32 +290,62 @@ function LegalPage({ which }: { which: 'privacy' | 'terms' }) {
   const sections = isPrivacy ? PRIVACY_SECTIONS : TERMS_SECTIONS;
   // UIX-08: kanal kontak deployment dibaca dari server; tidak ada alamat contoh yang ditebak di klien.
   const [contact, setContact] = useState<string | null | undefined>(undefined);
+  const searchParams = useSearchParams();
+  const orgId = isPrivacy ? searchParams.get('org') : null;
+  const [orgPrivacy, setOrgPrivacy] = useState<PublicOrgPrivacy | null>(null);
   useEffect(() => {
     if (!isPrivacy) return;
     let cancelled = false;
-    void getPublicPolicy()
-      .then((policy) => {
-        if (!cancelled) setContact(policy.data_request_contact);
-      })
-      .catch(() => {
-        if (!cancelled) setContact(null);
-      });
+    setContact(undefined);
+    setOrgPrivacy(null);
+    const load = orgId
+      ? getPublicOrgPrivacy(orgId).then((privacy) => {
+          if (!cancelled) {
+            setOrgPrivacy(privacy);
+            setContact(privacy.data_request_contact);
+          }
+        })
+      : getPublicPolicy().then((policy) => {
+          if (!cancelled) setContact(policy.data_request_contact);
+        });
+    void load.catch(() => {
+      if (!cancelled) setContact(null);
+    });
     return () => {
       cancelled = true;
     };
-  }, [isPrivacy]);
+  }, [isPrivacy, orgId]);
 
   return (
     <Shell kind="public" title={title} subtitle="Kebijakan dan ketentuan berlaku untuk seluruh survei pada workspace ini.">
       <StateView routeId={routeId} state={state}>
         <div className="grid gap-6 lg:grid-cols-[1fr_260px]">
           <div className="flex flex-col gap-6">
-            {sections.map((section) => (
-              <section key={section.title} aria-labelledby={`legal-${section.title.replace(/\s/g, '-')}`}>
-                <h2 id={`legal-${section.title.replace(/\s/g, '-')}`} className="text-h3 font-bold text-ink">{section.title}</h2>
-                <p className="mt-2 max-w-[70ch] text-body text-ink-muted">{section.body}</p>
+            {orgPrivacy?.type === 'text' ? (
+              <section aria-labelledby="legal-org-document">
+                <h2 id="legal-org-document" className="text-h3 font-bold text-ink">Kebijakan privasi {orgPrivacy.organization_name}</h2>
+                <p className="mt-1 text-caption text-ink-muted">Versi {orgPrivacy.version} · diperbarui {orgPrivacy.updated_at ? new Date(orgPrivacy.updated_at).toLocaleString('id-ID') : '—'}</p>
+                <p className="mt-3 max-w-[70ch] whitespace-pre-wrap text-body text-ink-muted">{orgPrivacy.text}</p>
               </section>
-            ))}
+            ) : orgPrivacy?.type === 'file' ? (
+              <section aria-labelledby="legal-org-document">
+                <h2 id="legal-org-document" className="text-h3 font-bold text-ink">Kebijakan privasi {orgPrivacy.organization_name}</h2>
+                <p className="mt-2 max-w-[70ch] text-body text-ink-muted">
+                  Organisasi ini menerbitkan kebijakan privasi sebagai PDF versi {orgPrivacy.version}. Dokumen dibuka di tab baru karena kebijakan keamanan situs tidak mengizinkan penyematan bingkai.
+                </p>
+                <a className="mt-3 inline-flex min-h-[44px] items-center font-medium text-primary underline underline-offset-4" href={publicOrgPrivacyFileUrl(orgPrivacy.organization_id)} target="_blank" rel="noreferrer">
+                  Buka PDF kebijakan privasi
+                </a>
+                {orgPrivacy.file_available === false && <p className="mt-2 text-body-sm text-danger">Berkas tidak ditemukan di penyimpanan; hubungi kanal kontak organisasi.</p>}
+              </section>
+            ) : (
+              sections.map((section) => (
+                <section key={section.title} aria-labelledby={`legal-${section.title.replace(/\s/g, '-')}`}>
+                  <h2 id={`legal-${section.title.replace(/\s/g, '-')}`} className="text-h3 font-bold text-ink">{section.title}</h2>
+                  <p className="mt-2 max-w-[70ch] text-body text-ink-muted">{section.body}</p>
+                </section>
+              ))
+            )}
             <PolicyLinks className="border-t border-n200 pt-4" />
           </div>
           <Card className="h-fit">
