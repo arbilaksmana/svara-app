@@ -217,6 +217,63 @@ const DATA_REQUEST_TRACK_STATUS: Record<string, string> = {
   rejected: 'Ditolak atau tidak dapat diproses',
 };
 
+export function DataRequestOrganizationControl({
+  organizations,
+  organizationId,
+  onOrganizationChange,
+}: {
+  organizations: PublicOrganization[] | null;
+  organizationId: string;
+  onOrganizationChange: (value: string) => void;
+}) {
+  if (organizations === null) {
+    return (
+      <div data-testid="organizations-loading">
+        <Field id="data-request-organization" label="Organisasi tujuan" hint="Tunggu sampai daftar selesai dimuat agar permintaan dapat dirutekan dengan benar.">
+          {(aria) => (
+            <select
+              {...aria}
+              disabled
+              aria-busy="true"
+              value=""
+              onChange={() => undefined}
+              className="min-h-[44px] w-full rounded-md border border-control-border bg-n0 px-3 text-body text-ink disabled:cursor-not-allowed disabled:opacity-70"
+            >
+              <option value="">Memuat daftar organisasi…</option>
+            </select>
+          )}
+        </Field>
+      </div>
+    );
+  }
+  if (organizations.length === 0) {
+    return (
+      <p className="text-body-sm text-ink-muted" data-testid="organizations-unavailable">
+        Permintaan akan diteruskan ke pengelola platform bila tidak ada konteks organisasi.
+      </p>
+    );
+  }
+  return (
+    <div>
+      <Field id="data-request-organization" label="Organisasi tujuan" hint="Pilih organisasi yang menerbitkan survei Anda, atau biarkan sebagai permintaan platform.">
+        {(aria) => (
+          <select
+            {...aria}
+            value={organizationId}
+            onChange={(event) => onOrganizationChange(event.target.value)}
+            className="min-h-[44px] w-full rounded-md border border-control-border bg-n0 px-3 text-body text-ink"
+          >
+            <option value="">Platform Svara / tidak yakin</option>
+            {organizations.map((organization) => (
+              <option key={organization.id} value={organization.id}>{organization.name}</option>
+            ))}
+          </select>
+        )}
+      </Field>
+    </div>
+  );
+}
+
 function DataRequestForm({ fixedOrgId, fixedOrgName }: { fixedOrgId?: string | null; fixedOrgName?: string | null }) {
   const [type, setType] = useState('access');
   const [contact, setContact] = useState('');
@@ -259,7 +316,7 @@ function DataRequestForm({ fixedOrgId, fixedOrgName }: { fixedOrgId?: string | n
     );
   }
 
-  const showPicker = !fixedOrgId && organizations !== null && organizations.length > 0;
+  const organizationsLoading = !fixedOrgId && organizations === null;
 
   return (
     <form
@@ -268,6 +325,10 @@ function DataRequestForm({ fixedOrgId, fixedOrgName }: { fixedOrgId?: string | n
       onSubmit={(event) => {
         event.preventDefault();
         setError(null);
+        if (organizationsLoading) {
+          setError('Daftar organisasi masih dimuat. Tunggu sebentar sebelum mengirim permintaan.');
+          return;
+        }
         if (!contact.trim()) {
           setError('Kontak wajib diisi agar pengelola dapat memverifikasi dan menindaklanjuti.');
           return;
@@ -289,26 +350,12 @@ function DataRequestForm({ fixedOrgId, fixedOrgName }: { fixedOrgId?: string | n
         <p className="rounded-md bg-n50 px-3 py-2 text-body-sm text-ink" data-testid="fixed-org-context">
           Permintaan ini ditujukan kepada <span className="font-bold">{fixedOrgName ?? 'organisasi pada tautan ini'}</span>.
         </p>
-      ) : showPicker ? (
-        <div>
-          <Field id="data-request-organization" label="Organisasi tujuan" hint="Pilih organisasi yang menerbitkan survei Anda, atau biarkan sebagai permintaan platform.">
-            {(aria) => (
-              <select
-                {...aria}
-                value={organizationId}
-                onChange={(event) => setOrganizationId(event.target.value)}
-                className="min-h-[44px] w-full rounded-md border border-control-border bg-n0 px-3 text-body text-ink"
-              >
-                <option value="">Platform Svara / tidak yakin</option>
-                {organizations.map((organization) => (
-                  <option key={organization.id} value={organization.id}>{organization.name}</option>
-                ))}
-              </select>
-            )}
-          </Field>
-        </div>
       ) : (
-        <p className="text-body-sm text-ink-muted">Permintaan akan diteruskan ke pengelola platform bila tidak ada konteks organisasi.</p>
+        <DataRequestOrganizationControl
+          organizations={organizations}
+          organizationId={organizationId}
+          onOrganizationChange={setOrganizationId}
+        />
       )}
       <div>
         <Field id="data-request-type" label="Jenis permintaan" required>
@@ -353,7 +400,7 @@ function DataRequestForm({ fixedOrgId, fixedOrgName }: { fixedOrgId?: string | n
         </Field>
       </div>
       {error && <Banner tone="danger" title="Permintaan gagal dikirim">{error}</Banner>}
-      <Button type="submit" variant="secondary" block loading={busy} disabled={busy}>Kirim permintaan</Button>
+      <Button type="submit" variant="secondary" block loading={busy} disabled={busy || organizationsLoading}>Kirim permintaan</Button>
     </form>
   );
 }
@@ -395,13 +442,15 @@ function DataRequestTracker() {
         )}
       </Field>
       {error && <Banner tone="danger" title="Status tidak ditemukan">{error}</Banner>}
-      {result && (
-        <div className="rounded-md border border-n200 bg-n50 p-3" data-testid="tracking-result">
-          <p className="text-body-sm text-ink-muted">{DATA_REQUEST_TYPE_LABEL[result.type] ?? result.type}</p>
-          <p className="mt-1 text-body font-bold text-ink">{DATA_REQUEST_TRACK_STATUS[result.status] ?? result.status}</p>
-          <p className="mt-1 text-caption text-ink-muted">Diajukan {new Date(result.created_at).toLocaleString('id-ID')}</p>
-        </div>
-      )}
+      <div role="status" aria-live="polite" aria-atomic="true">
+        {result && (
+          <div className="rounded-md border border-n200 bg-n50 p-3" data-testid="tracking-result">
+            <p className="text-body-sm text-ink-muted">{DATA_REQUEST_TYPE_LABEL[result.type] ?? result.type}</p>
+            <p className="mt-1 text-body font-bold text-ink">{DATA_REQUEST_TRACK_STATUS[result.status] ?? result.status}</p>
+            <p className="mt-1 text-caption text-ink-muted">Diajukan {new Date(result.created_at).toLocaleString('id-ID')}</p>
+          </div>
+        )}
+      </div>
       <Button type="submit" variant="secondary" block loading={busy} disabled={busy}>Lacak status</Button>
     </form>
   );
