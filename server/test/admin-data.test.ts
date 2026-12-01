@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
 import { AdminAccountsPage, AdminAuditPage, AdminIntegrationPage } from '../../src/screens/Admin.tsx';
+import { AuditDetailContent } from '../../src/screens/AuditDetail.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import { StaleDataWarning } from '../../src/components/StaleDataWarning.tsx';
@@ -197,6 +198,7 @@ test('NEW-UX-A/D: bootstrap berhasil hanya merender baris server dan aktor audit
   assert.equal(text(removed), REMOVED_ACCOUNT_ID, 'Aktor yang tidak ada di daftar akun tampil sebagai ID');
   assert.match(removed, /font-mono/, 'ID cadangan ditandai sebagai kode, bukan nama');
   assert.equal(text(cells(row(audit, 'Kirim respons'))[1]!), 'publik');
+  assert.match(row(audit, 'Masuk akun'), /aria-label="Lihat detail audit log_c0a1e2"/, 'baris audit super admin menawarkan detail metadata');
 
   const accountsHtml = render(AdminAccountsPage, '/admin/accounts');
   assertNoFixture(accountsHtml, '/admin/accounts');
@@ -328,4 +330,33 @@ test('PR30 tahap 3: mutasi grant yang berhasil tidak dianggap gagal ketika refre
   assert.match(warning, /Perubahan terakhir sudah tersimpan/);
   assert.match(warning, /Segarkan data/);
   assert.match(warning, /role="alert"/);
+});
+
+
+test('detail audit menampilkan metadata JSON rapi dan menangani metadata kosong atau non-JSON', () => {
+  const base = {
+    id: 'log_detail', actor: ADMIN.id, action: 'Ubah izin akses', object: 's_1', outcome: 'berhasil', at: '2026-11-23T03:19:42.759Z',
+  };
+  const names = new Map([[ADMIN.id, ADMIN.display_name]]);
+  const html = renderToStaticMarkup(createElement(AuditDetailContent, {
+    log: { ...base, metadata: JSON.stringify({ can_export: true, revoked_grants: ['g_1'] }) },
+    names,
+  }));
+  assert.match(html, /Metadata/);
+  assert.ok(html.includes('&quot;can_export&quot;: true') || html.includes('"can_export": true'), 'metadata JSON dipretty-print');
+  assert.ok(html.includes('&quot;revoked_grants&quot;: [') || html.includes('"revoked_grants": ['), 'metadata bersarang tetap terbaca');
+  assert.match(html, /Lestari Wulandari/);
+
+  const empty = renderToStaticMarkup(createElement(AuditDetailContent, {
+    log: { ...base, metadata: null },
+    names,
+  }));
+  assert.match(empty, /Tidak ada metadata tambahan untuk peristiwa ini/);
+
+  const invalid = renderToStaticMarkup(createElement(AuditDetailContent, {
+    log: { ...base, metadata: 'catatan-mentah' },
+    names,
+  }));
+  assert.match(invalid, /Metadata tidak berupa JSON valid/);
+  assert.match(invalid, /catatan-mentah/);
 });

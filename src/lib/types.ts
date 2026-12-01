@@ -337,6 +337,7 @@ export interface OrgAuditRow {
   action: string;
   object: string;
   outcome: string;
+  metadata?: string | null;
 }
 
 /** Bukti pendukung yang diunggah responden; diputuskan operator lewat PATCH /org/guardian-evidence/:id. */

@@ -37,7 +37,8 @@ import { ChartBar } from 'runeicons-react/icons/ChartBar';
 import { ChartLine } from 'runeicons-react/icons/ChartLine';
 import { Users } from 'runeicons-react/icons/Users';
 import { Clock } from 'runeicons-react/icons/Clock';
-import { AuditActor, StatCard } from './Admin';
+import { StatCard } from './Admin';
+import { AuditActor } from './AuditDetail';
 
 const SurveysIcon = withIconClass(ChartBar);
 const ResponsesIcon = withIconClass(ChartLine);

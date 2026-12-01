@@ -88,5 +88,12 @@ export function homeForRole(role: HomeRole | null | undefined): string {
 /** Simpan ?state= saat berpindah halaman agar satu skenario bisa diikuti. */
 export function withState(to: string, state: string | null): string {
   if (!state || state === 'default') return to;
-  return `${to}${to.includes('?') ? '&' : '?'}state=${encodeURIComponent(state)}`;
+  const [path, hash] = to.split('#', 2);
+  const query = `${path}${path.includes('?') ? '&' : '?'}state=${encodeURIComponent(state)}`;
+  return hash ? `${query}#${hash}` : query;
+}
+
+/** Tautan privasi yang membawa konteks organisasi; dokumen tidak aktif tetap jatuh ke picker generik di /privacy. */
+export function privacyRouteForOrganization(organizationId: string): string {
+  return `${ROUTES.privacy}?org=${encodeURIComponent(organizationId)}`;
 }

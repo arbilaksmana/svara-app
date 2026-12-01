@@ -4,7 +4,7 @@ import { OrgSurveysPage } from '../../../screens/OrgSurveys';
 import { AccessDenied } from '../../../components/AccessDenied';
 import { requireOrgAdmin } from '../../../lib/server/guards';
 
-export const metadata: Metadata = { title: 'Daftar survei' };
+export const metadata: Metadata = { title: 'Daftar survei organisasi' };
 
 /** Guard server: daftar survei lingkup organisasi hanya untuk org_admin. */
 export default async function Page() {

@@ -7,7 +7,7 @@ import { usePathname, useRouter } from 'next/navigation';
 import { BrandMark } from './Brand';
 import { PlainLink, PolicyLinks } from './ui';
 import { useToast } from './Toast';
-import { ROUTES, homeForRole } from '../lib/routes';
+import { ROUTES, homeForRole, privacyRouteForOrganization } from '../lib/routes';
 import { allowNavigation, confirmIfDirty, useNavigationGuard } from '../lib/navigation-guard';
 import { signOut, useStore } from '../lib/store';
 import { activeNavTo, navPath, type NavEntry } from '../lib/nav';
@@ -342,7 +342,7 @@ export function Shell({
   guestOnly = false,
   chromeless = false,
   bottomInset = false,
-  privacyHref = '/privacy',
+  privacyHref,
 }: {
   kind: ShellKind;
   children: ReactNode;
@@ -356,7 +356,7 @@ export function Shell({
   chromeless?: boolean;
   /** Beri ruang bawah di footer saat halaman memiliki action bar tetap di mobile. */
   bottomInset?: boolean;
-  /** Default tetap /privacy; alur responden organisasi meneruskan dokumen privasi organisasinya. */
+  /** Default /privacy; ruang org_admin otomatis membawa ?org= dan alur responden dapat meneruskan konteksnya sendiri. */
   privacyHref?: string;
 }) {
   const pathname = usePathname() ?? '';
@@ -371,6 +371,10 @@ export function Shell({
   const activeSession = guestOnly || kind === 'respondent' ? null : session;
   const homeTo = !activeSession ? ROUTES.home : homeForRole(activeSession.role);
   const isOrgAdmin = activeSession?.role === 'org_admin';
+  const orgPrivacyHref = inWorkspace && isOrgAdmin && activeSession.organizationId
+    ? privacyRouteForOrganization(activeSession.organizationId)
+    : undefined;
+  const effectivePrivacyHref = privacyHref ?? orgPrivacyHref ?? ROUTES.privacy;
   // Ruang kerja hanya diisi setelah sesi klien dikenal; tamu tidak pernah melihat nav tamu di sana.
   // Alur responden selalu minimal: tanpa tautan marketing agar pengisian tidak terputus.
   const topNav = kind === 'respondent'
@@ -417,6 +421,7 @@ export function Shell({
         subtitle={subtitle}
         hideHeading={hideHeading}
         mainRef={mainRef}
+        privacyHref={orgPrivacyHref}
       >
         {children}
       </OrgAdminShell>
@@ -505,7 +510,7 @@ export function Shell({
             <p className="text-body-sm font-bold text-ink">Svara</p>
             <p className="text-caption text-ink-muted">Instrumen berskala dan isian singkat, dikelola per versi.</p>
           </div>
-          <PolicyLinks privacyHref={privacyHref} />
+          <PolicyLinks privacyHref={effectivePrivacyHref} />
         </div>
       </footer>
       )}

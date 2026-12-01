@@ -19,6 +19,7 @@ import {
   type LucideIcon,
 } from 'lucide-react';
 import { BrandMark } from './Brand';
+import { PolicyLinks } from './ui';
 import { useToast } from './Toast';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
 import { ROUTES } from '../lib/routes';
@@ -260,6 +261,7 @@ export function AdminShell({
   brandLabel = 'Super admin',
   homeTo = ROUTES.admin,
   crumbFallback = 'Admin',
+  privacyHref,
   children,
 }: {
   pathname: string;
@@ -274,6 +276,8 @@ export function AdminShell({
   brandLabel?: string;
   homeTo?: string;
   crumbFallback?: string;
+  /** Bila ada, footer legal dirender dengan konteks privasi ini (mis. ?org= untuk ruang organisasi). */
+  privacyHref?: string;
   children: ReactNode;
 }) {
   const pageLabel = crumbFor(navGroups, pathname, crumbFallback);
@@ -328,6 +332,13 @@ export function AdminShell({
             </div>
           </div>
         </main>
+        {privacyHref ? (
+          <footer className="border-t border-border">
+            <div className="px-4 py-4 lg:px-6">
+              <PolicyLinks privacyHref={privacyHref} />
+            </div>
+          </footer>
+        ) : null}
       </SidebarInset>
     </SidebarProvider>
   );

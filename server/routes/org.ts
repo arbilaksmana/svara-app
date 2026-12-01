@@ -828,13 +828,13 @@ orgRouter.delete('/org/invitations/:id', async (req: AuthedRequest, res: Respons
   }
 });
 
-/** Audit organisasi: tanpa metadata mentah, hanya kolom yang aman ditampilkan. */
+/** Audit organisasi: metadata ikut agar rincian peristiwa dapat diperiksa; semua baris tetap melewati redaksi audit. */
 orgRouter.get('/org/audit', async (req: AuthedRequest, res: Response) => {
   try {
     const organizationId = requireOrgScope(req, 'org_admin');
     const limit = Math.min(Math.max(Number.parseInt(typeof req.query.limit === 'string' ? req.query.limit : '', 10) || 100, 1), 500);
-    const rows = await all<{ id: string; at: string; actor: string; action: string; object: string; outcome: string }>(
-      `SELECT id, at, actor, action, object, outcome FROM audit_logs
+    const rows = await all<{ id: string; at: string; actor: string; action: string; object: string; outcome: string; metadata: string | null }>(
+      `SELECT id, at, actor, action, object, outcome, metadata FROM audit_logs
         WHERE organization_id = ? ORDER BY at DESC, id DESC LIMIT ?`,
       organizationId,
       limit,

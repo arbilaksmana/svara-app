@@ -2972,10 +2972,10 @@ test('Lingkup /org/*: anggota, undangan, dan audit tidak pernah melintasi organi
   assert.equal(bogus.status, 422, bogus.text);
   assert.equal((bogus.json as { code?: string }).code, 'invalid_invite_code');
 
-  // Audit hanya baris organisasi sendiri, tanpa metadata mentah.
+  // Audit hanya baris organisasi sendiri; metadata teredaksi ikut untuk detail UI, organization_id tetap tidak keluar.
   const audit = data<{ rows: Array<Record<string, unknown>> }>(await call('/org/audit', { cookie: orgAdmin }));
   assert.ok(audit.rows.length > 0);
-  assert.ok(audit.rows.every((row) => !('metadata' in row) && !('organization_id' in row)), 'tanpa metadata mentah');
+  assert.ok(audit.rows.every((row) => 'metadata' in row && !('organization_id' in row)), 'metadata teredaksi tanpa organization_id');
   const auditDb = new Client({ connectionString: databaseUrl });
   await auditDb.connect();
   try {

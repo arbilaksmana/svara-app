@@ -30,7 +30,7 @@ import {
 } from '../components/ui';
 import { StateView, SuccessBanner, ValidationSummary } from '../components/StateView';
 import { useScreenState } from '../lib/state';
-import { ROUTES } from '../lib/routes';
+import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
 import { useToast } from '../components/Toast';
 import { GuardianEvidenceSummary } from '../components/GuardianEvidence';
 import { formatBytes, formatWIB } from '../lib/summary';
@@ -126,7 +126,7 @@ function isInvitationUsed(ctx: PublicContextData): boolean {
 /** Tautan privasi kontekstual responden; survei personal tetap memakai dokumen platform generik. */
 export function privacyRouteForContext(ctx: PublicContextData): string {
   const organizationId = ctx.survey.organization_id;
-  return organizationId ? `${ROUTES.privacy}?org=${encodeURIComponent(organizationId)}` : ROUTES.privacy;
+  return organizationId ? privacyRouteForOrganization(organizationId) : ROUTES.privacy;
 }
 
 function serverState(ctx: PublicContextData): 'default' | 'closed' | 'expired' | 'revoked' {
