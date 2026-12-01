@@ -192,11 +192,12 @@ test('UIX-14: semua select, textarea, dan input di src memakai token batas denga
   for (const file of sourceFiles(root)) {
     const source = readFileSync(file, 'utf8');
     const name = file.pathname.slice(root.pathname.length);
-    for (const match of source.matchAll(/<(?:select|textarea|input)\b/g)) {
+    for (const match of source.matchAll(/<(?:select|textarea|input|UiInput|UiTextarea|SelectTrigger)\b/g)) {
       const tag = jsxOpeningTag(source, match.index);
       const line = source.slice(0, match.index).split('\n').length;
       const base = `class="${staticClassName(tag).split(/\s+/).filter((utility) => utility && !utility.includes(':')).join(' ')}"`;
-      const border = colorToken(base, 'border');
+      const shadcnControl = /^<(?:UiInput|UiTextarea|SelectTrigger)\b/.test(match[0]);
+      const border = colorToken(base, 'border') ?? (shadcnControl ? 'input' : undefined);
       if (!border) continue;
       const background = colorToken(base, 'bg') ?? 'canvas';
       const ratio = contrast(border, background);
