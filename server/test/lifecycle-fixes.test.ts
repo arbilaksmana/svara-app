@@ -127,7 +127,7 @@ async function consentAndSubmit(token: string, key: string) {
 
 async function integration(surveyId: string, version?: string) {
   const query = version === undefined ? '' : `&version=${encodeURIComponent(version)}`;
-  const response = await request(`/integration/survey-data?survey_id=${surveyId}${query}`, 'GET', undefined, {
+  const response = await request(`/integration/v1/survey-data?survey_id=${surveyId}${query}`, 'GET', undefined, {
     Authorization: `Bearer ${INTEGRATION_TOKEN}`,
   });
   return { status: response.status, body: response.json as IntegrationBody };

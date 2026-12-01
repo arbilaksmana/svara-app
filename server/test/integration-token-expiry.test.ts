@@ -24,7 +24,7 @@ const PAST = '2020-01-01T00:00:00Z';
 const FUTURE = '2099-01-01T00:00:00Z';
 const SERVER_TOKEN = 'kp01-server-token-0123456789abcdef';
 const APP_TOKEN = 'kp01-app-token-0123456789abcdefgh';
-const PATH = '/integration/survey-data?survey_id=s_demo1&version=1';
+const PATH = '/integration/v1/survey-data?survey_id=s_demo1&version=1';
 
 interface Result {
   status: number;
