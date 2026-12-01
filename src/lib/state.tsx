@@ -49,6 +49,7 @@ export const ROUTE_STATES: Record<RouteId, readonly StateCode[]> = {
   'admin-integration': ['default', 'loading', 'error', 'permission-denied', 'conflict', 'success'],
   'admin-requests': ['default', 'empty', 'loading', 'error', 'validation', 'permission-denied', 'success'],
   'admin-org': ['default', 'empty', 'loading', 'error', 'validation', 'permission-denied', 'success'],
+  'admin-org-members': ['default', 'empty', 'loading', 'error', 'validation', 'permission-denied', 'success'],
   'admin-org-evidence': ['default', 'empty', 'loading', 'error', 'validation', 'permission-denied', 'success'],
   'admin-org-data-requests': ['default', 'empty', 'loading', 'error', 'validation', 'permission-denied', 'success'],
   privacy: ['default', 'loading', 'error'],
