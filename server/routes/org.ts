@@ -585,17 +585,21 @@ orgRouter.post('/org/members/:id/promote', async (req: AuthedRequest, res: Respo
       fail(409, 'invalid_member_status', 'Aktifkan creator terlebih dahulu sebelum mengangkatnya menjadi admin organisasi.');
     }
     // UPDATE kondisional atomik: bila peran/status berubah sejak dibaca, 409 alih-alih menimpa.
-    const promoted = await run(
-      "UPDATE accounts SET role = 'org_admin' WHERE id = ? AND organization_id = ? AND role = 'creator' AND status = 'active'",
-      member.id,
-      organizationId,
-    );
-    if (!promoted) fail(409, 'member_role_changed', 'Peran atau status anggota berubah sebelum promosi selesai. Muat ulang daftar anggota.');
-    await audit(req, 'Promosikan anggota organisasi', member.id, 'berhasil', {
-      organization_id: organizationId,
-      previous_role: 'creator',
-      role: 'org_admin',
-      status: member.status,
+    // Promosi + audit satu transaksi (pola PR30); tanpa advisory lock karena promote menambah
+    // org_admin dan tidak mengancam invariant, race tetap aman lewat UPDATE kondisional.
+    await withTx(async () => {
+      const promoted = await run(
+        "UPDATE accounts SET role = 'org_admin' WHERE id = ? AND organization_id = ? AND role = 'creator' AND status = 'active'",
+        member.id,
+        organizationId,
+      );
+      if (!promoted) fail(409, 'member_role_changed', 'Peran atau status anggota berubah sebelum promosi selesai. Muat ulang daftar anggota.');
+      await audit(req, 'Promosikan anggota organisasi', member.id, 'berhasil', {
+        organization_id: organizationId,
+        previous_role: 'creator',
+        role: 'org_admin',
+        status: member.status,
+      });
     });
     const row = await get<Record<string, unknown>>(`SELECT ${MEMBER_COLUMNS} FROM accounts WHERE id = ?`, member.id);
     res.json({ data: { member: row } });
