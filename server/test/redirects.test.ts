@@ -1,5 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { withState } from '../../src/lib/routes.ts';
 
 type RedirectEntry = { source: string; destination: string; permanent: boolean };
 
@@ -27,4 +28,11 @@ test('redirect lama: login, daftar survei, dan profil platform menuju halaman pe
   assert.deepEqual(bySource.get('/admin/platform'), {
     source: '/admin/platform', destination: '/admin/audit', permanent: true,
   });
+});
+
+test('withState menaruh state di query sebelum hash dan mempertahankan query yang ada', () => {
+  assert.equal(withState('/#faq', 'empty'), '/?state=empty#faq');
+  assert.equal(withState('/privacy?org=org_smk#dokumen', 'permission-denied'), '/privacy?org=org_smk&state=permission-denied#dokumen');
+  assert.equal(withState('/creator', 'default'), '/creator');
+  assert.equal(withState('/creator', null), '/creator');
 });
