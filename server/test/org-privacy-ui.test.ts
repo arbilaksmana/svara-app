@@ -71,6 +71,27 @@ test('SSR /privacy?org memakai organisasi sebagai konteks tetap form permintaan 
   assert.doesNotMatch(html, /Organisasi tujuan/, 'konteks fixed tidak menampilkan pemilih organisasi');
 });
 
+test('SSR /privacy?org dengan dokumen none tidak fixed-route dan memakai kontrol organisasi generik', () => {
+  const html = render(
+    createElement(PrivacyPage, {
+      initialOrgPrivacy: orgPrivacy({ type: 'none', version: null, text: null, sha256: null }),
+    }),
+    '/privacy',
+    'org=org_smk',
+  );
+  assert.doesNotMatch(html, /data-testid="fixed-org-context"/, 'dokumen none tidak boleh mengklaim tujuan tetap');
+  assert.doesNotMatch(html, /Permintaan ini ditujukan kepada/);
+  assert.match(html, /Organisasi tujuan/, 'kontrol routing generik tetap tampil');
+  assert.match(html, /Memuat daftar organisasi/);
+});
+
+test('SSR /privacy?org menahan form selama status dokumen organisasi belum termuat', () => {
+  const html = render(createElement(PrivacyPage), '/privacy', 'org=org_smk');
+  assert.match(html, /Memeriksa konteks organisasi/);
+  assert.doesNotMatch(html, /data-testid="fixed-org-context"/);
+  assert.doesNotMatch(html, /Organisasi tujuan/, 'picker tidak boleh flash sebelum status dokumen diketahui');
+});
+
 test('SSR /privacy generik menampilkan picker loading, bukan klaim fallback platform, sampai daftar organisasi selesai', () => {
   const html = render(createElement(PrivacyPage), '/privacy');
   assert.match(html, /Memuat daftar organisasi/);

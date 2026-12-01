@@ -464,24 +464,29 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
   const sections = isPrivacy ? PRIVACY_SECTIONS : TERMS_SECTIONS;
   // UIX-08: kanal kontak deployment dibaca dari server; tidak ada alamat contoh yang ditebak di klien.
   const searchParams = useSearchParams();
-  const orgId = isPrivacy ? searchParams.get('org') : null;
+  const rawOrgId = isPrivacy ? searchParams.get('org')?.trim() : null;
+  const orgId = rawOrgId && /^[A-Za-z0-9_-]{3,80}$/.test(rawOrgId) ? rawOrgId : null;
   const initialForQuery = orgId && initialOrgPrivacy?.organization_id === orgId ? initialOrgPrivacy : null;
   const [contact, setContact] = useState<string | null | undefined>(initialForQuery?.data_request_contact);
   const [orgPrivacy, setOrgPrivacy] = useState<PublicOrgPrivacy | null>(initialForQuery);
+  const [orgPrivacyResolved, setOrgPrivacyResolved] = useState(!orgId || initialForQuery !== null);
   useEffect(() => {
     if (!isPrivacy) return;
     let cancelled = false;
     if (orgId && initialOrgPrivacy?.organization_id === orgId) {
       setOrgPrivacy(initialOrgPrivacy);
+      setOrgPrivacyResolved(true);
       setContact(initialOrgPrivacy.data_request_contact);
       return;
     }
     setContact(undefined);
     setOrgPrivacy(null);
+    setOrgPrivacyResolved(!orgId);
     const load = orgId
       ? getPublicOrgPrivacy(orgId).then((privacy) => {
           if (!cancelled) {
             setOrgPrivacy(privacy);
+            setOrgPrivacyResolved(true);
             setContact(privacy.data_request_contact);
           }
         })
@@ -489,12 +494,19 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
           if (!cancelled) setContact(policy.data_request_contact);
         });
     void load.catch(() => {
-      if (!cancelled) setContact(null);
+      if (!cancelled) {
+        setOrgPrivacy(null);
+        setOrgPrivacyResolved(true);
+        setContact(null);
+      }
     });
     return () => {
       cancelled = true;
     };
   }, [isPrivacy, orgId, initialOrgPrivacy]);
+  const orgPrivacyActive = orgPrivacy?.type === 'text' || orgPrivacy?.type === 'file';
+  const orgContextPending = Boolean(orgId && !orgPrivacyResolved);
+  const fixedOrgId = orgId && orgPrivacyActive && orgPrivacyResolved ? orgId : null;
 
   return (
     <Shell kind="public" title={title} subtitle="Kebijakan dan ketentuan berlaku untuk seluruh survei pada workspace ini.">
@@ -550,7 +562,13 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
             </div>
             {isPrivacy && (
               <>
-                <DataRequestForm fixedOrgId={orgId} fixedOrgName={orgPrivacy?.organization_name} />
+                {orgContextPending ? (
+                  <p className="text-body-sm text-ink-muted" role="status" aria-live="polite">
+                    Memeriksa konteks organisasi…
+                  </p>
+                ) : (
+                  <DataRequestForm fixedOrgId={fixedOrgId} fixedOrgName={fixedOrgId ? orgPrivacy?.organization_name : undefined} />
+                )}
                 <DataRequestTracker />
               </>
             )}

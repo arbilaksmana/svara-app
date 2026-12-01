@@ -19,7 +19,7 @@ import {
   organizations,
 } from './fixtures/records';
 import * as api from './api';
-import type { AdminStats, ChartRange, DataRequest, OrgStats, SurveyScope } from './api';
+import type { AdminStats, ChartRange, DataRequest, OrgPendingCounts, OrgStats, SurveyScope } from './api';
 import type {
   Account,
   AccessGrant,
@@ -119,6 +119,7 @@ export interface Snapshot {
   /** Statistik ringkasan organisasi; `null` sampai pemuatan pertama berhasil. */
   orgStats: OrgStats | null;
   orgStatsError: string | null;
+  orgPendingCounts: OrgPendingCounts | null;
   org: OrgWorkspace | null;
   orgError: string | null;
   dataRequests: DataRequest[] | null;
@@ -139,6 +140,8 @@ let orgError: string | null = null;
 let orgRequest = 0;
 let orgStatsData: OrgStats | null = null;
 let orgStatsError: string | null = null;
+let orgPendingCountsData: OrgPendingCounts | null = null;
+let orgPendingCountsRequest = 0;
 /** Nomor permintaan statistik organisasi terakhir; respons rentang lama tidak boleh menimpa UI. */
 let orgStatsRequest = 0;
 let dataRequestList: DataRequest[] | null = null;
@@ -179,6 +182,7 @@ function buildSnapshot(): Snapshot {
     statsError,
     orgStats: orgStatsData,
     orgStatsError,
+    orgPendingCounts: orgPendingCountsData,
     org,
     orgError,
     dataRequests: dataRequestList,
@@ -392,6 +396,8 @@ export async function signOut(): Promise<void> {
     orgStatsData = null;
     orgStatsError = null;
     orgStatsRequest += 1;
+    orgPendingCountsData = null;
+    orgPendingCountsRequest += 1;
     adminData = null;
     emit();
   }
@@ -557,6 +563,18 @@ export async function loadOrgStats(range: ChartRange = '30d'): Promise<void> {
 /** Dipanggil saat layar dilepas; respons yang tiba setelahnya tidak boleh mengubah state. */
 export function cancelOrgStatsLoad(): void {
   orgStatsRequest += 1;
+}
+
+export async function loadOrgPendingCounts(): Promise<void> {
+  const request = ++orgPendingCountsRequest;
+  try {
+    const next = await api.getOrgPendingCounts();
+    if (request !== orgPendingCountsRequest) return;
+    orgPendingCountsData = next;
+    emit();
+  } catch {
+    return;
+  }
 }
 
 export async function loadAdminStats(range: ChartRange = '30d'): Promise<void> {

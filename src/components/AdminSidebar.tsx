@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { CSSProperties, ReactNode, RefObject } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -22,9 +22,10 @@ import { BrandMark } from './Brand';
 import { useToast } from './Toast';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
 import { ROUTES } from '../lib/routes';
+import { ORG_PENDING_EVENT, type OrgPendingCounts } from '../lib/api';
 import { activeNavTo, type NavEntry } from '../lib/nav';
 import { allowNavigation, confirmIfDirty, useNavigationGuard } from '../lib/navigation-guard';
-import { signOut, useStore } from '../lib/store';
+import { loadOrgPendingCounts, signOut, useStore } from '../lib/store';
 import { Avatar, AvatarFallback } from './ui/avatar';
 import {
   DropdownMenu,
@@ -45,6 +46,7 @@ import {
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
   SidebarProvider,
@@ -58,7 +60,7 @@ import {
  * Peran lain tetap memakai chrome lama di Shell.
  */
 
-export type WorkspaceNavGroup = { label: string; items: Array<NavEntry & { icon: LucideIcon }> };
+export type WorkspaceNavGroup = { label: string; items: Array<NavEntry & { icon: LucideIcon; badgeKey?: keyof OrgPendingCounts }> };
 
 const ADMIN_NAV_GROUPS: WorkspaceNavGroup[] = [
   {
@@ -84,8 +86,8 @@ export const ORG_NAV_GROUPS: WorkspaceNavGroup[] = [
       { to: ROUTES.adminOrgSummary, label: 'Ringkasan', icon: LayoutDashboard },
       { to: ROUTES.adminOrg, label: 'Organisasi', icon: Building2 },
       { to: ROUTES.adminOrgMembers, label: 'Anggota', icon: Users },
-      { to: ROUTES.adminOrgEvidence, label: 'Bukti pendukung', icon: FileCheck2 },
-      { to: ROUTES.adminOrgDataRequests, label: 'Permintaan data', icon: Inbox },
+      { to: ROUTES.adminOrgEvidence, label: 'Bukti pendukung', icon: FileCheck2, badgeKey: 'evidencePending' },
+      { to: ROUTES.adminOrgDataRequests, label: 'Permintaan data', icon: Inbox, badgeKey: 'dataRequestsPending' },
     ],
   },
   {
@@ -94,7 +96,7 @@ export const ORG_NAV_GROUPS: WorkspaceNavGroup[] = [
   },
 ];
 
-function NavMenu({ pathname, groups, label }: { pathname: string; groups: WorkspaceNavGroup[]; label: string }) {
+function NavMenu({ pathname, groups, label, badges }: { pathname: string; groups: WorkspaceNavGroup[]; label: string; badges?: Partial<OrgPendingCounts> }) {
   const guard = useNavigationGuard();
   const activeTo = activeNavTo(groups.flatMap((group) => group.items), pathname);
   return (
@@ -106,13 +108,14 @@ function NavMenu({ pathname, groups, label }: { pathname: string; groups: Worksp
             <SidebarMenu>
               {group.items.map((item) => {
                 const active = item.to === activeTo;
+                const badgeCount = item.badgeKey ? badges?.[item.badgeKey] ?? 0 : 0;
                 return (
                   <SidebarMenuItem key={item.to}>
                     <SidebarMenuButton
                       asChild
                       isActive={active}
                       tooltip={item.label}
-                      className={active ? 'font-semibold' : undefined}
+                      className={`${active ? 'font-semibold' : ''} ${badgeCount > 0 ? 'pr-8' : ''}`.trim() || undefined}
                     >
                       <Link
                         href={item.to}
@@ -125,6 +128,14 @@ function NavMenu({ pathname, groups, label }: { pathname: string; groups: Worksp
                         {item.label}
                       </Link>
                     </SidebarMenuButton>
+                    {badgeCount > 0 && (
+                      <SidebarMenuBadge
+                        className="bg-amber-100 font-bold text-amber-900 dark:bg-amber-500/15 dark:text-amber-400"
+                        aria-label={`${badgeCount} menunggu`}
+                      >
+                        {badgeCount}
+                      </SidebarMenuBadge>
+                    )}
                   </SidebarMenuItem>
                 );
               })}
@@ -244,6 +255,7 @@ export function AdminShell({
   hideHeading,
   mainRef,
   navGroups = ADMIN_NAV_GROUPS,
+  navBadges,
   navLabel = 'Navigasi admin',
   brandLabel = 'Super admin',
   homeTo = ROUTES.admin,
@@ -257,6 +269,7 @@ export function AdminShell({
   mainRef: RefObject<HTMLElement | null>;
   /** Grup navigasi sidebar; bawaan menu super admin. */
   navGroups?: WorkspaceNavGroup[];
+  navBadges?: Partial<OrgPendingCounts>;
   navLabel?: string;
   brandLabel?: string;
   homeTo?: string;
@@ -287,7 +300,7 @@ export function AdminShell({
           <Wordmark label={brandLabel} homeTo={homeTo} />
         </SidebarHeader>
         <SidebarContent>
-          <NavMenu pathname={pathname} groups={navGroups} label={navLabel} />
+          <NavMenu pathname={pathname} groups={navGroups} label={navLabel} badges={navBadges} />
         </SidebarContent>
         <SidebarFooter>
           <NavUser />
@@ -317,5 +330,35 @@ export function AdminShell({
         </main>
       </SidebarInset>
     </SidebarProvider>
+  );
+}
+
+type AdminShellProps = Parameters<typeof AdminShell>[0];
+
+export function OrgAdminShell(props: AdminShellProps) {
+  const { orgPendingCounts } = useStore();
+
+  useEffect(() => {
+    void loadOrgPendingCounts();
+  }, [props.pathname]);
+
+  useEffect(() => {
+    const listener = () => {
+      void loadOrgPendingCounts();
+    };
+    window.addEventListener(ORG_PENDING_EVENT, listener);
+    return () => window.removeEventListener(ORG_PENDING_EVENT, listener);
+  }, []);
+
+  return (
+    <AdminShell
+      {...props}
+      navGroups={ORG_NAV_GROUPS}
+      navBadges={orgPendingCounts ?? undefined}
+      navLabel="Navigasi organisasi"
+      brandLabel="Admin organisasi"
+      homeTo={ROUTES.adminOrg}
+      crumbFallback="Organisasi"
+    />
   );
 }

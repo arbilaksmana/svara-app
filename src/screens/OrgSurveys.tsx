@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Shell } from '../components/Shell';
 import { Code } from '../components/ui';
@@ -27,7 +27,7 @@ import { useScreenState } from '../lib/state';
 import { useToast } from '../components/Toast';
 import { ROUTES } from '../lib/routes';
 import { STATUS_LABEL } from '../lib/labels';
-import { canManageAs, duplicateVersion, useStore } from '../lib/store';
+import { cancelOrgWorkspaceLoad, canManageAs, duplicateVersion, loadOrgWorkspace, useStore } from '../lib/store';
 import { surveys, versionsFor } from '../lib/fixtures/surveys';
 import { formatWIB } from '../lib/summary';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -64,11 +64,15 @@ const FILTERS = [
 
 function surveyColumns({
   duplicating,
+  memberNames,
+  sessionAccountId,
   onEdit,
   onResults,
   onDuplicate,
 }: {
   duplicating: string | null;
+  memberNames: ReadonlyMap<string, string>;
+  sessionAccountId: string | null;
   onEdit: (title: string, id: string) => void;
   onResults: (title: string, id: string) => void;
   onDuplicate: (id: string) => void;
@@ -110,12 +114,13 @@ function surveyColumns({
       id: 'owner',
       accessorKey: 'owner_id',
       header: 'Pemilik',
-      cell: ({ row }) =>
-        row.original.manageable ? (
-          <Badge variant="outline">Anda</Badge>
-        ) : (
-          <span className="text-caption text-muted-foreground">Diberikan akses</span>
-        ),
+      cell: ({ row }) => {
+        const selfOwned = row.original.owner_id === sessionAccountId;
+        const ownerName = selfOwned
+          ? 'Anda'
+          : memberNames.get(row.original.owner_id) ?? row.original.owner_id;
+        return <Badge variant={selfOwned ? 'outline' : 'secondary'}>{ownerName}</Badge>;
+      },
     },
     {
       id: 'actions',
@@ -162,9 +167,24 @@ export function OrgSurveysPage() {
   const { state, link } = useScreenState('creator-list');
   const router = useRouter();
   const notify = useToast();
-  const { session } = useStore();
+  const { session, org } = useStore();
   const [filter, setFilter] = useState<(typeof FILTERS)[number]['value']>('semua');
   const [duplicating, setDuplicating] = useState<string | null>(null);
+
+  useEffect(() => {
+    void loadOrgWorkspace();
+    return cancelOrgWorkspaceLoad;
+  }, []);
+
+  const statusCounts: Record<(typeof FILTERS)[number]['value'], number> = {
+    semua: surveys.length,
+    draft: surveys.filter((survey) => survey.status === 'draft').length,
+    published: surveys.filter((survey) => survey.status === 'published').length,
+    closed: surveys.filter((survey) => survey.status === 'closed').length,
+    archived: surveys.filter((survey) => survey.status === 'archived').length,
+  };
+  const memberNames = new Map((org?.members ?? []).map((member) => [member.id, member.display_name]));
+  const labelWithCount = (option: (typeof FILTERS)[number]) => `${option.label} (${statusCounts[option.value]})`;
 
   const rows: SurveyRow[] = surveys
     .filter((survey) => filter === 'semua' || survey.status === filter)
@@ -176,6 +196,8 @@ export function OrgSurveysPage() {
 
   const columns = surveyColumns({
     duplicating,
+    memberNames,
+    sessionAccountId: session?.id ?? null,
     onEdit: (_title, id) => {
       router.push(link(ROUTES.creatorEdit(id)));
     },
@@ -244,12 +266,12 @@ export function OrgSurveysPage() {
                     onValueChange={(value) => setFilter(value as typeof filter)}
                   >
                     <SelectTrigger aria-label="Filter status" className="w-40">
-                      <SelectValue>{FILTERS.find((option) => option.value === filter)?.label}</SelectValue>
+                      <SelectValue>{labelWithCount(FILTERS.find((option) => option.value === filter)!)}</SelectValue>
                     </SelectTrigger>
                     <SelectContent>
                       {FILTERS.map((option) => (
                         <SelectItem key={option.value} value={option.value}>
-                          {option.label}
+                          {labelWithCount(option)}
                         </SelectItem>
                       ))}
                     </SelectContent>

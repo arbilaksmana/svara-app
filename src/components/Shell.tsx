@@ -11,7 +11,7 @@ import { ROUTES, homeForRole } from '../lib/routes';
 import { allowNavigation, confirmIfDirty, useNavigationGuard } from '../lib/navigation-guard';
 import { signOut, useStore } from '../lib/store';
 import { activeNavTo, navPath, type NavEntry } from '../lib/nav';
-import { AdminShell, ORG_NAV_GROUPS } from './AdminSidebar';
+import { AdminShell, OrgAdminShell } from './AdminSidebar';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
 
 type ShellKind = 'public' | 'creator' | 'admin' | 'respondent';
@@ -411,20 +411,15 @@ export function Shell({
 
   if (!chromeless && (usesAdminChrome || usesOrgChrome)) {
     return usesOrgChrome ? (
-      <AdminShell
+      <OrgAdminShell
         pathname={pathname}
         title={title}
         subtitle={subtitle}
         hideHeading={hideHeading}
         mainRef={mainRef}
-        navGroups={ORG_NAV_GROUPS}
-        navLabel="Navigasi organisasi"
-        brandLabel="Admin organisasi"
-        homeTo={ROUTES.adminOrg}
-        crumbFallback="Organisasi"
       >
         {children}
-      </AdminShell>
+      </OrgAdminShell>
     ) : (
       <AdminShell
         pathname={pathname}
