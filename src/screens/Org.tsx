@@ -121,7 +121,7 @@ function auditColumns(names: Map<string, string>, onDetail: (row: OrgAuditRow) =
       id: 'actor',
       header: 'Aktor',
       enableSorting: false,
-      cell: ({ row }) => <AuditActor actor={row.original.actor} names={names} />,
+      cell: ({ row }) => <AuditActor actor={row.original.actor} names={names} integration={row.original.integration_actor} />,
     },
     {
       accessorKey: 'action',
@@ -482,8 +482,8 @@ export function AdminOrgPage() {
             <CardHeader>
               <CardTitle>Log audit organisasi</CardTitle>
               <CardDescription>
-                Tindakan anggota dan perubahan profil tercatat di sini sampai data retensi
-                diberlakukan.
+                Tindakan anggota, perubahan profil, dan aktivitas integrasi yang menyentuh data
+                organisasi tercatat di sini sampai data retensi diberlakukan.
               </CardDescription>
               <CardAction>
                 {/* Tautan unduhan biasa: cookie sesi ikut terkirim, server memeriksa org_admin dan lingkup. */}
@@ -502,7 +502,7 @@ export function AdminOrgPage() {
                 caption="Log audit organisasi: waktu, aktor, tindakan, hasil, dan aksi"
                 emptyMessage="Belum ada aktivitas organisasi."
                 filterPlaceholder="Cari tindakan atau objek"
-                filterText={(row) => `${row.action} ${row.object} ${row.actor} ${row.outcome}`}
+                filterText={(row) => `${row.action} ${row.object} ${row.actor} ${row.outcome} ${row.integration_actor ? 'integrasi layanan eksternal' : ''}`}
               />
             </CardContent>
           </Card>
