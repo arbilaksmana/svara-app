@@ -204,7 +204,13 @@ test('UIX-14: semua select, textarea, dan input di src memakai token batas denga
       checked.set(name, (checked.get(name) ?? 0) + 1);
     }
   }
-  const minimums = [['components/ui.tsx', 2], ['components/ui/input.tsx', 1], ['screens/CreatorCore.tsx', 3], ['screens/CreatorData.tsx', 1], ['screens/Public.tsx', 2]] as const;
+  const minimums = [
+    ['components/ui/input.tsx', 1],
+    ['components/ui/textarea.tsx', 1],
+    ['components/ui/native-select.tsx', 1],
+    ['screens/CreatorCore.tsx', 3],
+    ['screens/CreatorData.tsx', 1],
+  ] as const;
   for (const [file, minimum] of minimums) {
     const found = checked.get(file) ?? 0;
     assert.ok(found >= minimum, `Pemindaian harus memeriksa ≥ ${minimum} kontrol bertoken batas di ${file}, ditemukan ${found}`);

@@ -3,6 +3,9 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import type { ButtonHTMLAttributes, InputHTMLAttributes, MouseEvent, ReactNode, Ref, TextareaHTMLAttributes } from 'react';
 import Link from 'next/link';
+import { cn } from '../lib/utils';
+import { Input } from './ui/input';
+import { Textarea } from './ui/textarea';
 import { StateLink } from '../lib/state';
 import { allowNavigation, useNavigationGuard } from '../lib/navigation-guard';
 
@@ -100,13 +103,13 @@ export function Banner({
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
 
 const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
-  primary: 'bg-action text-n0 hover:bg-action-hover border border-action',
-  secondary: 'bg-n0 text-action border border-n200 hover:bg-action-soft',
-  ghost: 'bg-transparent text-n700 border border-transparent hover:bg-n100',
-  danger: 'bg-n0 text-danger border border-danger-fill hover:bg-danger-soft',
+  primary: 'border border-transparent bg-primary text-primary-foreground hover:bg-primary/90',
+  secondary: 'border border-border bg-background text-action hover:bg-accent hover:text-action',
+  ghost: 'border border-transparent bg-transparent text-n700 hover:bg-accent',
+  danger: 'border border-transparent bg-destructive text-white hover:bg-destructive/90',
 };
 
-const DISABLED = 'disabled:cursor-not-allowed disabled:bg-n100 disabled:text-n600 disabled:border-n200 disabled:opacity-100';
+const DISABLED = 'disabled:pointer-events-none disabled:opacity-50';
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
@@ -128,7 +131,7 @@ export function Button({
       type={rest.type ?? 'button'}
       disabled={disabled || loading}
       aria-busy={loading}
-      className={`inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-md px-5 text-body font-bold transition-colors duration-fast ${BUTTON_VARIANTS[variant]} ${DISABLED} ${block ? 'w-full' : ''} ${className}`}
+      className={`inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 whitespace-normal rounded-md px-5 py-2 text-center text-body font-bold outline-none transition-all duration-fast focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 ${BUTTON_VARIANTS[variant]} ${DISABLED} ${block ? 'w-full' : ''} ${className}`}
       {...rest}
     >
       {loading && <Spinner />}
@@ -169,13 +172,13 @@ export function ActionLink({
   onClick?: () => void;
   ariaCurrent?: 'page';
 }) {
-  const cls = `inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 rounded-md px-5 text-body font-bold transition-colors duration-fast ${BUTTON_VARIANTS[variant]} ${block ? 'w-full' : ''} ${className}`;
+  const cls = `inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 whitespace-normal rounded-md px-5 py-2 text-center text-body font-bold no-underline outline-none transition-all duration-fast focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 ${BUTTON_VARIANTS[variant]} ${block ? 'w-full' : ''} ${className}`;
   if (disabled) {
     return (
       <span
         aria-disabled="true"
         title={disabledReason}
-        className={`${cls} cursor-not-allowed border-n200 bg-n100 text-n600`}
+        className={`${cls} pointer-events-none opacity-50`}
       >
         {children}
       </span>
@@ -291,21 +294,11 @@ export function ErrorSummary({
 }
 
 export function TextInput(props: InputHTMLAttributes<HTMLInputElement>) {
-  return (
-    <input
-      {...props}
-      className={`min-h-[52px] w-full rounded-md border border-control-border bg-n0 px-3 text-body-sm text-ink placeholder:text-n600 focus:border-action aria-invalid:border-2 aria-invalid:border-danger disabled:bg-n50 disabled:text-n400 ${props.className ?? ''}`}
-    />
-  );
+  return <Input {...props} className={cn('min-h-[52px]', props.className)} />;
 }
 
 export function TextArea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
-  return (
-    <textarea
-      {...props}
-      className={`min-h-[96px] w-full rounded-md border border-control-border bg-n0 px-3 py-2 text-body-sm text-ink placeholder:text-n600 focus:border-action aria-invalid:border-2 aria-invalid:border-danger ${props.className ?? ''}`}
-    />
-  );
+  return <Textarea {...props} className={cn('min-h-24', props.className)} />;
 }
 
 export function Checkbox({

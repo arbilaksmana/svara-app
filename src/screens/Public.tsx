@@ -11,12 +11,15 @@ import {
   Button,
   Card,
   ContactChannel,
+  EmptyState,
   Field,
   PlainLink,
   PolicyLinks,
   SectionTitle,
+  TextArea,
   TextInput,
 } from '../components/ui';
+import { NativeSelect } from '../components/ui/native-select';
 import { StateView, SuccessBanner, ValidationSummary } from '../components/StateView';
 import { useScreenState } from '../lib/state';
 import { useToast } from '../components/Toast';
@@ -174,15 +177,19 @@ export function LoginPage() {
 export function NotFoundPage() {
   return (
     <Shell kind="public" title="Halaman tidak ditemukan">
-      <Card>
-        <p className="text-body text-ink">Halaman yang Anda cari tidak tersedia.</p>
-        <p className="mt-2 text-body-sm text-ink-muted">Periksa kembali alamat tautan. Bila Anda menerima kode undangan survei, buka undangan dengan kode itu.</p>
-        <div className="mt-4 flex flex-col gap-2 sm:flex-row">
-          <ActionLink to={ROUTES.home}>Kembali ke beranda</ActionLink>
-          <ActionLink to={ROUTES.respondentCode} variant="secondary">Buka undangan</ActionLink>
-        </div>
-      </Card>
-      
+      <div className="mx-auto w-full max-w-[720px]">
+        <EmptyState
+          title="Halaman tidak ditemukan"
+          action={(
+            <div className="flex flex-col gap-2 sm:flex-row">
+              <ActionLink to={ROUTES.home}>Kembali ke beranda</ActionLink>
+              <ActionLink to={ROUTES.respondentCode} variant="secondary">Buka undangan</ActionLink>
+            </div>
+          )}
+        >
+          Halaman yang Anda cari tidak tersedia. Periksa kembali alamat tautan. Bila Anda menerima kode undangan survei, buka undangan dengan kode itu.
+        </EmptyState>
+      </div>
     </Shell>
   );
 }
@@ -231,16 +238,15 @@ export function DataRequestOrganizationControl({
       <div data-testid="organizations-loading">
         <Field id="data-request-organization" label="Organisasi tujuan" hint="Tunggu sampai daftar selesai dimuat agar permintaan dapat dirutekan dengan benar.">
           {(aria) => (
-            <select
+            <NativeSelect
               {...aria}
               disabled
               aria-busy="true"
               value=""
               onChange={() => undefined}
-              className="min-h-[44px] w-full rounded-md border border-control-border bg-n0 px-3 text-body text-ink disabled:cursor-not-allowed disabled:opacity-70"
             >
               <option value="">Memuat daftar organisasi…</option>
-            </select>
+            </NativeSelect>
           )}
         </Field>
       </div>
@@ -257,17 +263,16 @@ export function DataRequestOrganizationControl({
     <div>
       <Field id="data-request-organization" label="Organisasi tujuan" hint="Pilih organisasi yang menerbitkan survei Anda, atau biarkan sebagai permintaan platform.">
         {(aria) => (
-          <select
+          <NativeSelect
             {...aria}
             value={organizationId}
             onChange={(event) => onOrganizationChange(event.target.value)}
-            className="min-h-[44px] w-full rounded-md border border-control-border bg-n0 px-3 text-body text-ink"
           >
             <option value="">Platform Svara / tidak yakin</option>
             {organizations.map((organization) => (
               <option key={organization.id} value={organization.id}>{organization.name}</option>
             ))}
-          </select>
+          </NativeSelect>
         )}
       </Field>
     </div>
@@ -282,6 +287,7 @@ function DataRequestForm({ fixedOrgId, fixedOrgName }: { fixedOrgId?: string | n
   const [organizations, setOrganizations] = useState<PublicOrganization[] | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [contactError, setContactError] = useState<string | null>(null);
   const [result, setResult] = useState<DataRequestSubmission | null>(null);
 
   useEffect(() => {
@@ -325,12 +331,14 @@ function DataRequestForm({ fixedOrgId, fixedOrgName }: { fixedOrgId?: string | n
       onSubmit={(event) => {
         event.preventDefault();
         setError(null);
+        setContactError(null);
         if (organizationsLoading) {
           setError('Daftar organisasi masih dimuat. Tunggu sebentar sebelum mengirim permintaan.');
           return;
         }
         if (!contact.trim()) {
-          setError('Kontak wajib diisi agar pengelola dapat memverifikasi dan menindaklanjuti.');
+          setContactError('Kontak wajib diisi agar pengelola dapat memverifikasi dan menindaklanjuti.');
+          window.setTimeout(() => document.getElementById('data-request-contact')?.focus(), 0);
           return;
         }
         setBusy(true);
@@ -360,27 +368,29 @@ function DataRequestForm({ fixedOrgId, fixedOrgName }: { fixedOrgId?: string | n
       <div>
         <Field id="data-request-type" label="Jenis permintaan" required>
           {(aria) => (
-            <select
+            <NativeSelect
               {...aria}
               value={type}
               onChange={(event) => setType(event.target.value)}
-              className="min-h-[44px] w-full rounded-md border border-control-border bg-n0 px-3 text-body text-ink"
             >
               <option value="access">Akses data</option>
               <option value="correction">Koreksi data</option>
               <option value="withdrawal">Penarikan persetujuan</option>
               <option value="deletion">Penghapusan data</option>
-            </select>
+            </NativeSelect>
           )}
         </Field>
       </div>
       <div>
-        <Field id="data-request-contact" label="Kontak terverifikasi" hint="Email atau nomor yang dapat dihubungi pengelola." required>
+        <Field id="data-request-contact" label="Kontak terverifikasi" hint="Email atau nomor yang dapat dihubungi pengelola." required error={contactError ?? undefined}>
           {(aria) => (
             <TextInput
               {...aria}
               value={contact}
-              onChange={(event) => setContact(event.target.value)}
+              onChange={(event) => {
+                setContact(event.target.value);
+                if (contactError) setContactError(null);
+              }}
               autoComplete="email"
             />
           )}
@@ -389,12 +399,11 @@ function DataRequestForm({ fixedOrgId, fixedOrgName }: { fixedOrgId?: string | n
       <div>
         <Field id="data-request-note" label="Keterangan" hint="Jangan tulis jawaban survei atau data sensitif di sini.">
           {(aria) => (
-            <textarea
+            <TextArea
               {...aria}
               value={note}
               onChange={(event) => setNote(event.target.value)}
               rows={3}
-              className="w-full rounded-md border border-control-border bg-n0 px-3 py-2 text-body text-ink"
             />
           )}
         </Field>
@@ -409,6 +418,7 @@ function DataRequestTracker() {
   const [code, setCode] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [codeError, setCodeError] = useState<string | null>(null);
   const [result, setResult] = useState<DataRequestTracking | null>(null);
 
   return (
@@ -418,9 +428,11 @@ function DataRequestTracker() {
       onSubmit={(event) => {
         event.preventDefault();
         setError(null);
+        setCodeError(null);
         setResult(null);
         if (!code.trim()) {
-          setError('Masukkan kode pelacakan yang Anda terima setelah mengirim permintaan.');
+          setCodeError('Masukkan kode pelacakan yang Anda terima setelah mengirim permintaan.');
+          window.setTimeout(() => document.getElementById('data-request-track-code')?.focus(), 0);
           return;
         }
         setBusy(true);
@@ -430,12 +442,15 @@ function DataRequestTracker() {
           .finally(() => setBusy(false));
       }}
     >
-      <Field id="data-request-track-code" label="Lacak status permintaan" hint="Contoh format: TD-XXXX-XXXX.">
+      <Field id="data-request-track-code" label="Lacak status permintaan" hint="Contoh format: TD-XXXX-XXXX." required error={codeError ?? undefined}>
         {(aria) => (
           <TextInput
             {...aria}
             value={code}
-            onChange={(event) => setCode(event.target.value)}
+            onChange={(event) => {
+              setCode(event.target.value);
+              if (codeError) setCodeError(null);
+            }}
             autoComplete="off"
             placeholder="TD-XXXX-XXXX"
           />
