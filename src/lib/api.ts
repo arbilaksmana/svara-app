@@ -781,6 +781,18 @@ export async function setOrgMemberStatus(id: string, status: AccountStatus): Pro
   })).member;
 }
 
+export async function promoteOrgMember(id: string): Promise<OrgMember> {
+  return (await call<{ member: OrgMember }>(`/org/members/${encodeURIComponent(id)}/promote`, { method: 'POST' })).member;
+}
+
+export async function demoteOrgMember(id: string): Promise<OrgMember> {
+  return (await call<{ member: OrgMember }>(`/org/members/${encodeURIComponent(id)}/demote`, { method: 'POST' })).member;
+}
+
+export async function removeOrgMember(id: string): Promise<OrgMember> {
+  return (await call<{ member: OrgMember }>(`/org/members/${encodeURIComponent(id)}/remove`, { method: 'POST' })).member;
+}
+
 export async function inviteOrgMember(): Promise<OrgInvitation> {
   return (await call<{ invitation: OrgInvitation }>('/org/invitations', { method: 'POST' })).invitation;
 }
@@ -797,6 +809,11 @@ export async function revokeOrgInvitation(id: string): Promise<OrgInvitation> {
 
 export async function getOrgAudit(limit = 100): Promise<OrgAuditRow[]> {
   return (await call<{ rows: OrgAuditRow[] }>(`/org/audit?limit=${limit}`)).rows;
+}
+
+/** URL unduhan CSV log audit organisasi; tautan biasa agar cookie sesi ikut terkirim. */
+export function orgAuditExportUrl(): string {
+  return '/api/v1/org/audit/export';
 }
 
 /* ---------- Moderasi bukti pendukung (org_admin) ---------- */

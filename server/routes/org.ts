@@ -10,7 +10,7 @@ import {
   validateOrgPrivacyPdf, writeOrgPrivacyFile,
 } from '../org-privacy.ts';
 import { redactAuditRow, revokeSessionsOnStatusChange, type AuthedRequest } from '../security.ts';
-import { asString, audit, fail, newId, pathParam, sendError } from '../http.ts';
+import { asString, audit, csvDocument, fail, newId, pathParam, sendError } from '../http.ts';
 import { ORGANIZATION_TYPE_SET, ORGANIZATION_TYPES } from '../organization-types.ts';
 import {
   INVITATION_LIST_LIMIT, INVITATION_TTL_DAYS,
@@ -474,7 +474,57 @@ orgRouter.get('/org/members', async (req: AuthedRequest, res: Response) => {
   }
 });
 
-/** Status anggota creator dan pengeluaran anggota hanya dalam organisasi sendiri; peran tidak dapat diubah di sini. */
+/**
+ * Grant akun pada survei organisasi yang dicabut saat keluar organisasi, dengan rincian untuk
+ * audit. Wajib dipanggil di dalam transaksi yang sama dengan pelepasan keanggotaan.
+ */
+async function revokeOrgSurveyGrants(accountId: string, organizationId: string) {
+  const rows = await all<{
+    id: string; survey_id: string | null; purpose: string | null; expires_at: string | null; granted_by: string | null;
+    can_read_individual: number; can_export: number; can_read_free_text: number;
+  }>(
+    `SELECT g.id, g.survey_id, g.purpose, g.expires_at, g.granted_by,
+            g.can_read_individual, g.can_export, g.can_read_free_text
+       FROM access_grants g JOIN surveys s ON s.id = g.survey_id
+      WHERE g.account_id = ? AND s.organization_id = ?`,
+    accountId,
+    organizationId,
+  );
+  if (rows.length > 0) {
+    await run(
+      `DELETE FROM access_grants WHERE id IN (${rows.map(() => '?').join(',')})`,
+      ...rows.map((row) => row.id),
+    );
+  }
+  return rows.map((row) => ({
+    survey_id: row.survey_id,
+    can_read_individual: row.can_read_individual === 1,
+    can_export: row.can_export === 1,
+    can_read_free_text: row.can_read_free_text === 1,
+    purpose: row.purpose,
+    expires_at: row.expires_at,
+    granted_by: row.granted_by,
+  }));
+}
+
+/**
+ * Mutasi peran/keanggotaan anggota organisasi diserialisasi per organisasi lewat kunci advisory
+ * (pola admin.accounts.patch): penurunan/pengeluaran paralel tidak boleh membuat organisasi
+ * kehilangan org_admin terakhir. Actor dibaca ulang setelah kunci agar role/org yang berubah
+ * sejak attachSession tidak dipakai lagi.
+ */
+async function lockOrgRoleMutation(req: AuthedRequest, organizationId: string): Promise<void> {
+  await get('SELECT pg_advisory_xact_lock(hashtextextended(?, 0))', `org.members.role:${organizationId}`);
+  const actor = await get<{ role: string; organization_id: string | null }>(
+    'SELECT role, organization_id FROM accounts WHERE id = ?',
+    req.account!.id,
+  );
+  if (!actor || actor.role !== 'org_admin' || actor.organization_id !== organizationId) {
+    fail(403, 'forbidden_role', 'Hanya admin organisasi yang dapat melakukan tindakan ini.');
+  }
+}
+
+/** Status anggota creator dan pengeluaran creator hanya dalam organisasi sendiri; perubahan peran memakai endpoint promote/demote/remove. */
 orgRouter.patch('/org/members/:id', async (req: AuthedRequest, res: Response) => {
   try {
     const organizationId = requireOrgScope(req, 'org_admin');
@@ -490,41 +540,12 @@ orgRouter.patch('/org/members/:id', async (req: AuthedRequest, res: Response) =>
 
     if (req.body?.organization_id !== undefined) {
       if (req.body.organization_id !== null) fail(422, 'validation_error', 'org_admin hanya dapat mengeluarkan anggota dengan organization_id null.');
-      type RevokedGrantRow = {
-        id: string; survey_id: string | null; purpose: string | null; expires_at: string | null; granted_by: string | null;
-        can_read_individual: number; can_export: number; can_read_free_text: number;
-      };
       await withTx(async () => {
-        const revokedRows = await all<RevokedGrantRow>(
-          `SELECT g.id, g.survey_id, g.purpose, g.expires_at, g.granted_by,
-                  g.can_read_individual, g.can_export, g.can_read_free_text
-             FROM access_grants g JOIN surveys s ON s.id = g.survey_id
-            WHERE g.account_id = ? AND s.organization_id = ?`,
-          member.id,
-          organizationId,
-        );
         await run('UPDATE accounts SET organization_id = NULL WHERE id = ?', member.id);
-        if (revokedRows.length > 0) {
-          await run(
-            `DELETE FROM access_grants WHERE id IN (${revokedRows.map(() => '?').join(',')})`,
-            ...revokedRows.map((row) => row.id),
-          );
-        }
+        const revoked = await revokeOrgSurveyGrants(member.id, organizationId);
         await audit(req, 'Keluarkan anggota organisasi', member.id, 'berhasil', {
           organization_id: null,
-          ...(revokedRows.length > 0
-            ? {
-                revoked_grants: revokedRows.map((row) => ({
-                  survey_id: row.survey_id,
-                  can_read_individual: row.can_read_individual === 1,
-                  can_export: row.can_export === 1,
-                  can_read_free_text: row.can_read_free_text === 1,
-                  purpose: row.purpose,
-                  expires_at: row.expires_at,
-                  granted_by: row.granted_by,
-                })),
-              }
-            : {}),
+          ...(revoked.length > 0 ? { revoked_grants: revoked } : {}),
         });
       });
       const row = await get<Record<string, unknown>>(`SELECT ${MEMBER_COLUMNS} FROM accounts WHERE id = ?`, member.id);
@@ -540,6 +561,124 @@ orgRouter.patch('/org/members/:id', async (req: AuthedRequest, res: Response) =>
       await run('UPDATE accounts SET status = ? WHERE id = ?', status, member.id);
       await revokeSessionsOnStatusChange(member.id, member.status, status);
       await audit(req, 'Ubah status anggota', member.id, 'berhasil', { status });
+    });
+    const row = await get<Record<string, unknown>>(`SELECT ${MEMBER_COLUMNS} FROM accounts WHERE id = ?`, member.id);
+    res.json({ data: { member: row } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+orgRouter.post('/org/members/:id/promote', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const member = await get<{ id: string; role: string; status: string; organization_id: string | null }>(
+      'SELECT id, role, status, organization_id FROM accounts WHERE id = ?',
+      pathParam(req, 'id'),
+    );
+    // 404 untuk akun di luar organisasi: jangan membocorkan keberadaan akun organisasi lain.
+    if (!member || member.organization_id !== organizationId) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
+    if (member.role !== 'creator') {
+      fail(403, 'forbidden_member_role', 'Hanya creator di organisasi ini yang dapat diangkat menjadi admin organisasi.');
+    }
+    if (member.status !== 'active') {
+      fail(409, 'invalid_member_status', 'Aktifkan creator terlebih dahulu sebelum mengangkatnya menjadi admin organisasi.');
+    }
+    // UPDATE kondisional atomik: bila peran/status berubah sejak dibaca, 409 alih-alih menimpa.
+    const promoted = await run(
+      "UPDATE accounts SET role = 'org_admin' WHERE id = ? AND organization_id = ? AND role = 'creator' AND status = 'active'",
+      member.id,
+      organizationId,
+    );
+    if (!promoted) fail(409, 'member_role_changed', 'Peran atau status anggota berubah sebelum promosi selesai. Muat ulang daftar anggota.');
+    await audit(req, 'Promosikan anggota organisasi', member.id, 'berhasil', {
+      organization_id: organizationId,
+      previous_role: 'creator',
+      role: 'org_admin',
+      status: member.status,
+    });
+    const row = await get<Record<string, unknown>>(`SELECT ${MEMBER_COLUMNS} FROM accounts WHERE id = ?`, member.id);
+    res.json({ data: { member: row } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+orgRouter.post('/org/members/:id/demote', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const member = await get<{ id: string; role: string; status: string; organization_id: string | null }>(
+      'SELECT id, role, status, organization_id FROM accounts WHERE id = ?',
+      pathParam(req, 'id'),
+    );
+    if (!member || member.organization_id !== organizationId) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
+    if (member.role !== 'org_admin') {
+      fail(403, 'forbidden_member_role', 'Hanya admin organisasi lain yang dapat diturunkan menjadi creator.');
+    }
+    if (member.id === req.account!.id) {
+      fail(403, 'forbidden_self_action', 'Anda tidak dapat menurunkan peran akun Anda sendiri.');
+    }
+    // Self-demote dilarang, tetapi dua org_admin bisa saling menurunkan secara paralel; kunci
+    // per organisasi + baca ulang actor membuat yang kedua menolak, sehingga minimal satu
+    // org_admin (actor yang menang) selalu tersisa.
+    await withTx(async () => {
+      await lockOrgRoleMutation(req, organizationId);
+      const demoted = await run(
+        "UPDATE accounts SET role = 'creator' WHERE id = ? AND organization_id = ? AND role = 'org_admin'",
+        member.id,
+        organizationId,
+      );
+      if (!demoted) fail(409, 'member_role_changed', 'Peran anggota berubah sebelum penurunan selesai. Muat ulang daftar anggota.');
+      await audit(req, 'Turunkan admin organisasi', member.id, 'berhasil', {
+        organization_id: organizationId,
+        previous_role: 'org_admin',
+        role: 'creator',
+        status: member.status,
+      });
+    });
+    const row = await get<Record<string, unknown>>(`SELECT ${MEMBER_COLUMNS} FROM accounts WHERE id = ?`, member.id);
+    res.json({ data: { member: row } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+orgRouter.post('/org/members/:id/remove', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const member = await get<{ id: string; role: string; status: string; organization_id: string | null }>(
+      'SELECT id, role, status, organization_id FROM accounts WHERE id = ?',
+      pathParam(req, 'id'),
+    );
+    if (!member || member.organization_id !== organizationId) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
+    if (!['creator', 'org_admin'].includes(member.role)) {
+      fail(403, 'forbidden_member_role', 'Hanya creator atau admin organisasi di organisasi ini yang dapat dikeluarkan.');
+    }
+    if (member.id === req.account!.id) {
+      fail(403, 'forbidden_self_action', 'Anda tidak dapat mengeluarkan akun Anda sendiri dari organisasi.');
+    }
+    // org_admin tanpa organisasi bukan keadaan valid; keluar dari organisasi berarti kembali menjadi creator individual.
+    const nextRole = member.role === 'org_admin' ? 'creator' : member.role;
+    await withTx(async () => {
+      await lockOrgRoleMutation(req, organizationId);
+      const removed = await run(
+        'UPDATE accounts SET organization_id = NULL, role = ? WHERE id = ? AND organization_id = ? AND role = ?',
+        nextRole,
+        member.id,
+        organizationId,
+        member.role,
+      );
+      if (!removed) fail(409, 'member_state_changed', 'Peran atau keanggotaan anggota berubah sebelum pengeluaran selesai. Muat ulang daftar anggota.');
+      // Audit rinci mengikuti pola PATCH organization_id:null; role ikut tercatat karena
+      // pengeluaran org_admin sekaligus menurunkannya.
+      const revoked = await revokeOrgSurveyGrants(member.id, organizationId);
+      await audit(req, 'Keluarkan anggota organisasi', member.id, 'berhasil', {
+        organization_id: null,
+        previous_role: member.role,
+        role: nextRole,
+        status: member.status,
+        ...(revoked.length > 0 ? { revoked_grants: revoked } : {}),
+      });
     });
     const row = await get<Record<string, unknown>>(`SELECT ${MEMBER_COLUMNS} FROM accounts WHERE id = ?`, member.id);
     res.json({ data: { member: row } });
@@ -652,6 +791,30 @@ orgRouter.get('/org/audit', async (req: AuthedRequest, res: Response) => {
     );
     res.setHeader('Cache-Control', 'no-store');
     res.json({ data: { rows: rows.map(redactAuditRow) } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+/** Ekspor log audit organisasi sebagai CSV — untuk kebutuhan audit eksternal/kepatuhan. */
+orgRouter.get('/org/audit/export', async (req: AuthedRequest, res: Response) => {
+  try {
+    const organizationId = requireOrgScope(req, 'org_admin');
+    const rows = await all<{ id: string; at: string; actor: string; action: string; object: string; outcome: string }>(
+      `SELECT id, at, actor, action, object, outcome FROM audit_logs
+        WHERE organization_id = ? ORDER BY at DESC, id DESC LIMIT 5000`,
+      organizationId,
+    );
+    // Masking yang sama dengan tampilan UI: kode undangan tidak boleh keluar lewat jalur ekspor.
+    const redacted = rows.map(redactAuditRow);
+    const document = csvDocument([
+      ['waktu', 'aktor', 'tindakan', 'objek', 'hasil'],
+      ...redacted.map((row) => [row.at, row.actor, row.action, row.object, row.outcome]),
+    ]);
+    await audit(req, 'Ekspor log audit organisasi', 'audit', 'berhasil', { rows: redacted.length });
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="log-audit-organisasi.csv"');
+    res.send(document);
   } catch (error) {
     sendError(res, error);
   }
