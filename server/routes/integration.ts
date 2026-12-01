@@ -42,6 +42,14 @@ interface InvitationSummaryRow {
   status: string;
 }
 
+interface SurveyDiscoveryRow {
+  id: string;
+  title: string;
+  status: string;
+  active_version_id: string | null;
+  active_version_number: number | null;
+}
+
 /**
  * SEC-12 hanya menolak draf. Versi yang pernah terbit tetap terbaca setelah ditutup oleh versi baru
  * atau oleh penutupan survei (PRD §8: skema berversi, filter versi); draf yang ikut ditutup arsip
@@ -271,12 +279,35 @@ function respondEmptySurveyData(
   });
 }
 
+integrationRouter.get('/integration/v1/surveys', async (req: Request, res: Response) => {
+  try {
+    const credential = await requireIntegrationCredential(req);
+    serviceReadRateLimit(credential.token);
+    const select = `SELECT s.id, s.title, s.status, av.id AS active_version_id, av.number AS active_version_number
+       FROM surveys s
+       LEFT JOIN LATERAL (
+         SELECT v.id, v.number
+           FROM survey_versions v
+          WHERE v.survey_id = s.id AND v.status = 'published'
+          ORDER BY v.number DESC
+          LIMIT 1
+       ) av ON true`;
+    const rows = credential.scope.organization_id
+      ? await all<SurveyDiscoveryRow>(`${select} WHERE s.organization_id = ? ORDER BY lower(s.title), s.id`, credential.scope.organization_id)
+      : await all<SurveyDiscoveryRow>(`${select} WHERE s.id = ? ORDER BY lower(s.title), s.id`, credential.scope.survey_id ?? '');
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ data: rows });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 /**
  * Modul 13 membuat undangan per peserta tanpa sesi pengelola. Cakupan token menentukan survei mana
  * yang boleh dilayani; survei di luar cakupan dijawab sama dengan survei tidak ada agar keberadaannya
  * tidak bocor.
  */
-integrationRouter.post('/integration/surveys/:id/invitations', async (req: Request, res: Response) => {
+integrationRouter.post('/integration/v1/surveys/:id/invitations', async (req: Request, res: Response) => {
   try {
     const credential = await requireIntegrationCredential(req);
     serviceInvitationRateLimit(credential.token);
@@ -378,7 +409,7 @@ integrationRouter.post('/integration/surveys/:id/invitations', async (req: Reque
  * memutar ulang tautan lama. Penerbitan ulang mencabut undangan aktif dan membuat token baru untuk
  * assignment yang sama, tetap pada `assignments.version_id` meskipun versi itu sudah ditutup.
  */
-integrationRouter.post('/integration/assignments/:id/invitations', async (req: Request, res: Response) => {
+integrationRouter.post('/integration/v1/assignments/:id/invitations', async (req: Request, res: Response) => {
   try {
     const credential = await requireIntegrationCredential(req);
     serviceInvitationRateLimit(credential.token);
@@ -451,7 +482,7 @@ integrationRouter.post('/integration/assignments/:id/invitations', async (req: R
   }
 });
 
-integrationRouter.get('/integration/survey-data', async (req: Request, res: Response) => {
+integrationRouter.get('/integration/v1/survey-data', async (req: Request, res: Response) => {
   try {
     const credential = await requireIntegrationCredential(req);
     serviceReadRateLimit(credential.token);
@@ -607,7 +638,7 @@ integrationRouter.get('/integration/survey-data', async (req: Request, res: Resp
  * Status per penugasan menutup ambiguitas `survey-data` yang kosong: klien bisa membedakan
  * "belum submit", "sudah submit", dan "bukan assignment survei ini" tanpa menebak dari data.
  */
-integrationRouter.get('/integration/surveys/:id/assignments/:assignmentId', async (req: Request, res: Response) => {
+integrationRouter.get('/integration/v1/surveys/:id/assignments/:assignmentId', async (req: Request, res: Response) => {
   try {
     const credential = await requireIntegrationCredential(req);
     serviceReadRateLimit(credential.token);
@@ -648,4 +679,8 @@ integrationRouter.get('/integration/surveys/:id/assignments/:assignmentId', asyn
   } catch (error) {
     sendError(res, error);
   }
+});
+
+integrationRouter.use('/integration', (_req: Request, res: Response) => {
+  res.status(404).json({ error: 'Endpoint tidak ditemukan.', code: 'not_found' });
 });

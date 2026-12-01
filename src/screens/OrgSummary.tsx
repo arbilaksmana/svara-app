@@ -219,7 +219,7 @@ export function OrgSummaryPage() {
                             {row.action} — {row.object}
                           </p>
                           <p className="text-caption text-ink-muted">
-                            <AuditActor actor={row.actor} names={memberNames} /> · {formatWIB(row.at)}
+                            <AuditActor actor={row.actor} names={memberNames} integration={row.integration_actor} /> · {formatWIB(row.at)}
                           </p>
                         </div>
                         <Badge variant={row.outcome === 'berhasil' ? 'success' : 'danger'}>{row.outcome}</Badge>

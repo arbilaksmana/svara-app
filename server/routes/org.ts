@@ -828,17 +828,107 @@ orgRouter.delete('/org/invitations/:id', async (req: AuthedRequest, res: Respons
   }
 });
 
+interface OrgAuditRow {
+  id: string;
+  at: string;
+  actor: string;
+  action: string;
+  object: string;
+  outcome: string;
+  metadata: string | null;
+  integration_actor: boolean;
+}
+
+/**
+ * Aktor integrasi adalah consumer token (account_id selalu NULL). Selain aksi yang sudah dikenal,
+ * keanggotaan consumer pada integration_token_scopes ikut diperiksa agar aksi baru dari endpoint
+ * integrasi tetap terlabeli tanpa menunggu daftar aksi diperbarui.
+ */
+const INTEGRATION_AUDIT_ACTOR_SQL = `
+  a.account_id IS NULL
+  AND a.actor NOT IN ('publik', 'sistem')
+  AND (
+    a.actor = 'layanan-integrasi'
+    OR a.action IN (
+      'Ambil data survei',
+      'Ambil skema',
+      'Buat undangan layanan',
+      'Terbitkan ulang undangan layanan',
+      'Akses integrasi di luar cakupan',
+      'Kredensial integrasi kedaluwarsa',
+      'Cakupan kredensial integrasi tidak sah'
+    )
+    OR EXISTS (
+      SELECT 1 FROM integration_token_scopes consumer_scope
+      WHERE consumer_scope.consumer = a.actor
+    )
+  )
+`;
+
+function orgAuditColumns(includeMetadata: boolean): string {
+  const metadataColumn = includeMetadata ? 'metadata' : 'NULL::text AS metadata';
+  return `id, at, actor, action, object, outcome, ${metadataColumn}, (${INTEGRATION_AUDIT_ACTOR_SQL}) AS integration_actor`;
+}
+
+/**
+ * Log org memuat baris yang memang ber-organization_id org ini, plus aktivitas integrasi yang
+ * menyentuh survei/assignment org itu meskipun kolom organization_id belum terisi atau memuat org
+ * pemilik token pada penolakan lintas cakupan. Penolakan yang tidak dapat dipetakan ke survei atau
+ * assignment org tetap tidak masuk.
+ */
+async function orgAuditRows(organizationId: string, limit: number, includeMetadata = true): Promise<OrgAuditRow[]> {
+  const columns = orgAuditColumns(includeMetadata);
+  return all<OrgAuditRow>(
+    `SELECT id, at, actor, action, object, outcome, metadata, integration_actor
+       FROM (
+         SELECT ${columns}
+           FROM audit_logs a
+          WHERE a.organization_id = ?
+         UNION ALL
+         SELECT ${columns}
+           FROM audit_logs a
+          WHERE a.organization_id IS DISTINCT FROM ?
+            AND ${INTEGRATION_AUDIT_ACTOR_SQL}
+            AND (
+              EXISTS (
+                SELECT 1
+                  FROM surveys target_survey
+                 WHERE target_survey.organization_id = ?
+                   AND (
+                     a.object = target_survey.id
+                     OR strpos(a.object, target_survey.id || ' · ') = 1
+                   )
+              )
+              OR EXISTS (
+                SELECT 1
+                  FROM assignments target_assignment
+                  JOIN surveys target_survey ON target_survey.id = target_assignment.survey_id
+                 WHERE target_survey.organization_id = ?
+                   AND (
+                     a.object = target_assignment.id
+                     OR strpos(a.object, 'assignment ' || target_assignment.id) > 0
+                     OR strpos(a.object, 'penugasan ' || target_assignment.id) > 0
+                     OR strpos(a.object, ' · ' || target_assignment.id) > 0
+                   )
+              )
+            )
+       ) visible_audit
+      ORDER BY at DESC, id DESC
+      LIMIT ?`,
+    organizationId,
+    organizationId,
+    organizationId,
+    organizationId,
+    limit,
+  );
+}
+
 /** Audit organisasi: metadata ikut agar rincian peristiwa dapat diperiksa; semua baris tetap melewati redaksi audit. */
 orgRouter.get('/org/audit', async (req: AuthedRequest, res: Response) => {
   try {
     const organizationId = requireOrgScope(req, 'org_admin');
     const limit = Math.min(Math.max(Number.parseInt(typeof req.query.limit === 'string' ? req.query.limit : '', 10) || 100, 1), 500);
-    const rows = await all<{ id: string; at: string; actor: string; action: string; object: string; outcome: string; metadata: string | null }>(
-      `SELECT id, at, actor, action, object, outcome, metadata FROM audit_logs
-        WHERE organization_id = ? ORDER BY at DESC, id DESC LIMIT ?`,
-      organizationId,
-      limit,
-    );
+    const rows = await orgAuditRows(organizationId, limit);
     res.setHeader('Cache-Control', 'no-store');
     res.json({ data: { rows: rows.map(redactAuditRow) } });
   } catch (error) {
@@ -850,11 +940,7 @@ orgRouter.get('/org/audit', async (req: AuthedRequest, res: Response) => {
 orgRouter.get('/org/audit/export', async (req: AuthedRequest, res: Response) => {
   try {
     const organizationId = requireOrgScope(req, 'org_admin');
-    const rows = await all<{ id: string; at: string; actor: string; action: string; object: string; outcome: string }>(
-      `SELECT id, at, actor, action, object, outcome FROM audit_logs
-        WHERE organization_id = ? ORDER BY at DESC, id DESC LIMIT 5000`,
-      organizationId,
-    );
+    const rows = await orgAuditRows(organizationId, 5000, false);
     // Masking yang sama dengan tampilan UI: kode undangan tidak boleh keluar lewat jalur ekspor.
     const redacted = rows.map(redactAuditRow);
     const document = csvDocument([
