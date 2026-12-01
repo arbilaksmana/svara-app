@@ -23,6 +23,7 @@ export const ROUTE_IDS = [
   'admin-integration',
   'admin-requests',
   'admin-org',
+  'admin-org-summary',
   'admin-org-members',
   'admin-org-evidence',
   'admin-org-data-requests',
@@ -63,6 +64,8 @@ export const ROUTES = {
   adminIntegration: '/admin/integration',
   adminRequests: '/admin/requests',
   adminOrg: '/admin/org',
+  /** Ringkasan statistik organisasi sendiri untuk org_admin. */
+  adminOrgSummary: '/admin/org/ringkasan',
   adminOrgMembers: '/admin/org/anggota',
   adminOrgEvidence: '/admin/org/evidence',
   adminOrgDataRequests: '/admin/org/permintaan-data',

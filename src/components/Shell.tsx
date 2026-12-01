@@ -29,6 +29,7 @@ const ADMIN_CHROME_PATHS = new Set<string>([
 /** Halaman ruang organisasi yang memakai chrome dasbor yang sama, dengan menu org_admin. */
 const ORG_CHROME_PATHS = new Set<string>([
   ROUTES.adminOrg,
+  ROUTES.adminOrgSummary,
   ROUTES.adminOrgMembers,
   ROUTES.adminOrgEvidence,
   ROUTES.adminOrgDataRequests,
@@ -45,6 +46,7 @@ const GUEST_NAV: NavEntry[] = [
 
 /* Ruang organisasi: hanya org_admin yang melihat entri ini. */
 const ORG_NAV: NavEntry[] = [
+  { to: ROUTES.adminOrgSummary, label: 'Ringkasan' },
   { to: ROUTES.adminOrg, label: 'Organisasi' },
   { to: ROUTES.adminOrgMembers, label: 'Anggota' },
   { to: ROUTES.adminOrgEvidence, label: 'Bukti pendukung' },

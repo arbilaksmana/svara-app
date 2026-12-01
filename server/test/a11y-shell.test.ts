@@ -287,10 +287,20 @@ test('UIX-25: item navigasi Ringkasan aktif memakai aria-current dan penanda sel
   const org = render(createElement(Shell, { kind: 'admin', title: 'Organisasi', children: 'isi' }), ROUTES.adminOrg);
   assert.doesNotMatch(org, /aria-label="Navigasi admin"/, 'Chrome super admin tidak boleh bocor ke ruang organisasi');
   assert.doesNotMatch(org, /<nav\b[^>]*aria-label="Navigasi utama"/, 'Ruang organisasi tidak boleh kembali ke pill lama');
-  const orgNav = /<nav\b[^>]*aria-label="Navigasi organisasi"[^>]*>[\s\S]*?<\/nav>/.exec(org)?.[0] ?? '';
-  assert.ok(orgNav, 'Halaman organisasi harus merender sidebar organisasi');
-  const orgItems = [...orgNav.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map(([a]) => a);
-  const orgCurrent = orgItems.filter((a) => /\baria-current="page"/.test(a));
-  assert.equal(orgCurrent.length, 1, 'Halaman organisasi harus menandai tepat satu item aktif');
-  assert.match(orgCurrent[0]!, />Organisasi<\/a>$/);
+  const ORG_CHROME_PAGES: Array<[string, string]> = [
+    [ROUTES.adminOrg, 'Organisasi'],
+    [ROUTES.adminOrgSummary, 'Ringkasan'],
+    [ROUTES.adminOrgMembers, 'Anggota'],
+    [ROUTES.adminOrgEvidence, 'Bukti pendukung'],
+    [ROUTES.adminOrgDataRequests, 'Permintaan data'],
+  ];
+  for (const [pathname, label] of ORG_CHROME_PAGES) {
+    const page = render(createElement(Shell, { kind: 'admin', title: label, children: 'isi' }), pathname);
+    const orgNav = /<nav\b[^>]*aria-label="Navigasi organisasi"[^>]*>[\s\S]*?<\/nav>/.exec(page)?.[0] ?? '';
+    assert.ok(orgNav, `${pathname} harus merender sidebar organisasi`);
+    const orgItems = [...orgNav.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map(([a]) => a);
+    const orgCurrent = orgItems.filter((a) => /\baria-current="page"/.test(a));
+    assert.equal(orgCurrent.length, 1, `${pathname} harus menandai tepat satu item aktif`);
+    assert.match(orgCurrent[0]!, new RegExp(`>${label}</a>$`));
+  }
 });
