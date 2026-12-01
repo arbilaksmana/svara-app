@@ -1,0 +1,308 @@
+# Kontrak API integrasi
+
+Dokumen ini adalah acuan kontrak untuk empat endpoint di bawah `/api/v1/integration`. Shape yang tertulis di sini adalah shape yang dikirim server; jangan bergantung pada field tambahan yang tidak terdokumentasi.
+
+## Autentikasi dan cakupan
+
+Semua endpoint memakai bearer token pada header:
+
+```http
+Authorization: Bearer <token-integrasi>
+```
+
+Token integrasi bukan sesi pengelola dan tidak memerlukan header `X-Svara-Client`. Server hanya menyimpan SHA-256 token di `integration_token_scopes`. Satu token memiliki tepat satu cakupan:
+
+- `organization_id` — boleh mengakses survei milik organisasi itu; atau
+- `survey_id` — boleh mengakses tepat satu survei itu.
+
+Token boleh memiliki `expires_at`. Survei di luar cakupan dijawab **persis sama** dengan survei yang tidak ada: `404 not_found`. Kontrak ini sengaja membuat keberadaan survei lintas-cakupan tidak dapat dibedakan.
+
+Terbitkan token dari server yang memiliki akses database:
+
+```bash
+pnpm integration:issue -- --consumer modul-15-paud --organization org_smk --expires 2027-01-01T00:00:00Z
+# atau cakupan satu survei:
+pnpm integration:issue -- --consumer modul-13-becraft --survey s_demo1
+```
+
+`--consumer` wajib (1-120 karakter), dan tepat satu dari `--organization` atau `--survey` wajib dipilih. `--expires` opsional; tanggal `YYYY-MM-DD` berarti akhir hari UTC, sedangkan tanggal-waktu harus memiliki zona waktu dan berada di masa depan. Token mentah dicetak sekali; salin langsung ke secret manager konsumen.
+
+## Rate limit
+
+- Pembacaan (`GET /integration/survey-data` dan `GET /integration/surveys/{id}/assignments/{assignmentId}`): 120 permintaan per 10 menit per token.
+- Pembuatan/reissue undangan (`POST /integration/surveys/{id}/invitations` dan `POST /integration/assignments/{id}/invitations`): 120 permintaan per 10 menit per token, berbagi bucket yang sama.
+
+Permintaan berikutnya ditolak `429 rate_limited`.
+
+## Bentuk kesalahan umum
+
+Kesalahan umum memakai objek:
+
+```json
+{
+  "error": "Survei tidak ditemukan untuk cakupan layanan.",
+  "code": "not_found"
+}
+```
+
+`details` dapat hadir pada kesalahan validasi. Kode yang dipakai endpoint integrasi:
+
+| Status | code | Arti |
+| --- | --- | --- |
+| 401 | `unauthenticated_service` | Bearer tidak ada atau tidak dikenal. |
+| 403 | `forbidden_service_scope` | Token kedaluwarsa atau baris cakupannya tidak sah. |
+| 404 | `not_found` | Survei/assignment tidak ada atau di luar cakupan. Untuk survei, bentuknya sengaja tak terbedakan. |
+| 404 | `version_not_found` | Versi yang diminta tidak ada, masih draf, atau tidak pernah terbit. |
+| 409 | `no_published_version` | Undangan diminta sebelum survei memiliki versi terbit. |
+| 409 | `assignment_exists` | `participant_ref` sudah memiliki assignment pada survei itu. |
+| 409 | `already_submitted` | Reissue diminta untuk assignment yang sudah memiliki respons final. |
+| 422 | `validation_error` | Badan/query tidak valid. |
+| 429 | `rate_limited` | Kuota token habis. |
+
+## 1. Buat undangan peserta
+
+```http
+POST /api/v1/integration/surveys/{survey_id}/invitations
+Content-Type: application/json
+Authorization: Bearer <token-integrasi>
+```
+
+Badan:
+
+```json
+{
+  "participant_ref": "peserta-001:modul-13",
+  "label": "Kelas A · 01",
+  "expires_at": "2027-01-01T00:00:00Z"
+}
+```
+
+- `participant_ref` wajib, string maksimal 200 karakter. Nilai ini unik per survei.
+- `label` wajib, string maksimal 200 karakter.
+- `expires_at` opsional: tanggal `YYYY-MM-DD` (akhir hari UTC) atau tanggal-waktu ISO-8601 dengan zona waktu; harus di masa depan.
+
+Respons `201`:
+
+```json
+{
+  "data": {
+    "assignment_id": "a_9f34ddc0a256f5a1",
+    "invitation_id": "inv_2dc5f7cf2ac59c8d",
+    "version_id": "v_demo1_1",
+    "code": "UND-7F4A91C2",
+    "token": "rT7sOcW4X0Jz0y6Jr0p8nK3m",
+    "url": "/s/rT7sOcW4X0Jz0y6Jr0p8nK3m",
+    "expires_at": "2027-01-01T00:00:00.000Z"
+  }
+}
+```
+
+`token` mentah hanya muncul pada respons ini; server hanya menyimpan hash-nya. `version_id` adalah versi terbit terbaru saat undangan dibuat.
+
+Bila `participant_ref` sudah memiliki assignment pada survei itu, respons `409` adalah:
+
+```json
+{
+  "error": "Peserta sudah memiliki penugasan untuk survei ini.",
+  "code": "assignment_exists",
+  "assignment_id": "a_9f34ddc0a256f5a1",
+  "invitation_id": "inv_2dc5f7cf2ac59c8d",
+  "invitation_status": "active"
+}
+```
+
+Balasan konflik ini tidak memuat token. Gunakan endpoint reissue bila tautan baru diperlukan.
+
+## 2. Reissue undangan assignment
+
+```http
+POST /api/v1/integration/assignments/{assignment_id}/invitations
+Content-Type: application/json
+Authorization: Bearer <token-integrasi>
+```
+
+Badan boleh kosong atau:
+
+```json
+{
+  "expires_at": "2027-02-01"
+}
+```
+
+Respons `201` memakai shape yang sama dengan pembuatan undangan:
+
+```json
+{
+  "data": {
+    "assignment_id": "a_9f34ddc0a256f5a1",
+    "invitation_id": "inv_74d4a4ad2b4b1d62",
+    "version_id": "v_demo1_1",
+    "code": "UND-19C4A77E",
+    "token": "m0h3i9N1o0S2yq8Jr7sL0pWd",
+    "url": "/s/m0h3i9N1o0S2yq8Jr7sL0pWd",
+    "expires_at": "2027-02-01T23:59:59.000Z"
+  }
+}
+```
+
+Reissue mencabut undangan aktif lama pada assignment yang sama. `version_id` tetap versi yang tercatat pada assignment, bukan versi terbit terbaru saat reissue. Assignment yang sudah memiliki respons final ditolak `409 already_submitted`.
+
+## 3. Status satu assignment
+
+```http
+GET /api/v1/integration/surveys/{survey_id}/assignments/{assignment_id}
+Authorization: Bearer <token-integrasi>
+```
+
+Respons `200`:
+
+```json
+{
+  "data": {
+    "assignment_id": "a_9f34ddc0a256f5a1",
+    "survey_id": "s_demo1",
+    "participant_ref": "peserta-001:modul-13",
+    "label": "Kelas A · 01",
+    "version_id": "v_demo1_1",
+    "answered_version_id": "v_demo1_2",
+    "invitation_status": "used",
+    "submitted": true,
+    "submitted_at": "2026-11-20T08:30:00.000Z",
+    "response_id": "r_0d91aa7efdb62d39"
+  }
+}
+```
+
+Arti field:
+
+- `version_id`: versi yang tercatat pada assignment saat undangan dibuat.
+- `answered_version_id`: versi yang benar-benar dijawab pada respons final; `null` sebelum submit. Karena tautan dapat mengikuti versi terbit terbaru, nilai ini boleh berbeda dari `version_id`.
+- `invitation_status`: `active`, `used`, `revoked`, `expired`, atau `none` bila assignment tidak memiliki undangan.
+- `submitted`: bukti ada respons final. Jangan menyimpulkan status kiriman hanya dari `version_id`.
+- `submitted_at` dan `response_id`: `null` sebelum submit.
+
+## 4. Baca data survei
+
+```http
+GET /api/v1/integration/survey-data?survey_id=s_demo1&version=1&limit=500&offset=0
+Authorization: Bearer <token-integrasi>
+```
+
+Query:
+
+| Parameter | Wajib | Arti |
+| --- | --- | --- |
+| `survey_id` | ya | ID survei. Di luar cakupan dijawab `404 not_found` yang sama dengan survei tidak ada. |
+| `version` | tidak | Nomor versi (`1`) atau ID versi (`v_demo1_1`). Hanya versi yang pernah terbit dapat dibaca; draf ditolak `404 version_not_found`. |
+| `assignment_id` | tidak | Memfilter jawaban pada assignment itu. Assignment yang bukan milik `survey_id` menghasilkan `200` dengan `data: []`, bukan 404. |
+| `limit` | tidak | Jumlah maksimum **baris jawaban** per halaman. Default 100, maksimum 500. |
+| `offset` | tidak | Offset baris jawaban, default 0; nilai tidak valid dianggap 0. |
+
+### Shape respons `200`
+
+```json
+{
+  "schema_version": 2,
+  "survey_id": "s_demo1",
+  "survey_version": 1,
+  "survey_version_status": "published",
+  "collection_modes": ["standalone", "integrated"],
+  "identity_sources": ["local", "module_13"],
+  "columns": [
+    "response_id",
+    "respondent_id",
+    "submitted_at",
+    "assignment_id",
+    "version_id",
+    "question_code",
+    "value",
+    "option_id",
+    "skipped"
+  ],
+  "free_text_included": true,
+  "pagination": {
+    "limit": 500,
+    "offset": 0,
+    "total": 3
+  },
+  "data": [
+    {
+      "response_id": "r_0d91aa7efdb62d39",
+      "respondent_id": "p_548d5091a62d",
+      "submitted_at": "2026-11-20T08:30:00.000Z",
+      "assignment_id": "a_9f34ddc0a256f5a1",
+      "version_id": "v_demo1_1",
+      "question_code": "AD01",
+      "value": 4,
+      "option_id": "q_ad01_opt4",
+      "skipped": false
+    },
+    {
+      "response_id": "r_0d91aa7efdb62d39",
+      "respondent_id": "p_548d5091a62d",
+      "submitted_at": "2026-11-20T08:30:00.000Z",
+      "assignment_id": "a_9f34ddc0a256f5a1",
+      "version_id": "v_demo1_1",
+      "question_code": "K02",
+      "value": "Perlu panduan singkat.",
+      "option_id": null,
+      "skipped": false
+    },
+    {
+      "response_id": "r_0d91aa7efdb62d39",
+      "respondent_id": "p_548d5091a62d",
+      "submitted_at": "2026-11-20T08:30:00.000Z",
+      "assignment_id": "a_9f34ddc0a256f5a1",
+      "version_id": "v_demo1_1",
+      "question_code": "TS01",
+      "value": null,
+      "option_id": null,
+      "skipped": true
+    }
+  ]
+}
+```
+
+### Kontrak `schema_version` 2
+
+`schema_version` adalah **2**. Versi 1 adalah kontrak simulasi yang bersarang per respons dan tidak menyertakan teks bebas. Nomor dinaikkan karena perubahan ini tidak kompatibel: konsumen lama tidak dapat membaca shape baru tanpa perubahan. Respons v2 tidak memiliki field `simulated` maupun `label`; pembacaan endpoint ini adalah integrasi nyata.
+
+### Format long per pertanyaan
+
+`data` adalah format long: **satu objek untuk satu jawaban pada satu pertanyaan**, bukan satu objek respons yang memuat array jawaban. Tiga jawaban pada satu respons muncul sebagai tiga baris dengan `response_id` yang sama. Kelompokkan berdasarkan `response_id`; jangan menganggap satu halaman selalu memuat respons utuh karena batas halaman dapat memotong di tengah jawaban satu respons.
+
+Setiap baris memiliki tepat field yang tercantum pada `columns`:
+
+| Field | Tipe | Arti |
+| --- | --- | --- |
+| `response_id` | string | ID respons final. |
+| `respondent_id` | string | ID responden internal/terpadu yang tersimpan pada respons. |
+| `submitted_at` | string | Waktu submit ISO-8601 UTC. |
+| `assignment_id` | string atau null | Assignment undangan; null untuk kiriman tautan umum. |
+| `version_id` | string | Versi yang benar-benar dijawab baris ini. Gunakan nilai ini untuk pengelompokan versi. |
+| `question_code` | string | Kode pertanyaan pada versi survei. |
+| `value` | number, string, atau null | Angka untuk pertanyaan beropsi; string untuk pertanyaan `short_text`; null bila tidak dijawab. |
+| `option_id` | string atau null | ID opsi yang dipilih untuk pertanyaan beropsi; null untuk teks bebas atau jawaban kosong. |
+| `skipped` | boolean | true bila pertanyaan tidak dijawab. |
+
+Teks bebas **disertakan** sebagai string pada `value`; tidak ada field `text` terpisah. `free_text_included` selalu `true` pada kontrak ini. Teks bebas dapat memuat data pribadi yang ditulis responden, jadi konsumen wajib memperlakukannya sebagai data terbatas.
+
+`collection_modes` dan `identity_sources` di tingkat atas adalah daftar nilai yang dikenal kontrak (`standalone`/`integrated` dan `local`/`module_13`). Keduanya bukan nilai per baris pada schema v2.
+
+### Versi, filter assignment, dan arti `data: []`
+
+- Tanpa `version` dan `assignment_id`, server memakai versi terbit terbaru yang pernah diterbitkan, termasuk versi yang kini `closed` asalkan pernah `published`.
+- `survey_version` dan `survey_version_status` adalah ringkasan versi hasil resolusi permintaan. Pada jalur `assignment_id`, keduanya mengikuti versi respons bila respons sudah ada, atau versi assignment bila belum ada respons.
+- `data[].version_id` adalah versi aktual baris jawaban dan merupakan kunci pengelompokan yang benar setelah republish.
+- Bila `assignment_id` juga dikirim dengan `version`, `version` menjadi filter tambahan. Versi yang tidak cocok � termasuk nomor/ID yang tidak resolve pada jalur assignment � menghasilkan `200` dengan `data: []` dan `pagination.total: 0`; `404 version_not_found` pada jalur ini hanya berlaku bila `assignment_id` tidak dikirim.
+- `data: []` berarti tidak ada baris pada filter itu. Ini bukan galat, bukan bukti survei tidak ada, dan bukan alasan memperlakukan polling sebagai kegagalan.
+
+### Paginasi
+
+`pagination.total` menghitung **baris jawaban long** pada filter yang sama, bukan jumlah respons. Baris diurutkan deterministik menurut `(submitted_at, response_id, question_code)`. Ambil halaman berikutnya dengan menaikkan `offset` sampai `offset >= total`.
+
+### Audit dan event
+
+Setiap pembacaan yang berhasil dicatat pada audit sebagai `Ambil data survei` dengan nama consumer token sebagai actor; jawaban dan token tidak disalin ke audit. Server juga menulis `integration_events` bertipe `survey-data.read` dengan `simulated = 0` karena pembacaan ini integrasi nyata.
+
+Event outbound `survey.submitted` ke Modul 13 tetap berstatus simulasi (`simulated = 1`) dan bukan bagian kontrak pembacaan ini.
