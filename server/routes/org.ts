@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import express, { Router } from 'express';
 import type { Response } from 'express';
 import { all, get, nowIso, run, withTx } from '../db.ts';
-import { readGuardianEvidence } from '../guardian-evidence.ts';
+import { GUARDIAN_EVIDENCE_ALLOWED_MIME, readGuardianEvidence } from '../guardian-evidence.ts';
 import { DATA_REQUEST_COLUMNS } from '../data-requests.ts';
 import {
   ORG_PRIVACY_MAX_BYTES, ORG_PRIVACY_MAX_TEXT, orgPrivacyFileExists, orgPrivacyHash,
@@ -911,11 +911,15 @@ function withFileFlag(row: GuardianEvidenceRow): GuardianEvidenceRow & { has_fil
   return { ...row, has_file: row.guardian_evidence_file !== null };
 }
 
-/** Header unduhan aman: nama asli di-encode RFC 5987, fallback ASCII tanpa tanda kutip atau kontrol. */
-function attachmentDisposition(name: string): string {
+/** Header unduhan/pratinjau aman: nama asli di-encode RFC 5987, fallback ASCII tanpa tanda kutip atau kontrol. */
+function contentDisposition(kind: 'attachment' | 'inline', name: string): string {
   const fallback = name.replace(/[^\x20-\x7e]/gu, '_').replace(/["\\]/gu, '_').slice(0, 100) || 'bukti-wali';
   const encoded = encodeURIComponent(name).replace(/[!'()*]/gu, (char) => `%${char.charCodeAt(0).toString(16).toUpperCase()}`);
-  return `attachment; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+  return `${kind}; filename="${fallback}"; filename*=UTF-8''${encoded}`;
+}
+
+function attachmentDisposition(name: string): string {
+  return contentDisposition('attachment', name);
 }
 
 orgRouter.get('/org/guardian-evidence', async (req: AuthedRequest, res: Response) => {
@@ -983,8 +987,10 @@ orgRouter.get('/org/guardian-evidence/:consentId/file', async (req: AuthedReques
     const buffer = await readGuardianEvidence(consentId);
     if (!buffer) fail(404, 'evidence_not_found', 'Berkas bukti wali tidak ditemukan.');
     res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('Content-Type', row.guardian_evidence_mime ?? 'application/octet-stream');
-    res.setHeader('Content-Disposition', attachmentDisposition(row.guardian_evidence_file));
+    const mime = row.guardian_evidence_mime ?? 'application/octet-stream';
+    res.setHeader('Content-Type', mime);
+    const preview = req.query.preview === '1' && GUARDIAN_EVIDENCE_ALLOWED_MIME.includes(mime);
+    res.setHeader('Content-Disposition', contentDisposition(preview ? 'inline' : 'attachment', row.guardian_evidence_file));
     res.setHeader('Content-Length', String(buffer.length));
     res.end(buffer);
   } catch (error) {

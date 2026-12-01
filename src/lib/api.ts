@@ -891,3 +891,7 @@ export async function reviewOrgGuardianEvidence(
 export function guardianEvidenceFileUrl(consentId: string): string {
   return `/api/v1/org/guardian-evidence/${encodeURIComponent(consentId)}/file`;
 }
+
+export function guardianEvidencePreviewUrl(consentId: string): string {
+  return `${guardianEvidenceFileUrl(consentId)}?preview=1`;
+}

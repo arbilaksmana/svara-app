@@ -12,6 +12,8 @@ export const GUARDIAN_EVIDENCE_MAX_BYTES = 5 * 1024 * 1024;
 const ALLOWED_MIME = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'] as const;
 export type GuardianEvidenceMime = (typeof ALLOWED_MIME)[number];
 
+export const GUARDIAN_EVIDENCE_ALLOWED_MIME: readonly string[] = ALLOWED_MIME;
+
 export interface GuardianEvidenceUpload {
   buffer: Buffer;
   mime: GuardianEvidenceMime;
