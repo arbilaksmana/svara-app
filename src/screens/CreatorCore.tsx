@@ -2,31 +2,31 @@
 
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
+import type { ColumnDef } from '@tanstack/react-table';
+import { Copy } from 'runeicons-react/icons/Copy';
+import { ChartLine } from 'runeicons-react/icons/ChartLine';
+import { Pencil } from 'runeicons-react/icons/Pencil';
+import { Plus } from 'runeicons-react/icons/Plus';
 import { Shell } from '../components/Shell';
 import {
-  ActionLink,
-  Badge,
-  Banner,
-  Button,
-  Card,
-  Checkbox,
   Code,
-  ConfirmDialog,
-  Divider,
   EmptyState,
-  Field,
-  Label,
-  Muted,
-  Panel,
   PlainLink,
-  SectionTitle,
-  Table,
-  Td,
-  TextArea,
-  TextInput,
-  Th,
 } from '../components/ui';
 import { StateView, SuccessBanner, ValidationSummary } from '../components/StateView';
+import { Field } from '../components/ui/field';
+import { DataTable } from '../components/data-table';
+import { BusyButton } from '../components/BusyButton';
+import { Button as UiButton } from '../components/ui/button';
+import { Badge as UiBadge } from '../components/ui/badge';
+import { Card as UiCard, CardContent as UiCardContent, CardDescription as UiCardDescription, CardHeader as UiCardHeader, CardTitle as UiCardTitle } from '../components/ui/card';
+import { Label as UiLabel } from '../components/ui/label';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
+import { Input as UiInput } from '../components/ui/input';
+import { Textarea as UiTextarea } from '../components/ui/textarea';
+import { TooltipProvider } from '../components/ui/tooltip';
+import { withIconClass } from '../components/rune-icon';
+import { CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorButton, CreatorCard, CreatorConfirmDialog, CreatorDivider, CreatorLabel, CreatorMuted, CreatorPanel, CreatorSectionTitle, IconActionButton, IconActionLink } from './creator-ui';
 import { useScreenState } from '../lib/state';
 import { ROUTES } from '../lib/routes';
 import { findSurvey, questionsFor, optionsFor, surveys, versionsFor, editorVersionFor, draftVersionFor, publishedVersionFor } from '../lib/fixtures/surveys';
@@ -38,20 +38,25 @@ import { NavigationGuardProvider } from '../lib/navigation-guard';
 import { ShortTextAnswer } from './Respondent';
 import { allPublicLinks, canManageAs, createSurvey, duplicateVersion, publishVersion, saveDraft, surveyProfileOf, useStore } from '../lib/store';
 
-const STATUS_TONE = {
-  draft: 'neutral',
+const STATUS_VARIANT = {
+  draft: 'secondary',
   published: 'success',
   closed: 'warning',
-  archived: 'neutral',
+  archived: 'outline',
 } as const;
+
+const CopyIcon = withIconClass(Copy);
+const ChartLineIcon = withIconClass(ChartLine);
+const PencilIcon = withIconClass(Pencil);
+const PlusIcon = withIconClass(Plus);
 
 export function MissingSurvey() {
   return (
-    <Card>
+    <CreatorCard>
       <h2 className="text-h2 font-bold text-ink">Survei tidak ditemukan</h2>
       <p className="mt-2 text-body text-ink-muted">Survei ini tidak ada dalam cakupan akun Anda.</p>
-      <div className="mt-4"><ActionLink to={ROUTES.creator}>Kembali ke daftar survei</ActionLink></div>
-    </Card>
+      <div className="mt-4"><CreatorActionLink to={ROUTES.creator}>Kembali ke daftar survei</CreatorActionLink></div>
+    </CreatorCard>
   );
 }
 
@@ -75,7 +80,7 @@ export function SurveyNav({ id }: { id: string }) {
     <div className="mb-5">
       <nav aria-label="Navigasi survei" className="flex flex-wrap gap-1 border-b border-n200 pb-2">
         {links.map((l) => (
-          <ActionLink
+          <CreatorActionLink
             key={l.to}
             to={l.to}
             variant="ghost"
@@ -83,7 +88,7 @@ export function SurveyNav({ id }: { id: string }) {
             ariaCurrent={pathname === l.to ? 'page' : undefined}
           >
             {l.label}
-          </ActionLink>
+          </CreatorActionLink>
         ))}
       </nav>
     </div>
@@ -110,12 +115,79 @@ export function CreatorListPage() {
       ? 'Lingkup organisasi: admin organisasi ikut mengelola dan melihat hasil.'
       : 'Lingkup individu: hanya Anda yang mengelola; admin organisasi tidak melihatnya.';
   const visible = surveys;
+  const rows = visible.filter((s) => filter === 'semua' || s.status === filter);
+  const hasSearchMatch = rows.some((s) => query.trim() === '' || s.title.toLowerCase().includes(query.trim().toLowerCase()));
 
-  const rows = visible.filter((s) => {
-    const matchQuery = query === '' || s.title.toLowerCase().includes(query.toLowerCase());
-    const matchFilter = filter === 'semua' || s.status === filter;
-    return matchQuery && matchFilter;
-  });
+  const columns: ColumnDef<(typeof visible)[number]>[] = [
+    {
+      accessorKey: 'title',
+      header: 'Judul',
+      enableHiding: false,
+      cell: ({ row }) => {
+        const s = row.original;
+        const canManage = canManageAs(session, s);
+        return (
+          <div className="flex min-w-56 flex-col gap-1">
+            <span className="font-bold text-foreground">{s.title}</span>
+            <span className="text-caption text-muted-foreground">
+              {canCreate && !canManage ? 'Diberikan akses · ' : ''}
+              {versionsFor(s.id).length} versi · {s.organization_id ? 'Lingkup organisasi' : 'Lingkup individu'} · diperbarui {formatWIB(s.updated_at)}
+            </span>
+          </div>
+        );
+      },
+    },
+    {
+      accessorKey: 'status',
+      header: 'Status',
+      cell: ({ row }) => <UiBadge variant={STATUS_VARIANT[row.original.status]}>{STATUS_LABEL[row.original.status]}</UiBadge>,
+    },
+    {
+      id: 'versions',
+      accessorFn: (s) => versionsFor(s.id).length,
+      header: 'Versi',
+      cell: ({ row }) => `${versionsFor(row.original.id).length} versi`,
+    },
+    {
+      accessorKey: 'updated_at',
+      header: 'Diperbarui',
+      cell: ({ row }) => formatWIB(row.original.updated_at),
+    },
+    {
+      id: 'actions',
+      header: 'Aksi',
+      enableSorting: false,
+      enableHiding: false,
+      cell: ({ row }) => {
+        const s = row.original;
+        const canManage = canManageAs(session, s);
+        return (
+          <div className="flex items-center justify-end gap-1">
+            {canManage && <IconActionLink to={link(ROUTES.creatorEdit(s.id))} label="Buka editor" icon={PencilIcon} />}
+            <IconActionLink to={link(ROUTES.creatorResults(s.id))} label="Lihat hasil" icon={ChartLineIcon} />
+            {canManage && (
+              <IconActionButton
+                label="Salin survei"
+                icon={CopyIcon}
+                loading={duplicating === s.id}
+                disabled={duplicating !== null || state === 'closed'}
+                onClick={() => {
+                  setDuplicating(s.id);
+                  void duplicateVersion(s.id)
+                    .then((newId) => {
+                      notify('Survei disalin tanpa respons, undangan, atau izin khusus.');
+                      router.push(link(ROUTES.creatorEdit(newId)));
+                    })
+                    .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Survei gagal disalin.', 'danger'))
+                    .finally(() => setDuplicating(null));
+                }}
+              />
+            )}
+          </div>
+        );
+      },
+    },
+  ];
 
   return (
     <Shell kind="creator" title="Daftar survei" subtitle="Kelola seluruh instrumen Anda, dari draf hingga versi yang diterbitkan.">
@@ -124,154 +196,107 @@ export function CreatorListPage() {
         state={state}
         emptyTitle="Belum memiliki survei"
         emptyDetail="Buat draf pertama untuk mulai menyusun pertanyaan dan skala."
-        emptyAction={<ActionLink to={ROUTES.creatorEdit('s_demo1')}>Buka editor draf</ActionLink>}
+        emptyAction={<CreatorActionLink to={ROUTES.creatorEdit('s_demo1')}>Buka editor draf</CreatorActionLink>}
         permissionDetail="Daftar survei milik creator lain tidak dapat dibaca."
       >
         <div className="flex flex-col gap-5">
-          
           {state === 'success' && (
             <SuccessBanner title="Draf tersimpan">
-              <ActionLink to={ROUTES.creatorEdit('s_demo1')} variant="secondary">Buka editor</ActionLink>
+              <CreatorActionLink to={ROUTES.creatorEdit('s_demo1')} variant="secondary">Buka editor</CreatorActionLink>
             </SuccessBanner>
           )}
-          {state === 'closed' && <Banner tone="warning" title="Ada versi yang ditutup">Survei dengan versi tertutup masih dapat dibaca riwayatnya.</Banner>}
+          {state === 'closed' && <CreatorBanner tone="warning" title="Ada versi yang ditutup">Survei dengan versi tertutup masih dapat dibaca riwayatnya.</CreatorBanner>}
 
-          <Card className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-end">
-            <div className="min-w-0 flex-1">
-              <Field id="cari-survei" label="Cari survei" hint="Cari berdasarkan judul survei.">
-                {(aria) => (
-                  <TextInput
-                    {...aria}
-                    type="search"
-                    value={query}
-                    onChange={(e) => setQuery(e.target.value)}
-                    placeholder="Cari judul…"
-                  />
-                )}
-              </Field>
-            </div>
-            <div className="min-w-0 lg:w-48">
-              <label htmlFor="filter-status" className="text-body-sm font-bold text-ink">Status</label>
-              <select
-                id="filter-status"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value as typeof filter)}
-                className="mt-1 min-h-[52px] w-full rounded-md border border-control-border bg-n0 px-3 text-body-sm text-ink"
+          <UiCard>
+            <UiCardHeader>
+              <UiCardTitle>Buat survei baru</UiCardTitle>
+              <UiCardDescription>Draf selalu dimulai sebagai versi baru sebelum dapat diterbitkan.</UiCardDescription>
+            </UiCardHeader>
+            <UiCardContent className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-end">
+              {session?.organizationId ? (
+                <div className="grid min-w-0 flex-1 gap-2 lg:max-w-72">
+                  <UiLabel htmlFor="new-survey-scope">Lingkup</UiLabel>
+                  <Select value={scope} onValueChange={(value) => setScopeChoice(value as SurveyScope)}>
+                    <SelectTrigger id="new-survey-scope" aria-describedby="new-survey-scope-hint" className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="organization">Organisasi</SelectItem>
+                      <SelectItem value="individual">Individu</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p id="new-survey-scope-hint" className="text-caption text-muted-foreground">{scopeHint}</p>
+                </div>
+              ) : null}
+              <BusyButton
+                className={session?.organizationId ? '' : 'ms-auto'}
+                disabled={busy || !canCreate || state === 'closed'}
+                loading={busy}
+                onClick={() => {
+                  setBusy(true);
+                  void createSurvey(scope)
+                    .then((newId) => {
+                      notify('Draf baru dibuat.');
+                      router.push(link(ROUTES.creatorEdit(newId)));
+                    })
+                    .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Draf gagal dibuat.', 'danger'))
+                    .finally(() => setBusy(false));
+                }}
               >
-                <option value="semua">Semua</option>
-                <option value="draft">Draf</option>
-                <option value="published">Terbit</option>
-                <option value="closed">Ditutup</option>
-                <option value="archived">Arsip</option>
-              </select>
-            </div>
-            {session?.organizationId ? (
-              <div className="min-w-0 lg:w-48">
-                <label htmlFor="new-survey-scope" className="text-body-sm font-bold text-ink">Lingkup</label>
-                <select
-                  id="new-survey-scope"
-                  value={scope}
-                  onChange={(e) => setScopeChoice(e.target.value as SurveyScope)}
-                  aria-describedby="new-survey-scope-hint"
-                  className="mt-1 min-h-[52px] w-full rounded-md border border-control-border bg-n0 px-3 text-body-sm text-ink"
-                >
-                  <option value="organization">Organisasi</option>
-                  <option value="individual">Individu</option>
-                </select>
-              </div>
-            ) : null}
-            {session?.organizationId ? (
-              <p id="new-survey-scope-hint" className="text-caption text-ink-muted lg:order-last lg:basis-full">{scopeHint}</p>
-            ) : null}
-            <Button
-              disabled={busy || !canCreate || state === 'closed'}
-              loading={busy}
-              onClick={() => {
-                setBusy(true);
-                void createSurvey(scope)
-                  .then((newId) => {
-                    notify('Draf baru dibuat.');
-                    router.push(link(ROUTES.creatorEdit(newId)));
-                  })
-                  .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Draf gagal dibuat.', 'danger'))
-                  .finally(() => setBusy(false));
-              }}
-            >
-              {canCreate ? 'Buat draf baru' : 'Hanya creator dapat membuat survei'}
-            </Button>
-          </Card>
+                <PlusIcon className="size-4" />
+                {canCreate ? 'Buat draf baru' : 'Hanya creator dapat membuat survei'}
+              </BusyButton>
+            </UiCardContent>
+          </UiCard>
 
           {rows.length === 0 ? (
-            query !== '' ? (
-              <div className="rounded-lg border border-dashed border-n200 bg-n50 p-6">
-                <p className="text-h3 font-bold text-ink">Hasil pencarian kosong</p>
-                <p className="mt-1 text-body-sm text-ink-muted">Tidak ada survei yang cocok dengan “{query}”.</p>
-                <button
-                  type="button"
-                  onClick={() => setQuery('')}
-                  className="mt-3 min-h-[44px] rounded-md border border-n200 bg-n0 px-4 text-body-sm font-bold text-action hover:bg-action-soft"
-                >
-                  Hapus kata kunci
-                </button>
-              </div>
-            ) : (
-              <EmptyState
-                title={filter === 'semua' ? 'Belum memiliki survei' : 'Tidak ada survei pada status ini'}
-              >
-                {filter === 'semua'
-                  ? 'Buat draf pertama untuk mulai menyusun pertanyaan dan skala.'
-                  : 'Ubah filter status untuk melihat survei lain.'}
-              </EmptyState>
-            )
+            <EmptyState
+              title={filter === 'semua' ? 'Belum memiliki survei' : 'Tidak ada survei pada status ini'}
+            >
+              {filter === 'semua'
+                ? 'Buat draf pertama untuk mulai menyusun pertanyaan dan skala.'
+                : 'Ubah filter status untuk melihat survei lain.'}
+            </EmptyState>
+          ) : query.trim() !== '' && !hasSearchMatch ? (
+            <div className="rounded-lg border border-dashed border-border bg-muted/40 p-6">
+              <p className="text-h3 font-bold text-foreground">Hasil pencarian kosong</p>
+              <p className="mt-1 text-body-sm text-muted-foreground">Tidak ada survei yang cocok dengan “{query}”.</p>
+              <UiButton type="button" variant="outline" className="mt-3" onClick={() => setQuery('')}>
+                Hapus kata kunci
+              </UiButton>
+            </div>
           ) : (
-            <Card className="overflow-hidden">
-              <Table head={['Judul', 'Status', 'Versi', 'Diperbarui', 'Aksi']}>
-                {rows.map((s) => {
-                  const vs = versionsFor(s.id);
-                  const canManage = canManageAs(session, s);
-                  return (
-                    <tr key={s.id}>
-                      <Th className="w-[38%]">
-                        <span className="block">{s.title}</span>
-                        <span className="mt-1 block text-caption text-ink-muted">{canCreate && !canManage ? 'Diberikan akses · ' : ''}{vs.length} versi · {s.organization_id ? 'Lingkup organisasi' : 'Lingkup individu'} · diperbarui {formatWIB(s.updated_at)}</span>
-                      </Th>
-                      <Td><Badge tone={STATUS_TONE[s.status]}>{STATUS_LABEL[s.status]}</Badge></Td>
-                      <Td>{vs.length} versi</Td>
-                      <Td>{formatWIB(s.updated_at)}</Td>
-                      <Td>
-                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-                          {canManage && <PlainLink to={link(ROUTES.creatorEdit(s.id))}>Buka editor</PlainLink>}
-                          <PlainLink to={link(ROUTES.creatorResults(s.id))}>Lihat hasil</PlainLink>
-                          {canManage && <Button
-                            variant="ghost"
-                            className="px-0 text-action underline"
-                            loading={duplicating === s.id}
-                            disabled={duplicating !== null || state === 'closed'}
-                            onClick={() => {
-                              setDuplicating(s.id);
-                              void duplicateVersion(s.id)
-                                .then((newId) => {
-                                  notify('Survei disalin tanpa respons, undangan, atau izin khusus.');
-                                  router.push(link(ROUTES.creatorEdit(newId)));
-                                })
-                                .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Survei gagal disalin.', 'danger'))
-                                .finally(() => setDuplicating(null));
-                            }}
-                          >
-                            Salin survei
-                          </Button>}
-                        </div>
-                      </Td>
-                    </tr>
-                  );
-                })}
-              </Table>
-            </Card>
+            <TooltipProvider>
+              <DataTable
+                columns={columns}
+                data={rows}
+                caption="Daftar survei yang dapat Anda kelola atau baca"
+                emptyMessage="Tidak ada survei yang cocok."
+                title="Survei"
+                compact
+                filter={query}
+                onFilterChange={setQuery}
+                filterPlaceholder="Cari judul…"
+                filterText={(s) => s.title}
+                toolbarExtra={(
+                  <Select value={filter} onValueChange={(value) => setFilter(value as typeof filter)}>
+                    <SelectTrigger aria-label="Filter status" className="h-11 w-40">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="semua">Semua</SelectItem>
+                      <SelectItem value="draft">Draf</SelectItem>
+                      <SelectItem value="published">Terbit</SelectItem>
+                      <SelectItem value="closed">Ditutup</SelectItem>
+                      <SelectItem value="archived">Arsip</SelectItem>
+                    </SelectContent>
+                  </Select>
+                )}
+              />
+            </TooltipProvider>
           )}
-
         </div>
       </StateView>
-      
     </Shell>
   );
 }
@@ -512,66 +537,66 @@ export function EditorPage({ id }: { id: string }) {
         state={state}
         emptyTitle="Belum ada pertanyaan"
         emptyDetail="Draf ini belum memiliki item. Tambahkan bagian dan pertanyaan sebelum diterbitkan."
-        emptyAction={<ActionLink to={ROUTES.creatorPublish(id)} variant="secondary">Lihat validasi publikasi</ActionLink>}
+        emptyAction={<CreatorActionLink to={ROUTES.creatorPublish(id)} variant="secondary">Lihat validasi publikasi</CreatorActionLink>}
         permissionDetail="Hanya pemilik atau admin organisasi survei yang dapat mengubah draf ini."
       >
         <div className="flex flex-col gap-5">
-          
+
           <SurveyNav id={id} />
 
           {state === 'success' && <SuccessBanner title="Draf disimpan">Perubahan tersimpan dan tetap tersedia saat Anda kembali.</SuccessBanner>}
           {showIssues && issues.length > 0 && (
             <ValidationSummary items={issues} />
           )}
-          {saved && <Banner tone="success" title="Draf tersimpan">Disimpan {formatWIB(saved)}.</Banner>}
-          {saveError && <Banner tone="danger" title="Draf gagal disimpan">{saveError}</Banner>}
+          {saved && <CreatorBanner tone="success" title="Draf tersimpan">Disimpan {formatWIB(saved)}.</CreatorBanner>}
+          {saveError && <CreatorBanner tone="danger" title="Draf gagal disimpan">{saveError}</CreatorBanner>}
 
           <div className="grid gap-5 lg:grid-cols-[1fr_280px]">
             <div className="flex min-w-0 flex-col gap-5">
-              <Card className="flex flex-col gap-4">
-                <SectionTitle>Metadata survei</SectionTitle>
+              <CreatorCard className="flex flex-col gap-4">
+                <CreatorSectionTitle>Metadata survei</CreatorSectionTitle>
                 <Field
                   id="judul-survei"
                   label="Judul survei"
                   required
                   error={showIssues && title.trim() === '' ? 'Judul survei wajib diisi.' : undefined}
                 >
-                  {(aria) => <TextInput {...aria} value={title} onChange={(e) => setTitle(e.target.value)} />}
+                  {(aria) => <UiInput {...aria} value={title} onChange={(e) => setTitle(e.target.value)} />}
                 </Field>
                 <Field id="tujuan-survei" label="Tujuan" hint="Ditampilkan pada pemberitahuan responden.">
-                  {(aria) => <TextArea {...aria} value={purpose} onChange={(e) => setPurpose(e.target.value)} />}
+                  {(aria) => <UiTextarea {...aria} value={purpose} onChange={(e) => setPurpose(e.target.value)} />}
                 </Field>
                 <Field id="petunjuk-survei" label="Petunjuk pengisian">
-                  {(aria) => <TextArea {...aria} value={instructions} onChange={(e) => setInstructions(e.target.value)} />}
+                  {(aria) => <UiTextarea {...aria} value={instructions} onChange={(e) => setInstructions(e.target.value)} />}
                 </Field>
-              </Card>
+              </CreatorCard>
 
-              <Card className="flex flex-col gap-4">
+              <CreatorCard className="flex flex-col gap-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <SectionTitle>Pertanyaan</SectionTitle>
+                  <CreatorSectionTitle>Pertanyaan</CreatorSectionTitle>
                   <div className="flex items-center gap-2">
-                    <Badge tone="info">Versi {activeVersion?.number ?? 'Belum ada'}</Badge>
-                    <Button variant="secondary" onClick={() => setEditorQuestions((current) => [...current, blankQuestion()])}>
+                    <CreatorBadge tone="info">Versi {activeVersion?.number ?? 'Belum ada'}</CreatorBadge>
+                    <CreatorButton variant="secondary" onClick={() => setEditorQuestions((current) => [...current, blankQuestion()])}>
                       Tambah pertanyaan
-                    </Button>
+                    </CreatorButton>
                   </div>
                 </div>
-                <Divider />
+                <CreatorDivider />
                 {editorQuestions.length === 0 ? (
-                  <Muted>Belum ada item pada versi ini. Tambahkan pertanyaan pertama sebelum menyimpan atau menerbitkan.</Muted>
+                  <CreatorMuted>Belum ada item pada versi ini. Tambahkan pertanyaan pertama sebelum menyimpan atau menerbitkan.</CreatorMuted>
                 ) : (
                   <ol className="flex flex-col gap-4">
                     {editorQuestions.map((question, index) => (
                       <li key={question.key} className="rounded-md border border-n200 p-4">
                         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                           <div className="min-w-0 flex-1">
-                            <Label>{question.section || 'Bagian 1'}</Label>
+                            <CreatorLabel>{question.section || 'Bagian 1'}</CreatorLabel>
                             <p className="mt-1 text-body font-bold text-ink">{index + 1}. {question.label || 'Pertanyaan tanpa label'}</p>
                           </div>
                           <div className="flex flex-wrap gap-2">
-                            <Button variant="ghost" disabled={index === 0} onClick={() => moveQuestion(index, -1)} aria-label={`Naikkan pertanyaan ${index + 1}`}>Naik</Button>
-                            <Button variant="ghost" disabled={index === editorQuestions.length - 1} onClick={() => moveQuestion(index, 1)} aria-label={`Turunkan pertanyaan ${index + 1}`}>Turun</Button>
-                            <Button
+                            <CreatorButton variant="ghost" disabled={index === 0} onClick={() => moveQuestion(index, -1)} aria-label={`Naikkan pertanyaan ${index + 1}`}>Naik</CreatorButton>
+                            <CreatorButton variant="ghost" disabled={index === editorQuestions.length - 1} onClick={() => moveQuestion(index, 1)} aria-label={`Turunkan pertanyaan ${index + 1}`}>Turun</CreatorButton>
+                            <CreatorButton
                               variant="ghost"
                               className="text-danger hover:bg-danger-soft"
                               onClick={() => setPendingDelete({
@@ -582,7 +607,7 @@ export function EditorPage({ id }: { id: string }) {
                               aria-label={`Hapus pertanyaan ${index + 1}`}
                             >
                               Hapus
-                            </Button>
+                            </CreatorButton>
                           </div>
                         </div>
                         <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -593,7 +618,7 @@ export function EditorPage({ id }: { id: string }) {
                             error={showIssues && duplicateSet.has(question.code.trim().toUpperCase()) ? 'Kode item duplikat pada versi ini.' : undefined}
                           >
                             {(aria) => (
-                              <TextInput
+                              <UiInput
                                 {...aria}
                                 value={question.code}
                                 onChange={(e) => patchQuestion(question.key, { code: e.target.value })}
@@ -603,12 +628,11 @@ export function EditorPage({ id }: { id: string }) {
                             )}
                           </Field>
                           <div className="flex flex-col gap-1">
-                            <Label htmlFor={`type-${question.key}`}>Tipe pertanyaan</Label>
-                            <select
-                              id={`type-${question.key}`}
+                            <CreatorLabel htmlFor={`type-${question.key}`}>Tipe pertanyaan</CreatorLabel>
+                            <Select
                               value={question.type}
-                              onChange={(e) => {
-                                const type = e.target.value as EditableQuestion['type'];
+                              onValueChange={(value) => {
+                                const type = value as EditableQuestion['type'];
                                 const options = type === 'short_text'
                                   ? []
                                   : question.options.length >= 2
@@ -619,12 +643,16 @@ export function EditorPage({ id }: { id: string }) {
                                       ];
                                 patchQuestion(question.key, { type, options });
                               }}
-                              className="min-h-[44px] rounded-sm border border-control-border bg-n0 px-3 text-body-sm text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action"
                             >
-                              <option value="likert">Likert numerik</option>
-                              <option value="single_choice">Pilihan tunggal</option>
-                              <option value="short_text">Isian singkat</option>
-                            </select>
+                              <SelectTrigger id={`type-${question.key}`} className="w-full">
+                                <SelectValue />
+                              </SelectTrigger>
+                              <SelectContent>
+                                <SelectItem value="likert">Likert numerik</SelectItem>
+                                <SelectItem value="single_choice">Pilihan tunggal</SelectItem>
+                                <SelectItem value="short_text">Isian singkat</SelectItem>
+                              </SelectContent>
+                            </Select>
                           </div>
                         </div>
                         <div className="mt-3 flex flex-col gap-3">
@@ -635,32 +663,32 @@ export function EditorPage({ id }: { id: string }) {
                             error={showIssues && question.label.trim() === '' ? 'Label pertanyaan wajib diisi.' : undefined}
                           >
                             {(aria) => (
-                              <TextInput {...aria} value={question.label} onChange={(e) => patchQuestion(question.key, { label: e.target.value })} />
+                              <UiInput {...aria} value={question.label} onChange={(e) => patchQuestion(question.key, { label: e.target.value })} />
                             )}
                           </Field>
                           <div className="grid gap-3 sm:grid-cols-2">
                             <Field id={`section-${question.key}`} label="Bagian">
                               {(aria) => (
-                                <TextInput {...aria} value={question.section} onChange={(e) => patchQuestion(question.key, { section: e.target.value })} />
+                                <UiInput {...aria} value={question.section} onChange={(e) => patchQuestion(question.key, { section: e.target.value })} />
                               )}
                             </Field>
                             <Field id={`hint-${question.key}`} label="Petunjuk item">
                               {(aria) => (
-                                <TextInput {...aria} value={question.hint} onChange={(e) => patchQuestion(question.key, { hint: e.target.value })} />
+                                <UiInput {...aria} value={question.hint} onChange={(e) => patchQuestion(question.key, { hint: e.target.value })} />
                               )}
                             </Field>
                             <Field id={`group-${question.key}`} label="Kode grup" hint="Opsional. Mengelompokkan item di kolom grup ekspor CSV.">
                               {(aria) => (
-                                <TextInput {...aria} value={question.group_code} onChange={(e) => patchQuestion(question.key, { group_code: e.target.value })} placeholder="Contoh: KEPUASAN" className="font-mono" />
+                                <UiInput {...aria} value={question.group_code} onChange={(e) => patchQuestion(question.key, { group_code: e.target.value })} placeholder="Contoh: KEPUASAN" className="font-mono" />
                               )}
                             </Field>
                             <Field id={`dimension-${question.key}`} label="Dimensi" hint="Opsional. Label tema untuk analisis; ikut diekspor di kolom dimensi.">
                               {(aria) => (
-                                <TextInput {...aria} value={question.dimension_code} onChange={(e) => patchQuestion(question.key, { dimension_code: e.target.value })} placeholder="Contoh: MOTIVASI" className="font-mono" />
+                                <UiInput {...aria} value={question.dimension_code} onChange={(e) => patchQuestion(question.key, { dimension_code: e.target.value })} placeholder="Contoh: MOTIVASI" className="font-mono" />
                               )}
                             </Field>
                           </div>
-                          <Checkbox
+                          <CheckboxField
                             id={`required-${question.key}`}
                             label="Wajib dijawab"
                             checked={question.required}
@@ -670,8 +698,8 @@ export function EditorPage({ id }: { id: string }) {
                         {question.type !== 'short_text' && (
                           <div className="mt-4 rounded-sm border border-n200 bg-n50 p-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <Label>Opsi dan nilai skala</Label>
-                              <Button
+                              <CreatorLabel>Opsi dan nilai skala</CreatorLabel>
+                              <CreatorButton
                                 variant="ghost"
                                 onClick={() =>
                                   patchQuestion(question.key, {
@@ -683,7 +711,7 @@ export function EditorPage({ id }: { id: string }) {
                                 }
                               >
                                 Tambah opsi
-                              </Button>
+                              </CreatorButton>
                             </div>
                             <div className="mt-2 flex flex-col gap-2">
                               {question.options.map((option, optionIndex) => (
@@ -695,14 +723,14 @@ export function EditorPage({ id }: { id: string }) {
                                       error={showIssues && option.label.trim() === '' ? 'Label opsi wajib diisi.' : undefined}
                                     >
                                       {(aria) => (
-                                        <TextInput {...aria} value={option.label} onChange={(e) => patchOption(question.key, option.key, { label: e.target.value })} />
+                                        <UiInput {...aria} value={option.label} onChange={(e) => patchOption(question.key, option.key, { label: e.target.value })} />
                                       )}
                                     </Field>
                                   </div>
                                   <div className="w-24">
                                     <Field id={`option-value-${option.key}`} label="Nilai">
                                       {(aria) => (
-                                        <TextInput
+                                        <UiInput
                                           {...aria}
                                           type="number"
                                           value={option.value}
@@ -712,7 +740,7 @@ export function EditorPage({ id }: { id: string }) {
                                       )}
                                     </Field>
                                   </div>
-                                  <Button
+                                  <CreatorButton
                                     variant="ghost"
                                     className="text-danger hover:bg-danger-soft"
                                     onClick={() => setPendingDelete({
@@ -724,7 +752,7 @@ export function EditorPage({ id }: { id: string }) {
                                     aria-label={`Hapus opsi ${optionIndex + 1}`}
                                   >
                                     Hapus
-                                  </Button>
+                                  </CreatorButton>
                                 </div>
                               ))}
                             </div>
@@ -734,12 +762,12 @@ export function EditorPage({ id }: { id: string }) {
                     ))}
                   </ol>
                 )}
-              </Card>
+              </CreatorCard>
             </div>
 
             <div className="flex flex-col gap-4 lg:sticky lg:top-24 lg:self-start">
-              <Panel className="h-fit">
-                <SectionTitle>Kebijakan yang berlaku</SectionTitle>
+              <CreatorPanel className="h-fit">
+                <CreatorSectionTitle>Kebijakan yang berlaku</CreatorSectionTitle>
                 <p className="mt-2 text-body-sm text-ink">{profile?.organization_name ?? 'Belum dimuat'}</p>
                 <p className="mt-2 text-caption text-ink-muted">
                   Bukti pendukung persetujuan:{' '}
@@ -752,29 +780,29 @@ export function EditorPage({ id }: { id: string }) {
                       ? 'Kebijakan platform'
                       : 'Sumber kebijakan belum tersedia'}
                 </p>
-              </Panel>
-              <Panel className="h-fit">
-                <SectionTitle>Tindakan</SectionTitle>
+              </CreatorPanel>
+              <CreatorPanel className="h-fit">
+                <CreatorSectionTitle>Tindakan</CreatorSectionTitle>
                 <div className="mt-3 flex flex-col gap-2">
                   <div className="hidden lg:block">
-                    <Button variant="primary" block onClick={onSave} loading={busy} disabled={busy || state === 'loading' || state === 'closed'}>Simpan draf</Button>
+                    <CreatorButton variant="primary" block onClick={onSave} loading={busy} disabled={busy || state === 'loading' || state === 'closed'}>Simpan draf</CreatorButton>
                   </div>
                   {dirty && <p className="text-caption font-bold text-danger">Perubahan belum disimpan.</p>}
-                  <ActionLink to={ROUTES.creatorPreview(id)} variant="secondary" block disabled={dirty} disabledReason="Simpan draf atau batalkan perubahan terlebih dahulu">Lihat pratinjau</ActionLink>
-                  <ActionLink to={ROUTES.creatorPublish(id)} variant="secondary" block disabled={dirty} disabledReason="Simpan draf atau batalkan perubahan terlebih dahulu">Lanjut ke publikasi</ActionLink>
+                  <CreatorActionLink to={ROUTES.creatorPreview(id)} variant="secondary" block disabled={dirty} disabledReason="Simpan draf atau batalkan perubahan terlebih dahulu">Lihat pratinjau</CreatorActionLink>
+                  <CreatorActionLink to={ROUTES.creatorPublish(id)} variant="secondary" block disabled={dirty} disabledReason="Simpan draf atau batalkan perubahan terlebih dahulu">Lanjut ke publikasi</CreatorActionLink>
                 </div>
                 <p className="mt-3 text-caption text-ink-muted">
                   Satu tombol Simpan draf menyimpan seluruh draf, semua item sekaligus. Pratinjau dan publikasi baru tersedia
                   setelah perubahan disimpan. Menyalin survei tidak membawa respons, undangan, atau bukti persetujuan.
                 </p>
-              </Panel>
+              </CreatorPanel>
             </div>
           </div>
 
           <div role="region" aria-label="Aksi editor" className="fixed inset-x-0 bottom-0 z-20 border-t border-n200 bg-n0 px-4 py-3 lg:hidden">
             <div className="mx-auto grid max-w-[1200px] grid-cols-2 gap-2">
-              <Button variant="primary" block onClick={onSave} loading={busy} disabled={busy || state === 'loading' || state === 'closed'}>Simpan draf</Button>
-              <ActionLink to={ROUTES.creatorPublish(id)} variant="secondary" block disabled={dirty} disabledReason="Simpan draf atau batalkan perubahan terlebih dahulu">Publikasi</ActionLink>
+              <CreatorButton variant="primary" block onClick={onSave} loading={busy} disabled={busy || state === 'loading' || state === 'closed'}>Simpan draf</CreatorButton>
+              <CreatorActionLink to={ROUTES.creatorPublish(id)} variant="secondary" block disabled={dirty} disabledReason="Simpan draf atau batalkan perubahan terlebih dahulu">Publikasi</CreatorActionLink>
             </div>
           </div>
         </div>
@@ -782,7 +810,7 @@ export function EditorPage({ id }: { id: string }) {
 
         </Shell>
       </NavigationGuardProvider>
-      <ConfirmDialog
+      <CreatorConfirmDialog
         open={pendingSave !== null}
         title="Simpan perubahan pertanyaan?"
         detail={`${new Intl.NumberFormat('id-ID').format(pendingSave?.affectedResponses ?? 0)} jawaban terdampak. Jawaban lama tidak akan sebanding dengan versi baru. Jawaban yang sudah masuk tetap tersimpan.`}
@@ -799,7 +827,7 @@ export function EditorPage({ id }: { id: string }) {
             .finally(() => setBusy(false));
         }}
       />
-      <ConfirmDialog
+      <CreatorConfirmDialog
         open={Boolean(pendingDelete)}
         title={pendingDelete?.kind === 'option' ? 'Hapus opsi ini?' : 'Hapus pertanyaan ini?'}
         detail={pendingDelete
@@ -856,23 +884,23 @@ export function PreviewPage({ id }: { id: string }) {
         permissionDetail="Pratinjau hanya tersedia bagi pemilik atau admin organisasi survei."
       >
         <div className="flex flex-col gap-5">
-          
+
           <SurveyNav id={id} />
-          <Banner tone="info" title="Mode pratinjau">
+          <CreatorBanner tone="info" title="Mode pratinjau">
             Jawaban di sini hanya untuk memeriksa tampilan. Tidak ada yang tercatat sebagai respons.
-          </Banner>
+          </CreatorBanner>
           {state === 'validation' && <ValidationSummary items={['Pada simulasi ini satu item wajib belum berlabel.', 'Periksa nilai opsi sebelum publikasi.']} />}
           {state === 'success' && <SuccessBanner title="Pratinjau selesai">Lanjutkan ke publikasi untuk menerbitkan versi.</SuccessBanner>}
 
-          <Card className="flex flex-col gap-4">
+          <CreatorCard className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <SectionTitle>{survey.title}</SectionTitle>
+                <CreatorSectionTitle>{survey.title}</CreatorSectionTitle>
                 <p className="mt-1 text-body-sm text-ink-muted">{survey.purpose}</p>
               </div>
-              <Badge tone="info">Versi {version?.number ?? 'Belum ada'} · <Code>{version?.id}</Code></Badge>
+              <CreatorBadge tone="info">Versi {version?.number ?? 'Belum ada'} · <Code>{version?.id}</Code></CreatorBadge>
             </div>
-            <Divider />
+            <CreatorDivider />
             {items.map((q) => (
               <fieldset key={q.id} className="flex flex-col gap-2 border-0 p-0">
                 <legend className="text-body font-bold text-ink">
@@ -894,15 +922,15 @@ export function PreviewPage({ id }: { id: string }) {
                 {q.type !== 'short_text' && q.hint && <p className="text-caption text-ink-muted">{q.hint}</p>}
               </fieldset>
             ))}
-          </Card>
+          </CreatorCard>
 
           <div className="flex flex-wrap gap-3">
-            <ActionLink to={ROUTES.creatorPublish(id)}>Lanjut ke publikasi</ActionLink>
-            <ActionLink to={link(ROUTES.creatorResults(id))} variant="secondary">Lihat hasil</ActionLink>
+            <CreatorActionLink to={ROUTES.creatorPublish(id)}>Lanjut ke publikasi</CreatorActionLink>
+            <CreatorActionLink to={link(ROUTES.creatorResults(id))} variant="secondary">Lihat hasil</CreatorActionLink>
           </div>
         </div>
       </StateView>
-      
+
     </Shell>
   );
 }
@@ -949,6 +977,23 @@ export function PublishPage({ id }: { id: string }) {
     ...(badOptions.length > 0 ? [`Opsi belum lengkap pada: ${badOptions.map((item) => item.code).join(', ')}.`] : []),
   ];
   const blocking = !hasDraft || blockers.length > 0 || state === 'closed' || state === 'permission-denied' || state === 'error' || state === 'loading';
+  const validationRows = [
+    { key: 'metadata', check: 'Judul dan tujuan', ok: Boolean(survey?.title.trim() && survey.purpose.trim()), result: survey?.title.trim() && survey.purpose.trim() ? 'Lengkap' : 'Belum lengkap' },
+    { key: 'items', check: 'Jumlah item', ok: items.length > 0, result: `${items.length} item` },
+    { key: 'codes', check: 'Kode unik per versi', ok: duplicateCodes.length === 0, result: duplicateCodes.length === 0 ? 'Unik' : 'Duplikat' },
+    { key: 'labels', check: 'Label tiap item', ok: emptyLabels.length === 0, result: emptyLabels.length === 0 ? 'Lengkap' : 'Ada yang kosong' },
+    { key: 'options', check: 'Opsi pilihan', ok: badOptions.length === 0, result: badOptions.length === 0 ? 'Lengkap' : 'Perlu diperbaiki' },
+  ];
+  const validationColumns: ColumnDef<(typeof validationRows)[number]>[] = [
+    { accessorKey: 'check', header: 'Pemeriksaan', enableHiding: false },
+    {
+      accessorKey: 'result',
+      header: 'Hasil',
+      cell: ({ row }) => row.original.key === 'items'
+        ? row.original.result
+        : <UiBadge variant={row.original.ok ? 'success' : 'danger'}>{row.original.result}</UiBadge>,
+    },
+  ];
 
   if (!survey || !canManage) {
     return (
@@ -966,19 +1011,19 @@ export function PublishPage({ id }: { id: string }) {
         permissionDetail="Publikasi hanya dapat dilakukan pemilik atau admin organisasi survei."
       >
         <div className="flex flex-col gap-5">
-          
+
           <SurveyNav id={id} />
 
           {state === 'success' && (
             <SuccessBanner title="Versi diterbitkan">
               Tautan responden siap dibagikan.
-              <div className="mt-2"><ActionLink to={ROUTES.creatorShare(id)} variant="secondary">Kelola tautan</ActionLink></div>
+              <div className="mt-2"><CreatorActionLink to={ROUTES.creatorShare(id)} variant="secondary">Kelola tautan</CreatorActionLink></div>
             </SuccessBanner>
           )}
           {!hasDraft && (
-            <Banner tone="info" title="Tidak ada draf untuk diterbitkan">
+            <CreatorBanner tone="info" title="Tidak ada draf untuk diterbitkan">
               Semua versi sudah terbit atau ditutup. Buat draf baru dari editor sebelum menerbitkan versi berikutnya.
-            </Banner>
+            </CreatorBanner>
           )}
           {blockers.length > 0 && <ValidationSummary items={blockers} />}
           {publishBlockers.length > 0 && <ValidationSummary items={publishBlockers} />}
@@ -986,21 +1031,21 @@ export function PublishPage({ id }: { id: string }) {
             <ValidationSummary items={['Pemeriksaan manual diminta. Periksa kembali seluruh item sebelum menerbitkan.']} />
           )}
 
-          <Card className="flex flex-col gap-4">
-            <SectionTitle>Pemeriksaan sebelum terbit</SectionTitle>
-            <Table head={['Pemeriksaan', 'Hasil']}>
-              <tr><Th>Judul dan tujuan</Th><Td>{survey.title.trim() && survey.purpose.trim() ? <Badge tone="success">Lengkap</Badge> : <Badge tone="danger">Belum lengkap</Badge>}</Td></tr>
-              <tr><Th>Jumlah item</Th><Td>{items.length} item</Td></tr>
-              <tr><Th>Kode unik per versi</Th><Td>{duplicateCodes.length === 0 ? <Badge tone="success">Unik</Badge> : <Badge tone="danger">Duplikat</Badge>}</Td></tr>
-              <tr><Th>Label tiap item</Th><Td>{emptyLabels.length === 0 ? <Badge tone="success">Lengkap</Badge> : <Badge tone="danger">Ada yang kosong</Badge>}</Td></tr>
-              <tr><Th>Opsi pilihan</Th><Td>{badOptions.length === 0 ? <Badge tone="success">Lengkap</Badge> : <Badge tone="danger">Perlu diperbaiki</Badge>}</Td></tr>
-            </Table>
-          {state === 'closed' && <Banner tone="warning" title="Versi ini ditutup">Publikasi baru memerlukan draf versi berikutnya.</Banner>}
-          {publishError && <Banner tone="danger" title="Publikasi gagal">{publishError}</Banner>}
-          </Card>
+          <CreatorCard className="flex flex-col gap-4">
+            <CreatorSectionTitle>Pemeriksaan sebelum terbit</CreatorSectionTitle>
+            <DataTable
+              columns={validationColumns}
+              data={validationRows}
+              caption="Pemeriksaan kesiapan versi sebelum diterbitkan"
+              emptyMessage="Belum ada pemeriksaan."
+              compact
+            />
+          {state === 'closed' && <CreatorBanner tone="warning" title="Versi ini ditutup">Publikasi baru memerlukan draf versi berikutnya.</CreatorBanner>}
+          {publishError && <CreatorBanner tone="danger" title="Publikasi gagal">{publishError}</CreatorBanner>}
+          </CreatorCard>
 
-          <Card className="flex flex-col gap-3">
-            <Checkbox
+          <CreatorCard className="flex flex-col gap-3">
+            <CheckboxField
               id="konfirmasi-terbit"
               label="Saya memahami bahwa perubahan isi setelah terbit memerlukan versi baru."
               checked={confirm}
@@ -1008,7 +1053,7 @@ export function PublishPage({ id }: { id: string }) {
               disabled={!hasDraft || Boolean(publishedToken)}
             />
             <div className="flex flex-wrap gap-3">
-              <Button disabled={!confirm || blocking || busy || Boolean(publishedToken)} loading={busy} onClick={() => {
+              <CreatorButton disabled={!confirm || blocking || busy || Boolean(publishedToken)} loading={busy} onClick={() => {
                 setBusy(true);
                 setPublishError(null);
                 setPublishBlockers([]);
@@ -1035,31 +1080,31 @@ export function PublishPage({ id }: { id: string }) {
                   .finally(() => setBusy(false));
               }}>
                 {publishedToken ? 'Versi sudah diterbitkan' : hasDraft ? 'Terbitkan versi' : 'Tidak ada draf'}
-              </Button>
-              <ActionLink to={ROUTES.creatorEdit(id)} variant="secondary">Kembali ke editor</ActionLink>
-              <ActionLink to={link(ROUTES.creatorShare(id))} variant="secondary" disabled={!hasShareLink && !published} disabledReason="Terbitkan satu versi terlebih dahulu">
+              </CreatorButton>
+              <CreatorActionLink to={ROUTES.creatorEdit(id)} variant="secondary">Kembali ke editor</CreatorActionLink>
+              <CreatorActionLink to={link(ROUTES.creatorShare(id))} variant="secondary" disabled={!hasShareLink && !published} disabledReason="Terbitkan satu versi terlebih dahulu">
                 Kelola tautan
-              </ActionLink>
+              </CreatorActionLink>
             </div>
             <p className="text-caption text-ink-muted">
               {session ? `Diterbitkan oleh ${session.name}. ` : ''}Perubahan isi setelah terbit memerlukan versi baru.
             </p>
             {publishedToken && (
-              <Banner tone="success" title="Tautan responden">
+              <CreatorBanner tone="success" title="Tautan responden">
                 <PlainLink to={ROUTES.respondentIntro(publishedToken)}>/s/{publishedToken}</PlainLink>
-                <div className="mt-2"><ActionLink to={ROUTES.creatorShare(id)} variant="secondary">Buka halaman pembagian</ActionLink></div>
-              </Banner>
+                <div className="mt-2"><CreatorActionLink to={ROUTES.creatorShare(id)} variant="secondary">Buka halaman pembagian</CreatorActionLink></div>
+              </CreatorBanner>
             )}
             {!publishedToken && hasShareLink && (
-              <Banner tone="info" title="Tautan umum sudah ada">
+              <CreatorBanner tone="info" title="Tautan umum sudah ada">
                 Token tautan umum disimpan sebagai hash dan tidak ditampilkan lagi di sini. Tampilkan token baru dari halaman pembagian.
-                <div className="mt-2"><ActionLink to={ROUTES.creatorShare(id)} variant="secondary">Buka halaman pembagian</ActionLink></div>
-              </Banner>
+                <div className="mt-2"><CreatorActionLink to={ROUTES.creatorShare(id)} variant="secondary">Buka halaman pembagian</CreatorActionLink></div>
+              </CreatorBanner>
             )}
-          </Card>
+          </CreatorCard>
         </div>
       </StateView>
-      
+
     </Shell>
   );
 }
