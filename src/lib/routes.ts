@@ -24,6 +24,7 @@ export const ROUTE_IDS = [
   'admin-requests',
   'admin-org',
   'admin-org-evidence',
+  'admin-org-data-requests',
   'privacy',
   'terms',
   'notfound',
@@ -62,6 +63,7 @@ export const ROUTES = {
   adminRequests: '/admin/requests',
   adminOrg: '/admin/org',
   adminOrgEvidence: '/admin/org/evidence',
+  adminOrgDataRequests: '/admin/org/permintaan-data',
   privacy: '/privacy',
   terms: '/terms',
 } as const;

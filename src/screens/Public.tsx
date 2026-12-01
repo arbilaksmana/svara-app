@@ -21,9 +21,21 @@ import { StateView, SuccessBanner, ValidationSummary } from '../components/State
 import { useScreenState } from '../lib/state';
 import { useToast } from '../components/Toast';
 import { signIn } from '../lib/store';
-import { ApiError, getPublicOrgPrivacy, getPublicPolicy, publicOrgPrivacyFileUrl, submitDataRequest } from '../lib/api';
+import {
+  ApiError,
+  getPublicOrganizations,
+  getPublicOrgPrivacy,
+  getPublicPolicy,
+  publicOrgPrivacyFileUrl,
+  submitDataRequest,
+  trackDataRequest,
+  type DataRequestSubmission,
+  type DataRequestTracking,
+  type PublicOrganization,
+} from '../lib/api';
 import { ROUTES, homeForRole } from '../lib/routes';
 import type { PublicOrgPrivacy } from '../lib/types';
+import { DATA_REQUEST_TYPE_LABEL } from '../lib/labels';
 
 /* ---------------- Login ---------------- */
 
@@ -198,23 +210,113 @@ const TERMS_SECTIONS = [
 ];
 
 
-function DataRequestForm() {
-  const [type, setType] = useState('access');
-  const [contact, setContact] = useState('');
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [result, setResult] = useState<{ id: string } | null>(null);
+const DATA_REQUEST_TRACK_STATUS: Record<string, string> = {
+  pending: 'Menunggu verifikasi pengelola',
+  in_progress: 'Sedang diproses pengelola',
+  handled: 'Selesai ditindaklanjuti',
+  rejected: 'Ditolak atau tidak dapat diproses',
+};
 
-  if (result) {
+export function DataRequestOrganizationControl({
+  organizations,
+  organizationId,
+  onOrganizationChange,
+}: {
+  organizations: PublicOrganization[] | null;
+  organizationId: string;
+  onOrganizationChange: (value: string) => void;
+}) {
+  if (organizations === null) {
     return (
-      <div className="mt-4">
-        <Banner tone="success" title="Permintaan diterima">
-          Nomor permintaan <span className="font-mono">{result.id}</span>. Pengelola akan memverifikasi kontak sebelum menindaklanjuti. Log tidak memuat jawaban atau token.
-        </Banner>
+      <div data-testid="organizations-loading">
+        <Field id="data-request-organization" label="Organisasi tujuan" hint="Tunggu sampai daftar selesai dimuat agar permintaan dapat dirutekan dengan benar.">
+          {(aria) => (
+            <select
+              {...aria}
+              disabled
+              aria-busy="true"
+              value=""
+              onChange={() => undefined}
+              className="min-h-[44px] w-full rounded-md border border-control-border bg-n0 px-3 text-body text-ink disabled:cursor-not-allowed disabled:opacity-70"
+            >
+              <option value="">Memuat daftar organisasi…</option>
+            </select>
+          )}
+        </Field>
       </div>
     );
   }
+  if (organizations.length === 0) {
+    return (
+      <p className="text-body-sm text-ink-muted" data-testid="organizations-unavailable">
+        Permintaan akan diteruskan ke pengelola platform bila tidak ada konteks organisasi.
+      </p>
+    );
+  }
+  return (
+    <div>
+      <Field id="data-request-organization" label="Organisasi tujuan" hint="Pilih organisasi yang menerbitkan survei Anda, atau biarkan sebagai permintaan platform.">
+        {(aria) => (
+          <select
+            {...aria}
+            value={organizationId}
+            onChange={(event) => onOrganizationChange(event.target.value)}
+            className="min-h-[44px] w-full rounded-md border border-control-border bg-n0 px-3 text-body text-ink"
+          >
+            <option value="">Platform Svara / tidak yakin</option>
+            {organizations.map((organization) => (
+              <option key={organization.id} value={organization.id}>{organization.name}</option>
+            ))}
+          </select>
+        )}
+      </Field>
+    </div>
+  );
+}
+
+function DataRequestForm({ fixedOrgId, fixedOrgName }: { fixedOrgId?: string | null; fixedOrgName?: string | null }) {
+  const [type, setType] = useState('access');
+  const [contact, setContact] = useState('');
+  const [note, setNote] = useState('');
+  const [organizationId, setOrganizationId] = useState('');
+  const [organizations, setOrganizations] = useState<PublicOrganization[] | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<DataRequestSubmission | null>(null);
+
+  useEffect(() => {
+    if (fixedOrgId) return;
+    let cancelled = false;
+    void getPublicOrganizations()
+      .then((rows) => {
+        if (!cancelled) setOrganizations(rows);
+      })
+      .catch(() => {
+        // Fallback yang disengaja: formulir tetap mengirim permintaan platform-level tanpa pemilih.
+        if (!cancelled) setOrganizations([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [fixedOrgId]);
+
+  if (result) {
+    return (
+      <div className="mt-4" data-testid="data-request-success">
+        <Banner tone="success" title="Permintaan diterima">
+          Simpan kode pelacakan ini baik-baik. Kode hanya ditampilkan sekali dan diperlukan untuk melihat status permintaan.
+        </Banner>
+        <p className="mt-3 rounded-md border border-n200 bg-n50 p-3 text-center font-mono text-h3 font-bold tracking-wide text-ink" data-testid="tracking-code">
+          {result.tracking_code}
+        </p>
+        <p className="mt-2 text-body-sm text-ink-muted">
+          Pengelola akan memverifikasi kontak sebelum menindaklanjuti. Jangan membagikan kode ini kepada pihak lain.
+        </p>
+      </div>
+    );
+  }
+
+  const organizationsLoading = !fixedOrgId && organizations === null;
 
   return (
     <form
@@ -223,17 +325,38 @@ function DataRequestForm() {
       onSubmit={(event) => {
         event.preventDefault();
         setError(null);
+        if (organizationsLoading) {
+          setError('Daftar organisasi masih dimuat. Tunggu sebentar sebelum mengirim permintaan.');
+          return;
+        }
         if (!contact.trim()) {
           setError('Kontak wajib diisi agar pengelola dapat memverifikasi dan menindaklanjuti.');
           return;
         }
         setBusy(true);
-        void submitDataRequest({ type, contact: contact.trim(), note: note.trim() || undefined })
-          .then((request) => setResult({ id: request.id }))
+        const routedOrganization = fixedOrgId ?? (organizationId || null);
+        void submitDataRequest({
+          type,
+          contact: contact.trim(),
+          note: note.trim() || undefined,
+          organization_id: routedOrganization,
+        })
+          .then((request) => setResult(request))
           .catch((err: unknown) => setError(err instanceof ApiError ? err.message : 'Permintaan tidak dapat dikirim. Coba lagi.'))
           .finally(() => setBusy(false));
       }}
     >
+      {fixedOrgId ? (
+        <p className="rounded-md bg-n50 px-3 py-2 text-body-sm text-ink" data-testid="fixed-org-context">
+          Permintaan ini ditujukan kepada <span className="font-bold">{fixedOrgName ?? 'organisasi pada tautan ini'}</span>.
+        </p>
+      ) : (
+        <DataRequestOrganizationControl
+          organizations={organizations}
+          organizationId={organizationId}
+          onOrganizationChange={setOrganizationId}
+        />
+      )}
       <div>
         <Field id="data-request-type" label="Jenis permintaan" required>
           {(aria) => (
@@ -277,7 +400,58 @@ function DataRequestForm() {
         </Field>
       </div>
       {error && <Banner tone="danger" title="Permintaan gagal dikirim">{error}</Banner>}
-      <Button type="submit" variant="secondary" block loading={busy} disabled={busy}>Kirim permintaan</Button>
+      <Button type="submit" variant="secondary" block loading={busy} disabled={busy || organizationsLoading}>Kirim permintaan</Button>
+    </form>
+  );
+}
+
+function DataRequestTracker() {
+  const [code, setCode] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [result, setResult] = useState<DataRequestTracking | null>(null);
+
+  return (
+    <form
+      className="mt-4 flex flex-col gap-3 border-t border-n200 pt-4"
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        setError(null);
+        setResult(null);
+        if (!code.trim()) {
+          setError('Masukkan kode pelacakan yang Anda terima setelah mengirim permintaan.');
+          return;
+        }
+        setBusy(true);
+        void trackDataRequest(code.trim())
+          .then(setResult)
+          .catch(() => setError('Kode pelacakan tidak ditemukan atau sudah tidak berlaku. Periksa kembali penulisannya.'))
+          .finally(() => setBusy(false));
+      }}
+    >
+      <Field id="data-request-track-code" label="Lacak status permintaan" hint="Contoh format: TD-XXXX-XXXX.">
+        {(aria) => (
+          <TextInput
+            {...aria}
+            value={code}
+            onChange={(event) => setCode(event.target.value)}
+            autoComplete="off"
+            placeholder="TD-XXXX-XXXX"
+          />
+        )}
+      </Field>
+      {error && <Banner tone="danger" title="Status tidak ditemukan">{error}</Banner>}
+      <div role="status" aria-live="polite" aria-atomic="true">
+        {result && (
+          <div className="rounded-md border border-n200 bg-n50 p-3" data-testid="tracking-result">
+            <p className="text-body-sm text-ink-muted">{DATA_REQUEST_TYPE_LABEL[result.type] ?? result.type}</p>
+            <p className="mt-1 text-body font-bold text-ink">{DATA_REQUEST_TRACK_STATUS[result.status] ?? result.status}</p>
+            <p className="mt-1 text-caption text-ink-muted">Diajukan {new Date(result.created_at).toLocaleString('id-ID')}</p>
+          </div>
+        )}
+      </div>
+      <Button type="submit" variant="secondary" block loading={busy} disabled={busy}>Lacak status</Button>
     </form>
   );
 }
@@ -374,7 +548,12 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
               </PlainLink>
               <PlainLink to={ROUTES.home}>Beranda</PlainLink>
             </div>
-            {isPrivacy && <DataRequestForm />}
+            {isPrivacy && (
+              <>
+                <DataRequestForm fixedOrgId={orgId} fixedOrgName={orgPrivacy?.organization_name} />
+                <DataRequestTracker />
+              </>
+            )}
           </Card>
         </div>
       </StateView>

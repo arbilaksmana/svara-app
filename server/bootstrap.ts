@@ -1,4 +1,5 @@
 import { all, get, nowIso } from './db.ts';
+import { DATA_REQUEST_COLUMNS } from './data-requests.ts';
 import { redactAuditRow, type AccountRow } from './security.ts';
 import { integrationEventsPage, type IntegrationEventRecord } from './integration-events-page.ts';
 import {
@@ -158,6 +159,8 @@ interface DataRequestRow {
   updated_at: string;
   handled_by: string | null;
   outcome_note: string | null;
+  organization_id: string | null;
+  anonymized_at: string | null;
 }
 
 function placeholders(values: string[]): string {
@@ -363,7 +366,7 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
   const integrationEvents = integrationPage.events;
   const dataRequests =
     account.role === 'super_admin'
-      ? await all<DataRequestRow>('SELECT * FROM data_requests ORDER BY created_at DESC LIMIT 250')
+      ? await all<DataRequestRow>('SELECT ' + DATA_REQUEST_COLUMNS + ' FROM data_requests ORDER BY created_at DESC LIMIT 250')
       : [];
 
   const surveyConsentRequired = new Map(surveys.map((survey) => [survey.id, survey.consent_required]));

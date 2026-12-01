@@ -50,6 +50,25 @@ async function assertPoolTargetsTestDatabase(): Promise<void> {
   }
 }
 
+
+/**
+ * Mutex antar file test yang memakai schema sama. `tsx --test` menjalankan file secara konkuren;
+ * kunci advisory membuat file DB menunggu giliran alih-alih saling me-reset schema di tengah jalan.
+ * Pemakaian tetap sequential secara efektif karena lock dilepas di hook after file.
+ */
+export async function lockTestDatabase(): Promise<() => Promise<void>> {
+  const client = new Client({ connectionString: url });
+  await client.connect();
+  await client.query('SELECT pg_advisory_lock($1)', [741_251]);
+  return async () => {
+    try {
+      await client.query('SELECT pg_advisory_unlock($1)', [741_251]);
+    } finally {
+      await client.end();
+    }
+  };
+}
+
 export async function resetTestDatabase(): Promise<void> {
   await assertPoolTargetsTestDatabase();
   const { resetSchema, migrate } = await import('../migrate.ts');

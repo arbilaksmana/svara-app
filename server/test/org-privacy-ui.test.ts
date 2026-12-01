@@ -6,7 +6,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
 import { ToastProvider } from '../../src/components/Toast.tsx';
-import { PrivacyPage } from '../../src/screens/Public.tsx';
+import { DataRequestOrganizationControl, PrivacyPage } from '../../src/screens/Public.tsx';
 import { FormPage, IntroView, ReceiptView } from '../../src/screens/Respondent.tsx';
 import type { ConsentPayload, PublicContextData } from '../../src/lib/api.ts';
 import type { PublicOrgPrivacy } from '../../src/lib/types.ts';
@@ -55,6 +55,62 @@ test('SSR /privacy?org menampilkan dokumen teks, nama organisasi, dan kontak sco
   assert.match(html, /Dokumen privasi teks milik SMK Nusantara\./);
   assert.match(html, /privasi@smk\.test/);
   assert.doesNotMatch(html, /Kanal kontak pengendali belum ditetapkan/);
+});
+
+
+test('SSR /privacy?org memakai organisasi sebagai konteks tetap form permintaan dan menyediakan tracker', () => {
+  const html = render(
+    createElement(PrivacyPage, { initialOrgPrivacy: orgPrivacy({}) }),
+    '/privacy',
+    'org=org_smk',
+  );
+  assert.match(html, /Permintaan ini ditujukan kepada/);
+  assert.match(html, /SMK Nusantara/);
+  assert.match(html, /Lacak status permintaan/);
+  assert.match(html, /TD-XXXX-XXXX/);
+  assert.doesNotMatch(html, /Organisasi tujuan/, 'konteks fixed tidak menampilkan pemilih organisasi');
+});
+
+test('SSR /privacy generik menampilkan picker loading, bukan klaim fallback platform, sampai daftar organisasi selesai', () => {
+  const html = render(createElement(PrivacyPage), '/privacy');
+  assert.match(html, /Memuat daftar organisasi/);
+  assert.match(html, /aria-busy="true"/);
+  assert.match(html, /<button[^>]*disabled[^>]*>Kirim permintaan<\/button>/, 'submit ikut diblokir selama routing organisasi belum pasti');
+  assert.doesNotMatch(html, /Permintaan akan diteruskan ke pengelola platform/, 'loading tidak boleh mengklaim fallback platform-level');
+  assert.match(html, /Lacak status permintaan/);
+  assert.match(html, /role="status"/);
+  assert.match(html, /aria-live="polite"/);
+});
+
+test('kontrol organisasi membedakan loading, daftar kosong/gagal, dan daftar tersedia', () => {
+  const noop = () => {};
+  const loading = render(createElement(DataRequestOrganizationControl, {
+    organizations: null,
+    organizationId: '',
+    onOrganizationChange: noop,
+  }));
+  assert.match(loading, /Memuat daftar organisasi/);
+  assert.match(loading, /aria-busy="true"/);
+  assert.doesNotMatch(loading, /Permintaan akan diteruskan ke pengelola platform/);
+
+  const empty = render(createElement(DataRequestOrganizationControl, {
+    organizations: [],
+    organizationId: '',
+    onOrganizationChange: noop,
+  }));
+  assert.match(empty, /Permintaan akan diteruskan ke pengelola platform/);
+  assert.doesNotMatch(empty, /Memuat daftar organisasi/);
+  assert.doesNotMatch(empty, /<select/, 'fallback empty/unavailable tidak menyajikan picker palsu');
+
+  const available = render(createElement(DataRequestOrganizationControl, {
+    organizations: [{ id: 'org_smk', name: 'SMK Nusantara' }],
+    organizationId: '',
+    onOrganizationChange: noop,
+  }));
+  assert.match(available, /SMK Nusantara/);
+  assert.match(available, /Platform Svara \/ tidak yakin/);
+  assert.doesNotMatch(available, /Memuat daftar organisasi/);
+  assert.doesNotMatch(available, /Permintaan akan diteruskan ke pengelola platform/);
 });
 
 test('SSR /privacy?org dokumen PDF memberi tautan tab baru, bukan iframe', () => {
@@ -144,6 +200,7 @@ test('receipt survei organisasi membawa query org pada tautan kebijakan privasi'
 test('file sumber fitur privasi organisasi valid UTF-8', async () => {
   const files = [
     'src/screens/Public.tsx',
+    'src/screens/OrgDataRequests.tsx',
     'src/screens/OrgPrivacyNoticePanel.tsx',
     'src/screens/Org.tsx',
     'src/screens/Respondent.tsx',

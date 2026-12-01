@@ -79,6 +79,13 @@ export const ACCOUNT_STATUS_LABEL: Record<AccountStatus, string> = {
 };
 
 /** Sama dengan pilihan formulir permintaan data di /privacy; jenis lain dari server ditampilkan apa adanya. */
+export const DATA_REQUEST_STATUS_LABEL: Record<'pending' | 'in_progress' | 'handled' | 'rejected', string> = {
+  pending: 'Menunggu',
+  in_progress: 'Diproses',
+  handled: 'Selesai',
+  rejected: 'Ditolak',
+};
+
 export const DATA_REQUEST_TYPE_LABEL: Partial<Record<string, string>> = {
   access: 'Akses data',
   correction: 'Koreksi data',

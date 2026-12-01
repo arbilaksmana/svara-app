@@ -1,10 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createElement } from 'react';
+import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
 import { Shell } from '../../src/components/Shell.tsx';
+import { OrgDataRequestsPage } from '../../src/screens/OrgDataRequests.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import { homeForRole, ROUTES } from '../../src/lib/routes.ts';
 import { loadBootstrap } from '../../src/lib/store.ts';
@@ -35,13 +36,17 @@ async function orgAdminSession(): Promise<void> {
   }
 }
 
-function render(pathname: string, kind: 'creator' | 'admin'): string {
+function renderNode(pathname: string, node: ReactNode): string {
   return renderToStaticMarkup(
     createElement(AppRouterContext.Provider, { value: router },
       createElement(PathnameContext.Provider, { value: pathname },
         createElement(SearchParamsContext.Provider, { value: new URLSearchParams() },
-          createElement(ToastProvider, null, createElement(Shell, { kind, title: 'Uji navigasi', children: null }))))),
+          createElement(ToastProvider, null, node)))),
   );
+}
+
+function render(pathname: string, kind: 'creator' | 'admin'): string {
+  return renderNode(pathname, createElement(Shell, { kind, title: 'Uji navigasi', children: null }));
 }
 
 /** Label semua tautan aria-current pada chrome yang dirender. */
@@ -63,6 +68,8 @@ test('chrome organisasi: entri organisasi, bukti pendukung, dan daftar survei te
   assert.ok(html.includes('Navigasi organisasi'), html);
   assert.ok(html.includes(`href="${ROUTES.adminOrg}"`), html);
   assert.ok(html.includes(`href="${ROUTES.adminOrgEvidence}"`), html);
+  assert.ok(html.includes(`href="${ROUTES.adminOrgDataRequests}"`), html);
+  assert.ok(html.includes('Permintaan data'), html);
   assert.ok(html.includes(`href="${ROUTES.creatorOrg}"`), html);
   assert.ok(html.includes('Daftar survei'), html);
 });
@@ -72,6 +79,7 @@ test('chrome organisasi: sorot satu entri per halaman, termasuk detail survei', 
   for (const [pathname, kind, label] of [
     [ROUTES.adminOrg, 'admin', 'Organisasi'],
     [ROUTES.adminOrgEvidence, 'admin', 'Bukti pendukung'],
+    [ROUTES.adminOrgDataRequests, 'admin', 'Permintaan data'],
     [ROUTES.creatorOrg, 'creator', 'Daftar survei'],
     [ROUTES.creatorEdit('s_contoh'), 'creator', 'Daftar survei'],
   ] as const) {
@@ -79,4 +87,14 @@ test('chrome organisasi: sorot satu entri per halaman, termasuk detail survei', 
     assert.ok(html.includes('Navigasi organisasi'), `${pathname} harus memakai chrome organisasi`);
     assert.deepEqual(currentLabels(html), [label], `${pathname} menyorot tepat "${label}"`);
   }
+});
+
+
+test('halaman Permintaan data organisasi dirender dalam chrome organisasi dengan state loading awal', async () => {
+  await orgAdminSession();
+  const html = renderNode(ROUTES.adminOrgDataRequests, createElement(OrgDataRequestsPage));
+  assert.ok(html.includes('Navigasi organisasi'), html);
+  assert.ok(html.includes('Daftar permintaan'), html);
+  assert.ok(html.includes('Memuat permintaan'), html);
+  assert.deepEqual(currentLabels(html), ['Permintaan data']);
 });

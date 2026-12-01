@@ -438,14 +438,64 @@ export interface DataRequest {
   response_channel?: string | null;
   responded_by?: string | null;
   responded_at?: string | null;
+  organization_id?: string | null;
 }
 
-export async function submitDataRequest(input: { type: string; contact: string; note?: string }): Promise<DataRequest> {
-  return call<DataRequest>('/data-requests', { method: 'POST', body: input });
+export interface DataRequestSubmission {
+  id: string;
+  type: string;
+  status: DataRequestStatus;
+  created_at: string;
+  /** Plaintext hanya muncul sekali pada respons submit; server menyimpan hash-nya. */
+  tracking_code: string;
+  message: string;
+}
+
+export interface PublicOrganization {
+  id: string;
+  name: string;
+}
+
+export interface DataRequestTracking {
+  type: string;
+  status: DataRequestStatus;
+  created_at: string;
+}
+
+export async function submitDataRequest(input: {
+  type: string;
+  contact: string;
+  note?: string;
+  organization_id?: string | null;
+}): Promise<DataRequestSubmission> {
+  return call<DataRequestSubmission>('/data-requests', { method: 'POST', body: input });
+}
+
+export async function trackDataRequest(code: string): Promise<DataRequestTracking> {
+  return call<DataRequestTracking>(`/data-requests/track/${encodeURIComponent(code)}`);
+}
+
+export async function getPublicOrganizations(): Promise<PublicOrganization[]> {
+  return call<PublicOrganization[]>('/public/organizations');
 }
 
 export async function getDataRequests(): Promise<DataRequest[]> {
   return call<DataRequest[]>('/admin/data-requests');
+}
+
+export async function getOrgDataRequests(): Promise<DataRequest[]> {
+  return call<DataRequest[]>('/org/data-requests');
+}
+
+export async function updateOrgDataRequest(id: string, input: DataRequestUpdate): Promise<DataRequest> {
+  return call<DataRequest>(`/org/data-requests/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    body: input,
+  });
+}
+
+export async function getOrgPendingCounts(): Promise<{ evidencePending: number; dataRequestsPending: number }> {
+  return call<{ evidencePending: number; dataRequestsPending: number }>('/org/pending-counts');
 }
 
 /** Server menolak status `handled` tanpa `response_channel` (422 `response_evidence_required`). */
