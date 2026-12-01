@@ -17,10 +17,11 @@ import {
   requireAuth,
   secureCookie,
   sessionCookie,
+  sha256,
   verifyPassword,
 } from '../security.ts';
 import { buildBootstrap } from '../bootstrap.ts';
-import { ApiError, newId, sendError } from '../http.ts';
+import { ApiError, audit, newId, sendError } from '../http.ts';
 import {
   ORGANIZATION_INVITATION_COLUMNS,
   invitationStatus,
@@ -278,6 +279,50 @@ authRouter.post('/auth/logout', async (req: AuthedRequest, res: Response) => {
       );
     }
     res.setHeader('Set-Cookie', clearSessionCookie());
+    res.json({ data: { ok: true } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+/**
+ * Ganti sandi mandiri: wajib sandi lama benar (menutup penyalahgunaan sesi yang tertinggal
+ * di perangkat umum) dan sesi lain dicabut — sesi yang dipakai saat ini tetap hidup agar
+ * pengguna tidak terlempar keluar tepat setelah memperbarui sandinya.
+ */
+authRouter.post('/auth/change-password', requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const accountId = req.account!.id;
+    // Verifikasi sandi lama adalah oracle brute-force bila tidak dibatasi; kunci per akun+alamat.
+    if (!rateLimit({ key: `change-password:${clientIp(req)}:${accountId}`, limit: 8, windowMs: 15 * 60 * 1000 })) {
+      throw new ApiError(429, 'rate_limited', 'Terlalu banyak percobaan. Coba lagi nanti.');
+    }
+    const currentPassword = typeof req.body?.current_password === 'string' ? req.body.current_password : '';
+    const newPassword = typeof req.body?.new_password === 'string' ? req.body.new_password : '';
+    if (!currentPassword) throw new ApiError(422, 'validation_error', 'Kata sandi saat ini wajib diisi.');
+    if (!newPassword || newPassword.length > PASSWORD_MAX_LENGTH) {
+      throw new ApiError(422, 'validation_error', 'Kata sandi baru wajib diisi.');
+    }
+    // Kebijakan kekuatan sandi dicek sebelum verifikasi sandi lama agar percobaan sandi lemah
+    // tidak pernah menjadi oracle benar/salahnya sandi saat ini.
+    const passwordError = passwordPolicyError(newPassword);
+    if (passwordError) throw new ApiError(422, 'weak_password', passwordError);
+    const account = await get<{ password_hash: string }>('SELECT password_hash FROM accounts WHERE id = ?', accountId);
+    if (!account || !(await verifyPassword(currentPassword, account.password_hash))) {
+      throw new ApiError(403, 'invalid_current_password', 'Kata sandi saat ini tidak cocok.');
+    }
+    const newHash = await hashPassword(newPassword);
+    const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+    await withTx(async () => {
+      await run('UPDATE accounts SET password_hash = ? WHERE id = ?', newHash, accountId);
+      if (token) {
+        await run('DELETE FROM sessions WHERE account_id = ? AND token_hash != ?', accountId, sha256(token));
+      } else {
+        await run('DELETE FROM sessions WHERE account_id = ?', accountId);
+      }
+      await audit(req, 'Ganti kata sandi', 'akun', 'berhasil');
+    });
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ data: { ok: true } });
   } catch (error) {
     sendError(res, error);
