@@ -172,6 +172,11 @@ export async function logout(): Promise<void> {
   await call('/auth/logout', { method: 'POST' });
 }
 
+/** Ganti sandi mandiri; server mencabut semua sesi lain dan mempertahankan sesi yang dipakai. */
+export async function changePassword(input: { current_password: string; new_password: string }): Promise<{ ok: boolean }> {
+  return call<{ ok: boolean }>('/auth/change-password', { method: 'POST', body: input });
+}
+
 export interface SurveyDetail {
   survey: Survey;
   versions: SurveyVersion[];
