@@ -15,7 +15,6 @@ process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
 process.env.SEED_PASSWORD = 'SvaraDemo123!';
 const INTEGRATION_TOKEN = 'lifecycle-integration-token-0123456789';
-process.env.INTEGRATION_TOKEN = INTEGRATION_TOKEN;
 
 interface Result {
   status: number;
@@ -137,11 +136,11 @@ async function integration(surveyId: string, version?: string) {
 before(async () => {
   await resetTestDatabase();
   await seedDemoIfEmpty();
-  // Sama dengan server/index.ts saat start dengan INTEGRATION_ORGANIZATION_ID=org_smk.
   await run(
-    'INSERT INTO integration_token_scopes (token_hash, organization_id) VALUES (?, ?)',
+    'INSERT INTO integration_token_scopes (token_hash, organization_id, consumer) VALUES (?, ?, ?)',
     createHash('sha256').update(INTEGRATION_TOKEN).digest('hex'),
     'org_smk',
+    'layanan-15',
   );
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');

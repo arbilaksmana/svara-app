@@ -18,7 +18,6 @@ process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
 process.env.SEED_PASSWORD = 'SvaraDemo123!';
 const SERVICE_TOKEN = 'm13-service-invitations-token-0123456789';
-process.env.INTEGRATION_TOKEN = SERVICE_TOKEN;
 
 interface Result {
   status: number;
@@ -215,11 +214,11 @@ before(async () => {
   await resetTestDatabase();
   await seedDemoIfEmpty();
   await ensureRepublishDraft();
-  // Sama dengan server/index.ts saat start dengan INTEGRATION_ORGANIZATION_ID=org_smk.
   await run(
-    'INSERT INTO integration_token_scopes (token_hash, organization_id) VALUES (?, ?)',
+    'INSERT INTO integration_token_scopes (token_hash, organization_id, consumer) VALUES (?, ?, ?)',
     tokenHash(SERVICE_TOKEN),
     'org_smk',
+    'layanan-13',
   );
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');

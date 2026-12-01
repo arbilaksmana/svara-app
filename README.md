@@ -324,8 +324,9 @@ Semua konfigurasi dibaca dari environment. Contoh ada di `.env.example`; jangan 
 | `ENABLE_HSTS` | kosong | `Strict-Transport-Security: max-age=15552000; includeSubDomains` dikirim hanya untuk permintaan HTTPS. Kosong = aktif bila `NODE_ENV=production` dan seluruh `APP_ORIGIN` `https://`; `1` memaksa, `0` mematikan. API dan proxy Next memakai aturan yang sama |
 | `SESSION_TTL_HOURS` | `8` | Umur sesi (jam) |
 | `SESSION_COOKIE_NAME` | `svara_session` | Nama cookie sesi (1-64 karakter huruf ASCII/angka/garis bawah/strip). Browser tidak memisahkan cookie berdasarkan port, jadi instance lokal paralel pada hostname yang sama wajib memakai nama unik, mis. `svara_session_3101`; produksi satu-origin tidak perlu mengubahnya |
-| `INTEGRATION_TOKEN` | kosong | Bearer untuk `/api/v1/integration/survey-data`; tanpa nilai, endpoint selalu menolak. Nilai contoh `.env.example` (`ubah-token-integrasi-lokal`) ditolak: API berhenti saat start (L-07). Versi yang pernah terbit (termasuk yang sudah ditutup) tetap terbaca dan respons memuat `survey_version_status`; draf dan survei di luar cakupan organisasi `404` |
-| `INTEGRATION_ORGANIZATION_ID` | kosong | ID organisasi cakupan `INTEGRATION_TOKEN`. Saat startup API, hash token dicatat di `integration_token_scopes` untuk organisasi ini; token tanpa cakupan ditolak `403 forbidden_service_scope` |
+| `INTEGRATION_TOKEN` | diabaikan | Variabel warisan pra-SEC-12; tidak lagi memberi akses dan tidak lagi disalin ke `integration_token_scopes` saat startup. Kredensial baru diterbitkan per konsumen dengan `pnpm integration:issue` (lihat [Token integrasi per konsumen](#token-integrasi-per-konsumen)). Baris hash lama yang sudah ada di tabel tetap berlaku sampai kedaluwarsa/dihapus |
+| `INTEGRATION_ORGANIZATION_ID` | diabaikan | Variabel warisan cakupan `INTEGRATION_TOKEN`; cakupan token baru dipilih saat penerbitan dengan `--organization` atau `--survey` |
+| `INTEGRATION_TOKEN_EXPIRES_AT` | diabaikan | Variabel warisan kedaluwarsa `INTEGRATION_TOKEN`; kedaluwarsa token baru dipilih saat penerbitan dengan `--expires` |
 | `ORG_PRIVACY_DIR` | `./var/org-privacy` | Direktori PDF kebijakan privasi organisasi berversi. Gunakan volume persisten; unduhan publik/admin membaca metadata aktif dan memverifikasi hash |
 | `GUARDIAN_EVIDENCE_DIR` | `./var/guardian-evidence` | Direktori penyimpanan berkas bukti wali. Gunakan volume persisten di deployment; berkas tidak disimpan di basis data dan tidak disajikan lewat URL publik |
 | `DATA_REQUEST_RETENTION_DAYS` | `365` | Masa simpan permintaan data dalam hari (bilangan bulat >= 1) untuk `pnpm retention:data-requests`; nilai tidak valid menghentikan skrip dengan exit code 1 |
@@ -333,6 +334,20 @@ Semua konfigurasi dibaca dari environment. Contoh ada di `.env.example`; jangan 
 | `SEED_DEMO` | `0` | Harus `1` untuk memuat data demo; ditolak saat `NODE_ENV=production` |
 | `SEED_PASSWORD` | kata sandi seed lokal | Sandi akun sintetis; hanya dipakai bila `SEED_DEMO=1`. Nilai contoh `.env.example` (`ubah-sandi-seed-lokal`) ditolak saat API start (L-07) |
 | `AC15_ADMIN_DATABASE_URL` | `DATABASE_URL` | Koneksi berizin `CREATE DATABASE` untuk demo AC15 |
+
+### Token integrasi per konsumen
+
+Endpoint `/api/v1/integration/*` diautentikasi dari tabel `integration_token_scopes`, bukan environment. Terbitkan kredensial per konsumen dengan:
+
+```bash
+pnpm integration:issue -- --consumer modul-15-paud --organization org_smk --expires 2027-01-01T00:00:00Z
+# atau cakupan satu survei:
+pnpm integration:issue -- --consumer modul-13-becraft --survey s_demo1
+```
+
+`--consumer` wajib (1-120 karakter), dan tepat satu dari `--organization` atau `--survey` wajib dipilih. `--expires` opsional: tanggal `YYYY-MM-DD` berarti akhir hari UTC, sedangkan tanggal-waktu harus memakai zona waktu; bila diisi, nilainya harus di masa depan. Script memeriksa organisasi/survei yang dirujuk, membuat token acak kriptografis, dan hanya menyimpan SHA-256 token beserta cakupan, kedaluwarsa, dan consumer. Token mentah dicetak sekali — salin langsung ke secret manager konsumen; tidak ada cara membaca atau memutar ulang nilainya kemudian.
+
+Token tak dikenal/absen ditolak `401`, token kedaluwarsa atau bercakupan tidak sah ditolak `403`, dan survei di luar cakupan tetap disamarkan sebagai `404` seperti survei yang tidak ada. Penolakan dan keberhasilan dicatat ke audit dengan nama consumer sebagai actor tanpa token maupun hash. Kedua endpoint baca integrasi dibatasi 120 permintaan per 10 menit per token.
 
 ### Bootstrap admin
 

@@ -11,10 +11,9 @@ import { all, run } from '../db.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
 
 /**
- * BF-09c: kredensial integrasi bertanggal kedaluwarsa. Percobaan 1 memakai proses `server/index.ts`
- * sungguhan (seeding dari env, seperti deployment); percobaan 2 memakai `app` in-process untuk
- * memvariasikan `expires_at` per kasus; percobaan 3 menjalankan ulang migrasi 023 agar idempoten.
- * Token tiap kasus diberi nama `kp01-*` dan dihapus sesudahnya, sehingga tidak bocor ke suite lain.
+ * BF-09c/SEC-12: kedaluwarsa tetap milik baris integration_token_scopes. Variabel INTEGRATION_TOKEN
+ * warisan tidak lagi menyebarkan kredensial saat startup; token hanya berlaku bila hash-nya sudah
+ * diterbitkan ke tabel. Migrasi 023 dijalankan ulang di akhir agar tetap terbukti idempoten.
  */
 
 process.env.NODE_ENV = 'test';
@@ -24,13 +23,8 @@ process.env.SEED_PASSWORD = 'SvaraDemo123!';
 const PAST = '2020-01-01T00:00:00Z';
 const FUTURE = '2099-01-01T00:00:00Z';
 const SERVER_TOKEN = 'kp01-server-token-0123456789abcdef';
-const NO_EXPIRY_TOKEN = 'kp01-no-expiry-token-0123456789ab';
+const APP_TOKEN = 'kp01-app-token-0123456789abcdefgh';
 const PATH = '/integration/survey-data?survey_id=s_demo1&version=1';
-/**
- * Kredensial `app` in-process. Dipasang sebelum panggilan basis data pertama: `server/db.ts`
- * memulihkan snapshot env sebelum `loadEnvFile('.env')`, sehingga nilai yang ditulis sesudahnya hilang.
- */
-process.env.INTEGRATION_TOKEN = 'kp01-app-token-0123456789abcdefgh';
 
 interface Result {
   status: number;
@@ -56,8 +50,8 @@ function tokenHash(token: string): string {
 
 async function upsertScope(token: string, expiresAt: string | null): Promise<void> {
   await run(
-    `INSERT INTO integration_token_scopes (token_hash, organization_id, survey_id, expires_at, created_at)
-     VALUES (?, 'org_smk', NULL, ?, ?)
+    `INSERT INTO integration_token_scopes (token_hash, organization_id, survey_id, expires_at, created_at, consumer)
+     VALUES (?, 'org_smk', NULL, ?, ?, 'layanan-15')
      ON CONFLICT (token_hash) DO UPDATE SET expires_at = EXCLUDED.expires_at`,
     tokenHash(token),
     expiresAt,
@@ -99,7 +93,6 @@ async function withServer<T>(env: Record<string, string>, check: (base: string) 
   };
   child.stdout?.setEncoding('utf8').on('data', onData);
   child.stderr?.setEncoding('utf8').on('data', onData);
-  // Pengganti batas waktu: proses keluar sebelum siap = gagal, dengan log sebagai bukti.
   child.once('exit', (code) => ready.reject(new Error(`server keluar (kode ${code}): ${output}`)));
   ready.promise.catch(() => {});
   try {
@@ -116,8 +109,8 @@ before(async () => {
   await resetTestDatabase();
   await seedDemoIfEmpty();
   await run(
-    "INSERT INTO integration_token_scopes (token_hash, organization_id) VALUES (?, 'org_smk')",
-    tokenHash(process.env.INTEGRATION_TOKEN!),
+    "INSERT INTO integration_token_scopes (token_hash, organization_id, consumer) VALUES (?, 'org_smk', 'layanan-15')",
+    tokenHash(APP_TOKEN),
   );
 });
 
@@ -125,55 +118,30 @@ after(async () => {
   await closeTestDatabase();
 });
 
-test('BF-09c: INTEGRATION_TOKEN_EXPIRES_AT saat start mengisi expires_at baris token', async () => {
-  try {
-    await withServer(
-      { INTEGRATION_TOKEN: SERVER_TOKEN, INTEGRATION_ORGANIZATION_ID: 'org_smk', INTEGRATION_TOKEN_EXPIRES_AT: FUTURE },
-      async () => {
-        assert.equal(await storedExpiry(SERVER_TOKEN), FUTURE);
-      },
-    );
-  } finally {
-    await run('DELETE FROM integration_token_scopes WHERE token_hash = ?', tokenHash(SERVER_TOKEN));
-  }
+test('SEC-12: INTEGRATION_TOKEN startup tidak membuat baris dan tidak memberi akses', async () => {
+  await withServer(
+    { INTEGRATION_TOKEN: SERVER_TOKEN, INTEGRATION_ORGANIZATION_ID: 'org_smk', INTEGRATION_TOKEN_EXPIRES_AT: FUTURE },
+    async (base) => {
+      assert.equal(await storedExpiry(SERVER_TOKEN), undefined, 'startup tidak boleh menyalin token env ke tabel');
+      const result = await request(`${base}${PATH}`, SERVER_TOKEN);
+      assert.equal(result.status, 401, JSON.stringify(result.json));
+      assert.equal(result.json.code, 'unauthenticated_service');
+    },
+  );
 });
 
-test('BF-09c: tanpa INTEGRATION_TOKEN_EXPIRES_AT baris token tetap tanpa kedaluwarsa dan tetap bekerja', async () => {
-  try {
-    const result = await withServer(
-      { INTEGRATION_TOKEN: NO_EXPIRY_TOKEN, INTEGRATION_ORGANIZATION_ID: 'org_smk', INTEGRATION_TOKEN_EXPIRES_AT: '' },
-      async (base) => {
-        assert.equal(await storedExpiry(NO_EXPIRY_TOKEN), null);
-        return request(`${base}${PATH}`, NO_EXPIRY_TOKEN);
-      },
-    );
-    assert.equal(result.status, 200, JSON.stringify(result.json));
-  } finally {
-    await run('DELETE FROM integration_token_scopes WHERE token_hash = ?', tokenHash(NO_EXPIRY_TOKEN));
-  }
-});
-
-test('BF-09c: token kedaluwarsa ditolak dengan pesan yang sama seperti cakupan tidak ada, dan diaudit', async () => {
+test('BF-09c: token kedaluwarsa ditolak dan diaudit dengan consumer dari baris token', async () => {
   const server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();
   assert.ok(address && typeof address === 'object');
   const base = `http://127.0.0.1:${address.port}/api/v1`;
-  // `serviceToken` hanya menerima satu INTEGRATION_TOKEN dari env, jadi setiap kasus mengubah
-  // `expires_at` baris token itu, bukan memakai token lain.
-  const token = process.env.INTEGRATION_TOKEN!;
+  const token = APP_TOKEN;
   try {
     await upsertScope(token, PAST);
     const expired = await request(`${base}${PATH}`, token);
     assert.equal(expired.status, 403, JSON.stringify(expired.json));
     assert.equal(expired.json.code, 'forbidden_service_scope');
-
-    // Rujukan: cakupan tidak ada (baris token dihapus) — respons inilah yang tidak boleh dibedakan klien.
-    await run('DELETE FROM integration_token_scopes WHERE token_hash = ?', tokenHash(token));
-    const noScope = await request(`${base}${PATH}`, token);
-    assert.equal(noScope.status, 403, JSON.stringify(noScope.json));
-    assert.equal(noScope.json.code, 'forbidden_service_scope');
-    assert.deepEqual(expired.json, noScope.json, 'klien tidak boleh membedakan kedaluwarsa dari cakupan tidak ada');
 
     const audits = await all<{
       actor: string;
@@ -184,7 +152,7 @@ test('BF-09c: token kedaluwarsa ditolak dengan pesan yang sama seperti cakupan t
     }>(
       "SELECT actor, action, outcome, metadata, organization_id FROM audit_logs WHERE action = 'Kredensial integrasi kedaluwarsa'",
     );
-    assert.equal(audits.length, 1, 'tepat satu audit untuk satu penolakan; cakupan tidak ada tidak diaudit');
+    assert.equal(audits.length, 1, 'tepat satu audit kedaluwarsa untuk satu penolakan');
     const [audit] = audits;
     assert.equal(audit.outcome, 'ditolak');
     assert.equal(audit.actor, 'layanan-15');
@@ -202,7 +170,7 @@ test('BF-09c: token kedaluwarsa ditolak dengan pesan yang sama seperti cakupan t
     assert.equal(withoutExpiry.status, 200, JSON.stringify(withoutExpiry.json));
   } finally {
     await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
-    await run('DELETE FROM integration_token_scopes WHERE token_hash = ?', tokenHash(token));
+    await upsertScope(token, null);
   }
 });
 

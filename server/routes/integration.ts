@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import type { Request, Response } from 'express';
 import { all, get, nowIso, run, withTx } from '../db.ts';
@@ -14,6 +14,13 @@ interface IntegrationTokenScope {
   organization_id: string | null;
   survey_id: string | null;
   expires_at: string | null;
+  consumer: string | null;
+}
+
+interface IntegrationCredential {
+  token: string;
+  scope: IntegrationTokenScope;
+  consumer: string;
 }
 
 interface VersionRow {
@@ -61,38 +68,85 @@ interface AnswerRow {
 
 export const integrationRouter = Router();
 
+const UNKNOWN_INTEGRATION_ACTOR = 'integrasi-tak-dikenal';
+const LEGACY_INTEGRATION_CONSUMER = 'layanan-integrasi';
+
 function serviceToken(req: Request): string | undefined {
-  const expected = process.env.INTEGRATION_TOKEN?.trim();
-  return expected && req.get('authorization') === `Bearer ${expected}` ? expected : undefined;
+  const header = req.get('authorization');
+  if (!header?.startsWith('Bearer ')) return undefined;
+  const token = header.slice('Bearer '.length);
+  return token.length > 0 ? token : undefined;
 }
 
-async function integrationScope(token: string): Promise<IntegrationTokenScope | undefined> {
-  const tokenHash = createHash('sha256').update(token).digest('hex');
-  const scope = await get<IntegrationTokenScope>(
-    'SELECT organization_id, survey_id, expires_at FROM integration_token_scopes WHERE token_hash = ?',
-    tokenHash,
+async function insertIntegrationAudit(
+  actor: string,
+  action: string,
+  object: string,
+  outcome: 'berhasil' | 'ditolak',
+  organizationId: string | null = null,
+  metadata?: Record<string, unknown>,
+): Promise<void> {
+  await run(
+    'INSERT INTO audit_logs (id, actor, action, object, outcome, at, metadata, account_id, organization_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+    newId('log'),
+    actor,
+    action,
+    object,
+    outcome,
+    nowIso(),
+    metadata ? JSON.stringify(metadata) : null,
+    null,
+    organizationId,
   );
-  if (!scope) return undefined;
-  // BF-09c: respons sama dengan cakupan tidak ada agar klien tidak bisa membedakan keduanya; audit tetap
-  // mencatatnya tanpa token maupun hash-nya.
-  const expiresAt = scope.expires_at === null ? NaN : Date.parse(scope.expires_at);
-  if (expiresAt <= Date.now()) {
-    await run(
-      'INSERT INTO audit_logs (id, actor, action, object, outcome, at, metadata, account_id, organization_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-      newId('log'),
-      'layanan-15',
+}
+
+async function auditUnknownIntegrationCredential(): Promise<void> {
+  await insertIntegrationAudit(
+    UNKNOWN_INTEGRATION_ACTOR,
+    'Kredensial integrasi tidak dikenal',
+    'endpoint integrasi',
+    'ditolak',
+  );
+}
+
+async function requireIntegrationCredential(req: Request): Promise<IntegrationCredential> {
+  const token = serviceToken(req);
+  if (!token) {
+    await auditUnknownIntegrationCredential();
+    fail(401, 'unauthenticated_service', 'Kredensial layanan tidak valid.');
+  }
+  const scope = await get<IntegrationTokenScope>(
+    'SELECT organization_id, survey_id, expires_at, consumer FROM integration_token_scopes WHERE token_hash = ?',
+    sha256Hex(token),
+  );
+  if (!scope) {
+    await auditUnknownIntegrationCredential();
+    fail(401, 'unauthenticated_service', 'Kredensial layanan tidak valid.');
+  }
+  const consumer = scope.consumer?.trim() || LEGACY_INTEGRATION_CONSUMER;
+  const scopeObject = scope.organization_id ?? scope.survey_id ?? 'kredensial integrasi';
+  const expiresAt = scope.expires_at === null ? null : Date.parse(scope.expires_at);
+  if (expiresAt !== null && (!Number.isFinite(expiresAt) || expiresAt <= Date.now())) {
+    await insertIntegrationAudit(
+      consumer,
       'Kredensial integrasi kedaluwarsa',
-      scope.organization_id ?? scope.survey_id ?? '',
+      scopeObject,
       'ditolak',
-      nowIso(),
-      null,
-      null,
       scope.organization_id,
     );
-    return undefined;
+    fail(403, 'forbidden_service_scope', 'Cakupan kredensial layanan tidak tersedia.');
   }
-  if (Boolean(scope.organization_id) === Boolean(scope.survey_id)) return undefined;
-  return scope;
+  if (Boolean(scope.organization_id) === Boolean(scope.survey_id)) {
+    await insertIntegrationAudit(
+      consumer,
+      'Cakupan kredensial integrasi tidak sah',
+      scopeObject,
+      'ditolak',
+      scope.organization_id,
+    );
+    fail(403, 'forbidden_service_scope', 'Cakupan kredensial layanan tidak tersedia.');
+  }
+  return { token, scope, consumer };
 }
 
 /** Sama dengan `invitationExpiresAt` di surveys.ts: tanggal saja = akhir hari UTC, wajib di masa depan. */
@@ -122,12 +176,26 @@ function serviceInvitationRateLimit(token: string): void {
   }
 }
 
+function serviceReadRateLimit(token: string): void {
+  if (!rateLimit({ key: `svc-read:${sha256Hex(token).slice(0, 12)}`, limit: 120, windowMs: 10 * 60 * 1000 })) {
+    fail(429, 'rate_limited', 'Terlalu banyak permintaan pembacaan integrasi. Coba lagi nanti.');
+  }
+}
+
 /** Cakupan token: survei di luar organisasi/cakupan dijawab sama dengan survei tidak ada. */
-function assertSurveyInScope(survey: SurveyRow, scope: IntegrationTokenScope): void {
+async function assertSurveyInScope(survey: SurveyRow, credential: IntegrationCredential): Promise<void> {
+  const { scope } = credential;
   if (
     (scope.organization_id && survey.organization_id !== scope.organization_id) ||
     (scope.survey_id && survey.id !== scope.survey_id)
   ) {
+    await insertIntegrationAudit(
+      credential.consumer,
+      'Akses integrasi di luar cakupan',
+      survey.id,
+      'ditolak',
+      scope.organization_id,
+    );
     fail(404, 'not_found', 'Survei tidak ditemukan untuk cakupan layanan.');
   }
 }
@@ -194,15 +262,12 @@ function respondEmptySurveyData(
  */
 integrationRouter.post('/integration/surveys/:id/invitations', async (req: Request, res: Response) => {
   try {
-    const token = serviceToken(req);
-    if (!token) fail(401, 'unauthenticated_service', 'Kredensial layanan tidak valid.');
-    const scope = await integrationScope(token);
-    if (!scope) fail(403, 'forbidden_service_scope', 'Cakupan kredensial layanan tidak tersedia.');
-    serviceInvitationRateLimit(token);
+    const credential = await requireIntegrationCredential(req);
+    serviceInvitationRateLimit(credential.token);
     const surveyId = typeof req.params.id === 'string' ? req.params.id : '';
     const survey = await get<SurveyRow>('SELECT id, organization_id FROM surveys WHERE id = ?', surveyId);
     if (!survey) fail(404, 'not_found', 'Survei tidak ditemukan untuk cakupan layanan.');
-    assertSurveyInScope(survey, scope);
+    await assertSurveyInScope(survey, credential);
     const version = await get<VersionRow>(
       "SELECT id, number, status FROM survey_versions WHERE survey_id = ? AND status = 'published' ORDER BY number DESC LIMIT 1",
       survey.id,
@@ -269,16 +334,12 @@ integrationRouter.post('/integration/surveys/:id/invitations', async (req: Reque
       return;
     }
     // Audit hanya memuat ID; token mentah tidak boleh masuk log.
-    await run(
-      'INSERT INTO audit_logs (id, actor, action, object, outcome, at, metadata, account_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      newId('log'),
-      'layanan-13',
+    await insertIntegrationAudit(
+      credential.consumer,
       'Buat undangan layanan',
       `${survey.id} · ${invitationId}`,
       'berhasil',
-      nowIso(),
-      null,
-      null,
+      credential.scope.organization_id ?? survey.organization_id,
     );
     res.status(201).json({
       data: {
@@ -303,11 +364,8 @@ integrationRouter.post('/integration/surveys/:id/invitations', async (req: Reque
  */
 integrationRouter.post('/integration/assignments/:id/invitations', async (req: Request, res: Response) => {
   try {
-    const token = serviceToken(req);
-    if (!token) fail(401, 'unauthenticated_service', 'Kredensial layanan tidak valid.');
-    const scope = await integrationScope(token);
-    if (!scope) fail(403, 'forbidden_service_scope', 'Cakupan kredensial layanan tidak tersedia.');
-    serviceInvitationRateLimit(token);
+    const credential = await requireIntegrationCredential(req);
+    serviceInvitationRateLimit(credential.token);
     const assignmentId = typeof req.params.id === 'string' ? req.params.id : '';
     const assignment = await get<AssignmentRow & { organization_id: string | null }>(
       `SELECT a.id, a.survey_id, a.version_id, a.label, a.participant_ref, s.organization_id
@@ -316,7 +374,7 @@ integrationRouter.post('/integration/assignments/:id/invitations', async (req: R
       assignmentId,
     );
     if (!assignment) fail(404, 'not_found', 'Penugasan tidak ditemukan untuk cakupan layanan.');
-    assertSurveyInScope(assignment, scope);
+    await assertSurveyInScope(assignment, credential);
     const expiresAt = serviceInvitationExpiresAt(req.body?.expires_at);
     const invitationId = newId('inv');
     // SEC-09/SEC-10: kode dan token baru; token mentah hanya ada di balasan ini.
@@ -354,16 +412,12 @@ integrationRouter.post('/integration/assignments/:id/invitations', async (req: R
     if (outcome === 'missing') fail(404, 'not_found', 'Penugasan tidak ditemukan untuk cakupan layanan.');
     if (outcome === 'submitted') fail(409, 'already_submitted', 'Penugasan ini sudah memiliki respons final.');
     // Audit hanya memuat ID; token mentah tidak boleh masuk log.
-    await run(
-      'INSERT INTO audit_logs (id, actor, action, object, outcome, at, metadata, account_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      newId('log'),
-      'layanan-13',
+    await insertIntegrationAudit(
+      credential.consumer,
       'Terbitkan ulang undangan layanan',
       `${assignment.survey_id} · ${invitationId}`,
       'berhasil',
-      nowIso(),
-      null,
-      null,
+      credential.scope.organization_id ?? assignment.organization_id,
     );
     res.status(201).json({
       data: {
@@ -383,14 +437,12 @@ integrationRouter.post('/integration/assignments/:id/invitations', async (req: R
 
 integrationRouter.get('/integration/survey-data', async (req: Request, res: Response) => {
   try {
-    const token = serviceToken(req);
-    if (!token) fail(401, 'unauthenticated_service', 'Kredensial layanan tidak valid.');
-    const scope = await integrationScope(token);
-    if (!scope) fail(403, 'forbidden_service_scope', 'Cakupan kredensial layanan tidak tersedia.');
+    const credential = await requireIntegrationCredential(req);
+    serviceReadRateLimit(credential.token);
     const surveyId = typeof req.query.survey_id === 'string' ? req.query.survey_id : '';
     const survey = await get<SurveyRow>('SELECT id, organization_id FROM surveys WHERE id = ?', surveyId);
     if (!survey) fail(404, 'not_found', 'Survei tidak ditemukan untuk cakupan layanan.');
-    assertSurveyInScope(survey, scope);
+    await assertSurveyInScope(survey, credential);
     const limit = parseLimit(req.query.limit, 100, 500);
     const offset = Number(req.query.offset ?? 0);
     const safeOffset = Number.isFinite(offset) && offset > 0 ? Math.floor(offset) : 0;
@@ -501,16 +553,12 @@ integrationRouter.get('/integration/survey-data', async (req: Request, res: Resp
       nowIso(),
       JSON.stringify(eventPayload),
     );
-    await run(
-      'INSERT INTO audit_logs (id, actor, action, object, outcome, at, metadata, account_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      newId('log'),
-      'layanan-15',
+    await insertIntegrationAudit(
+      credential.consumer,
       'Ambil data survei',
       assignment ? `${survey.id} · assignment ${assignment.id}` : `${survey.id} · v${version.number}`,
       'berhasil',
-      nowIso(),
-      null,
-      null,
+      credential.scope.organization_id ?? survey.organization_id,
     );
     res.setHeader('Cache-Control', 'no-store');
     res.json({
@@ -550,14 +598,12 @@ integrationRouter.get('/integration/survey-data', async (req: Request, res: Resp
  */
 integrationRouter.get('/integration/surveys/:id/assignments/:assignmentId', async (req: Request, res: Response) => {
   try {
-    const token = serviceToken(req);
-    if (!token) fail(401, 'unauthenticated_service', 'Kredensial layanan tidak valid.');
-    const scope = await integrationScope(token);
-    if (!scope) fail(403, 'forbidden_service_scope', 'Cakupan kredensial layanan tidak tersedia.');
+    const credential = await requireIntegrationCredential(req);
+    serviceReadRateLimit(credential.token);
     const surveyId = typeof req.params.id === 'string' ? req.params.id : '';
     const survey = await get<SurveyRow>('SELECT id, organization_id FROM surveys WHERE id = ?', surveyId);
     if (!survey) fail(404, 'not_found', 'Survei tidak ditemukan untuk cakupan layanan.');
-    assertSurveyInScope(survey, scope);
+    await assertSurveyInScope(survey, credential);
     const assignmentId = typeof req.params.assignmentId === 'string' ? req.params.assignmentId : '';
     const assignment = await get<AssignmentRow>(
       'SELECT id, survey_id, version_id, label, participant_ref FROM assignments WHERE id = ? AND survey_id = ?',

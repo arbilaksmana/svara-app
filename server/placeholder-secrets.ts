@@ -1,11 +1,10 @@
 /**
  * L-07: nilai contoh `.env.example` tidak boleh dipakai sebagai rahasia. Deployment yang menyalin
- * `.env.example` apa adanya akan menyalakan pencatatan cakupan token integrasi dan seed akun demo
- * dengan kredensial yang tertulis di repo. Deteksi dilakukan saat startup, sebelum migrasi/seed,
- * sehingga proses berhenti dengan pesan jelas alih-alih berjalan dengan rahasia publik.
+ * `.env.example` apa adanya akan menyalakan seed akun demo dengan kredensial yang tertulis di repo.
+ * Deteksi dilakukan saat startup, sebelum migrasi/seed, sehingga proses berhenti dengan pesan jelas
+ * alih-alih berjalan dengan rahasia publik.
  */
 const PLACEHOLDER_SECRETS: Readonly<Record<string, string>> = {
-  INTEGRATION_TOKEN: 'ubah-token-integrasi-lokal',
   SEED_PASSWORD: 'ubah-sandi-seed-lokal',
 };
 
