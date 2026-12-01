@@ -21,19 +21,29 @@ export interface AuditDetailRow {
   object: string;
   outcome: string;
   metadata?: string | null;
+  integration_actor?: boolean;
 }
 
 /**
- * Aktor audit: nama akun bila dikenal, dengan ID di bawahnya. Aktor tanpa akun yang dikenal
- * (publik, sistem, akun terhapus, atau di luar organisasi) tampil sebagai ID apa adanya.
+ * Aktor audit: nama akun bila dikenal, dengan ID di bawahnya. Consumer integrasi diberi label
+ * layanan eksternal secara eksplisit; aktor tanpa akun yang dikenal selain itu tampil sebagai ID apa adanya.
  */
 export function AuditActor({
   actor,
   names,
+  integration = false,
 }: {
   actor: string;
   names: ReadonlyMap<string, string>;
+  integration?: boolean;
 }) {
+  if (integration) {
+    return (
+      <Badge variant="info" className="max-w-full whitespace-normal break-all">
+        Integrasi · {actor}
+      </Badge>
+    );
+  }
   const name = names.get(actor);
   if (!name) return <Code>{actor}</Code>;
   return (
@@ -127,7 +137,7 @@ export function AuditDetailContent({
           {formatWIBTime(log.at)} · {formatWIBDate(log.at)}
         </DetailField>
         <DetailField label="Aktor">
-          <AuditActor actor={log.actor} names={names} />
+          <AuditActor actor={log.actor} names={names} integration={log.integration_actor} />
         </DetailField>
         <DetailField label="Tindakan">{log.action}</DetailField>
         <DetailField label="Hasil">

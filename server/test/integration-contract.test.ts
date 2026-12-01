@@ -9,7 +9,7 @@ import { all, get, run } from '../db.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
 
 /**
- * Kontrak final GET /integration/survey-data (schema_version 2): baris long per pertanyaan,
+ * Kontrak final GET /integration/v1/survey-data (schema_version 2): baris long per pertanyaan,
  * teks bebas ikut sebagai `value` string, dan tidak ada penanda simulasi pada respons/event baca.
  */
 process.env.NODE_ENV = 'test';
@@ -118,7 +118,7 @@ after(async () => {
 });
 
 test('kontrak final: long per pertanyaan, teks bebas masuk, dan tidak ada label simulasi', async () => {
-  const result = await request('/integration/survey-data?survey_id=s_demo1&version=1&limit=500', TOKEN_ORG);
+  const result = await request('/integration/v1/survey-data?survey_id=s_demo1&version=1&limit=500', TOKEN_ORG);
   assert.equal(result.status, 200, result.text);
   assert.equal(result.json.schema_version, 2);
   assert.ok(!('simulated' in result.json), 'respons final tidak memakai field simulated');
@@ -184,19 +184,19 @@ test('kontrak final: long per pertanyaan, teks bebas masuk, dan tidak ada label 
 });
 
 test('kontrak final: teks bebas tidak bocor lintas scope dan 404 tak terbedakan', async () => {
-  const inScope = await request('/integration/survey-data?survey_id=s_demo1&version=1&limit=500', TOKEN_SURVEY);
+  const inScope = await request('/integration/v1/survey-data?survey_id=s_demo1&version=1&limit=500', TOKEN_SURVEY);
   assert.equal(inScope.status, 200, inScope.text);
   assert.ok(inScope.text.includes(FREE_TEXT_1), 'token bercakupan survei membaca teks bebas');
 
   for (const [token, path, label] of [
-    [TOKEN_OUTSIDE, '/integration/survey-data?survey_id=s_demo1&version=1&limit=500', 'token organisasi lain'],
-    [TOKEN_SURVEY, '/integration/survey-data?survey_id=s_demo2&version=1&limit=500', 'token survei lintas survei'],
+    [TOKEN_OUTSIDE, '/integration/v1/survey-data?survey_id=s_demo1&version=1&limit=500', 'token organisasi lain'],
+    [TOKEN_SURVEY, '/integration/v1/survey-data?survey_id=s_demo2&version=1&limit=500', 'token survei lintas survei'],
   ] as const) {
     const denied = await request(path, token);
     assert.equal(denied.status, 404, `${label}: ${denied.text}`);
     assert.equal(denied.json.code, 'not_found');
     assert.ok(!denied.text.includes(FREE_TEXT_1) && !denied.text.includes(FREE_TEXT_2), `${label} tidak membocorkan teks bebas`);
-    const missing = await request('/integration/survey-data?survey_id=s_contract_missing&version=1', token);
+    const missing = await request('/integration/v1/survey-data?survey_id=s_contract_missing&version=1', token);
     assert.equal(missing.status, 404, missing.text);
     assert.deepEqual(denied.json, missing.json, `${label} tidak dapat membedakan lintas scope dari survei tidak ada`);
   }
@@ -208,12 +208,12 @@ test('kontrak final: teks bebas tidak bocor lintas scope dan 404 tak terbedakan'
 });
 
 test('kontrak final: paginasi dihitung per baris jawaban long', async () => {
-  const first = await request('/integration/survey-data?survey_id=s_demo1&version=1&limit=4&offset=0', TOKEN_ORG);
+  const first = await request('/integration/v1/survey-data?survey_id=s_demo1&version=1&limit=4&offset=0', TOKEN_ORG);
   assert.equal(first.status, 200, first.text);
   assert.equal((first.json.pagination as { total: number }).total, 15);
   assert.equal(rows(first.json).length, 4);
 
-  const second = await request('/integration/survey-data?survey_id=s_demo1&version=1&limit=4&offset=4', TOKEN_ORG);
+  const second = await request('/integration/v1/survey-data?survey_id=s_demo1&version=1&limit=4&offset=4', TOKEN_ORG);
   assert.equal(second.status, 200, second.text);
   assert.equal(rows(second.json).length, 4);
   assert.notDeepEqual(
@@ -222,7 +222,7 @@ test('kontrak final: paginasi dihitung per baris jawaban long', async () => {
     'offset berpindah pada baris jawaban, bukan hanya mengulang respons yang sama',
   );
 
-  const beyond = await request('/integration/survey-data?survey_id=s_demo1&version=1&limit=4&offset=15', TOKEN_ORG);
+  const beyond = await request('/integration/v1/survey-data?survey_id=s_demo1&version=1&limit=4&offset=15', TOKEN_ORG);
   assert.equal(beyond.status, 200, beyond.text);
   assert.equal((beyond.json.pagination as { total: number }).total, 15);
   assert.equal(rows(beyond.json).length, 0);

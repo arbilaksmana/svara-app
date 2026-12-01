@@ -1,8 +1,22 @@
-# Kontrak API integrasi
+# Kontrak API integrasi mitra
 
-Dokumen ini adalah acuan kontrak untuk empat endpoint di bawah `/api/v1/integration`. Shape yang tertulis di sini adalah shape yang dikirim server; jangan bergantung pada field tambahan yang tidak terdokumentasi.
+**Partner preview — kontrak `/integration/v1` stabil, endpoint lain dapat berubah.**
 
-## Autentikasi dan cakupan
+Dokumen ini adalah acuan kontrak untuk API integrasi server-to-server Svara. Shape yang tertulis di sini adalah shape yang dikirim server; jangan bergantung pada field tambahan yang tidak terdokumentasi. Konsumen saat ini adalah mitra afiliasi seperti Modul 13 (LMS pengisi survei) dan Modul 15 (dashboard analitik), bukan integrator self-service publik.
+
+Seluruh endpoint integrasi berada di bawah prefix:
+
+```text
+/api/v1/integration/v1
+```
+
+## Keputusan versioning
+
+Endpoint integrasi lama tanpa segmen versi — misalnya `/api/v1/integration/survey-data`, `/api/v1/integration/surveys/{id}/invitations`, dan `/api/v1/integration/assignments/{id}/invitations` — **dipensiunkan**, bukan dipertahankan sebagai alias. Alasannya: integrasi belum pernah dipakai production dan tidak ada konsumen live yang perlu masa transisi; mempertahankan alias hanya menambah permukaan kontrak yang harus dijaga. Path lama menjawab `404 not_found` dengan bentuk kesalahan endpoint tidak ditemukan.
+
+Konsumen baru hanya boleh memakai path yang memuat `/integration/v1` seperti didokumentasikan di bawah.
+
+## Autentikasi, cakupan, dan permintaan kredensial
 
 Semua endpoint memakai bearer token pada header:
 
@@ -10,14 +24,16 @@ Semua endpoint memakai bearer token pada header:
 Authorization: Bearer <token-integrasi>
 ```
 
-Token integrasi bukan sesi pengelola dan tidak memerlukan header `X-Svara-Client`. Server hanya menyimpan SHA-256 token di `integration_token_scopes`. Satu token memiliki tepat satu cakupan:
+Token integrasi adalah kredensial server-to-server. Token bukan sesi pengelola dan tidak memerlukan header `X-Svara-Client`. Server hanya menyimpan SHA-256 token di `integration_token_scopes`. Simpan token di secret manager konsumen; jangan menaruhnya di kode sumber, log, atau browser.
+
+Satu token memiliki tepat satu cakupan:
 
 - `organization_id` — boleh mengakses survei milik organisasi itu; atau
 - `survey_id` — boleh mengakses tepat satu survei itu.
 
-Token boleh memiliki `expires_at`. Survei di luar cakupan dijawab **persis sama** dengan survei yang tidak ada: `404 not_found`. Kontrak ini sengaja membuat keberadaan survei lintas-cakupan tidak dapat dibedakan.
+Token boleh memiliki `expires_at`. Survei di luar cakupan dijawab **persis sama** dengan survei yang tidak ada: `404 not_found`. Pada endpoint daftar, survei di luar cakupan tidak muncul sama sekali. Kontrak ini sengaja membuat keberadaan survei lintas-cakupan tidak dapat dibedakan.
 
-Terbitkan token dari server yang memiliki akses database:
+Kredensial tidak diterbitkan self-service. Mitra meminta kredensial kepada administrator Svara pada organisasi/deployment yang mengelola integrasi, dengan menyebutkan nama consumer, cakupan yang dibutuhkan, dan masa berlaku yang diminta. Administrator kemudian menerbitkan token dari server yang memiliki akses database:
 
 ```bash
 pnpm integration:issue -- --consumer modul-15-paud --organization org_smk --expires 2027-01-01T00:00:00Z
@@ -29,10 +45,12 @@ pnpm integration:issue -- --consumer modul-13-becraft --survey s_demo1
 
 ## Rate limit
 
-- Pembacaan (`GET /integration/survey-data` dan `GET /integration/surveys/{id}/assignments/{assignmentId}`): 120 permintaan per 10 menit per token.
-- Pembuatan/reissue undangan (`POST /integration/surveys/{id}/invitations` dan `POST /integration/assignments/{id}/invitations`): 120 permintaan per 10 menit per token, berbagi bucket yang sama.
+- Pembacaan (`GET /integration/v1/surveys`, `GET /integration/v1/survey-data`, dan `GET /integration/v1/surveys/{id}/assignments/{assignmentId}`): 120 permintaan per 10 menit per token.
+- Pembuatan/reissue undangan (`POST /integration/v1/surveys/{id}/invitations` dan `POST /integration/v1/assignments/{id}/invitations`): 120 permintaan per 10 menit per token, berbagi bucket yang sama.
 
 Permintaan berikutnya ditolak `429 rate_limited`.
+
+Webhook belum tersedia pada partner preview ini. Konsumen membaca perubahan dengan polling endpoint status/data secukupnya dan wajib memperlakukan `200` dengan `data: []` sebagai keadaan normal, bukan kegagalan.
 
 ## Bentuk kesalahan umum
 
@@ -59,10 +77,61 @@ Kesalahan umum memakai objek:
 | 422 | `validation_error` | Badan/query tidak valid. |
 | 429 | `rate_limited` | Kuota token habis. |
 
-## 1. Buat undangan peserta
+## 1. Discovery survei dalam cakupan
 
 ```http
-POST /api/v1/integration/surveys/{survey_id}/invitations
+GET /api/v1/integration/v1/surveys
+Authorization: Bearer <token-integrasi>
+```
+
+Endpoint ini me-list survei yang terlihat oleh token. Token bercakupan organisasi melihat semua survei organisasi itu; token bercakupan survei hanya melihat survei tersebut. Survei di luar cakupan tidak terlihat sama sekali dan tidak ada parameter untuk memilih survei lintas-cakupan.
+
+Respons `200`:
+
+```json
+{
+  "data": [
+    {
+      "id": "s_demo4",
+      "title": "Evaluasi layanan semester lalu",
+      "status": "archived",
+      "active_version_id": null,
+      "active_version_number": null
+    },
+    {
+      "id": "s_demo2",
+      "title": "Kepuasan layanan perpustakaan",
+      "status": "published",
+      "active_version_id": "v_demo2_1",
+      "active_version_number": 1
+    },
+    {
+      "id": "s_demo1",
+      "title": "Pengalaman penggunaan alat bantu tugas",
+      "status": "published",
+      "active_version_id": "v_demo1_1",
+      "active_version_number": 1
+    }
+  ]
+}
+```
+
+Setiap baris memiliki tepat field:
+
+| Field | Tipe | Arti |
+| --- | --- | --- |
+| `id` | string | ID survei yang dipakai pada endpoint lain. |
+| `title` | string | Judul survei. |
+| `status` | string | Status survei apa adanya, misalnya `draft`, `published`, `closed`, atau `archived`. |
+| `active_version_id` | string atau null | ID versi yang saat ini berstatus `published`; null bila tidak ada versi aktif. |
+| `active_version_number` | number atau null | Nomor versi yang sama; null bila tidak ada versi aktif. |
+
+`active_version_*` adalah versi terbit terbaru yang masih berstatus `published`, bukan draf `current_version_id` dan bukan versi yang sudah ditutup. Daftar diurutkan menurut judul case-insensitive lalu ID survei.
+
+## 2. Buat undangan peserta
+
+```http
+POST /api/v1/integration/v1/surveys/{survey_id}/invitations
 Content-Type: application/json
 Authorization: Bearer <token-integrasi>
 ```
@@ -113,10 +182,10 @@ Bila `participant_ref` sudah memiliki assignment pada survei itu, respons `409` 
 
 Balasan konflik ini tidak memuat token. Gunakan endpoint reissue bila tautan baru diperlukan.
 
-## 2. Reissue undangan assignment
+## 3. Reissue undangan assignment
 
 ```http
-POST /api/v1/integration/assignments/{assignment_id}/invitations
+POST /api/v1/integration/v1/assignments/{assignment_id}/invitations
 Content-Type: application/json
 Authorization: Bearer <token-integrasi>
 ```
@@ -147,10 +216,10 @@ Respons `201` memakai shape yang sama dengan pembuatan undangan:
 
 Reissue mencabut undangan aktif lama pada assignment yang sama. `version_id` tetap versi yang tercatat pada assignment, bukan versi terbit terbaru saat reissue. Assignment yang sudah memiliki respons final ditolak `409 already_submitted`.
 
-## 3. Status satu assignment
+## 4. Status satu assignment
 
 ```http
-GET /api/v1/integration/surveys/{survey_id}/assignments/{assignment_id}
+GET /api/v1/integration/v1/surveys/{survey_id}/assignments/{assignment_id}
 Authorization: Bearer <token-integrasi>
 ```
 
@@ -181,10 +250,10 @@ Arti field:
 - `submitted`: bukti ada respons final. Jangan menyimpulkan status kiriman hanya dari `version_id`.
 - `submitted_at` dan `response_id`: `null` sebelum submit.
 
-## 4. Baca data survei
+## 5. Baca data survei
 
 ```http
-GET /api/v1/integration/survey-data?survey_id=s_demo1&version=1&limit=500&offset=0
+GET /api/v1/integration/v1/survey-data?survey_id=s_demo1&version=1&limit=500&offset=0
 Authorization: Bearer <token-integrasi>
 ```
 
@@ -294,7 +363,7 @@ Teks bebas **disertakan** sebagai string pada `value`; tidak ada field `text` te
 - Tanpa `version` dan `assignment_id`, server memakai versi terbit terbaru yang pernah diterbitkan, termasuk versi yang kini `closed` asalkan pernah `published`.
 - `survey_version` dan `survey_version_status` adalah ringkasan versi hasil resolusi permintaan. Pada jalur `assignment_id`, keduanya mengikuti versi respons bila respons sudah ada, atau versi assignment bila belum ada respons.
 - `data[].version_id` adalah versi aktual baris jawaban dan merupakan kunci pengelompokan yang benar setelah republish.
-- Bila `assignment_id` juga dikirim dengan `version`, `version` menjadi filter tambahan. Versi yang tidak cocok � termasuk nomor/ID yang tidak resolve pada jalur assignment � menghasilkan `200` dengan `data: []` dan `pagination.total: 0`; `404 version_not_found` pada jalur ini hanya berlaku bila `assignment_id` tidak dikirim.
+- Bila `assignment_id` juga dikirim dengan `version`, `version` menjadi filter tambahan. Versi yang tidak cocok — termasuk nomor/ID yang tidak resolve pada jalur assignment — menghasilkan `200` dengan `data: []` dan `pagination.total: 0`; `404 version_not_found` pada jalur ini hanya berlaku bila `assignment_id` tidak dikirim.
 - `data: []` berarti tidak ada baris pada filter itu. Ini bukan galat, bukan bukti survei tidak ada, dan bukan alasan memperlakukan polling sebagai kegagalan.
 
 ### Paginasi

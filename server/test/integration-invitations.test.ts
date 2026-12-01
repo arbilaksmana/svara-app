@@ -84,7 +84,7 @@ async function request(
 }
 
 function createInvitation(surveyId: string, body: Record<string, unknown>): Promise<Result> {
-  return request(`/integration/surveys/${surveyId}/invitations`, { method: 'POST', body, csrfHeader: false });
+  return request(`/integration/v1/surveys/${surveyId}/invitations`, { method: 'POST', body, csrfHeader: false });
 }
 
 /** Bentuk respons diperiksa di perbatasan HTTP sebelum field-nya dipakai. */
@@ -122,7 +122,7 @@ async function setOrganizationScope(organizationId: string): Promise<void> {
 }
 
 function reissueInvitation(assignmentId: string, body: Record<string, unknown> = {}): Promise<Result> {
-  return request(`/integration/assignments/${assignmentId}/invitations`, {
+  return request(`/integration/v1/assignments/${assignmentId}/invitations`, {
     method: 'POST',
     body,
     csrfHeader: false,
@@ -293,7 +293,7 @@ test('POST layanan membuat undangan per peserta dan menyimpan participant_ref ap
 
 test('POST layanan menolak permintaan tanpa kredensial atau dengan bearer salah', async () => {
   // Tanpa x-svara-client juga: pengecualian CSRF tidak boleh menjadi pengecualian autentikasi.
-  const noHeader = await request('/integration/surveys/s_demo1/invitations', {
+  const noHeader = await request('/integration/v1/surveys/s_demo1/invitations', {
     method: 'POST',
     auth: null,
     csrfHeader: false,
@@ -301,7 +301,7 @@ test('POST layanan menolak permintaan tanpa kredensial atau dengan bearer salah'
   });
   assert.equal(noHeader.status, 401, JSON.stringify(noHeader.json));
 
-  const wrongBearer = await request('/integration/surveys/s_demo1/invitations', {
+  const wrongBearer = await request('/integration/v1/surveys/s_demo1/invitations', {
     method: 'POST',
     auth: 'not-the-service-token',
     csrfHeader: false,
@@ -392,7 +392,7 @@ test('GET survey-data menyaring assignment_id, total ikut filter, dan tanpa filt
   });
   assert.equal(submitted.status, 201, JSON.stringify(submitted.json));
 
-  const filtered = await request(`/integration/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}`);
+  const filtered = await request(`/integration/v1/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}`);
   assert.equal(filtered.status, 200, JSON.stringify(filtered.json));
   assert.equal(filtered.json.pagination?.total, 3, 'satu respons × tiga pertanyaan pada s_demo2');
   assert.deepEqual(assignmentIds(filtered.json), [invitation.assignment_id]);
@@ -403,12 +403,12 @@ test('GET survey-data menyaring assignment_id, total ikut filter, dan tanpa filt
   assert.equal(filtered.json.survey_version, 1);
 
   // Assignment yang ada, tetapi milik survei lain: himpunan kosong, bukan 404.
-  const other = await request('/integration/survey-data?survey_id=s_demo2&assignment_id=a_demo01');
+  const other = await request('/integration/v1/survey-data?survey_id=s_demo2&assignment_id=a_demo01');
   assert.equal(other.status, 200, JSON.stringify(other.json));
   assert.equal(other.json.pagination?.total, 0);
   assert.deepEqual(assignmentIds(other.json), []);
 
-  const unfiltered = await request('/integration/survey-data?survey_id=s_demo2&limit=500');
+  const unfiltered = await request('/integration/v1/survey-data?survey_id=s_demo2&limit=500');
   assert.equal(unfiltered.status, 200, JSON.stringify(unfiltered.json));
   // Satu respons seed (a_perpus01) + satu respons yang baru dikirim lewat undangan layanan;
   // masing-masing menyimpan tiga jawaban pada instrumen s_demo2.
@@ -565,7 +565,7 @@ test('GET survey-data dengan assignment_id tetap mengembalikan baris setelah rep
   await setRepublished(true);
   try {
     // Versi terbit terbaru kini v2, sedangkan assignment dan respons tetap di v1.
-    const byAssignment = await request(`/integration/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}`);
+    const byAssignment = await request(`/integration/v1/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}`);
     assert.equal(byAssignment.status, 200, JSON.stringify(byAssignment.json));
     assert.equal(byAssignment.json.pagination?.total, 3);
     assert.equal(byAssignment.json.survey_version, 1);
@@ -578,14 +578,14 @@ test('GET survey-data dengan assignment_id tetap mengembalikan baris setelah rep
 
     for (const matchingVersion of ['v_demo2_1', '1']) {
       const same = await request(
-        `/integration/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}&version=${matchingVersion}`,
+        `/integration/v1/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}&version=${matchingVersion}`,
       );
       assert.equal(same.status, 200, JSON.stringify(same.json));
       assert.equal(same.json.pagination?.total, 3, `versi ${matchingVersion}`);
     }
 
     const mismatched = await request(
-      `/integration/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}&version=v_demo2_2`,
+      `/integration/v1/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}&version=v_demo2_2`,
     );
     assert.equal(mismatched.status, 200, JSON.stringify(mismatched.json));
     assert.equal(mismatched.json.pagination?.total, 0);
@@ -610,7 +610,7 @@ test('GET survey-data dengan assignment_id memakai versi respons setelah republi
     const response = await get<{ version_id: string }>('SELECT version_id FROM responses WHERE id = ?', responseId);
     assert.equal(response?.version_id, 'v_demo2_2');
 
-    const byAssignment = await request(`/integration/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}`);
+    const byAssignment = await request(`/integration/v1/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}`);
     assert.equal(byAssignment.status, 200, JSON.stringify(byAssignment.json));
     assert.equal(byAssignment.json.pagination?.total, 3);
     assert.equal(byAssignment.json.survey_version, 2);
@@ -621,20 +621,20 @@ test('GET survey-data dengan assignment_id memakai versi respons setelah republi
 
     // Filter eksplisit yang tidak cocok dengan versi respons -> kosong, bukan 404.
     const mismatched = await request(
-      `/integration/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}&version=v_demo2_1`,
+      `/integration/v1/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}&version=v_demo2_1`,
     );
     assert.equal(mismatched.status, 200, JSON.stringify(mismatched.json));
     assert.equal(mismatched.json.pagination?.total, 0);
     assert.deepEqual(assignmentIds(mismatched.json), []);
 
     const matching = await request(
-      `/integration/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}&version=v_demo2_2`,
+      `/integration/v1/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}&version=v_demo2_2`,
     );
     assert.equal(matching.status, 200, JSON.stringify(matching.json));
     assert.equal(matching.json.pagination?.total, 3);
 
     // Status: version_id tetap versi assignment; answered_version_id mencatat versi respons.
-    const status = await request(`/integration/surveys/s_demo2/assignments/${invitation.assignment_id}`);
+    const status = await request(`/integration/v1/surveys/s_demo2/assignments/${invitation.assignment_id}`);
     assert.equal(status.status, 200, JSON.stringify(status.json));
     const statusData = status.json.data as Record<string, unknown>;
     assert.equal(statusData.version_id, 'v_demo2_1');
@@ -652,7 +652,7 @@ test('GET survey-data dengan assignment_id tanpa respons mengikuti versi assignm
   assert.equal(created.status, 201, JSON.stringify(created.json));
   const invitation = invitationData(created.json.data);
 
-  const empty = await request(`/integration/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}`);
+  const empty = await request(`/integration/v1/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}`);
   assert.equal(empty.status, 200, JSON.stringify(empty.json));
   assert.equal(empty.json.pagination?.total, 0);
   assert.deepEqual(assignmentIds(empty.json), []);
@@ -664,7 +664,7 @@ test('GET status assignment sebelum submit melaporkan belum ada respons', async 
   assert.equal(created.status, 201, JSON.stringify(created.json));
   const invitation = invitationData(created.json.data);
 
-  const status = await request(`/integration/surveys/s_demo2/assignments/${invitation.assignment_id}`);
+  const status = await request(`/integration/v1/surveys/s_demo2/assignments/${invitation.assignment_id}`);
   assert.equal(status.status, 200, JSON.stringify(status.json));
   const data = status.json.data as Record<string, unknown>;
   assert.equal(data.assignment_id, invitation.assignment_id);
@@ -687,7 +687,7 @@ test('GET status assignment sesudah submit melaporkan response_id', async () => 
   assert.equal(submitted.status, 201, JSON.stringify(submitted.json));
   const responseId = receiptResponseId(submitted.json);
 
-  const status = await request(`/integration/surveys/s_demo2/assignments/${invitation.assignment_id}`);
+  const status = await request(`/integration/v1/surveys/s_demo2/assignments/${invitation.assignment_id}`);
   assert.equal(status.status, 200, JSON.stringify(status.json));
   const data = status.json.data as Record<string, unknown>;
   assert.equal(data.version_id, 'v_demo2_1');
@@ -702,18 +702,18 @@ test('GET status assignment sesudah submit melaporkan response_id', async () => 
 test('GET status assignment di luar cakupan atau bukan milik survei mengembalikan 404', async () => {
   await setOrganizationScope('org_perpus');
   try {
-    const outOfScope = await request('/integration/surveys/s_demo2/assignments/a_demo02');
+    const outOfScope = await request('/integration/v1/surveys/s_demo2/assignments/a_demo02');
     assert.equal(outOfScope.status, 404, JSON.stringify(outOfScope.json));
     assert.equal(outOfScope.json.code, 'not_found');
   } finally {
     await setOrganizationScope('org_smk');
   }
 
-  const missing = await request('/integration/surveys/s_demo2/assignments/a_tidak_ada');
+  const missing = await request('/integration/v1/surveys/s_demo2/assignments/a_tidak_ada');
   assert.equal(missing.status, 404, JSON.stringify(missing.json));
   assert.equal(missing.json.code, 'not_found');
 
-  const otherSurvey = await request('/integration/surveys/s_demo1/assignments/a_perpus01');
+  const otherSurvey = await request('/integration/v1/surveys/s_demo1/assignments/a_perpus01');
   assert.equal(otherSurvey.status, 404, JSON.stringify(otherSurvey.json));
   assert.equal(otherSurvey.json.code, 'not_found');
 });

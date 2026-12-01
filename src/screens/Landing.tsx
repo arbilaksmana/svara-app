@@ -128,6 +128,7 @@ export function HomePage() {
                   Lihat contoh formulir
                 </ActionLink>
                 <PlainLink to={ROUTES.respondentCode} className="min-h-[44px]">Punya kode undangan?</PlainLink>
+                <PlainLink to={ROUTES.integrationDocs} className="min-h-[44px]">Dokumentasi integrasi</PlainLink>
               </div>
               <PolicyLinks />
             </div>

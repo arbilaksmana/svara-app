@@ -6,6 +6,7 @@ import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import { HomePage } from '../../src/screens/Landing.tsx';
+import { IntegrationDocsPage } from '../../src/screens/IntegrationDocs.tsx';
 import { RegisterPage } from '../../src/screens/Register.tsx';
 import * as respondent from '../../src/screens/Respondent.tsx';
 import { refreshBootstrap } from '../../src/lib/store.ts';
@@ -126,7 +127,7 @@ const notFound = await import(String(new URL('../../src/app/not-found.tsx', impo
   default: () => ReactNode;
 };
 
-const PUBLIC_ROUTES = new Set<string>([ROUTES.home, ROUTES.respondentCode, ROUTES.login, ROUTES.register, ROUTES.privacy, ROUTES.terms]);
+const PUBLIC_ROUTES = new Set<string>([ROUTES.home, ROUTES.respondentCode, ROUTES.login, ROUTES.register, ROUTES.privacy, ROUTES.terms, ROUTES.integrationDocs]);
 
 test('UIX-24: halaman 404 memiliki judul dokumen spesifik', () => {
   assert.equal(notFound.metadata?.title, 'Halaman tidak ditemukan', 'not-found harus mengekspor judul dokumen spesifik');
@@ -158,6 +159,21 @@ test('UIX-24: semua CTA halaman 404 menuju rute publik', () => {
   for (const href of hrefs) {
     assert.ok(PUBLIC_ROUTES.has(href), `CTA 404 harus menuju rute publik, bukan ${href}`);
   }
+});
+
+test('W2: landing menautkan dokumentasi integrasi publik dengan kontrak partner preview', () => {
+  const landing = render(createElement(HomePage));
+  assert.match(landing, /href="\/integration"/, 'Landing harus menautkan halaman dokumentasi integrasi');
+  assert.match(landing, /Dokumentasi integrasi/);
+
+  const html = render(createElement(IntegrationDocsPage), '/integration');
+  assert.match(html, /Partner preview/);
+  assert.match(html, /\/api\/v1\/integration\/v1\/surveys/);
+  assert.match(html, /dipensiunkan, bukan dipertahankan sebagai alias/);
+  assert.match(html, /administrator Svara/);
+  assert.match(html, /120 permintaan per 10 menit/);
+  assert.match(html, /schema_version/);
+  assert.match(html, /free_text_included/);
 });
 
 test('UIX-09: landing tidak merender tabel contoh kosong berlabel "Terbit" untuk tamu', async (t) => {
