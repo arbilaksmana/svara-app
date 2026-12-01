@@ -374,6 +374,24 @@ export interface AccessGrant {
 
 export type IntegrationTarget = 'module_13' | 'module_15';
 export type EventStatus = 'delivered' | 'pending' | 'failed';
+export type IntegrationTokenStatus = 'active' | 'revoked' | 'expired';
+
+/** Kredensial integrasi versi admin; tidak pernah memuat token mentah maupun hash token. */
+export interface IntegrationTokenCredential {
+  id: string;
+  consumer: string;
+  organization_id: string | null;
+  survey_id: string | null;
+  organization_name: string | null;
+  survey_title: string | null;
+  scope_type: 'organization' | 'survey';
+  scope_id: string;
+  scope_name: string;
+  expires_at: string | null;
+  created_at: string | null;
+  revoked_at: string | null;
+  status: IntegrationTokenStatus;
+}
 
 export interface IntegrationEvent {
   id: string;

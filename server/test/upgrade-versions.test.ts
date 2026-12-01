@@ -22,6 +22,7 @@ const MIGRATION_027 = '027_org_privacy_document.sql';
 const MIGRATION_028 = '028_data_request_org_link.sql';
 const MIGRATION_029 = '029_data_request_tracking.sql';
 const MIGRATION_030 = '030_integration_token_consumer.sql';
+const MIGRATION_031 = '031_integration_token_revocation.sql';
 
 let server: Server;
 let origin: string;
@@ -536,8 +537,9 @@ test('B1: 019 tidak gagal karena expires_at tak terurai pada tautan aktif', asyn
       MIGRATION_028,
       MIGRATION_029,
       MIGRATION_030,
+      MIGRATION_031,
     ],
-    'migrasi 019-030 tetap berjalan',
+    'migrasi 019-031 tetap berjalan',
   );
   assert.deepEqual(await linkState(TUNGGAL, 1), { status: 'active', closed_reason: null }, 'tautan survei tunggal tidak tersentuh');
   // Tanggal tak terurai diperlakukan seperti resolver publik: belum kedaluwarsa, jadi ikut ditutup sebagai superseded.
