@@ -1,6 +1,5 @@
-import { createHash } from 'node:crypto';
 import { app } from './app.ts';
-import { closePool, run } from './db.ts';
+import { closePool } from './db.ts';
 import { migrate } from './migrate.ts';
 import { productionWithoutHttpsWarning } from './security.ts';
 import { seedDemoIfEmpty } from './seed-data.ts';
@@ -31,26 +30,9 @@ if (demoSeed) {
   console.log('[seed] demo nonaktif; gunakan SEED_DEMO=1 atau bootstrap admin untuk basis data kosong');
 }
 
-const integrationToken = process.env.INTEGRATION_TOKEN?.trim();
-const integrationOrganizationId = process.env.INTEGRATION_ORGANIZATION_ID?.trim();
-// BF-09c: kosong → NULL (tanpa kedaluwarsa, perilaku lama); terisi harus ISO-8601 agar salah ketik di
-// startup tidak tiba-tiba membuat token berhenti berlaku.
-const integrationTokenExpiresAt = process.env.INTEGRATION_TOKEN_EXPIRES_AT?.trim() || null;
-if (integrationTokenExpiresAt !== null && Number.isNaN(Date.parse(integrationTokenExpiresAt))) {
-  throw new Error('INTEGRATION_TOKEN_EXPIRES_AT harus ISO-8601 (mis. 2027-01-01T00:00:00Z) atau kosong.');
-}
-if (integrationToken && integrationOrganizationId) {
-  await run(
-    `INSERT INTO integration_token_scopes (token_hash, organization_id, expires_at, created_at)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT (token_hash) DO UPDATE SET organization_id = EXCLUDED.organization_id, survey_id = NULL,
-       expires_at = EXCLUDED.expires_at, created_at = EXCLUDED.created_at`,
-    createHash('sha256').update(integrationToken).digest('hex'),
-    integrationOrganizationId,
-    integrationTokenExpiresAt,
-    new Date().toISOString(),
-  );
-}
+// SEC-12: INTEGRATION_TOKEN/INTEGRATION_ORGANIZATION_ID/INTEGRATION_TOKEN_EXPIRES_AT warisan tidak
+// lagi dibaca di sini. Kredensial integrasi diterbitkan per konsumen lewat `pnpm integration:issue`
+// dan disimpan sebagai hash di integration_token_scopes.
 
 const port = Number(process.env.PORT ?? 3001);
 const host = process.env.HOST ?? '127.0.0.1';

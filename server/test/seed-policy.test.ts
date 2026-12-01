@@ -58,7 +58,7 @@ test('seed demo hanya aktif dengan SEED_DEMO=1 dan ditolak di production', () =>
 });
 
 test('L-07: nilai contoh .env.example ditolak saat API start', () => {
-  assert.match(placeholderSecretsProblem({ INTEGRATION_TOKEN: 'ubah-token-integrasi-lokal' }) ?? '', /INTEGRATION_TOKEN/);
+  assert.equal(placeholderSecretsProblem({ INTEGRATION_TOKEN: 'ubah-token-integrasi-lokal' }), null, 'INTEGRATION_TOKEN warisan diabaikan sejak SEC-12');
   assert.match(placeholderSecretsProblem({ SEED_PASSWORD: ' ubah-sandi-seed-lokal ' }) ?? '', /SEED_PASSWORD/);
   assert.equal(placeholderSecretsProblem({ INTEGRATION_TOKEN: 'tok-acak', SEED_PASSWORD: 'sandi-acak' }), null);
   assert.equal(placeholderSecretsProblem({ INTEGRATION_TOKEN: '', SEED_PASSWORD: undefined }), null);
@@ -69,7 +69,8 @@ test('L-07: nilai contoh .env.example ditolak saat API start', () => {
     SEED_PASSWORD: 'ubah-sandi-seed-lokal',
   });
   assert.notEqual(result.status, 0);
-  assert.match(result.stderr, /INTEGRATION_TOKEN, SEED_PASSWORD masih berisi nilai contoh/);
+  assert.match(result.stderr, /SEED_PASSWORD masih berisi nilai contoh/);
+  assert.doesNotMatch(result.stderr, /INTEGRATION_TOKEN masih berisi nilai contoh/);
 });
 
 test('CLI seed menolak berjalan tanpa SEED_DEMO=1', async () => {

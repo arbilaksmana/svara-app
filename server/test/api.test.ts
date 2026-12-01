@@ -193,6 +193,22 @@ async function waitForServer(child: ChildProcess): Promise<void> {
   await signal;
 }
 
+async function insertIntegrationScope(): Promise<void> {
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    const tokenHash = createHash('sha256').update(INTEGRATION_TOKEN).digest('hex');
+    await client.query(
+      `INSERT INTO integration_token_scopes (token_hash, organization_id, survey_id, consumer)
+       VALUES ($1, 'org_smk', NULL, 'layanan-15')
+       ON CONFLICT (token_hash) DO UPDATE SET organization_id = EXCLUDED.organization_id, survey_id = NULL, consumer = EXCLUDED.consumer`,
+      [tokenHash],
+    );
+  } finally {
+    await client.end();
+  }
+}
+
 before(async () => {
   await resetTestDatabase();
   rmSync(EVIDENCE_DIR, { recursive: true, force: true });
@@ -202,8 +218,6 @@ before(async () => {
       ...process.env,
       PORT: String(PORT),
       DATABASE_URL: databaseUrl,
-      INTEGRATION_ORGANIZATION_ID: 'org_smk',
-      INTEGRATION_TOKEN,
       GUARDIAN_EVIDENCE_DIR: EVIDENCE_DIR,
       COOKIE_SECURE: '0',
       ENABLE_HSTS: '0',
@@ -214,6 +228,7 @@ before(async () => {
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   await waitForServer(server);
+  await insertIntegrationScope();
 });
 
 after(async () => {
@@ -1701,7 +1716,7 @@ test('Postgres: statistik admin mengagregasi kreator dan survei', async () => {
   assert.ok(stats.perSurvey.every((row) => typeof row.owner === 'string'));
 });
 
-test('SEC-12: token integrasi tanpa cakupan ditolak', async () => {
+test('SEC-12: token integrasi tanpa baris tabel ditolak sebagai tidak dikenal', async () => {
   const client = new Client({ connectionString: databaseUrl });
   await client.connect();
   try {
@@ -1714,20 +1729,15 @@ test('SEC-12: token integrasi tanpa cakupan ditolak', async () => {
   const unscoped = await call('/integration/survey-data?survey_id=s_demo1&version=1', {
     auth: `Bearer ${INTEGRATION_TOKEN}`,
   });
-  assert.equal(unscoped.status, 403, unscoped.text);
+  assert.equal(unscoped.status, 401, unscoped.text);
+  assert.equal((unscoped.json as { code?: string } | null)?.code, 'unauthenticated_service');
 });
 
 async function assignIntegrationTokenToOrganizationA(): Promise<void> {
+  await insertIntegrationScope();
   const client = new Client({ connectionString: databaseUrl });
   await client.connect();
   try {
-    const tokenHash = createHash('sha256').update(INTEGRATION_TOKEN).digest('hex');
-    await client.query(
-      `INSERT INTO integration_token_scopes (token_hash, organization_id, survey_id)
-       VALUES ($1, 'org_smk', NULL)
-       ON CONFLICT (token_hash) DO UPDATE SET organization_id = EXCLUDED.organization_id, survey_id = NULL`,
-      [tokenHash],
-    );
     await client.query(
       `INSERT INTO survey_versions (id, survey_id, number, status, notice_version, published_at)
        VALUES ('v_sec12_org_b_published', 's_demo3', 1, 'published', '1.0', '2026-11-21T00:00:00Z')
