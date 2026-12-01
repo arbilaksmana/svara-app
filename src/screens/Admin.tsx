@@ -81,6 +81,7 @@ import {
 } from "../components/ui/sheet";
 import { DataTable } from "../components/data-table";
 import { StaleDataWarning } from "../components/StaleDataWarning";
+import { AuditActor, AuditDetailSheet, AuditOutcomeBadge } from "./AuditDetail";
 import { Plus } from "runeicons-react/icons/Plus";
 import { ChartBar } from "runeicons-react/icons/ChartBar";
 import { ChartLine } from "runeicons-react/icons/ChartLine";
@@ -778,29 +779,6 @@ function AdminDataGate({
     );
   }
   return <LoadingState label={`Memuat ${subject.toLowerCase()}…`} rows={4} />;
-}
-
-/**
- * Aktor audit: nama akun bila dikenal, dengan ID di bawahnya. Aktor tanpa akun yang dikenal
- * (publik, sistem, akun terhapus, atau di luar organisasi) tampil sebagai ID apa adanya.
- */
-export function AuditActor({
-  actor,
-  names,
-}: {
-  actor: string;
-  names: ReadonlyMap<string, string>;
-}) {
-  const name = names.get(actor);
-  if (!name) return <Code>{actor}</Code>;
-  return (
-    <>
-      {name}
-      <span className="mt-1 block font-mono text-annotation font-normal tracking-mono text-muted-foreground">
-        <Code>{actor}</Code>
-      </span>
-    </>
-  );
 }
 
 /* ---------------- Akun dan izin ---------------- */
@@ -3067,27 +3045,6 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
 
 /* ---------------- Log audit ---------------- */
 
-const AUDIT_OUTCOME_VARIANT: Record<AuditOutcome, "success" | "danger" | "warning" | "default"> = {
-  berhasil: "success",
-  ditolak: "danger",
-  gagal: "warning",
-  dimulai: "default",
-};
-
-const AUDIT_OUTCOME_LABEL: Record<AuditOutcome, string> = {
-  berhasil: "Berhasil",
-  ditolak: "Ditolak",
-  gagal: "Gagal",
-  dimulai: "Dimulai",
-};
-
-const AUDIT_OUTCOME_DOT: Record<AuditOutcome, string> = {
-  berhasil: "bg-emerald-600",
-  ditolak: "bg-destructive",
-  gagal: "bg-amber-600",
-  dimulai: "bg-muted-foreground",
-};
-
 const AUDIT_FILTERS = [
   { value: "all", label: "Semua hasil" },
   { value: "berhasil", label: "Berhasil" },
@@ -3137,24 +3094,14 @@ function AuditOutcomeSelect({
   );
 }
 
-/** Badge hasil dengan titik status; label naik huruf agar sama dengan status lain di admin. */
-function OutcomeBadge({ outcome }: { outcome: AuditOutcome }) {
-  return (
-    <Badge variant={AUDIT_OUTCOME_VARIANT[outcome]} className="gap-1.5">
-      <span
-        aria-hidden="true"
-        className={cn("size-1.5 rounded-full", AUDIT_OUTCOME_DOT[outcome])}
-      />
-      {AUDIT_OUTCOME_LABEL[outcome]}
-    </Badge>
-  );
-}
-
 /**
  * Kolom tabel audit: jam dan tanggal ditumpuk, aktor ber-avatar, aksi bercampur objeknya,
- * dan hasil memakai badge. Ringkas supaya empat kolom tidak melebar di layar sedang.
+ * dan hasil memakai badge. Aksi detail tetap ringkas agar tabel tidak melebar di layar sedang.
  */
-function auditColumnDefs(names: ReadonlyMap<string, string>): ColumnDef<AuditLog>[] {
+function auditColumnDefs(
+  names: ReadonlyMap<string, string>,
+  onDetail: (log: AuditLog) => void,
+): ColumnDef<AuditLog>[] {
   return [
     {
       accessorKey: "at",
@@ -3205,7 +3152,22 @@ function auditColumnDefs(names: ReadonlyMap<string, string>): ColumnDef<AuditLog
     {
       accessorKey: "outcome",
       header: "Hasil",
-      cell: ({ row }) => <OutcomeBadge outcome={row.original.outcome} />,
+      cell: ({ row }) => <AuditOutcomeBadge outcome={row.original.outcome} />,
+    },
+    {
+      id: "action",
+      header: "Aksi",
+      enableSorting: false,
+      cell: ({ row }) => (
+        <DashButton
+          variant="ghost"
+          size="sm"
+          onClick={() => onDetail(row.original)}
+          aria-label={`Lihat detail audit ${row.original.id}`}
+        >
+          Detail
+        </DashButton>
+      ),
     },
   ];
 }
@@ -3326,10 +3288,11 @@ function AdminAuditContent({ data }: { data: AdminData }) {
   const { state } = useScreenState("admin-audit");
   const [outcome, setOutcome] = useState<AuditFilter>("all");
   const [query, setQuery] = useState("");
+  const [detailLog, setDetailLog] = useState<AuditLog | null>(null);
   const names = new Map(
     accounts.map((account) => [account.id, account.display_name]),
   );
-  const auditColumns = auditColumnDefs(names);
+  const auditColumns = auditColumnDefs(names, setDetailLog);
   const outcomeCounts = auditLogs.reduce<Record<AuditOutcome, number>>(
     (counts, log) => ({
       ...counts,
@@ -3377,7 +3340,7 @@ function AdminAuditContent({ data }: { data: AdminData }) {
                 <DataTable
                   columns={auditColumns}
                   data={shown}
-                  caption="Entri audit: waktu, aktor, kejadian, dan hasil"
+                  caption="Entri audit: waktu, aktor, kejadian, hasil, dan aksi"
                   emptyMessage={emptyOutcome}
                   compact
                   filter={query}
@@ -3428,7 +3391,7 @@ function AdminAuditContent({ data }: { data: AdminData }) {
                             <Code>{log.object}</Code>
                           </p>
                         </div>
-                        <OutcomeBadge outcome={log.outcome} />
+                        <AuditOutcomeBadge outcome={log.outcome} />
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-caption text-muted-foreground">
                         <span className="flex min-w-0 items-center gap-2">
@@ -3445,6 +3408,16 @@ function AdminAuditContent({ data }: { data: AdminData }) {
                           {formatWIBTime(log.at)} · {formatWIBDate(log.at)}
                         </span>
                       </div>
+                      <div className="flex justify-end">
+                        <DashButton
+                          variant="ghost"
+                          size="sm"
+                          onClick={() => setDetailLog(log)}
+                          aria-label={`Lihat detail audit ${log.id}`}
+                        >
+                          Detail
+                        </DashButton>
+                      </div>
                     </li>
                   );
                 })}
@@ -3460,6 +3433,7 @@ function AdminAuditContent({ data }: { data: AdminData }) {
           <RetentionCard />
         </div>
       </StateView>
+      <AuditDetailSheet log={detailLog} names={names} onClose={() => setDetailLog(null)} />
     </>
   );
 }

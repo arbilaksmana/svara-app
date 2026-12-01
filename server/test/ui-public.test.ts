@@ -132,6 +132,24 @@ test('UIX-24: halaman 404 memiliki judul dokumen spesifik', () => {
   assert.equal(notFound.metadata?.title, 'Halaman tidak ditemukan', 'not-found harus mengekspor judul dokumen spesifik');
 });
 
+test('judul dokumen halaman creator akurat dan berbahasa Indonesia', async () => {
+  const pages = [
+    ['../../src/app/creator/page.tsx', 'Daftar survei'],
+    ['../../src/app/creator/org/page.tsx', 'Daftar survei organisasi'],
+    ['../../src/app/creator/surveys/[id]/edit/page.tsx', 'Editor instrumen'],
+    ['../../src/app/creator/surveys/[id]/history/page.tsx', 'Riwayat versi'],
+    ['../../src/app/creator/surveys/[id]/preview/page.tsx', 'Pratinjau instrumen'],
+    ['../../src/app/creator/surveys/[id]/publish/page.tsx', 'Publikasi versi'],
+    ['../../src/app/creator/surveys/[id]/results/page.tsx', 'Hasil per versi'],
+    ['../../src/app/creator/surveys/[id]/settings/page.tsx', 'Pengaturan survei'],
+    ['../../src/app/creator/surveys/[id]/share/page.tsx', 'Bagikan survei'],
+  ] as const;
+  for (const [path, title] of pages) {
+    const page = await import(String(new URL(path, import.meta.url))) as { metadata?: { title?: unknown } };
+    assert.equal(page.metadata?.title, title, `${path} harus mengekspor judul dokumen spesifik`);
+  }
+});
+
 test('UIX-24: semua CTA halaman 404 menuju rute publik', () => {
   const html = render(createElement(notFound.default), '/tidak-ada');
   const main = /<main\b[\s\S]*?<\/main>/.exec(html)?.[0] ?? '';

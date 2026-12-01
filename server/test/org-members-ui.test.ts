@@ -60,7 +60,7 @@ const INVITATIONS: OrgInvitation[] = [
   { id: 'oi_1', organization_id: 'org_contoh', code: 'ORG-KODE-1', created_at: '2026-11-10T02:00:00Z', expires_at: '2026-12-01T02:00:00Z', revoked_at: null, used_at: null, used_by: null, status: 'active' },
 ];
 const AUDIT: OrgAuditRow[] = [
-  { id: 'oa_1', at: '2026-11-12T03:00:00Z', actor: 'Admin Organisasi', action: 'Ubah profil', object: 'org_contoh', outcome: 'berhasil' },
+  { id: 'oa_1', at: '2026-11-12T03:00:00Z', actor: 'Admin Organisasi', action: 'Ubah profil', object: 'org_contoh', outcome: 'berhasil', metadata: '{"notice_version":"1.0"}' },
 ];
 
 function orgFetch(mock: TestContext['mock']): void {
@@ -148,4 +148,7 @@ test('dashboard organisasi menautkan unduhan CSV audit dan tidak lagi merender t
   assert.match(html, /href="\/api\/v1\/org\/audit\/export"/, 'log audit menawarkan unduhan CSV');
   assert.doesNotMatch(html, /Belum ada anggota|Jadikan .* admin organisasi/, 'manajemen anggota hanya hidup di halaman anggota');
   assert.match(html, /Log audit organisasi/);
+  assert.match(html, /aria-label="Lihat detail audit oa_1"/, 'log audit organisasi menawarkan detail metadata');
+  assert.match(html, /href="\/privacy\?org=org_contoh"/, 'footer ruang org_admin membawa konteks organisasi');
+  assert.doesNotMatch(html, /href="\/privacy"/, 'tautan privasi org_admin tidak boleh jatuh ke picker generik');
 });

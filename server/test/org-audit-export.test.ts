@@ -74,9 +74,11 @@ test('ekspor CSV terlingkup organisasi dengan header, redaksi kode undangan, dan
   const secondText = await second.text();
   assert.ok(secondText.includes('Ekspor log audit organisasi'), 'aksi ekspor pertama tercatat dalam CSV');
   const auditResponse = await fetch(`${base}/org/audit?limit=10`, { headers: { Cookie: cookie, 'X-Svara-Client': 'web' } });
-  const { data } = (await auditResponse.json()) as { data: { rows: Array<{ action: string }> } };
-  assert.ok(data.rows.some((row) => row.action === 'Ekspor log audit organisasi'), 'ekspor tercatat di audit organisasi');
-  // Endpoint daftar main tidak mengembalikan metadata; jumlah baris diverifikasi langsung dari audit_logs.
+  const { data } = (await auditResponse.json()) as { data: { rows: Array<{ action: string; metadata?: string | null }> } };
+  const listedExport = data.rows.find((row) => row.action === 'Ekspor log audit organisasi');
+  assert.ok(listedExport, 'ekspor tercatat di audit organisasi');
+  assert.match(listedExport.metadata ?? '', /"rows":\d+/, 'endpoint daftar membawa metadata untuk detail UI');
+  // Jumlah baris tetap diverifikasi langsung dari audit_logs sebagai patokan isi metadata.
   const exportAudit = await get<{ metadata: string | null }>(
     `SELECT metadata FROM audit_logs WHERE action = 'Ekspor log audit organisasi' ORDER BY at DESC LIMIT 1`,
   );

@@ -46,7 +46,7 @@ import {
   ORGANIZATION_TYPES,
 } from '../lib/labels';
 import { cancelOrgWorkspaceLoad, loadOrgWorkspace, useStore } from '../lib/store';
-import { AuditActor } from './Admin';
+import { AuditActor, AuditDetailSheet } from './AuditDetail';
 import { OrgPrivacyNoticePanel } from './OrgPrivacyNoticePanel';
 import { formatWIB } from '../lib/summary';
 import type { ColumnDef } from '@tanstack/react-table';
@@ -110,7 +110,7 @@ function retentionLabel(days: number | null): string {
   return days === null ? 'tanpa batas' : `${days} hari`;
 }
 
-function auditColumns(names: Map<string, string>): ColumnDef<OrgAuditRow>[] {
+function auditColumns(names: Map<string, string>, onDetail: (row: OrgAuditRow) => void): ColumnDef<OrgAuditRow>[] {
   return [
     {
       accessorKey: 'at',
@@ -142,6 +142,21 @@ function auditColumns(names: Map<string, string>): ColumnDef<OrgAuditRow>[] {
       header: 'Hasil',
       enableSorting: false,
     },
+    {
+      id: 'detail',
+      header: 'Aksi',
+      enableSorting: false,
+      cell: ({ row }) => (
+        <BusyButton
+          variant="ghost"
+          size="sm"
+          onClick={() => onDetail(row.original)}
+          aria-label={`Lihat detail audit ${row.original.id}`}
+        >
+          Detail
+        </BusyButton>
+      ),
+    },
   ];
 }
 
@@ -157,6 +172,7 @@ export function AdminOrgPage() {
   const [busy, setBusy] = useState(false);
   const [saved, setSaved] = useState(false);
   const [shrinkPayload, setShrinkPayload] = useState<OrgProfileInput | null>(null);
+  const [detailAudit, setDetailAudit] = useState<OrgAuditRow | null>(null);
 
   useEffect(() => {
     // Muat sekali saat halaman dibuka; aksi pengguna memuat ulang secara eksplisit.
@@ -481,15 +497,16 @@ export function AdminOrgPage() {
             </CardHeader>
             <CardContent>
               <DataTable
-                columns={auditColumns(memberNames)}
+                columns={auditColumns(memberNames, setDetailAudit)}
                 data={audit}
-                caption="Log audit organisasi: waktu, aktor, tindakan, dan hasil"
+                caption="Log audit organisasi: waktu, aktor, tindakan, hasil, dan aksi"
                 emptyMessage="Belum ada aktivitas organisasi."
                 filterPlaceholder="Cari tindakan atau objek"
                 filterText={(row) => `${row.action} ${row.object} ${row.actor} ${row.outcome}`}
               />
             </CardContent>
           </Card>
+          <AuditDetailSheet log={detailAudit} names={memberNames} onClose={() => setDetailAudit(null)} />
         </div>
       </StateView>
     </Shell>
