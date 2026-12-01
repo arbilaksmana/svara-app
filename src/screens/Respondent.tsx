@@ -14,9 +14,11 @@ import {
   Code,
   ConfirmDialog,
   Divider,
+  EmptyState,
+  ErrorState,
   Field,
   Label,
-
+  LoadingState,
   Panel,
   PlainLink,
   ContactChannel,
@@ -33,6 +35,7 @@ import { useScreenState } from '../lib/state';
 import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
 import { useToast } from '../components/Toast';
 import { GuardianEvidenceSummary } from '../components/GuardianEvidence';
+import { Radio } from '../components/ui/radio';
 import { formatBytes, formatWIB } from '../lib/summary';
 import { RECEIPT_STATUS_LABEL } from '../lib/labels';
 import {
@@ -138,7 +141,7 @@ function PublicLoading() {
   return (
     <Shell kind="respondent" title="Memuat tautan">
       <Card>
-        <p className="text-body font-bold text-ink" aria-busy="true">Memeriksa tautan dan versi…</p>
+        <LoadingState label="Memeriksa tautan dan versi…" rows={2} />
       </Card>
     </Shell>
   );
@@ -207,19 +210,16 @@ export function PublicLoadError({ token, error, onRetry }: { token: string; erro
   const failure = loadFailure(error);
   return (
     <Shell kind="respondent" title={failure.retry ? 'Survei belum dapat dimuat' : 'Tautan tidak dapat dibuka'}>
-      <Card>
-        <div role="alert">
-          <p className="text-body font-bold text-ink">{failure.title}</p>
-          <p className="mt-2 text-body-sm text-ink-muted">{failure.detail}</p>
-        </div>
-        {failure.blockedState && <div className="mt-4"><BlockedNotice state={failure.blockedState} /></div>}
-        <div className="mt-4 flex flex-wrap gap-3">
+      <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4">
+        <ErrorState title={failure.title} detail={failure.detail} />
+        {failure.blockedState && <BlockedNotice state={failure.blockedState} />}
+        <div className="flex flex-wrap gap-3">
           {failure.retry && <Button onClick={onRetry}>Coba lagi</Button>}
           {failure.next === 'intro' && <ActionLink to={ROUTES.respondentIntro(token)}>Buka pengantar</ActionLink>}
           {failure.next === 'receipt' && <ActionLink to={ROUTES.respondentReceipt(token)}>Lihat bukti pengiriman</ActionLink>}
           <ActionLink to={ROUTES.home} variant="secondary">Kembali ke beranda</ActionLink>
         </div>
-      </Card>
+      </div>
     </Shell>
   );
 }
@@ -254,12 +254,14 @@ function Progress({ step }: { step: 1 | 2 | 3 | 4 }) {
 function MissingToken() {
   return (
     <Shell kind="respondent" title="Tautan tidak dikenal">
-      <Card>
-        <p className="text-body text-ink">Token pada URL tidak cocok dengan tautan aktif mana pun.</p>
-        <div className="mt-4 flex flex-wrap gap-3">
-          <ActionLink to={ROUTES.home} variant="secondary">Kembali ke beranda</ActionLink>
-        </div>
-      </Card>
+      <div className="mx-auto w-full max-w-[720px]">
+        <EmptyState
+          title="Tautan tidak dikenal"
+          action={<ActionLink to={ROUTES.home} variant="secondary">Kembali ke beranda</ActionLink>}
+        >
+          Token pada URL tidak cocok dengan tautan aktif mana pun.
+        </EmptyState>
+      </div>
     </Shell>
   );
 }
@@ -517,7 +519,7 @@ export function IntroView({
                       >
                         {(aria) => (
                           <>
-                            <input
+                            <TextInput
                               {...aria}
                               type="file"
                               accept="image/jpeg,image/png,image/webp,application/pdf"
@@ -527,7 +529,7 @@ export function IntroView({
                                 setGuardianFile(problem ? null : next);
                                 setGuardianFileError(problem);
                               }}
-                              className="min-h-[52px] w-full rounded-md border border-control-border bg-n0 px-3 py-2 text-body-sm text-ink file:me-3 file:rounded-sm file:border-0 file:bg-action-soft file:px-3 file:py-2 file:text-body-sm file:font-bold file:text-action focus:border-action aria-invalid:border-2 aria-invalid:border-danger"
+                              className="file:me-3 file:rounded-sm file:bg-action-soft file:px-3 file:py-2 file:font-bold file:text-action"
                             />
                             {guardianFile && (
                               <p className="mt-1 text-caption text-ink-muted">
@@ -667,21 +669,21 @@ export function QuestionField({
                 value.optionId === o.id ? 'border-action bg-action-soft' : 'border-n200 hover:bg-n50'
               }`}
             >
-              <input
+              <Radio
                 id={`${token}-${q.id}-${o.id}`}
-                type="radio"
                 name={`${token}-${q.id}`}
                 value={o.id}
                 checked={value.optionId === o.id}
+                aria-required={q.required || undefined}
+                aria-invalid={showError || undefined}
                 onChange={() => setOption(q.code, o.id)}
-                className="size-5 shrink-0 accent-action"
               />
-              <span className="font-mono text-caption font-bold text-n700">{o.value}</span>
-              <span>{o.label}</span>
+              <span className="shrink-0 font-mono text-caption font-bold text-n700">{o.value}</span>
+              <span className="min-w-0 flex-1 wrap-break-word">{o.label}</span>
             </label>
           ))}
           {showError && (
-            <p id={`err-${q.id}`} role="alert" className="text-caption font-bold text-danger">
+            <p id={`err-${q.id}`} className="text-caption font-bold text-danger">
               Item wajib ini belum dipilih. Pesan ditampilkan dekat item dan nilai lain tetap tersimpan.
             </p>
           )}
@@ -864,13 +866,9 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
               max={Math.max(items.length, 1)}
               aria-label="Progres pengisian"
             />
-            <button
-              type="button"
-              onClick={() => setChecked(true)}
-              className="min-h-[44px] w-fit rounded-md border border-n200 bg-n0 px-4 text-body-sm font-bold text-action hover:bg-action-soft"
-            >
+            <Button variant="secondary" className="w-fit" onClick={() => setChecked(true)}>
               Periksa kelengkapan
-            </button>
+            </Button>
             <PolicyLinks privacyHref={privacyRouteForContext(ctx)} />
           </Card>
 

@@ -5,6 +5,7 @@ import { useScreenState } from '../lib/state';
 import {
   ActionLink,
   BlockedNotice,
+  Button,
   EmptyState,
   ErrorState,
   LoadingState,
@@ -53,13 +54,9 @@ export function StateView({
           title={errorTitle ?? 'Data tidak dapat dimuat'}
           detail={errorDetail ?? 'Terjadi gangguan saat memuat data. Tidak ada data lama yang ditampilkan.'}
           action={
-            <button
-              type="button"
-              onClick={() => setState('default')}
-              className="min-h-[44px] rounded-md border border-n200 bg-n0 px-4 text-body-sm font-bold text-action hover:bg-action-soft"
-            >
+            <Button variant="secondary" onClick={() => setState('default')}>
               Muat ulang tampilan
-            </button>
+            </Button>
           }
         />
       );
@@ -97,13 +94,9 @@ export function StateView({
         <EmptyState
           title="Hasil pencarian kosong"
           action={
-            <button
-              type="button"
-              onClick={() => setState('default')}
-              className="min-h-[44px] rounded-md border border-n200 bg-n0 px-4 text-body-sm font-bold text-action hover:bg-action-soft"
-            >
+            <Button variant="secondary" onClick={() => setState('default')}>
               Hapus filter
-            </button>
+            </Button>
           }
         >
           Tidak ada survei yang cocok dengan kata kunci. Ubah kata kunci atau hapus filter untuk melihat semua entri.
