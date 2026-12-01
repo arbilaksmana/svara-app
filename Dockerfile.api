@@ -7,8 +7,11 @@ RUN npm install -g pnpm@11.5.2
 # setiap PR (script tes) — dependensi sudah ada di store dalam layer itu sendiri, jadi install
 # berikutnya tinggal menautkan tanpa unduhan jaringan. Cache mount sengaja TIDAK dipakai:
 # isinya tidak diekspor oleh cache type=gha (moby/buildkit#3011).
+# --prod: fetch polos ikut menaruh devDependency di virtual store (eslint→cross-spawn 7.0.6,
+# CVE-2026-137199 CRITICAL) padahal image produksi tidak butuh — install --prod tidak
+# membersihkannya.
 COPY pnpm-lock.yaml pnpm-workspace.yaml ./
-RUN pnpm fetch
+RUN pnpm fetch --prod
 COPY package.json ./
 RUN pnpm install --frozen-lockfile --offline --prod
 
