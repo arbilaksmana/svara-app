@@ -1726,7 +1726,7 @@ test('SEC-12: token integrasi tanpa baris tabel ditolak sebagai tidak dikenal', 
     await client.end();
   }
 
-  const unscoped = await call('/integration/survey-data?survey_id=s_demo1&version=1', {
+  const unscoped = await call('/integration/v1/survey-data?survey_id=s_demo1&version=1', {
     auth: `Bearer ${INTEGRATION_TOKEN}`,
   });
   assert.equal(unscoped.status, 401, unscoped.text);
@@ -1750,7 +1750,7 @@ async function assignIntegrationTokenToOrganizationA(): Promise<void> {
 
 test('SEC-12: token organisasi A menolak survei organisasi B', async () => {
   await assignIntegrationTokenToOrganizationA();
-  const crossOrganization = await call('/integration/survey-data?survey_id=s_demo3&version=v_sec12_org_b_published', {
+  const crossOrganization = await call('/integration/v1/survey-data?survey_id=s_demo3&version=v_sec12_org_b_published', {
     auth: `Bearer ${INTEGRATION_TOKEN}`,
   });
   assert.equal(crossOrganization.status, 404, crossOrganization.text);
@@ -1758,12 +1758,12 @@ test('SEC-12: token organisasi A menolak survei organisasi B', async () => {
 
 test('SEC-12: token menolak versi draf tetapi tetap membaca versi terbit dalam cakupannya', async () => {
   await assignIntegrationTokenToOrganizationA();
-  const draft = await call('/integration/survey-data?survey_id=s_demo1&version=v_demo1_2', {
+  const draft = await call('/integration/v1/survey-data?survey_id=s_demo1&version=v_demo1_2', {
     auth: `Bearer ${INTEGRATION_TOKEN}`,
   });
   assert.equal(draft.status, 404, draft.text);
 
-  const published = await call('/integration/survey-data?survey_id=s_demo1&version=v_demo1_1', {
+  const published = await call('/integration/v1/survey-data?survey_id=s_demo1&version=v_demo1_1', {
     auth: `Bearer ${INTEGRATION_TOKEN}`,
   });
   assert.equal(published.status, 200, published.text);
@@ -1791,9 +1791,9 @@ test('AC14: event integrasi, retry tanpa status palsu, dan API layanan terbatas'
   assert.equal(retryDelivered.status, 200);
   assert.equal((retryDelivered.json as { data: { status: string } }).data.status, 'delivered');
 
-  const unauthorized = await call('/integration/survey-data?survey_id=s_demo1');
+  const unauthorized = await call('/integration/v1/survey-data?survey_id=s_demo1');
   assert.equal(unauthorized.status, 401);
-  const scoped = await call('/integration/survey-data?survey_id=s_demo1&version=1&limit=2&offset=0', {
+  const scoped = await call('/integration/v1/survey-data?survey_id=s_demo1&version=1&limit=2&offset=0', {
     auth: `Bearer ${INTEGRATION_TOKEN}`,
   });
   assert.equal(scoped.status, 200, scoped.text);
@@ -1815,7 +1815,7 @@ test('AC14: event integrasi, retry tanpa status palsu, dan API layanan terbatas'
   assert.ok(!scopedData.columns.includes('text'), 'teks bebas memakai value union, bukan kolom terpisah');
   assert.ok(JSON.stringify(scopedData.data).includes('Perlu panduan singkat.'));
 
-  const byVersionId = await call('/integration/survey-data?survey_id=s_demo1&version=v_demo1_1&limit=1', {
+  const byVersionId = await call('/integration/v1/survey-data?survey_id=s_demo1&version=v_demo1_1&limit=1', {
     auth: `Bearer ${INTEGRATION_TOKEN}`,
   });
   assert.equal(byVersionId.status, 200, byVersionId.text);
