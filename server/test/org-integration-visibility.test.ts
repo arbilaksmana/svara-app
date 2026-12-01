@@ -119,9 +119,9 @@ after(async () => {
 });
 
 test('pembacaan survey-data dan pembuatan undangan dalam-scope tampil untuk org yang benar sebagai aktor integrasi', async () => {
-  const read = await integration('/integration/survey-data?survey_id=s_demo1&version=1', ORG_TOKEN);
+  const read = await integration('/integration/v1/survey-data?survey_id=s_demo1&version=1', ORG_TOKEN);
   assert.equal(read.status, 200, read.text);
-  const invited = await integration('/integration/surveys/s_demo1/invitations', ORG_TOKEN, {
+  const invited = await integration('/integration/v1/surveys/s_demo1/invitations', ORG_TOKEN, {
     method: 'POST',
     body: { participant_ref: 'orgvis-peserta-001', label: 'Orgvis · 001' },
   });
@@ -163,9 +163,9 @@ test('pembacaan status assignment dalam-scope tampil dengan metadata operasional
 });
 
 test('penolakan integrasi yang terpetakan ke org tampil tanpa bocor lintas org; penolakan tak dikenal tetap tersembunyi', async () => {
-  const orgCross = await integration('/integration/survey-data?survey_id=s_demo3', ORG_TOKEN);
+  const orgCross = await integration('/integration/v1/survey-data?survey_id=s_demo3', ORG_TOKEN);
   assert.equal(orgCross.status, 404, orgCross.text);
-  const surveyCross = await integration('/integration/survey-data?survey_id=s_demo3', SURVEY_TOKEN);
+  const surveyCross = await integration('/integration/v1/survey-data?survey_id=s_demo3', SURVEY_TOKEN);
   assert.equal(surveyCross.status, 404, surveyCross.text);
 
   await run(
