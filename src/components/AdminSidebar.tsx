@@ -1,5 +1,6 @@
 'use client';
 
+import { useState } from 'react';
 import type { CSSProperties, ReactNode, RefObject } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
@@ -11,6 +12,7 @@ import {
   FileText,
   Inbox,
   LayoutDashboard,
+  KeyRound,
   Link2,
   LogOut,
   Users,
@@ -18,6 +20,7 @@ import {
 } from 'lucide-react';
 import { BrandMark } from './Brand';
 import { useToast } from './Toast';
+import { ChangePasswordDialog } from './ChangePasswordDialog';
 import { ROUTES } from '../lib/routes';
 import { activeNavTo, type NavEntry } from '../lib/nav';
 import { allowNavigation, confirmIfDirty, useNavigationGuard } from '../lib/navigation-guard';
@@ -137,6 +140,7 @@ function NavUser() {
   const notify = useToast();
   const { session } = useStore();
   const guard = useNavigationGuard();
+  const [passwordDialog, setPasswordDialog] = useState(false);
   if (!session) return null;
 
   const initials = session.name
@@ -176,6 +180,10 @@ function NavUser() {
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
+            <DropdownMenuItem onSelect={() => setPasswordDialog(true)}>
+              <KeyRound aria-hidden="true" />
+              Ganti kata sandi
+            </DropdownMenuItem>
             <DropdownMenuItem
               variant="destructive"
               onSelect={() => {
@@ -191,6 +199,7 @@ function NavUser() {
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
+        <ChangePasswordDialog open={passwordDialog} onClose={() => setPasswordDialog(false)} />
       </SidebarMenuItem>
     </SidebarMenu>
   );

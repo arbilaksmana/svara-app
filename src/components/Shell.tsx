@@ -12,6 +12,7 @@ import { allowNavigation, confirmIfDirty, useNavigationGuard } from '../lib/navi
 import { signOut, useStore } from '../lib/store';
 import { activeNavTo, navPath, type NavEntry } from '../lib/nav';
 import { AdminShell, ORG_NAV_GROUPS } from './AdminSidebar';
+import { ChangePasswordDialog } from './ChangePasswordDialog';
 
 type ShellKind = 'public' | 'creator' | 'admin' | 'respondent';
 export type { NavEntry };
@@ -119,7 +120,7 @@ function NavItem({ to, label, active }: NavEntry & { active: boolean }) {
   );
 }
 
-function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, homeTo }: { nav: NavEntry[]; activePath: string; guestOnly?: boolean; guestActions?: boolean; homeTo: string | null }) {
+function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, homeTo, workspaceAccount = false }: { nav: NavEntry[]; activePath: string; guestOnly?: boolean; guestActions?: boolean; homeTo: string | null; workspaceAccount?: boolean }) {
   const router = useRouter();
   const pathname = usePathname() ?? '';
   const notify = useToast();
@@ -128,6 +129,7 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
   // Di landing, pengguna dianggap belum masuk walau stor masih menyimpan sesi.
   const current = guestOnly ? null : session;
   const [menuOpen, setMenuOpen] = useState(false);
+  const [passwordDialog, setPasswordDialog] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLElement>(null);
   const bp = DESKTOP_NAV[nav.length > GUEST_NAV.length ? 'long' : 'short'];
@@ -227,6 +229,15 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
 
           {current ? (
             <div className={`hidden shrink-0 items-center gap-1 ${bp.flex}`}>
+              {workspaceAccount && (
+                <button
+                  type="button"
+                  onClick={() => setPasswordDialog(true)}
+                  className={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-[18px] corner-squircle px-4 text-body-sm font-semibold text-n0 ${PRESS_BUTTON} hover:text-n200`}
+                >
+                  Ganti kata sandi
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleSignOut}
@@ -274,13 +285,27 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
             {(current || guestActions) && (
               <div className="mt-1 border-t border-n200 pt-1">
                 {current ? (
-                  <button
-                    type="button"
-                    onClick={handleSignOut}
-                    className="flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-dark px-3 text-body-sm font-semibold text-n0"
-                  >
-                    Keluar
-                  </button>
+                  <>
+                    {workspaceAccount && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setPasswordDialog(true);
+                        }}
+                        className="flex min-h-[44px] w-full items-center justify-center rounded-[10px] px-3 text-body-sm font-semibold text-ink hover:bg-n100"
+                      >
+                        Ganti kata sandi
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={handleSignOut}
+                      className="flex min-h-[44px] w-full items-center justify-center rounded-[10px] bg-dark px-3 text-body-sm font-semibold text-n0"
+                    >
+                      Keluar
+                    </button>
+                  </>
                 ) : (
                   <Link
                     href={ROUTES.login}
@@ -300,6 +325,7 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
             )}
           </nav>
         )}
+        <ChangePasswordDialog open={passwordDialog} onClose={() => setPasswordDialog(false)} />
       </div>
     </header>
   );
@@ -426,6 +452,7 @@ export function Shell({
           guestOnly={guestOnly || kind === 'respondent'}
           guestActions={!inWorkspace && kind !== 'respondent'}
           homeTo={kind === 'respondent' ? null : homeTo}
+          workspaceAccount={inWorkspace && Boolean(activeSession)}
         />
       )}
 
