@@ -19,7 +19,7 @@ import {
   organizations,
 } from './fixtures/records';
 import * as api from './api';
-import type { AdminStats, ChartRange, DataRequest, SurveyScope } from './api';
+import type { AdminStats, ChartRange, DataRequest, OrgStats, SurveyScope } from './api';
 import type {
   Account,
   AccessGrant,
@@ -116,6 +116,9 @@ export interface Snapshot {
   integrationNote: string;
   stats: AdminStats | null;
   statsError: string | null;
+  /** Statistik ringkasan organisasi; `null` sampai pemuatan pertama berhasil. */
+  orgStats: OrgStats | null;
+  orgStatsError: string | null;
   org: OrgWorkspace | null;
   orgError: string | null;
   dataRequests: DataRequest[] | null;
@@ -134,6 +137,10 @@ let statsRequest = 0;
 let org: OrgWorkspace | null = null;
 let orgError: string | null = null;
 let orgRequest = 0;
+let orgStatsData: OrgStats | null = null;
+let orgStatsError: string | null = null;
+/** Nomor permintaan statistik organisasi terakhir; respons rentang lama tidak boleh menimpa UI. */
+let orgStatsRequest = 0;
 let dataRequestList: DataRequest[] | null = null;
 let dataRequestsError: string | null = null;
 let dataRequestsRequest = 0;
@@ -170,6 +177,8 @@ function buildSnapshot(): Snapshot {
     integrationNote,
     stats,
     statsError,
+    orgStats: orgStatsData,
+    orgStatsError,
     org,
     orgError,
     dataRequests: dataRequestList,
@@ -380,6 +389,9 @@ export async function signOut(): Promise<void> {
     stats = null;
     statsError = null;
     statsRequest += 1;
+    orgStatsData = null;
+    orgStatsError = null;
+    orgStatsRequest += 1;
     adminData = null;
     emit();
   }
@@ -520,6 +532,31 @@ export async function replayEvent(eventId: string): Promise<IntegrationEvent | n
     if (updated) patchIntegrationEvent(updated);
     throw error;
   }
+}
+
+/**
+ * Statistik ringkasan organisasi untuk rentang terpilih. Data dibuang saat memuat agar angka
+ * rentang lama tidak tampil sebagai angka rentang baru (pola yang sama dengan `loadAdminStats`).
+ */
+export async function loadOrgStats(range: ChartRange = '30d'): Promise<void> {
+  const request = ++orgStatsRequest;
+  orgStatsData = null;
+  orgStatsError = null;
+  emit();
+  try {
+    const next = await api.orgStats(range);
+    if (request !== orgStatsRequest) return;
+    orgStatsData = next;
+  } catch (cause) {
+    if (request !== orgStatsRequest) return;
+    orgStatsError = cause instanceof Error ? cause.message : 'Ringkasan organisasi tidak dapat dimuat.';
+  }
+  emit();
+}
+
+/** Dipanggil saat layar dilepas; respons yang tiba setelahnya tidak boleh mengubah state. */
+export function cancelOrgStatsLoad(): void {
+  orgStatsRequest += 1;
 }
 
 export async function loadAdminStats(range: ChartRange = '30d'): Promise<void> {

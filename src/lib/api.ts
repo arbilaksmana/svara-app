@@ -521,6 +521,25 @@ export async function adminStats(range: ChartRange = '30d'): Promise<AdminStats>
   return call<AdminStats>(`/admin/stats?range=${range}`);
 }
 
+/** Statistik lingkup organisasi sesi; tidak memuat data organisasi lain. */
+export interface OrgStats {
+  surveys: number;
+  published: number;
+  drafts: number;
+  responses: number;
+  /** Akun aktif yang terikat organisasi sesi. */
+  members: number;
+  /** Persetujuan yang menunggu tinjauan operator (status bukti `self_attested`). */
+  evidencePending: number;
+  /** Deret agregat respons lingkup organisasi, kunci sama dengan `AdminStats.chart`. */
+  chart: Array<{ point: string; responses: number }>;
+  perSurvey: Array<{ id: string; title: string; status: string; responses: number }>;
+}
+
+export async function orgStats(range: ChartRange = '30d'): Promise<OrgStats> {
+  return call<OrgStats>(`/org/stats?range=${range}`);
+}
+
 export interface PublicContextData {
   kind: 'public' | 'invitation';
   isPublicLink: boolean;

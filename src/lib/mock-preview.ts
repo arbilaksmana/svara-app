@@ -4,7 +4,7 @@
  * tanpa backend/DB/login. Tidak dipakai pada build normal; nilai default mati.
  * Berkas ini hanya impor sisi klien; modul data preview ada di mock-preview-client.ts.
  */
-import type { AdminStats, ChartRange } from './api';
+import type { AdminStats, ChartRange, OrgStats } from './api';
 import { MOCK_ACCOUNT, MOCK_BOOTSTRAP, MOCK_DATA_REQUESTS, MOCK_PLATFORM_PROFILE } from './mock-preview-client';
 
 export const MOCK_STATS: Omit<AdminStats, 'chart'> = {
@@ -94,6 +94,24 @@ export function mockResponse(path: string, method: string): unknown | null {
     const range: ChartRange =
       requested === 'today' || requested === '7d' || requested === '30d' || requested === '6m' ? requested : '30d';
     return { ...MOCK_STATS, chart: chartForRange(range) };
+  }
+  const orgStatsPath = /^\/org\/stats(?:\?range=([^&]*))?$/.exec(path);
+  if (orgStatsPath) {
+    const requested = orgStatsPath[1];
+    const range: ChartRange =
+      requested === 'today' || requested === '7d' || requested === '30d' || requested === '6m' ? requested : '30d';
+    // Mode preview tidak punya sesi organisasi nyata; angka memakai potongan MOCK_STATS.
+    const orgMock: OrgStats = {
+      surveys: MOCK_STATS.surveys,
+      published: MOCK_STATS.surveys - 1,
+      drafts: 1,
+      responses: MOCK_STATS.responses,
+      members: 3,
+      evidencePending: 1,
+      chart: chartForRange(range),
+      perSurvey: MOCK_STATS.perSurvey.map((row) => ({ id: row.id, title: row.title, status: 'published', responses: row.responses })),
+    };
+    return orgMock;
   }
   if (path === '/auth/logout' && method === 'POST') return {};
   if (path === '/admin/requests' || path === '/admin/data-requests') return MOCK_DATA_REQUESTS;
