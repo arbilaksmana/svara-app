@@ -55,6 +55,7 @@ export const ROUTE_STATES: Record<RouteId, readonly StateCode[]> = {
   'admin-org-data-requests': ['default', 'empty', 'loading', 'error', 'validation', 'permission-denied', 'success'],
   privacy: ['default', 'loading', 'error'],
   terms: ['default', 'loading', 'error'],
+  'integration-docs': ['default'],
   notfound: ['default'],
 };
 
