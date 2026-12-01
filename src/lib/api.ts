@@ -492,15 +492,28 @@ export async function getOrgDataRequests(): Promise<DataRequest[]> {
   return call<DataRequest[]>('/org/data-requests');
 }
 
+export interface OrgPendingCounts {
+  evidencePending: number;
+  dataRequestsPending: number;
+}
+
+export const ORG_PENDING_EVENT = 'svara:org-pending-changed';
+
+function signalOrgPendingChanged(): void {
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(ORG_PENDING_EVENT));
+}
+
 export async function updateOrgDataRequest(id: string, input: DataRequestUpdate): Promise<DataRequest> {
-  return call<DataRequest>(`/org/data-requests/${encodeURIComponent(id)}`, {
+  const result = await call<DataRequest>(`/org/data-requests/${encodeURIComponent(id)}`, {
     method: 'PATCH',
     body: input,
   });
+  signalOrgPendingChanged();
+  return result;
 }
 
-export async function getOrgPendingCounts(): Promise<{ evidencePending: number; dataRequestsPending: number }> {
-  return call<{ evidencePending: number; dataRequestsPending: number }>('/org/pending-counts');
+export async function getOrgPendingCounts(): Promise<OrgPendingCounts> {
+  return call<OrgPendingCounts>('/org/pending-counts');
 }
 
 /** Server menolak status `handled` tanpa `response_channel` (422 `response_evidence_required`). */
@@ -842,10 +855,23 @@ export function orgAuditExportUrl(): string {
 
 /* ---------- Moderasi bukti pendukung (org_admin) ---------- */
 
-export async function listOrgGuardianEvidence(status = 'self_attested'): Promise<OrgGuardianEvidence[]> {
-  return (await call<{ evidence: OrgGuardianEvidence[] }>(
+export interface OrgEvidenceCounts {
+  self_attested: number;
+  verified: number;
+  rejected: number;
+  pending: number;
+  all: number;
+}
+
+export interface OrgGuardianEvidenceList {
+  evidence: OrgGuardianEvidence[];
+  counts: OrgEvidenceCounts;
+}
+
+export async function listOrgGuardianEvidence(status = 'self_attested'): Promise<OrgGuardianEvidenceList> {
+  return call<OrgGuardianEvidenceList>(
     `/org/guardian-evidence?status=${encodeURIComponent(status)}`,
-  )).evidence;
+  );
 }
 
 export async function reviewOrgGuardianEvidence(
@@ -853,10 +879,12 @@ export async function reviewOrgGuardianEvidence(
   decision: 'verified' | 'rejected',
   note?: string,
 ): Promise<OrgGuardianEvidence> {
-  return (await call<{ evidence: OrgGuardianEvidence }>(
+  const result = (await call<{ evidence: OrgGuardianEvidence }>(
     `/org/guardian-evidence/${encodeURIComponent(consentId)}`,
     { method: 'PATCH', body: { decision, note: note?.trim() || undefined } },
   )).evidence;
+  signalOrgPendingChanged();
+  return result;
 }
 
 /** Unduhan ber-sesi: route memeriksa org_admin dan lingkup organisasi sebelum menyajikan berkas. */

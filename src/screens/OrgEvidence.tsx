@@ -40,6 +40,7 @@ import {
   guardianEvidenceFileUrl,
   listOrgGuardianEvidence,
   reviewOrgGuardianEvidence,
+  type OrgEvidenceCounts,
 } from '../lib/api';
 import { GUARDIAN_EVIDENCE_STATUS_LABEL, GUARDIAN_EVIDENCE_STATUS_TONE } from '../lib/labels';
 import { Check } from 'runeicons-react/icons/Check';
@@ -236,11 +237,18 @@ function evidenceColumns(
   ];
 }
 
-export function OrgEvidencePage() {
+export interface OrgEvidencePageProps {
+  initialEvidence?: OrgGuardianEvidence[];
+  initialCounts?: OrgEvidenceCounts;
+}
+
+export function OrgEvidencePage(props: OrgEvidencePageProps) {
+  const { initialEvidence, initialCounts } = props;
   const notify = useToast();
   const { state } = useScreenState('admin-org-evidence');
   const [filter, setFilter] = useState<EvidenceFilter>('self_attested');
-  const [rows, setRows] = useState<OrgGuardianEvidence[] | null>(null);
+  const [rows, setRows] = useState<OrgGuardianEvidence[] | null>(initialEvidence ?? null);
+  const [counts, setCounts] = useState<OrgEvidenceCounts | null>(initialCounts ?? null);
   const [error, setError] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState(0);
   const [target, setTarget] = useState<{ row: OrgGuardianEvidence; decision: Decision } | null>(null);
@@ -252,8 +260,11 @@ export function OrgEvidencePage() {
     setRows(null);
     setError(null);
     void listOrgGuardianEvidence(filter)
-      .then((evidence) => {
-        if (!cancelled) setRows(evidence);
+      .then((result) => {
+        if (!cancelled) {
+          setRows(result.evidence);
+          setCounts(result.counts);
+        }
       })
       .catch((loadError: unknown) => {
         if (cancelled) return;
@@ -286,18 +297,21 @@ export function OrgEvidencePage() {
       .finally(() => setBusy(false));
   };
 
+  const labelWithCount = (option: (typeof FILTERS)[number]) =>
+    counts ? `${option.label} (${counts[option.value]})` : option.label;
+
   const statusFilter = (
     <Select
       value={filter}
       onValueChange={(value) => setFilter(value as EvidenceFilter)}
     >
       <SelectTrigger aria-label="Filter status bukti" className="w-48">
-        <SelectValue>{FILTERS.find((option) => option.value === filter)?.label}</SelectValue>
+        <SelectValue>{labelWithCount(FILTERS.find((option) => option.value === filter)!)}</SelectValue>
       </SelectTrigger>
       <SelectContent>
         {FILTERS.map((option) => (
           <SelectItem key={option.value} value={option.value}>
-            {option.label}
+            {labelWithCount(option)}
           </SelectItem>
         ))}
       </SelectContent>

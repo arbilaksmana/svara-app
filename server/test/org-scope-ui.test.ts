@@ -66,6 +66,43 @@ async function hydrate(account: Account & { email: string }, mock: TestContext['
   await store.refreshBootstrap();
 }
 
+async function hydrateOrgWorkspace(mock: TestContext['mock']): Promise<void> {
+  const data: BootstrapData = {
+    account: ORG_X_ADMIN,
+    surveys: ALL_SURVEYS,
+    versions: ALL_SURVEYS.map((s) => ({ ...baseVersion, id: `v_${s.id}`, survey_id: s.id, status: 'published' as const })),
+    profiles: [], notices: [], surveyProfiles: {}, questions: [], options: [], invitations: [], publicLinks: [], assignments: [],
+    settings: {}, grants: [], accounts: [], organizations: [], auditLogs: [], integrationEvents: [], dataRequests: [],
+    serverTime: '2026-11-21T00:00:00Z',
+  };
+  const memberRows = [
+    { id: 'u_lain', email: 'lain@svara.local', display_name: 'Lina Pemilik', role: 'creator', status: 'active', created_at: '2026-11-01T00:00:00Z' },
+    { id: CREATOR.id, email: CREATOR.email, display_name: CREATOR.display_name, role: 'creator', status: 'active', created_at: '2026-11-01T00:00:00Z' },
+    { id: ORG_X_ADMIN.id, email: ORG_X_ADMIN.email, display_name: ORG_X_ADMIN.display_name, role: 'org_admin', status: 'active', created_at: '2026-11-01T00:00:00Z' },
+  ];
+  mock.method(globalThis, 'fetch', async (input: unknown) => {
+    const url = String(input);
+    if (url.includes('/org/profile')) {
+      return Response.json({
+        data: {
+          source: 'organization',
+          profile: {
+            id: 'org_x', organization_name: 'Org X', organization_type: 'organization', policy_url: '/privacy', terms_url: '/terms',
+            retention_days: null, data_request_contact: null, cross_border_transfer: 0, notice_version: '1.0',
+          },
+          notices: [],
+        },
+      });
+    }
+    if (url.includes('/org/members')) return Response.json({ data: { members: memberRows } });
+    if (url.includes('/org/invitations')) return Response.json({ data: { invitations: [], ttl_days: 30 } });
+    if (url.includes('/org/audit')) return Response.json({ data: { rows: [] } });
+    return Response.json({ data });
+  });
+  await store.refreshBootstrap();
+  await store.loadOrgWorkspace();
+}
+
 function row(html: string, title: string): string {
   const match = [...html.matchAll(/<tr\b[^>]*>[\s\S]*?<\/tr>/g)].find(([markup]) => markup.includes(title));
   assert.ok(match, `Daftar harus menampilkan ${title}`);
@@ -130,6 +167,21 @@ test('ORS-02e: daftar survei org_admin menawarkan salin tanpa kontrol pembuatan 
   assert.match(orgRow, /Buka editor/);
   assert.match(orgRow, /Salin survei/);
   assert.doesNotMatch(html, /Lingkup draf baru|Buat draf baru|Hanya creator dapat membuat survei/);
+});
+
+test('ORS-02f: survei milik anggota lain menampilkan nama pemiliknya, bukan klaim "Anda"', async (t) => {
+  await hydrateOrgWorkspace(t.mock);
+  const html = render(createElement(OrgSurveysPage));
+  const orgRow = row(html, IN_ORG_X.title);
+  assert.match(orgRow, /Lina Pemilik/);
+  assert.doesNotMatch(orgRow, />Anda</);
+  store.cancelOrgWorkspaceLoad();
+});
+
+test('ORS-02g: filter status daftar survei organisasi menampilkan hitungan dari data termuat', async (t) => {
+  await hydrate(ORG_X_ADMIN, t.mock);
+  const html = render(createElement(OrgSurveysPage));
+  assert.match(html, /Semua \(5\)/);
 });
 
 test('ORS-02b: org_admin organisasi X tidak mendapat tombol kelola di survei organisasi Y', async (t) => {

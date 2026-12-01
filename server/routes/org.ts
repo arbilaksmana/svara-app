@@ -930,6 +930,7 @@ orgRouter.get('/org/guardian-evidence', async (req: AuthedRequest, res: Response
         `SELECT ${EVIDENCE_COLUMNS}
            FROM consent_records cr JOIN surveys s ON s.id = cr.survey_id
           WHERE s.organization_id = ?
+            AND cr.guardian_evidence_status IN ('self_attested', 'verified', 'rejected', 'pending')
           ORDER BY cr.recorded_at DESC, cr.id DESC LIMIT ${EVIDENCE_LIST_LIMIT}`,
         organizationId,
       )
@@ -941,8 +942,32 @@ orgRouter.get('/org/guardian-evidence', async (req: AuthedRequest, res: Response
         organizationId,
         requested,
       );
+    const aggregate = await get<{
+      self_attested: number;
+      verified: number;
+      rejected: number;
+      pending: number;
+      total: number;
+    }>(
+      `SELECT
+         COUNT(*) FILTER (WHERE cr.guardian_evidence_status = 'self_attested')::int AS self_attested,
+         COUNT(*) FILTER (WHERE cr.guardian_evidence_status = 'verified')::int AS verified,
+         COUNT(*) FILTER (WHERE cr.guardian_evidence_status = 'rejected')::int AS rejected,
+         COUNT(*) FILTER (WHERE cr.guardian_evidence_status = 'pending')::int AS pending,
+         COUNT(*) FILTER (WHERE cr.guardian_evidence_status IN ('self_attested', 'verified', 'rejected', 'pending'))::int AS total
+       FROM consent_records cr JOIN surveys s ON s.id = cr.survey_id
+       WHERE s.organization_id = ?`,
+      organizationId,
+    );
+    const counts = {
+      self_attested: aggregate?.self_attested ?? 0,
+      verified: aggregate?.verified ?? 0,
+      rejected: aggregate?.rejected ?? 0,
+      pending: aggregate?.pending ?? 0,
+      all: aggregate?.total ?? 0,
+    };
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ data: { evidence: rows.map(withFileFlag) } });
+    res.json({ data: { evidence: rows.map(withFileFlag), counts } });
   } catch (error) {
     sendError(res, error);
   }
