@@ -1,3 +1,4 @@
+import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import type { Response } from 'express';
 import { all, get, nowIso, run, withTx } from '../db.ts';
@@ -18,6 +19,7 @@ import {
   pathParam,
   rejectSelfGrant,
   sendError,
+  sha256Hex,
 } from '../http.ts';
 
 interface AccountRow {
@@ -80,6 +82,126 @@ async function activeSuperAdmins(): Promise<number> {
       )
     )?.count ?? 0
   );
+}
+
+interface IntegrationTokenRow {
+  id: string;
+  consumer: string | null;
+  organization_id: string | null;
+  survey_id: string | null;
+  organization_name: string | null;
+  survey_title: string | null;
+  expires_at: string | null;
+  created_at: string | null;
+  revoked_at: string | null;
+}
+
+interface IntegrationTokenResponse {
+  id: string;
+  consumer: string;
+  organization_id: string | null;
+  survey_id: string | null;
+  organization_name: string | null;
+  survey_title: string | null;
+  scope_type: 'organization' | 'survey';
+  scope_id: string;
+  scope_name: string;
+  expires_at: string | null;
+  created_at: string | null;
+  revoked_at: string | null;
+  status: 'active' | 'revoked' | 'expired';
+}
+
+const LEGACY_INTEGRATION_CONSUMER_LABEL = 'layanan-integrasi';
+
+const INTEGRATION_TOKEN_SELECT = `
+  SELECT t.id, t.consumer, t.organization_id, t.survey_id,
+         o.name AS organization_name, s.title AS survey_title,
+         t.expires_at, t.created_at, t.revoked_at
+    FROM integration_token_scopes t
+    LEFT JOIN organizations o ON o.id = t.organization_id
+    LEFT JOIN surveys s ON s.id = t.survey_id
+`;
+
+function hasControlChars(text: string): boolean {
+  for (const char of text) {
+    const code = char.codePointAt(0) ?? 0;
+    if (code <= 31 || code === 127) return true;
+  }
+  return false;
+}
+
+function integrationTokenConsumer(raw: unknown): string {
+  const consumer = asString(raw ?? '', 'consumer', 120);
+  if (!consumer) fail(422, 'validation_error', 'consumer wajib diisi.', { field: 'consumer' });
+  if (hasControlChars(consumer)) {
+    fail(422, 'validation_error', 'consumer tidak boleh memuat karakter kontrol.', { field: 'consumer' });
+  }
+  return consumer;
+}
+
+function optionalIntegrationScopeId(raw: unknown, field: string): string | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  return asString(raw, field, 200) || null;
+}
+
+/** Sama dengan parser CLI: tanggal saja berarti akhir hari UTC; waktu wajib membawa zona. */
+const INTEGRATION_TOKEN_EXPIRY = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(?:Z|[+-](\d{2}):(\d{2})))?$/;
+const INTEGRATION_TOKEN_EXPIRY_ERROR = 'expires_at harus tanggal YYYY-MM-DD atau tanggal-waktu ISO-8601 dengan zona waktu.';
+
+function integrationTokenExpiry(raw: unknown): string | null {
+  if (raw === undefined || raw === null || raw === '') return null;
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  const match = INTEGRATION_TOKEN_EXPIRY.exec(value);
+  if (!match) fail(422, 'validation_error', INTEGRATION_TOKEN_EXPIRY_ERROR, { field: 'expires_at' });
+  const part = (index: number) => Number(match[index] ?? 0);
+  const day = new Date(Date.UTC(part(1), part(2) - 1, part(3)));
+  const real =
+    day.getUTCFullYear() === part(1) && day.getUTCMonth() === part(2) - 1 && day.getUTCDate() === part(3) &&
+    part(4) <= 23 && part(5) <= 59 && part(6) <= 59 && part(7) <= 23 && part(8) <= 59;
+  const at = Date.parse(match[4] === undefined ? `${value}T23:59:59.000Z` : value);
+  if (!real || Number.isNaN(at)) fail(422, 'validation_error', INTEGRATION_TOKEN_EXPIRY_ERROR, { field: 'expires_at' });
+  if (at <= Date.now()) {
+    fail(422, 'validation_error', 'expires_at harus di masa depan.', { field: 'expires_at' });
+  }
+  return new Date(at).toISOString();
+}
+
+function integrationTokenExpired(expiresAt: string | null, now = Date.now()): boolean {
+  if (expiresAt === null) return false;
+  const at = Date.parse(expiresAt);
+  return !Number.isFinite(at) || at <= now;
+}
+
+function serializeIntegrationToken(row: IntegrationTokenRow): IntegrationTokenResponse {
+  const scopeType = row.organization_id ? 'organization' : 'survey';
+  const scopeId = row.organization_id ?? row.survey_id ?? '';
+  const scopeName = row.organization_id ? row.organization_name : row.survey_title;
+  return {
+    id: row.id,
+    consumer: row.consumer?.trim() || LEGACY_INTEGRATION_CONSUMER_LABEL,
+    organization_id: row.organization_id,
+    survey_id: row.survey_id,
+    organization_name: row.organization_name,
+    survey_title: row.survey_title,
+    scope_type: scopeType,
+    scope_id: scopeId,
+    scope_name: scopeName ?? scopeId,
+    expires_at: row.expires_at,
+    created_at: row.created_at,
+    revoked_at: row.revoked_at,
+    status: row.revoked_at ? 'revoked' : integrationTokenExpired(row.expires_at) ? 'expired' : 'active',
+  };
+}
+
+function integrationTokenAuditMetadata(row: IntegrationTokenResponse): Record<string, unknown> {
+  return {
+    consumer: row.consumer,
+    scope_type: row.scope_type,
+    scope_id: row.scope_id,
+    scope_name: row.scope_name,
+    expires_at: row.expires_at,
+  };
 }
 
 adminRouter.get('/admin/accounts', async (req: AuthedRequest, res: Response) => {
@@ -762,6 +884,95 @@ adminRouter.get('/admin/audit', async (req: AuthedRequest, res: Response) => {
     const limit = parseLimit(req.query.limit, 100, 500);
     const rows = await all<{ object: string; metadata: string | null }>('SELECT * FROM audit_logs ORDER BY at DESC LIMIT ?', limit);
     res.json({ data: rows.map(redactAuditRow) });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+adminRouter.get('/admin/integration/tokens', async (_req: AuthedRequest, res: Response) => {
+  try {
+    const rows = await all<IntegrationTokenRow>(
+      `${INTEGRATION_TOKEN_SELECT} ORDER BY t.created_at DESC NULLS LAST, t.id`,
+    );
+    res.json({ data: { tokens: rows.map(serializeIntegrationToken) } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+adminRouter.post('/admin/integration/tokens', async (req: AuthedRequest, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const consumer = integrationTokenConsumer(body.consumer);
+    const organizationId = optionalIntegrationScopeId(body.organization_id, 'organization_id');
+    const surveyId = optionalIntegrationScopeId(body.survey_id, 'survey_id');
+    if ((organizationId === null) === (surveyId === null)) {
+      fail(422, 'validation_error', 'Pilih tepat satu cakupan: organization_id atau survey_id.', {
+        field: 'scope',
+      });
+    }
+    const expiresAt = integrationTokenExpiry(body.expires_at);
+
+    if (organizationId) {
+      const organization = await get<{ id: string }>('SELECT id FROM organizations WHERE id = ?', organizationId);
+      if (!organization) fail(422, 'unknown_organization', 'Organisasi cakupan tidak ditemukan.');
+    }
+    if (surveyId) {
+      const survey = await get<{ id: string }>('SELECT id FROM surveys WHERE id = ?', surveyId);
+      if (!survey) fail(422, 'survey_not_found', 'Survei cakupan tidak ditemukan.');
+    }
+
+    const token = randomBytes(32).toString('base64url');
+    const createdAt = nowIso();
+    const inserted = await withTx(async () => {
+      const row = await get<{ id: string }>(
+        `INSERT INTO integration_token_scopes (token_hash, organization_id, survey_id, expires_at, created_at, consumer)
+         VALUES (?, ?, ?, ?, ?, ?)
+         RETURNING id`,
+        sha256Hex(token),
+        organizationId,
+        surveyId,
+        expiresAt,
+        createdAt,
+        consumer,
+      );
+      if (!row) throw new Error('Penerbitan token integrasi tidak mengembalikan identitas baris.');
+      const stored = await get<IntegrationTokenRow>(`${INTEGRATION_TOKEN_SELECT} WHERE t.id = ?`, row.id);
+      if (!stored) throw new Error('Token integrasi yang baru diterbitkan tidak dapat dibaca kembali.');
+      await audit(req, 'Terbitkan token integrasi', row.id, 'berhasil', integrationTokenAuditMetadata(serializeIntegrationToken(stored)));
+      return row;
+    });
+
+    const stored = await get<IntegrationTokenRow>(`${INTEGRATION_TOKEN_SELECT} WHERE t.id = ?`, inserted.id);
+    if (!stored) throw new Error('Token integrasi yang baru diterbitkan tidak dapat dibaca kembali.');
+    // Token mentah hanya ada pada respons penerbitan ini; basis data dan respons daftar hanya memakai hash/identitas baris.
+    res.status(201).json({ data: { credential: serializeIntegrationToken(stored), token } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+adminRouter.post('/admin/integration/tokens/:id/revoke', async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = pathParam(req, 'id');
+    const existing = await get<IntegrationTokenRow>(`${INTEGRATION_TOKEN_SELECT} WHERE t.id = ?`, id);
+    if (!existing) fail(404, 'integration_token_not_found', 'Token integrasi tidak ditemukan.');
+
+    const revokedAt = nowIso();
+    const updated = await withTx(async () => {
+      const count = await run(
+        'UPDATE integration_token_scopes SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL',
+        revokedAt,
+        id,
+      );
+      if (count === 0) fail(409, 'integration_token_already_revoked', 'Token integrasi sudah dicabut.');
+      const stored = await get<IntegrationTokenRow>(`${INTEGRATION_TOKEN_SELECT} WHERE t.id = ?`, id);
+      if (!stored) throw new Error('Token integrasi yang dicabut tidak dapat dibaca kembali.');
+      const credential = serializeIntegrationToken(stored);
+      await audit(req, 'Cabut token integrasi', id, 'berhasil', integrationTokenAuditMetadata(credential));
+      return credential;
+    });
+    res.json({ data: { ok: true, credential: updated } });
   } catch (error) {
     sendError(res, error);
   }

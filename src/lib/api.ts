@@ -15,6 +15,7 @@ import type {
   AuditLog,
   DeploymentProfile,
   IntegrationEvent,
+  IntegrationTokenCredential,
   Invitation,
   Notice,
   PublicLink,
@@ -140,6 +141,36 @@ export interface IntegrationEventPage {
 export async function fetchIntegrationEvents(cursor?: string): Promise<IntegrationEventPage> {
   const query = cursor ? `?cursor=${encodeURIComponent(cursor)}` : '';
   return call<IntegrationEventPage>(`/admin/integration${query}`);
+}
+
+export interface IntegrationTokenIssueInput {
+  consumer: string;
+  organization_id: string | null;
+  survey_id: string | null;
+  expires_at: string | null;
+}
+
+export async function fetchIntegrationTokens(): Promise<{ tokens: IntegrationTokenCredential[] }> {
+  return call<{ tokens: IntegrationTokenCredential[] }>('/admin/integration/tokens');
+}
+
+/** Token mentah hanya ada pada respons ini; jangan menyimpannya di store atau mengirimnya ulang. */
+export async function issueIntegrationToken(
+  input: IntegrationTokenIssueInput,
+): Promise<{ credential: IntegrationTokenCredential; token: string }> {
+  return call<{ credential: IntegrationTokenCredential; token: string }>('/admin/integration/tokens', {
+    method: 'POST',
+    body: input,
+  });
+}
+
+export async function revokeIntegrationToken(
+  id: string,
+): Promise<{ ok: boolean; credential: IntegrationTokenCredential }> {
+  return call<{ ok: boolean; credential: IntegrationTokenCredential }>(
+    `/admin/integration/tokens/${encodeURIComponent(id)}/revoke`,
+    { method: 'POST' },
+  );
 }
 
 export async function me(): Promise<{ account: (Account & { email: string }) | null }> {

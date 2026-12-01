@@ -134,7 +134,7 @@ async function requireIntegrationCredential(req: Request): Promise<IntegrationCr
     fail(401, 'unauthenticated_service', 'Kredensial layanan tidak valid.');
   }
   const scope = await get<IntegrationTokenScope>(
-    'SELECT organization_id, survey_id, expires_at, consumer FROM integration_token_scopes WHERE token_hash = ?',
+    'SELECT organization_id, survey_id, expires_at, consumer FROM integration_token_scopes WHERE token_hash = ? AND revoked_at IS NULL',
     sha256Hex(token),
   );
   if (!scope) {

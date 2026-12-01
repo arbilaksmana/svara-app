@@ -96,6 +96,7 @@ import { LogOut } from "runeicons-react/icons/LogOut";
 import { Eye } from "runeicons-react/icons/Eye";
 import { EyeClosed } from "runeicons-react/icons/EyeClosed";
 import { Trash2 } from "runeicons-react/icons/Trash2";
+import { Copy } from "runeicons-react/icons/Copy";
 import { withIconClass } from "../components/rune-icon";
 import {
   cancelAdminStatsLoad,
@@ -127,7 +128,10 @@ import {
   getPlatformProfile,
   savePlatformProfile,
   fetchIntegrationEvents,
+  fetchIntegrationTokens,
   integrationEventFromApiError,
+  issueIntegrationToken,
+  revokeIntegrationToken,
   updateDataRequest,
   type AdminStats,
   type ChartRange,
@@ -153,6 +157,8 @@ import type {
   AuditOutcome,
   EventStatus,
   IntegrationEvent,
+  IntegrationTokenCredential,
+  IntegrationTokenStatus,
   OrganizationSummary,
   OrganizationType,
 } from "../lib/types";
@@ -173,6 +179,7 @@ const EyeClosedIcon = withIconClass(EyeClosed);
 const OrganizationsIcon = withIconClass(Group);
 const PendingIcon = withIconClass(Clock);
 const TrashIcon = withIconClass(Trash2);
+const CopyIcon = withIconClass(Copy);
 
 /**
  * Dialog modal bawaan browser: fokus terperangkap, Esc menutup, dan latar
@@ -3518,6 +3525,410 @@ function EventStatusSelect({
   );
 }
 
+const INTEGRATION_TOKEN_STATUS_LABEL: Record<IntegrationTokenStatus, string> = {
+  active: "Aktif",
+  revoked: "Dicabut",
+  expired: "Kedaluwarsa",
+};
+
+const INTEGRATION_TOKEN_STATUS_VARIANT: Record<IntegrationTokenStatus, "success" | "danger" | "warning"> = {
+  active: "success",
+  revoked: "danger",
+  expired: "warning",
+};
+
+type IssuedIntegrationToken = {
+  credential: IntegrationTokenCredential;
+  token: string;
+};
+
+type IntegrationTokenScopeType = "organization" | "survey";
+
+function IntegrationTokenStatusBadge({ status }: { status: IntegrationTokenStatus }) {
+  return (
+    <Badge variant={INTEGRATION_TOKEN_STATUS_VARIANT[status]}>
+      {INTEGRATION_TOKEN_STATUS_LABEL[status]}
+    </Badge>
+  );
+}
+
+function integrationTokenExpiryText(credential: IntegrationTokenCredential): string {
+  if (!credential.expires_at) return "Tanpa batas";
+  return `${formatWIBDate(credential.expires_at)} · ${formatWIBTime(credential.expires_at)}`;
+}
+
+function integrationTokenColumns({
+  revokeBusyId,
+  onRevoke,
+}: {
+  revokeBusyId: string | null;
+  onRevoke: (credential: IntegrationTokenCredential) => void;
+}): ColumnDef<IntegrationTokenCredential>[] {
+  return [
+    {
+      accessorKey: "consumer",
+      header: "Consumer",
+      cell: ({ row }) => (
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="font-bold text-foreground">{row.original.consumer}</span>
+          <Code>{row.original.id}</Code>
+        </div>
+      ),
+    },
+    {
+      accessorKey: "scope_name",
+      header: "Cakupan",
+      cell: ({ row }) => (
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="font-bold text-foreground">{row.original.scope_name}</span>
+          <span className="text-caption text-muted-foreground">
+            {row.original.scope_type === "organization" ? "Organisasi" : "Survei"} · {row.original.scope_id}
+          </span>
+        </div>
+      ),
+    },
+    {
+      accessorKey: "expires_at",
+      header: "Berlaku",
+      cell: ({ row }) => (
+        <div className="flex flex-col gap-1">
+          <span className="tabular-nums font-bold text-foreground">
+            {integrationTokenExpiryText(row.original)}
+          </span>
+          <span className="text-caption text-muted-foreground">
+            Dibuat {row.original.created_at ? formatWIBDate(row.original.created_at) : "—"}
+          </span>
+        </div>
+      ),
+    },
+    {
+      accessorKey: "status",
+      header: "Status",
+      cell: ({ row }) => <IntegrationTokenStatusBadge status={row.original.status} />,
+    },
+    {
+      id: "action",
+      header: "Aksi",
+      cell: ({ row }) => {
+        const credential = row.original;
+        if (credential.status !== "active") {
+          return <span className="text-caption text-muted-foreground">—</span>;
+        }
+        return (
+          <DashButton
+            variant="outline"
+            size="sm"
+            onClick={() => onRevoke(credential)}
+            disabled={revokeBusyId === credential.id}
+            aria-label={`Cabut token ${credential.consumer}`}
+          >
+            {revokeBusyId === credential.id ? "Mencabut…" : "Cabut"}
+          </DashButton>
+        );
+      },
+    },
+  ];
+}
+
+function tomorrowIsoDate(): string {
+  return new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString().slice(0, 10);
+}
+
+function IssueIntegrationTokenDialog({
+  open,
+  organizations,
+  surveys,
+  onClose,
+  onIssued,
+}: {
+  open: boolean;
+  organizations: OrganizationSummary[];
+  surveys: AdminData["surveys"];
+  onClose: () => void;
+  onIssued: (issued: IssuedIntegrationToken) => void;
+}) {
+  const [consumer, setConsumer] = useState("");
+  const [scopeType, setScopeType] = useState<IntegrationTokenScopeType>("organization");
+  const [organizationId, setOrganizationId] = useState("");
+  const [surveyId, setSurveyId] = useState("");
+  const [expiresAt, setExpiresAt] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const defaultScope: IntegrationTokenScopeType = organizations.length > 0 ? "organization" : "survey";
+    setConsumer("");
+    setScopeType(defaultScope);
+    setOrganizationId(organizations[0]?.id ?? "");
+    setSurveyId(surveys[0]?.id ?? "");
+    setExpiresAt(tomorrowIsoDate());
+    setError(null);
+    setBusy(false);
+  }, [open, organizations, surveys]);
+
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const problems: string[] = [];
+    if (!consumer.trim()) problems.push("Nama consumer wajib diisi.");
+    if (scopeType === "organization" && !organizationId) problems.push("Pilih organisasi cakupan.");
+    if (scopeType === "survey" && !surveyId) problems.push("Pilih survei cakupan.");
+    if (!expiresAt) problems.push("Tanggal kedaluwarsa wajib diisi.");
+    if (problems.length > 0) {
+      setError(problems.join(" "));
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    void issueIntegrationToken({
+      consumer: consumer.trim(),
+      organization_id: scopeType === "organization" ? organizationId : null,
+      survey_id: scopeType === "survey" ? surveyId : null,
+      expires_at: expiresAt,
+    })
+      .then(onIssued)
+      .catch((cause: unknown) => {
+        setError(cause instanceof Error ? cause.message : "Token integrasi gagal diterbitkan.");
+      })
+      .finally(() => setBusy(false));
+  };
+
+  return (
+    <FormDialog
+      open={open}
+      title="Terbitkan token integrasi"
+      description="Token hanya untuk satu consumer dan tepat satu cakupan: satu organisasi atau satu survei."
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+    >
+      <form className="mt-4 flex flex-col gap-4" onSubmit={submit}>
+        <Field
+          id="integration-token-consumer"
+          label="Nama consumer"
+          required
+          hint="Nama ini tampil pada daftar kredensial dan log audit, mis. modul-15-paud."
+        >
+          {(aria) => (
+            <Input
+              {...aria}
+              value={consumer}
+              onChange={(event) => setConsumer(event.target.value)}
+              maxLength={120}
+              autoComplete="off"
+            />
+          )}
+        </Field>
+
+        <div className="grid min-w-0 gap-3 sm:grid-cols-2">
+          <label className="flex min-w-0 flex-col gap-1 text-caption font-bold text-muted-foreground">
+            Jenis cakupan
+            <Select
+              value={scopeType}
+              onValueChange={(value) => {
+                const next = value as IntegrationTokenScopeType;
+                setScopeType(next);
+                if (next === "organization" && !organizationId) {
+                  setOrganizationId(organizations[0]?.id ?? "");
+                }
+                if (next === "survey" && !surveyId) {
+                  setSurveyId(surveys[0]?.id ?? "");
+                }
+              }}
+            >
+              <SelectTrigger aria-label="Jenis cakupan token" className="h-11 w-full min-w-0 font-normal">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="organization">Organisasi</SelectItem>
+                <SelectItem value="survey">Survei</SelectItem>
+              </SelectContent>
+            </Select>
+          </label>
+          {scopeType === "organization" ? (
+            <label className="flex min-w-0 flex-col gap-1 text-caption font-bold text-muted-foreground">
+              Organisasi
+              <Select value={organizationId} onValueChange={setOrganizationId}>
+                <SelectTrigger aria-label="Organisasi cakupan token" className="h-11 w-full min-w-0 font-normal">
+                  <SelectValue placeholder="Pilih organisasi" />
+                </SelectTrigger>
+                <SelectContent>
+                  {organizations.map((organization) => (
+                    <SelectItem key={organization.id} value={organization.id}>
+                      {organization.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </label>
+          ) : (
+            <label className="flex min-w-0 flex-col gap-1 text-caption font-bold text-muted-foreground">
+              Survei
+              <Select value={surveyId} onValueChange={setSurveyId}>
+                <SelectTrigger aria-label="Survei cakupan token" className="h-11 w-full min-w-0 font-normal">
+                  <SelectValue placeholder="Pilih survei" />
+                </SelectTrigger>
+                <SelectContent>
+                  {surveys.map((survey) => (
+                    <SelectItem key={survey.id} value={survey.id}>
+                      {survey.title}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </label>
+          )}
+        </div>
+
+        <Field
+          id="integration-token-expires-at"
+          label="Tanggal kedaluwarsa"
+          required
+          hint="Tanggal saja dipahami sebagai akhir hari UTC; pilih satu hari setelah batas terakhir pemakaian bila ragu."
+        >
+          {(aria) => (
+            <Input
+              {...aria}
+              type="date"
+              min={tomorrowIsoDate()}
+              value={expiresAt}
+              onChange={(event) => setExpiresAt(event.target.value)}
+            />
+          )}
+        </Field>
+
+        {error && (
+          <Alert variant="destructive">
+            <AlertTitle>Token belum diterbitkan</AlertTitle>
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+        <div className="flex flex-wrap justify-end gap-2">
+          <DashButton type="button" variant="outline" onClick={onClose} disabled={busy}>
+            Batal
+          </DashButton>
+          <BusyButton type="submit" loading={busy} disabled={busy}>
+            Terbitkan token
+          </BusyButton>
+        </div>
+      </form>
+    </FormDialog>
+  );
+}
+
+function IssuedIntegrationTokenDialog({
+  issued,
+  onClose,
+  notify,
+}: {
+  issued: IssuedIntegrationToken | null;
+  onClose: () => void;
+  notify: (message: string, tone?: "success" | "info" | "danger") => void;
+}) {
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [issued?.token]);
+
+  const copyToken = () => {
+    if (!issued) return;
+    if (!navigator.clipboard) {
+      notify("Token tidak dapat disalin otomatis. Salin manual dari layar ini.", "danger");
+      return;
+    }
+    void navigator.clipboard
+      .writeText(issued.token)
+      .then(() => {
+        setCopied(true);
+        notify("Token integrasi disalin ke papan klip.");
+      })
+      .catch(() => {
+        notify("Token tidak dapat disalin otomatis. Salin manual dari layar ini.", "danger");
+      });
+  };
+
+  return (
+    <FormDialog
+      open={issued !== null}
+      title="Token integrasi diterbitkan"
+      description={issued ? `${issued.credential.consumer} · ${issued.credential.scope_name}` : ""}
+      onClose={onClose}
+    >
+      {issued ? (
+        <div className="mt-4 flex flex-col gap-4">
+          <Alert variant="destructive">
+            <AlertTitle>Token ini tidak akan ditampilkan lagi.</AlertTitle>
+            <AlertDescription>
+              Salin sekarang dan simpan di secret manager. Server hanya menyimpan hash, jadi token yang hilang
+              tidak dapat dibaca ulang; Anda harus menerbitkan token baru.
+            </AlertDescription>
+          </Alert>
+          <div className="rounded-lg border border-border bg-muted p-3">
+            <code className="block break-all font-mono text-body-sm font-bold text-foreground">
+              {issued.token}
+            </code>
+          </div>
+          <div className="flex flex-wrap justify-end gap-2">
+            <DashButton type="button" variant="outline" onClick={copyToken}>
+              <CopyIcon aria-hidden="true" className="size-4" />
+              {copied ? "Tersalin" : "Salin token"}
+            </DashButton>
+            <BusyButton type="button" onClick={onClose}>
+              Selesai — token sudah saya simpan
+            </BusyButton>
+          </div>
+        </div>
+      ) : null}
+    </FormDialog>
+  );
+}
+
+function RevokeIntegrationTokenDialog({
+  target,
+  busy,
+  onClose,
+  onConfirm,
+}: {
+  target: IntegrationTokenCredential | null;
+  busy: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <FormDialog
+      open={target !== null}
+      title="Cabut token integrasi?"
+      description={target ? `${target.consumer} · ${target.scope_name}` : ""}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+    >
+      {target ? (
+        <div className="mt-4 flex flex-col gap-4">
+          <p className="text-body-sm text-muted-foreground">
+            Begitu dicabut, consumer ini <strong className="font-bold text-foreground">langsung tidak dapat mengakses
+            endpoint integrasi</strong>. Permintaan berikutnya yang memakai token tersebut ditolak sebagai kredensial
+            tidak valid.
+          </p>
+          <p className="text-body-sm text-muted-foreground">
+            Pencabutan tercatat di log audit dan tidak dapat dipulihkan. Bila akses masih diperlukan, terbitkan token
+            baru lalu pasang di layanan consumer.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <DashButton type="button" variant="outline" onClick={onClose} disabled={busy}>
+              Batal
+            </DashButton>
+            <BusyButton type="button" variant="danger" loading={busy} onClick={onConfirm}>
+              Cabut token sekarang
+            </BusyButton>
+          </div>
+        </div>
+      ) : null}
+    </FormDialog>
+  );
+}
+
 /** Kolom event integrasi; aksi ulang dinonaktifkan saat muat atau saat event itu sendiri sedang diulang. */
 function prettyPayload(raw: string | null | undefined): string {
   if (!raw) return "—";
@@ -3656,6 +4067,37 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
   const [nextCursor, setNextCursor] = useState<string | null>(data.integrationEventsNextCursor);
   const [hasMore, setHasMore] = useState(data.integrationEventsHasMore);
   const [detailEvent, setDetailEvent] = useState<IntegrationEvent | null>(null);
+  const [tokens, setTokens] = useState<IntegrationTokenCredential[]>([]);
+  const [tokensLoading, setTokensLoading] = useState(true);
+  const [tokensError, setTokensError] = useState<string | null>(null);
+  const [tokenReload, setTokenReload] = useState(0);
+  const [tokenQuery, setTokenQuery] = useState("");
+  const [issueOpen, setIssueOpen] = useState(false);
+  const [issuedToken, setIssuedToken] = useState<IssuedIntegrationToken | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<IntegrationTokenCredential | null>(null);
+  const [revokeBusyId, setRevokeBusyId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setTokensLoading(true);
+    setTokensError(null);
+    void fetchIntegrationTokens()
+      .then((page) => {
+        if (active) setTokens(page.tokens);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setTokensError(error instanceof Error ? error.message : "Kredensial integrasi gagal dimuat.");
+        }
+      })
+      .finally(() => {
+        if (active) setTokensLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [tokenReload]);
+
   const allEvents = useMemo(() => {
     const seen = new Set<string>();
     return [...integrationEvents, ...extraEvents].filter((event) => {
@@ -3707,6 +4149,47 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
     ? "Tidak ada event yang cocok dengan pencarian."
     : emptyStatus;
 
+  const tokenHaystack = (credential: IntegrationTokenCredential) =>
+    `${credential.consumer} ${credential.id} ${credential.scope_name} ${credential.scope_id} ${credential.scope_type} ${INTEGRATION_TOKEN_STATUS_LABEL[credential.status]}`;
+  const tokenNeedle = tokenQuery.trim().toLowerCase();
+  const visibleTokens = tokenNeedle
+    ? tokens.filter((credential) => tokenHaystack(credential).toLowerCase().includes(tokenNeedle))
+    : tokens;
+  const emptyTokens = tokensLoading
+    ? "Memuat kredensial integrasi…"
+    : tokenNeedle
+      ? "Tidak ada kredensial yang cocok dengan pencarian."
+      : "Belum ada token integrasi.";
+
+  const handleTokenIssued = (issued: IssuedIntegrationToken) => {
+    setTokens((current) => [
+      issued.credential,
+      ...current.filter((credential) => credential.id !== issued.credential.id),
+    ]);
+    setIssueOpen(false);
+    setIssuedToken(issued);
+  };
+
+  const confirmTokenRevoke = () => {
+    if (!revokeTarget) return;
+    const target = revokeTarget;
+    setRevokeBusyId(target.id);
+    void revokeIntegrationToken(target.id)
+      .then((result) => {
+        setTokens((current) =>
+          current.map((credential) =>
+            credential.id === target.id ? result.credential : credential,
+          ),
+        );
+        setRevokeTarget(null);
+        notify(`Token untuk ${target.consumer} dicabut. Akses integrasi consumer itu berhenti segera.`);
+      })
+      .catch((error: unknown) => {
+        notify(error instanceof Error ? error.message : "Token integrasi gagal dicabut.", "danger");
+      })
+      .finally(() => setRevokeBusyId(null));
+  };
+
   const handleReplay = (event: IntegrationEvent) => {
     setBusyEvent(event.id);
     void replayEvent(event.id)
@@ -3751,6 +4234,133 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
               ID kejadian tetap dipakai dan tidak membuat respons kedua.
             </SuccessBanner>
           )}
+          <Card>
+            <CardHeader>
+              <CardTitle>Kredensial integrasi</CardTitle>
+              <CardDescription>
+                Token layanan untuk consumer eksternal. Token mentah hanya tampil sekali saat diterbitkan;
+                daftar ini tidak memuat material token.
+              </CardDescription>
+              <CardAction>
+                <BusyButton
+                  variant="secondary"
+                  onClick={() => setIssueOpen(true)}
+                  disabled={data.organizations.length === 0 && data.surveys.length === 0}
+                >
+                  <PlusIcon aria-hidden="true" className="size-4" />
+                  Terbitkan token
+                </BusyButton>
+              </CardAction>
+            </CardHeader>
+            <CardContent>
+              {tokensError ? (
+                <ErrorState
+                  title="Kredensial integrasi gagal dimuat"
+                  detail={tokensError}
+                  action={
+                    <BusyButton variant="secondary" onClick={() => setTokenReload((value) => value + 1)}>
+                      Coba lagi
+                    </BusyButton>
+                  }
+                />
+              ) : (
+                <>
+                  <div className="hidden lg:block">
+                    <DataTable
+                      columns={integrationTokenColumns({
+                        revokeBusyId,
+                        onRevoke: setRevokeTarget,
+                      })}
+                      data={tokens}
+                      caption="Kredensial integrasi: consumer, cakupan, masa berlaku, status, dan aksi"
+                      emptyMessage={emptyTokens}
+                      compact
+                      filter={tokenQuery}
+                      onFilterChange={setTokenQuery}
+                      filterPlaceholder="Cari consumer atau cakupan"
+                      filterText={tokenHaystack}
+                    />
+                  </div>
+                  <div className="mb-3 lg:hidden">
+                    <Input
+                      type="search"
+                      value={tokenQuery}
+                      onChange={(event) => setTokenQuery(event.target.value)}
+                      placeholder="Cari consumer atau cakupan"
+                      aria-label="Cari kredensial integrasi"
+                      className="w-full"
+                    />
+                  </div>
+                  {tokensLoading ? (
+                    <p role="status" className="py-6 text-center text-body-sm text-muted-foreground lg:hidden">
+                      Memuat kredensial integrasi…
+                    </p>
+                  ) : visibleTokens.length === 0 ? (
+                    <p className="py-6 text-center text-body-sm text-muted-foreground lg:hidden">
+                      {emptyTokens}
+                    </p>
+                  ) : (
+                    <ul className="flex flex-col gap-3 lg:hidden">
+                      {visibleTokens.map((credential) => (
+                        <li
+                          key={credential.id}
+                          className="flex flex-col gap-3 rounded-lg border border-border p-3"
+                        >
+                          <div className="flex items-start justify-between gap-3">
+                            <div className="flex min-w-0 flex-col gap-1">
+                              <span className="font-bold text-foreground">{credential.consumer}</span>
+                              <Code>{credential.id}</Code>
+                            </div>
+                            <IntegrationTokenStatusBadge status={credential.status} />
+                          </div>
+                          <div className="flex flex-col gap-1 text-caption text-muted-foreground">
+                            <span className="font-bold text-foreground">{credential.scope_name}</span>
+                            <span>
+                              {credential.scope_type === "organization" ? "Organisasi" : "Survei"} · {credential.scope_id}
+                            </span>
+                            <span className="tabular-nums">Berlaku: {integrationTokenExpiryText(credential)}</span>
+                          </div>
+                          {credential.status === "active" && (
+                            <div className="flex justify-end">
+                              <DashButton
+                                variant="outline"
+                                size="sm"
+                                onClick={() => setRevokeTarget(credential)}
+                                disabled={revokeBusyId === credential.id}
+                                aria-label={`Cabut token ${credential.consumer}`}
+                              >
+                                {revokeBusyId === credential.id ? "Mencabut…" : "Cabut"}
+                              </DashButton>
+                            </div>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              )}
+            </CardContent>
+          </Card>
+
+          <IssueIntegrationTokenDialog
+            open={issueOpen}
+            organizations={data.organizations}
+            surveys={data.surveys}
+            onClose={() => setIssueOpen(false)}
+            onIssued={handleTokenIssued}
+          />
+          <IssuedIntegrationTokenDialog
+            issued={issuedToken}
+            onClose={() => setIssuedToken(null)}
+            notify={notify}
+          />
+          <RevokeIntegrationTokenDialog
+            target={revokeTarget}
+            busy={revokeTarget !== null && revokeBusyId === revokeTarget.id}
+            onClose={() => setRevokeTarget(null)}
+            onConfirm={confirmTokenRevoke}
+          />
+
           <Card>
             <CardHeader>
               <CardTitle>Event integrasi</CardTitle>
