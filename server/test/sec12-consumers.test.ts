@@ -51,7 +51,7 @@ async function request(path: string, token: string | null): Promise<Result> {
 }
 
 function surveyDataPath(surveyId: string, version = '1'): string {
-  return `/integration/survey-data?survey_id=${encodeURIComponent(surveyId)}&version=${encodeURIComponent(version)}`;
+  return `/integration/v1/survey-data?survey_id=${encodeURIComponent(surveyId)}&version=${encodeURIComponent(version)}`;
 }
 
 async function insertTokenScope(token: string, consumer: string, scope: { organizationId?: string; surveyId?: string; expiresAt?: string | null }): Promise<void> {
@@ -191,7 +191,7 @@ test('SEC-12: audit sukses dan lintas cakupan memuat consumer yang benar', async
 
 test('SEC-12: endpoint baca ke-121 per token ditolak 429', async () => {
   resetRateLimits();
-  const path = '/integration/surveys/s_demo1/assignments/a_demo01';
+  const path = '/integration/v1/surveys/s_demo1/assignments/a_demo01';
   for (let i = 0; i < 120; i += 1) {
     const result = await request(path, TOKEN_RATE);
     assert.equal(result.status, 200, `permintaan ke-${i + 1}: ${result.text}`);

@@ -106,7 +106,7 @@ async function loginCached(email: string): Promise<string> {
 const sessions = new Map<string, Promise<string>>();
 
 function surveyDataPath(surveyId: string, version = '1'): string {
-  return `/integration/survey-data?survey_id=${encodeURIComponent(surveyId)}&version=${encodeURIComponent(version)}`;
+  return `/integration/v1/survey-data?survey_id=${encodeURIComponent(surveyId)}&version=${encodeURIComponent(version)}`;
 }
 
 async function integrationGet(path: string, token: string): Promise<Result> {
