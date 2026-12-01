@@ -347,7 +347,7 @@ pnpm integration:issue -- --consumer modul-13-becraft --survey s_demo1
 
 `--consumer` wajib (1-120 karakter), dan tepat satu dari `--organization` atau `--survey` wajib dipilih. `--expires` opsional: tanggal `YYYY-MM-DD` berarti akhir hari UTC, sedangkan tanggal-waktu harus memakai zona waktu; bila diisi, nilainya harus di masa depan. Script memeriksa organisasi/survei yang dirujuk, membuat token acak kriptografis, dan hanya menyimpan SHA-256 token beserta cakupan, kedaluwarsa, dan consumer. Token mentah dicetak sekali — salin langsung ke secret manager konsumen; tidak ada cara membaca atau memutar ulang nilainya kemudian.
 
-Token tak dikenal/absen ditolak `401`, token kedaluwarsa atau bercakupan tidak sah ditolak `403`, dan survei di luar cakupan tetap disamarkan sebagai `404` seperti survei yang tidak ada. Penolakan dan keberhasilan dicatat ke audit dengan nama consumer sebagai actor tanpa token maupun hash. Kedua endpoint baca integrasi dibatasi 120 permintaan per 10 menit per token.
+Token tak dikenal/absen ditolak `401`, token kedaluwarsa atau bercakupan tidak sah ditolak `403`, dan survei di luar cakupan tetap disamarkan sebagai `404` seperti survei yang tidak ada. Penolakan dan keberhasilan dicatat ke audit dengan nama consumer sebagai actor tanpa token maupun hash. Kedua endpoint baca integrasi dibatasi 120 permintaan per 10 menit per token. Kontrak persis keempat endpoint, termasuk format `survey-data` schema_version 2 long per pertanyaan dan penyertaan teks bebas, ada di [docs/integration-api.md](docs/integration-api.md).
 
 ### Bootstrap admin
 

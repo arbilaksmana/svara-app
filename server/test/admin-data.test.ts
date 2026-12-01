@@ -118,7 +118,7 @@ const AUDIT: AuditLog[] = [
 const EVENTS: IntegrationEvent[] = [
   { id: 'ie_be1784d2ac456f40', event_id: 'ev_8b75f080e96e18ec', type: 'survey.submitted', target: 'module_13', status: 'pending', attempts: 2, at: '2026-11-22T08:00:02.000Z', simulated: true },
   // Event non-pengiriman: backend selalu menolak retry-nya, jadi tombol Ulangi harus nonaktif (regresi audit).
-  { id: 'ie_cc9d0e1f2a3b4c5d', event_id: 'ev_1c2d3e4f5a6b7c8d', type: 'survey-data.read', target: 'module_15', status: 'failed', attempts: 1, at: '2026-11-22T09:00:02.000Z', simulated: true },
+  { id: 'ie_cc9d0e1f2a3b4c5d', event_id: 'ev_1c2d3e4f5a6b7c8d', type: 'survey-data.read', target: 'module_15', status: 'failed', attempts: 1, at: '2026-11-22T09:00:02.000Z', simulated: false },
 ];
 
 const BOOTSTRAP: BootstrapData = {

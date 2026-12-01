@@ -119,7 +119,7 @@ export const accessGrants: AccessGrant[] = [
 export const integrationEvents: IntegrationEvent[] = [
   { id: 'ie_01', event_id: 'ev_demo01', type: 'survey.submitted', target: 'module_13', status: 'delivered', attempts: 1, at: '2026-11-09T05:00:02Z', simulated: true },
   { id: 'ie_02', event_id: 'ev_demo02', type: 'survey.submitted', target: 'module_13', status: 'pending', attempts: 2, at: '2026-11-09T05:04:02Z', simulated: true },
-  { id: 'ie_03', event_id: 'ev_demo03', type: 'survey-data.read', target: 'module_15', status: 'failed', attempts: 3, at: '2026-11-11T01:00:00Z', simulated: true },
+  { id: 'ie_03', event_id: 'ev_demo03', type: 'survey-data.read', target: 'module_15', status: 'failed', attempts: 3, at: '2026-11-11T01:00:00Z', simulated: false },
 ];
 
 /** Bukti kirim yang dipulihkan retry identik (PRD §6.1, AC07). */

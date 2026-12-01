@@ -303,7 +303,7 @@ test('integration events: cursor deterministik untuk timestamp kembar, invalid c
   assert.equal(payload.event?.status, 'delivered');
   assert.equal(payload.event?.attempts, 5);
 
-  await db(`INSERT INTO integration_events (id,event_id,type,target,status,attempts,at,simulated) VALUES ('zz_read','ev_zz_read','survey-data.read','module_15','failed',1,$1,1)`, [at]);
+  await db(`INSERT INTO integration_events (id,event_id,type,target,status,attempts,at,simulated) VALUES ('zz_read','ev_zz_read','survey-data.read','module_15','failed',1,$1,0)`, [at]);
   const failed = await call('/admin/integration/ev_zz_read/retry', { method: 'POST', cookie: admin });
   assert.equal(failed.status, 409, failed.text);
   const details = (failed.json as { details?: { event?: { id: string; status: string; attempts: number } } }).details;

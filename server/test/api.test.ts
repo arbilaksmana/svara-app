@@ -1798,16 +1798,22 @@ test('AC14: event integrasi, retry tanpa status palsu, dan API layanan terbatas'
   });
   assert.equal(scoped.status, 200, scoped.text);
   const scopedData = scoped.json as {
-    simulated: boolean;
+    schema_version: number;
+    free_text_included: boolean;
     pagination: { total: number; limit: number };
     columns: string[];
-    data: Array<{ answers: Array<{ question_code: string }> }>;
+    data: Array<{ question_code: string; value: number | string | null }>;
   };
-  assert.equal(scopedData.simulated, true);
+  assert.equal(scopedData.schema_version, 2);
+  assert.ok(!('simulated' in scopedData));
+  assert.ok(!('label' in scopedData));
+  assert.equal(scopedData.free_text_included, true);
   assert.equal(scopedData.pagination.limit, 2);
   assert.ok(scopedData.data.length <= 2);
-  assert.ok(!scopedData.columns.includes('text'));
-  assert.ok(!JSON.stringify(scopedData.data).includes('Perlu panduan singkat.'));
+  assert.ok(scopedData.columns.includes('value'));
+  assert.ok(scopedData.columns.includes('skipped'));
+  assert.ok(!scopedData.columns.includes('text'), 'teks bebas memakai value union, bukan kolom terpisah');
+  assert.ok(JSON.stringify(scopedData.data).includes('Perlu panduan singkat.'));
 
   const byVersionId = await call('/integration/survey-data?survey_id=s_demo1&version=v_demo1_1&limit=1', {
     auth: `Bearer ${INTEGRATION_TOKEN}`,

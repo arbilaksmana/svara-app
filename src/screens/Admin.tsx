@@ -4000,8 +4000,8 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                   <div className="min-w-0">
                     <p className="font-bold text-foreground">Konsumen data</p>
                     <p className="mt-1 text-caption text-muted-foreground">
-                      Menerima keluaran CSV wajib MVP; API masih sebatas
-                      rancangan.
+                      Menerima keluaran CSV wajib MVP dan membaca API
+                      survey-data schema_version 2.
                     </p>
                     <details className="mt-2">
                       <summary className="cursor-pointer text-caption font-bold text-foreground">
@@ -4020,7 +4020,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                       </ul>
                     </details>
                   </div>
-                  <Badge variant="secondary">Simulasi</Badge>
+                  <Badge variant="secondary">API final</Badge>
                 </li>
               </ul>
               <Separator />

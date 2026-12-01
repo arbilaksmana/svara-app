@@ -49,14 +49,6 @@ interface InvitationSummaryRow {
  */
 const PUBLISHED_ONCE = "(status = 'published' OR (status = 'closed' AND published_at IS NOT NULL))";
 
-interface ResponseRow {
-  id: string;
-  respondent_id: string;
-  submitted_at: string;
-  assignment_id: string | null;
-  version_id: string;
-}
-
 interface AnswerRow {
   response_id: string;
   question_code: string;
@@ -65,6 +57,32 @@ interface AnswerRow {
   text: string | null;
   skipped: number;
 }
+
+interface SurveyDataAnswerRow extends AnswerRow {
+  respondent_id: string;
+  submitted_at: string;
+  assignment_id: string | null;
+  version_id: string;
+}
+
+/**
+ * Kontrak v2 sengaja tidak kompatibel dengan v1: data berubah dari respons bersarang menjadi
+ * long per pertanyaan, teks bebas ikut, dan penanda simulasi dihapus. Karena konsumen v1 tidak
+ * dapat membaca shape itu tanpa perubahan, semver-ish menaikkan schema_version alih-alih
+ * mempertahankan nomor lama pada kontrak yang berbeda.
+ */
+const SURVEY_DATA_SCHEMA_VERSION = 2;
+const SURVEY_DATA_COLUMNS = [
+  'response_id',
+  'respondent_id',
+  'submitted_at',
+  'assignment_id',
+  'version_id',
+  'question_code',
+  'value',
+  'option_id',
+  'skipped',
+] as const;
 
 export const integrationRouter = Router();
 
@@ -240,16 +258,14 @@ function respondEmptySurveyData(
 ): void {
   res.setHeader('Cache-Control', 'no-store');
   res.json({
-    schema_version: 1,
-    simulated: true,
-    label: 'SIMULASI Modul 15 — bukan integrasi nyata.',
+    schema_version: SURVEY_DATA_SCHEMA_VERSION,
     survey_id: survey.id,
     survey_version: version?.number ?? null,
     survey_version_status: version?.status ?? null,
     collection_modes: ['standalone', 'integrated'],
     identity_sources: ['local', 'module_13'],
-    columns: ['response_id', 'respondent_id', 'submitted_at', 'assignment_id', 'version_id', 'question_code', 'value', 'option_id'],
-    free_text_included: false,
+    columns: [...SURVEY_DATA_COLUMNS],
+    free_text_included: true,
     pagination: { limit, offset, total: 0 },
     data: [],
   });
@@ -492,7 +508,7 @@ integrationRouter.get('/integration/survey-data', async (req: Request, res: Resp
     const where: string[] = [];
     const whereParams: string[] = [];
     if (assignment) {
-      where.push('survey_id = ?', 'assignment_id = ?');
+      where.push('r.survey_id = ?', 'r.assignment_id = ?');
       whereParams.push(survey.id, assignment.id);
       if (requested) {
         // `version` pada jalur assignment hanya filter tambahan pada versi baris respons.
@@ -501,53 +517,49 @@ integrationRouter.get('/integration/survey-data', async (req: Request, res: Resp
           respondEmptySurveyData(res, survey, version, limit, safeOffset);
           return;
         }
-        where.push('version_id = ?');
+        where.push('r.version_id = ?');
         whereParams.push(requestedVersion.id);
       }
     } else {
-      where.push('version_id = ?');
+      where.push('r.version_id = ?');
       whereParams.push(version.id);
     }
     const whereSql = where.join(' AND ');
     const total = Number(
-      (await get<{ count: number }>(`SELECT COUNT(*) AS count FROM responses WHERE ${whereSql}`, ...whereParams))
-        ?.count ?? 0,
+      (
+        await get<{ count: number }>(
+          `SELECT COUNT(*) AS count
+             FROM responses r JOIN answers a ON a.response_id = r.id
+            WHERE ${whereSql}`,
+          ...whereParams,
+        )
+      )?.count ?? 0,
     );
-    const responses = await all<ResponseRow>(
-      `SELECT id, respondent_id, submitted_at, assignment_id, version_id FROM responses WHERE ${whereSql} ORDER BY submitted_at, id LIMIT ? OFFSET ?`,
+    const answerRows = await all<SurveyDataAnswerRow>(
+      `SELECT r.id AS response_id, r.respondent_id, r.submitted_at, r.assignment_id, r.version_id,
+              a.question_code, a.option_id, a.value, a.text, a.skipped
+         FROM responses r JOIN answers a ON a.response_id = r.id
+        WHERE ${whereSql}
+        ORDER BY r.submitted_at, r.id, a.question_code
+        LIMIT ? OFFSET ?`,
       ...whereParams,
       limit,
       safeOffset,
     );
-    const ids = responses.map((row) => row.id);
-    const answers = ids.length
-      ? await all<AnswerRow>(
-          `SELECT response_id, question_code, option_id, value, text, skipped
-             FROM answers WHERE response_id IN (${ids.map(() => '?').join(',')})
-            ORDER BY question_code`,
-          ...ids,
-        )
-      : [];
-    const byResponse = new Map<string, AnswerRow[]>();
-    for (const answer of answers) {
-      const list = byResponse.get(answer.response_id) ?? [];
-      list.push(answer);
-      byResponse.set(answer.response_id, list);
-    }
     // Jalur assignment tidak memakai versi untuk memfilter; jangan catat versi yang tidak terpakai.
     const eventPayload = assignment
       ? {
           survey_id: survey.id,
           assignment_id: assignment.id,
-          version_ids: [...new Set(responses.map((row) => row.version_id))],
-          rows: responses.length,
+          version_ids: [...new Set(answerRows.map((row) => row.version_id))],
+          rows: answerRows.length,
           offset: safeOffset,
           limit,
         }
-      : { survey_id: survey.id, version_id: version.id, rows: responses.length, offset: safeOffset, limit };
+      : { survey_id: survey.id, version_id: version.id, rows: answerRows.length, offset: safeOffset, limit };
     await run(
       `INSERT INTO integration_events (id, event_id, type, target, status, attempts, at, simulated, response_id, last_error, payload)
-       VALUES (?, ?, 'survey-data.read', 'module_15', 'delivered', 1, ?, 1, NULL, NULL, ?)`,
+       VALUES (?, ?, 'survey-data.read', 'module_15', 'delivered', 1, ?, 0, NULL, NULL, ?)`,
       newId('evt'),
       newId('event'),
       nowIso(),
@@ -562,29 +574,28 @@ integrationRouter.get('/integration/survey-data', async (req: Request, res: Resp
     );
     res.setHeader('Cache-Control', 'no-store');
     res.json({
-      schema_version: 1,
-      simulated: true,
-      label: 'SIMULASI Modul 15 — bukan integrasi nyata.',
+      schema_version: SURVEY_DATA_SCHEMA_VERSION,
       survey_id: survey.id,
       survey_version: version.number,
       survey_version_status: version.status,
       collection_modes: ['standalone', 'integrated'],
       identity_sources: ['local', 'module_13'],
-      columns: ['response_id', 'respondent_id', 'submitted_at', 'assignment_id', 'version_id', 'question_code', 'value', 'option_id'],
-      free_text_included: false,
+      columns: [...SURVEY_DATA_COLUMNS],
+      free_text_included: true,
       pagination: { limit, offset: safeOffset, total },
-      data: responses.map((response) => ({
-        response_id: response.id,
-        respondent_id: response.respondent_id,
-        submitted_at: response.submitted_at,
-        assignment_id: response.assignment_id,
-        version_id: response.version_id,
-        answers: (byResponse.get(response.id) ?? []).map((answer) => ({
-          question_code: answer.question_code,
-          value: answer.value,
-          option_id: answer.option_id,
-          skipped: answer.skipped === 1,
-        })),
+      data: answerRows.map((row) => ({
+        response_id: row.response_id,
+        respondent_id: row.respondent_id,
+        submitted_at: row.submitted_at,
+        assignment_id: row.assignment_id,
+        version_id: row.version_id,
+        question_code: row.question_code,
+        // Kontrak v2 memakai satu kolom `value`: angka untuk pertanyaan beropsi, string untuk
+        // jawaban short_text, dan null bila skipped. Ini menjaga shape baris tetap sama untuk
+        // semua tipe pertanyaan; konsumen membaca tipe item dari codebook versi survei.
+        value: row.text !== null ? row.text : row.value,
+        option_id: row.option_id,
+        skipped: row.skipped === 1,
       })),
     });
   } catch (error) {

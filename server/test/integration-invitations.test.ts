@@ -25,8 +25,8 @@ interface Result {
     code?: string;
     error?: string;
     data?: unknown;
-    simulated?: boolean;
-    label?: string;
+    schema_version?: number;
+    free_text_included?: boolean;
     survey_version?: number | null;
     columns?: string[];
     pagination?: { limit: number; offset: number; total: number };
@@ -103,12 +103,14 @@ function invitationData(raw: unknown): InvitationData {
 
 function assignmentIds(body: Result['json']): Array<string | null> {
   assert.ok(body.pagination && Array.isArray(body.data));
-  return body.data.map((row) => {
+  // Kontrak v2 long per pertanyaan mengulang assignment yang sama pada beberapa baris jawaban;
+  // helper ini mengembalikan daftar unik agar assertion berbicara tentang respons/penugasan.
+  return [...new Set(body.data.map((row) => {
     assert.ok(row && typeof row === 'object' && 'assignment_id' in row);
     const id = row.assignment_id;
     assert.ok(id === null || typeof id === 'string');
     return id;
-  });
+  }))];
 }
 
 async function setOrganizationScope(organizationId: string): Promise<void> {
@@ -392,11 +394,12 @@ test('GET survey-data menyaring assignment_id, total ikut filter, dan tanpa filt
 
   const filtered = await request(`/integration/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}`);
   assert.equal(filtered.status, 200, JSON.stringify(filtered.json));
-  assert.equal(filtered.json.pagination?.total, 1);
+  assert.equal(filtered.json.pagination?.total, 3, 'satu respons × tiga pertanyaan pada s_demo2');
   assert.deepEqual(assignmentIds(filtered.json), [invitation.assignment_id]);
   assert.ok(filtered.json.columns?.includes('version_id'));
   const filteredRows = filtered.json.data as Array<Record<string, unknown>>;
-  assert.equal(filteredRows[0]!.version_id, 'v_demo2_1');
+  assert.equal(filteredRows.length, 3);
+  assert.ok(filteredRows.every((row) => row.version_id === 'v_demo2_1'));
   assert.equal(filtered.json.survey_version, 1);
 
   // Assignment yang ada, tetapi milik survei lain: himpunan kosong, bukan 404.
@@ -405,16 +408,20 @@ test('GET survey-data menyaring assignment_id, total ikut filter, dan tanpa filt
   assert.equal(other.json.pagination?.total, 0);
   assert.deepEqual(assignmentIds(other.json), []);
 
-  const unfiltered = await request('/integration/survey-data?survey_id=s_demo2');
+  const unfiltered = await request('/integration/survey-data?survey_id=s_demo2&limit=500');
   assert.equal(unfiltered.status, 200, JSON.stringify(unfiltered.json));
-  // Satu respons seed (a_perpus01) + satu respons yang baru dikirim lewat undangan layanan.
-  assert.equal(unfiltered.json.pagination?.total, 2);
+  // Satu respons seed (a_perpus01) + satu respons yang baru dikirim lewat undangan layanan;
+  // masing-masing menyimpan tiga jawaban pada instrumen s_demo2.
+  assert.equal(unfiltered.json.pagination?.total, 6);
   assert.equal(assignmentIds(unfiltered.json).length, 2);
   assert.ok(unfiltered.json.columns?.includes('version_id'));
   const unfilteredRows = unfiltered.json.data as Array<Record<string, unknown>>;
+  assert.equal(unfilteredRows.length, 6);
   assert.ok(unfilteredRows.every((row) => typeof row.version_id === 'string'));
-  assert.equal(unfiltered.json.simulated, true);
-  assert.equal(unfiltered.json.label, 'SIMULASI Modul 15 — bukan integrasi nyata.');
+  assert.equal(unfiltered.json.schema_version, 2);
+  assert.ok(!('simulated' in unfiltered.json));
+  assert.ok(!('label' in unfiltered.json));
+  assert.equal(unfiltered.json.free_text_included, true);
 });
 
 test('POST layanan dengan participant_ref sama mengembalikan 409 assignment_exists tanpa baris baru', async () => {
@@ -560,13 +567,13 @@ test('GET survey-data dengan assignment_id tetap mengembalikan baris setelah rep
     // Versi terbit terbaru kini v2, sedangkan assignment dan respons tetap di v1.
     const byAssignment = await request(`/integration/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}`);
     assert.equal(byAssignment.status, 200, JSON.stringify(byAssignment.json));
-    assert.equal(byAssignment.json.pagination?.total, 1);
+    assert.equal(byAssignment.json.pagination?.total, 3);
     assert.equal(byAssignment.json.survey_version, 1);
     const rows = byAssignment.json.data as Array<Record<string, unknown>>;
-    assert.equal(rows.length, 1);
-    assert.equal(rows[0]!.response_id, responseId);
-    assert.equal(rows[0]!.assignment_id, invitation.assignment_id);
-    assert.equal(rows[0]!.version_id, 'v_demo2_1');
+    assert.equal(rows.length, 3);
+    assert.ok(rows.every((row) => row.response_id === responseId));
+    assert.ok(rows.every((row) => row.assignment_id === invitation.assignment_id));
+    assert.ok(rows.every((row) => row.version_id === 'v_demo2_1'));
     assert.ok(byAssignment.json.columns?.includes('version_id'));
 
     for (const matchingVersion of ['v_demo2_1', '1']) {
@@ -574,7 +581,7 @@ test('GET survey-data dengan assignment_id tetap mengembalikan baris setelah rep
         `/integration/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}&version=${matchingVersion}`,
       );
       assert.equal(same.status, 200, JSON.stringify(same.json));
-      assert.equal(same.json.pagination?.total, 1, `versi ${matchingVersion}`);
+      assert.equal(same.json.pagination?.total, 3, `versi ${matchingVersion}`);
     }
 
     const mismatched = await request(
@@ -605,12 +612,12 @@ test('GET survey-data dengan assignment_id memakai versi respons setelah republi
 
     const byAssignment = await request(`/integration/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}`);
     assert.equal(byAssignment.status, 200, JSON.stringify(byAssignment.json));
-    assert.equal(byAssignment.json.pagination?.total, 1);
+    assert.equal(byAssignment.json.pagination?.total, 3);
     assert.equal(byAssignment.json.survey_version, 2);
     const rows = byAssignment.json.data as Array<Record<string, unknown>>;
-    assert.equal(rows.length, 1);
-    assert.equal(rows[0]!.response_id, responseId);
-    assert.equal(rows[0]!.version_id, 'v_demo2_2');
+    assert.equal(rows.length, 3);
+    assert.ok(rows.every((row) => row.response_id === responseId));
+    assert.ok(rows.every((row) => row.version_id === 'v_demo2_2'));
 
     // Filter eksplisit yang tidak cocok dengan versi respons -> kosong, bukan 404.
     const mismatched = await request(
@@ -624,7 +631,7 @@ test('GET survey-data dengan assignment_id memakai versi respons setelah republi
       `/integration/survey-data?survey_id=s_demo2&assignment_id=${invitation.assignment_id}&version=v_demo2_2`,
     );
     assert.equal(matching.status, 200, JSON.stringify(matching.json));
-    assert.equal(matching.json.pagination?.total, 1);
+    assert.equal(matching.json.pagination?.total, 3);
 
     // Status: version_id tetap versi assignment; answered_version_id mencatat versi respons.
     const status = await request(`/integration/surveys/s_demo2/assignments/${invitation.assignment_id}`);

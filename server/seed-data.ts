@@ -583,7 +583,7 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
     const events: Array<[string, string, string, string, string, number, string, boolean, string | null, string | null]> = [
       ['ie_01', 'ev_demo01', 'survey.submitted', 'module_13', 'delivered', 1, '2026-11-09T05:00:02Z', true, 'r_demo01', null],
       ['ie_02', 'ev_demo02', 'survey.submitted', 'module_13', 'pending', 2, '2026-11-09T05:04:02Z', true, 'r_demo03', 'Timeout simulasi'],
-      ['ie_03', 'ev_demo03', 'survey-data.read', 'module_15', 'failed', 3, '2026-11-11T01:00:00Z', true, null, 'Kredensial layanan belum disepakati'],
+      ['ie_03', 'ev_demo03', 'survey-data.read', 'module_15', 'failed', 3, '2026-11-11T01:00:00Z', false, null, 'Kredensial layanan belum disepakati'],
     ];
     for (const [id, eventId, type, target, status, attempts, at, simulated, responseId, lastError] of events) {
       await run(

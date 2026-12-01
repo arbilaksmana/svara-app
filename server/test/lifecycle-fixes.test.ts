@@ -172,8 +172,8 @@ test('M1: Modul 15 membaca v1 yang ditutup oleh terbitnya v2, dengan status vers
     assert.equal(v1.status, 200, `version=${version} sesudah v2 terbit: ${JSON.stringify(v1.body)}`);
     assert.equal(v1.body.survey_version, 1);
     assert.equal(v1.body.survey_version_status, 'closed', 'konsumen diberi tahu bahwa v1 sudah ditutup');
-    assert.equal(v1.body.pagination?.total, 1, 'kiriman v1 tetap terbaca');
-    assert.equal(v1.body.data?.length, 1);
+    assert.equal(v1.body.pagination?.total, 2, 'kiriman v1 tetap terbaca sebagai dua baris jawaban long');
+    assert.equal(v1.body.data?.length, 2);
   }
   const latest = await integration(survey.id);
   assert.equal(latest.status, 200, JSON.stringify(latest.body));
