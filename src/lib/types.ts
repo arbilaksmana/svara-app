@@ -338,6 +338,8 @@ export interface OrgAuditRow {
   object: string;
   outcome: string;
   metadata?: string | null;
+  /** true bila server mengenali aktor sebagai consumer integrasi eksternal, bukan akun anggota. */
+  integration_actor?: boolean;
 }
 
 /** Bukti pendukung yang diunggah responden; diputuskan operator lewat PATCH /org/guardian-evidence/:id. */
