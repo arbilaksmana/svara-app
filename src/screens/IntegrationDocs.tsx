@@ -258,14 +258,16 @@ export function IntegrationDocsPage() {
           <SubSection id="minta-kredensial" title="Cara meminta kredensial">
             <p className="max-w-[76ch] text-body text-ink-muted">
               Kredensial tidak diterbitkan self-service. Mitra meminta kepada administrator Svara pada organisasi atau deployment yang
-              mengelola integrasi, dengan menyebutkan nama consumer, cakupan yang dibutuhkan, dan masa berlaku yang diminta. Administrator
-              kemudian menjalankan perintah berikut dari server yang memiliki akses database:
+              mengelola integrasi, dengan menyebutkan nama consumer, cakupan yang dibutuhkan, dan masa berlaku yang diminta. Super admin
+              menerbitkan token dari seksi Kredensial integrasi di <InlineCode>/admin/integration</InlineCode>, atau menjalankan
+              perintah berikut dari server yang memiliki akses database:
             </p>
             <CodeBlock>{`pnpm integration:issue -- --consumer modul-15-paud --organization org_smk --expires 2027-01-01T00:00:00Z
 # atau cakupan satu survei:
 pnpm integration:issue -- --consumer modul-13-becraft --survey s_demo1`}</CodeBlock>
             <p className="max-w-[76ch] text-body-sm text-ink-muted">
               Token mentah dicetak sekali. Salin langsung ke secret manager konsumen; jangan menaruhnya di kode sumber, log, atau browser.
+              Token dapat dicabut kapan saja dari <InlineCode>/admin/integration</InlineCode>; pencabutan berlaku seketika.
             </p>
           </SubSection>
         </Section>

@@ -23,9 +23,12 @@ WORKDIR /app
 # OPS-06: paket OS base image tertinggal patch keamanan Debian (libpam-modules 1.5.2-6+deb12u2,
 # CVE-2025-6020 HIGH fixable di deb12u3); upgrade sebelum scan Trivy.
 RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
-# OPS-06: npm bawaan base image membawa brace-expansion 5.0.9 dan undici 6.28.0 (CVE HIGH fixable).
-RUN npm install -g npm@11.21.3 && npm cache clean --force
-RUN npm install -g --allow-scripts=esbuild tsx@4.23.15
+# npm tidak dibutuhkan di runtime: tsx dipasang memakai npm bawaan base image lalu npm dihapus
+# dalam lapisan yang sama. Ini menutup rantai CVE npm itu sendiri (brace-expansion/undici di npm
+# bawaan, tar di npm terbaru) tanpa mengejar versi npm terus-menerus.
+RUN npm install -g --allow-scripts=esbuild tsx@4.23.15 \
+    && npm cache clean --force \
+    && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /root/.npm
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules
 COPY --chown=node:node package.json ./
 COPY --chown=node:node server ./server
