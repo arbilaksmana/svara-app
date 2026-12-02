@@ -11,7 +11,7 @@ import { ROUTES, homeForRole, privacyRouteForOrganization } from '../lib/routes'
 import { allowNavigation, confirmIfDirty, useNavigationGuard } from '../lib/navigation-guard';
 import { signOut, useStore } from '../lib/store';
 import { activeNavTo, navPath, type NavEntry } from '../lib/nav';
-import { AdminShell, OrgAdminShell } from './AdminSidebar';
+import { AdminShell, CreatorWorkspaceShell, OrgAdminShell } from './AdminSidebar';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
 
 type ShellKind = 'public' | 'creator' | 'admin' | 'respondent';
@@ -412,8 +412,25 @@ export function Shell({
       ((ORG_CHROME_PATHS.has(workspacePath) && (!ready || session?.role === 'org_admin')) ||
         (ready && session?.role === 'org_admin' && workspacePath.startsWith(`${ROUTES.creator}/surveys/`))),
   );
+  // Workspace creator personal memakai chrome dasbor yang sama: siapa pun yang lolos guard creator
+  // (peran creator; org_admin pada path non-org) melihat sidebar creator, bukan pill lama. Path org
+  // sudah ditangani usesOrgChrome lebih dulu, dan super admin tidak pernah lolos requireCreator.
+  const usesCreatorChrome = Boolean(kind === 'creator' && !usesOrgChrome);
 
-  if (!chromeless && (usesAdminChrome || usesOrgChrome)) {
+  if (!chromeless && (usesAdminChrome || usesOrgChrome || usesCreatorChrome)) {
+    if (usesCreatorChrome) {
+      return (
+        <CreatorWorkspaceShell
+          pathname={pathname}
+          title={title}
+          subtitle={subtitle}
+          hideHeading={hideHeading}
+          mainRef={mainRef}
+        >
+          {children}
+        </CreatorWorkspaceShell>
+      );
+    }
     return usesOrgChrome ? (
       <OrgAdminShell
         pathname={pathname}

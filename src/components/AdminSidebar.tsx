@@ -97,6 +97,14 @@ export const ORG_NAV_GROUPS: WorkspaceNavGroup[] = [
   },
 ];
 
+/** Navigasi workspace creator personal: daftar survei; halaman editor tetap menandai entri ini aktif. */
+export const CREATOR_NAV_GROUPS: WorkspaceNavGroup[] = [
+  {
+    label: 'Survei',
+    items: [{ to: ROUTES.creator, label: 'Daftar survei', icon: ClipboardList, aliases: [`${ROUTES.creator}/surveys`] }],
+  },
+];
+
 function NavMenu({ pathname, groups, label, badges }: { pathname: string; groups: WorkspaceNavGroup[]; label: string; badges?: Partial<OrgPendingCounts> }) {
   const guard = useNavigationGuard();
   const activeTo = activeNavTo(groups.flatMap((group) => group.items), pathname);
@@ -370,6 +378,20 @@ export function OrgAdminShell(props: AdminShellProps) {
       brandLabel="Admin organisasi"
       homeTo={ROUTES.adminOrg}
       crumbFallback="Organisasi"
+    />
+  );
+}
+
+/** Chrome workspace creator personal: blok Sidebar yang sama dengan admin/org, menu daftar survei. */
+export function CreatorWorkspaceShell(props: AdminShellProps) {
+  return (
+    <AdminShell
+      {...props}
+      navGroups={CREATOR_NAV_GROUPS}
+      navLabel="Navigasi creator"
+      brandLabel="Creator"
+      homeTo={ROUTES.creator}
+      crumbFallback="Creator"
     />
   );
 }
