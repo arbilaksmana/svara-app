@@ -70,10 +70,15 @@ test('dialog ganti sandi tersedia di menu akun sidebar admin dan organisasi', as
   assert.match(orgHtml, /aria-label="Menu akun Akun Uji"/, 'org_admin memakai dropdown akun sidebar yang sama');
 });
 
-test('workspace creator tanpa sidebar menawarkan ganti sandi di chrome lama, pengunjung tidak', async (t) => {
-  const creatorHtml = render(createElement(Shell, { kind: 'creator', title: 'Daftar survei', children: 'isi' }),
-    await signInAs('creator', t.mock, ROUTES.creator));
-  assert.match(creatorHtml, /Ganti kata sandi/, 'creator punya tombol ganti sandi di chrome workspace');
+test('workspace creator menempatkan menu akun di footer sidebar, pengunjung tidak melihat aksi akun', async (t) => {
+  await signInAs('creator', t.mock, ROUTES.creator);
+  for (const pathname of [ROUTES.creator, ROUTES.creatorEdit('s_demo1')]) {
+    const creatorHtml = render(createElement(Shell, { kind: 'creator', title: 'Daftar survei', children: 'isi' }), pathname);
+    assert.match(creatorHtml, /aria-label="Navigasi kreator"/);
+    assert.match(creatorHtml, /<a\b(?=[^>]*\bhref="\/creator")(?=[^>]*\baria-current="page")[^>]*>/);
+    assert.match(creatorHtml, /data-sidebar="footer"[^>]*>[\s\S]*?aria-label="Menu akun Akun Uji"/);
+    assert.doesNotMatch(creatorHtml, /Ganti kata sandi|>Keluar<\/button>/);
+  }
 
   const guestHtml = render(createElement(Shell, { kind: 'public', title: 'Beranda', children: 'isi' }), ROUTES.home);
   assert.doesNotMatch(guestHtml, /Ganti kata sandi/, 'pengunjung tidak melihat aksi akun');

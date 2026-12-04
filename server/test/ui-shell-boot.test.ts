@@ -28,7 +28,7 @@ const ACCOUNT = {
   role: 'creator', status: 'active', organization_id: null,
 };
 
-test('NEW-UX-B sisa: bootstrap gagal tetap menampilkan navigasi creator dan tombol Keluar dari sesi /auth/me', async (t) => {
+test('bootstrap gagal tetap menampilkan navigasi kreator dan menu akun dari sesi /auth/me', async (t) => {
   t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
     const url = String(input);
     if (url.endsWith('/bootstrap')) throw new TypeError('fetch failed');
@@ -40,7 +40,7 @@ test('NEW-UX-B sisa: bootstrap gagal tetap menampilkan navigasi creator dan tomb
   const html = render(createElement(CreatorBootGate, null, CONTAINER));
   assert.match(html, /<header\b/, 'Header harus tetap dirender saat bootstrap gagal');
   assert.match(html, /Daftar survei/, 'Navigasi creator tidak butuh data bootstrap dan harus tetap tampil');
-  assert.match(html, /<button[^>]*>Keluar<\/button>/, 'Sesi masih valid lewat /auth/me, jadi tombol Keluar tetap ada');
+  assert.match(html, /data-sidebar="footer"[^>]*>[\s\S]*?aria-label="Menu akun Kreator Uji"/, 'Sesi /auth/me tetap tampil di footer sidebar');
   assert.doesNotMatch(html, /isi anak/, 'Konten layar tidak dirender saat bootstrap gagal');
   assert.doesNotMatch(html, /Pengalaman penggunaan alat bantu tugas/, 'Tidak boleh merender data contoh');
 });

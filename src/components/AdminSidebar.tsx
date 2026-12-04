@@ -15,6 +15,7 @@ import {
   KeyRound,
   Link2,
   LogOut,
+  Shield,
   Users,
   type LucideIcon,
 } from 'lucide-react';
@@ -55,10 +56,8 @@ import {
 } from './ui/sidebar';
 
 /**
- * Chrome seluruh halaman super admin (/admin, /admin/accounts, /admin/audit,
- * /admin/integration, /admin/requests) dan ruang organisasi (/admin/org*): Sidebar block
- * shadcn (`inset`, drawer Sheet di mobile) + SidebarInset berisi header halaman.
- * Peran lain tetap memakai chrome lama di Shell.
+ * Sidebar shadcn untuk ruang kerja super admin, admin organisasi, dan kreator.
+ * Di layar kecil sidebar dibuka sebagai drawer.
  */
 
 export type WorkspaceNavGroup = { label: string; items: Array<NavEntry & { icon: LucideIcon; badgeKey?: keyof OrgPendingCounts }> };
@@ -94,6 +93,13 @@ export const ORG_NAV_GROUPS: WorkspaceNavGroup[] = [
   {
     label: 'Survei',
     items: [{ to: ROUTES.creatorOrg, label: 'Daftar survei', icon: ClipboardList, aliases: [`${ROUTES.creator}/surveys`] }],
+  },
+];
+
+const CREATOR_NAV_GROUPS: WorkspaceNavGroup[] = [
+  {
+    label: 'Survei',
+    items: [{ to: ROUTES.creator, label: 'Daftar survei', icon: ClipboardList }],
   },
 ];
 
@@ -261,6 +267,7 @@ export function AdminShell({
   brandLabel = 'Super admin',
   homeTo = ROUTES.admin,
   crumbFallback = 'Admin',
+  bottomInset = false,
   privacyHref,
   children,
 }: {
@@ -276,7 +283,8 @@ export function AdminShell({
   brandLabel?: string;
   homeTo?: string;
   crumbFallback?: string;
-  /** Bila ada, footer legal dirender dengan konteks privasi ini (mis. ?org= untuk ruang organisasi). */
+  bottomInset?: boolean;
+  /** URL privasi untuk tautan legal, termasuk konteks organisasi bila tersedia. */
   privacyHref?: string;
   children: ReactNode;
 }) {
@@ -322,7 +330,7 @@ export function AdminShell({
           </div>
         </header>
 
-        <main id="konten-utama" ref={mainRef} tabIndex={-1} className="flex-1 focus:outline-none">
+        <main id="konten-utama" ref={mainRef} tabIndex={-1} className={`flex-1 focus:outline-none ${bottomInset ? 'pb-24 lg:pb-0' : ''}`}>
           <div className="@container/main flex flex-1 flex-col gap-2">
             <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6 px-4 lg:px-6">
               {!hideHeading && subtitle && (
@@ -345,6 +353,28 @@ export function AdminShell({
 }
 
 type AdminShellProps = Parameters<typeof AdminShell>[0];
+
+export function CreatorShell({ privacyHref = ROUTES.privacy, ...props }: AdminShellProps) {
+  return (
+    <AdminShell
+      {...props}
+      navGroups={[
+        ...CREATOR_NAV_GROUPS,
+        {
+          label: 'Informasi legal',
+          items: [
+            { to: privacyHref, label: 'Kebijakan privasi', icon: Shield },
+            { to: ROUTES.terms, label: 'Ketentuan layanan', icon: FileText },
+          ],
+        },
+      ]}
+      navLabel="Navigasi kreator"
+      brandLabel="Kreator"
+      homeTo={ROUTES.creator}
+      crumbFallback="Survei"
+    />
+  );
+}
 
 export function OrgAdminShell(props: AdminShellProps) {
   const { orgPendingCounts } = useStore();
