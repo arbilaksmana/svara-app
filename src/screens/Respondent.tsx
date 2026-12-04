@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import { ArrowLeft, ArrowRight, Building2, ChevronDown, ChevronRight, ClipboardList, DoorOpen, FileText, Send, ShieldCheck, Ticket, Upload } from 'lucide-react';
 import { Shell } from '../components/Shell';
 import {
   ActionLink,
@@ -13,16 +14,12 @@ import {
   Checkbox,
   Code,
   ConfirmDialog,
-  Divider,
   EmptyState,
   ErrorState,
   Field,
-  Label,
   LoadingState,
-  Panel,
   PlainLink,
   ContactChannel,
-  PolicyLinks,
   SectionTitle,
   Table,
   Td,
@@ -30,7 +27,7 @@ import {
   TextInput,
   Th,
 } from '../components/ui';
-import { StateView, SuccessBanner, ValidationSummary } from '../components/StateView';
+import { StateView, SuccessBanner } from '../components/StateView';
 import { useScreenState } from '../lib/state';
 import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
 import { useToast } from '../components/Toast';
@@ -52,6 +49,7 @@ import {
   submissionKey,
   useDraft,
   writeConsent,
+  type DraftValue,
   type StoredReceipt,
 } from '../lib/draft';
 import {
@@ -61,14 +59,11 @@ import {
   publicContext,
   publicForm,
   submitResponse,
+  type AnswerPayload,
   type ConsentPayload,
   type PublicContextData,
   type ReceiptData,
 } from '../lib/api';
-
-const INVITE_LABEL_ID: Record<string, string> = {
-  active: 'Aktif', used: 'Terpakai', revoked: 'Dicabut', expired: 'Kedaluwarsa',
-};
 
 /** Batas unggahan bukti pendukung sama dengan server: 5 MB dan empat jenis berkas. */
 const GUARDIAN_FILE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
@@ -132,14 +127,37 @@ export function privacyRouteForContext(ctx: PublicContextData): string {
   return organizationId ? privacyRouteForOrganization(organizationId) : ROUTES.privacy;
 }
 
+function RespondentPolicyLinks({ privacyHref }: { privacyHref: string }) {
+  return (
+    <nav aria-label="Dokumen legal" className="mt-4 grid gap-2 sm:grid-cols-2">
+      {[
+        { label: 'Kebijakan privasi', to: privacyHref, icon: ShieldCheck },
+        { label: 'Ketentuan layanan', to: ROUTES.terms, icon: FileText },
+      ].map(({ label, to, icon: Icon }) => (
+        <PlainLink
+          key={label}
+          to={to}
+          className="min-h-11! w-full justify-between gap-3 rounded-lg border border-n200 bg-n50 px-3 py-2 no-underline! hover:border-action-subtle hover:bg-action-soft hover:underline!"
+        >
+          <span className="flex min-w-0 items-center gap-2">
+            <Icon aria-hidden="true" className="size-4 shrink-0" />
+            {label}
+          </span>
+          <ChevronRight aria-hidden="true" className="size-4 shrink-0" />
+        </PlainLink>
+      ))}
+    </nav>
+  );
+}
+
 function serverState(ctx: PublicContextData): 'default' | 'closed' | 'expired' | 'revoked' {
   if (ctx.state === 'active' || ctx.state === 'used') return 'default';
   return ctx.state;
 }
 
-function PublicLoading() {
+function PublicLoading({ hideFooter = false }: { hideFooter?: boolean }) {
   return (
-    <Shell kind="respondent" title="Memuat tautan">
+    <Shell kind="respondent" title="Memuat tautan" hideFooter={hideFooter}>
       <Card>
         <LoadingState label="Memeriksa tautan dan versi…" rows={2} />
       </Card>
@@ -206,10 +224,10 @@ function loadFailure(error: Error): LoadFailure {
   };
 }
 
-export function PublicLoadError({ token, error, onRetry }: { token: string; error: Error; onRetry: () => void }) {
+export function PublicLoadError({ token, error, onRetry, hideFooter = false }: { token: string; error: Error; onRetry: () => void; hideFooter?: boolean }) {
   const failure = loadFailure(error);
   return (
-    <Shell kind="respondent" title={failure.retry ? 'Survei belum dapat dimuat' : 'Tautan tidak dapat dibuka'}>
+    <Shell kind="respondent" title={failure.retry ? 'Survei belum dapat dimuat' : 'Tautan tidak dapat dibuka'} hideFooter={hideFooter}>
       <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4">
         <ErrorState title={failure.title} detail={failure.detail} />
         {failure.blockedState && <BlockedNotice state={failure.blockedState} />}
@@ -224,36 +242,9 @@ export function PublicLoadError({ token, error, onRetry }: { token: string; erro
   );
 }
 
-function Progress({ step }: { step: 1 | 2 | 3 | 4 }) {
-  const labels = ['Pengantar', 'Formulir', 'Tinjau', 'Bukti'];
+function MissingToken({ hideFooter = false }: { hideFooter?: boolean }) {
   return (
-    <ol className="mb-5 flex flex-wrap gap-2" aria-label="Progres pengisian">
-      {labels.map((label, i) => {
-        const n = (i + 1) as 1 | 2 | 3 | 4;
-        const current = n === step;
-        const done = n < step;
-        return (
-          <li key={label} className="flex items-center gap-2">
-            <span
-              aria-current={current ? 'step' : undefined}
-              className={`grid size-7 place-items-center rounded-full font-mono text-caption font-bold ${
-                current ? 'bg-action text-n0' : done ? 'bg-success-soft text-success' : 'bg-n100 text-n600'
-              }`}
-            >
-              {n}
-            </span>
-            <span className={`text-body-sm ${current ? 'font-bold text-ink' : 'text-ink-muted'}`}>{label}</span>
-            {i < labels.length - 1 && <span aria-hidden="true" className="text-n400">·</span>}
-          </li>
-        );
-      })}
-    </ol>
-  );
-}
-
-function MissingToken() {
-  return (
-    <Shell kind="respondent" title="Tautan tidak dikenal">
+    <Shell kind="respondent" title="Tautan tidak dikenal" hideFooter={hideFooter}>
       <div className="mx-auto w-full max-w-[720px]">
         <EmptyState
           title="Tautan tidak dikenal"
@@ -378,18 +369,20 @@ export function IntroView({
 }) {
   // Muat ulang intro membatalkan konteks lama: kosongkan pilihan agar responden menyetujui ulang notice yang tampil.
   const consentVersion = ctx.consent_version;
+  const guardianFileInput = useRef<HTMLInputElement>(null);
   useEffect(() => {
     setConsent(false);
     setEligibility(false);
-    setGuardianEvidence(false);
     setGuardianRef('');
+    setGuardianFile(null);
+    setGuardianFileError(null);
+    if (guardianFileInput.current) guardianFileInput.current.value = '';
     setConsentError(null);
   }, [consentVersion]);
   const { state } = useScreenState('respondent-intro');
   const router = useRouter();
   const notify = useToast();
   const [consent, setConsent] = useState(false);
-  const [guardianEvidence, setGuardianEvidence] = useState(false);
   const [guardianRef, setGuardianRef] = useState('');
   const [guardianFile, setGuardianFile] = useState<File | null>(null);
   const [guardianFileError, setGuardianFileError] = useState<string | null>(null);
@@ -397,14 +390,16 @@ export function IntroView({
   const [busy, setBusy] = useState(false);
   const [consentError, setConsentError] = useState<string | null>(null);
 
-  const { survey, version, isPublicLink, invitation, notice, guardianRequired } = ctx;
+  const { survey, isPublicLink, invitation, notice, guardianRequired } = ctx;
+  const organizer = ctx.profile.organization_name?.trim();
+  const privacyHref = privacyRouteForContext(ctx);
   // Kanal kontak pengendali: kolom organisasi survei, dengan platform sebagai cadangan saat kosong.
   const profileContact = ctx.profile.data_request_contact;
   const effectiveState = state === 'default' ? serverState(ctx) : state;
   const usedInvite = isInvitationUsed(ctx);
   const blocked = ['closed', 'expired', 'revoked', 'permission-denied', 'error', 'loading'].includes(effectiveState) || usedInvite;
   const consentComplete = state === 'success' || (consent && eligibility && (
-    !guardianRequired || (guardianEvidence && guardianFile !== null && guardianFileError === null)
+    !guardianRequired || (guardianFile !== null && guardianFileError === null)
   ));
   // Persetujuan baru tidak dapat dicatat sebelum responden memilih nasib isian yang tertinggal di tab ini.
   const choosing = attempt === 'unsent' && !blocked;
@@ -415,221 +410,316 @@ export function IntroView({
     wasChoosing.current = choosing;
   }, [choosing]);
 
+  const nextConsentAction = !eligibility && !consent
+    ? 'Centang kedua pernyataan untuk melanjutkan.'
+    : !eligibility
+      ? 'Konfirmasikan bahwa survei ini ditujukan untuk Anda.'
+      : !consent
+        ? 'Centang persetujuan penggunaan jawaban.'
+        : guardianFileError
+          ? 'Pilih berkas bukti yang memenuhi ketentuan.'
+          : 'Pilih berkas bukti untuk melanjutkan.';
+
   return (
-    <Shell kind="respondent" title={survey.title} subtitle={`Pengantar dan pemberitahuan · versi ${version.number}`} privacyHref={privacyRouteForContext(ctx)}>
-      <StateView
-        routeId="respondent-intro"
-        state={effectiveState}
-        permissionDetail="Akses ke tautan ini tidak tersedia untuk konteks Anda."
-      >
-        <div className="mx-auto flex max-w-[720px] flex-col gap-5">
-          <Progress step={1} />
-          
-          {usedInvite && <Banner tone="warning" title="Undangan individual sudah dipakai">Satu undangan hanya menerima satu respons final. Buka tautan bukti bila perlu memeriksa pengiriman sebelumnya.</Banner>}
-          {effectiveState === 'success' && <SuccessBanner title="Persetujuan tercatat">Lanjutkan ke formulir.</SuccessBanner>}
-          {effectiveState === 'validation' && <ValidationSummary items={['Persetujuan wajib belum lengkap.', 'Konfirmasi kelayakan konteks belum dicentang.']} />}
-
-          <Panel className="flex flex-col gap-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge tone="info">Versi {version.number}</Badge>
-              <Badge tone={isPublicLink ? 'neutral' : 'info'}>{isPublicLink ? 'Tautan umum' : 'Undangan individual'}</Badge>
-              <Badge tone={guardianRequired ? 'warning' : 'neutral'}>{guardianRequired ? 'Dengan bukti pendukung' : 'Persetujuan diri'}</Badge>
-            </div>
-            <p className="text-body-sm text-ink"><span className="font-bold">Tujuan survei:</span> {survey.purpose}</p>
-            <p className="text-caption text-ink-muted">Objek: {survey.object_label}</p>
-          </Panel>
-
-          <Card className="flex flex-col gap-3">
-            <SectionTitle>Pemberitahuan sebelum item pertama</SectionTitle>
-            <p className="font-mono text-caption tracking-mono text-ink-muted">Pemberitahuan versi {notice.version} · berlaku {notice.effective_date}</p>
-            <dl className="flex flex-col gap-3">
-              {[
-                ['Tujuan', notice.purpose],
-                ['Jenis data', notice.data_categories],
-                ['Penerusan data ke pihak lain', notice.module15_usage],
-                ['Retensi', notice.retention_text],
-                ['Penerima', notice.recipients],
-                ['Hak Anda', notice.rights],
-                ['Persetujuan dengan bukti pendukung', notice.child_data_text],
-                ['Transfer lintas negara', notice.cross_border_text],
-              ].map(([term, detail]) => (
-                <div key={term} className="border-b border-n200 pb-3 last:border-0 last:pb-0">
-                  <dt className="text-caption font-bold text-ink-muted">{term}</dt>
-                  <dd className="mt-1 break-words text-body-sm text-ink">{detail}</dd>
-                </div>
-              ))}
-              <div className="border-b border-n200 pb-3">
-                <dt className="text-caption font-bold text-ink-muted">Kontak</dt>
-                {/* UIX-08: kanal = data_request_contact organisasi survei (fallback platform), bukan salinan teks notice. */}
-                <dd className="mt-1 break-words text-body-sm text-ink">
-                  <ContactChannel contact={profileContact} empty="Belum ditetapkan pengendali; hubungi pengelola survei melalui kanal resmi organisasi." />
-                </dd>
+    <Shell kind="respondent" title={survey.title} hideHeading hideFooter privacyHref={privacyHref}>
+      <div className="flex flex-col gap-5 sm:gap-6">
+        <section aria-labelledby="survey-intro-title" className="rounded-2xl border border-action-subtle bg-linear-to-br from-action-soft via-n0 to-n0 p-5 sm:p-8">
+          <h1 id="survey-intro-title" className="wrap-break-word text-h1 font-bold text-ink">{survey.title}</h1>
+          {survey.purpose.trim() && <p className="mt-3 max-w-[58ch] wrap-break-word text-body text-ink-muted">{survey.purpose}</p>}
+          <dl className="mt-5 grid gap-x-6 gap-y-4 border-t border-action-subtle pt-4 text-body-sm sm:grid-cols-2">
+            {organizer && (
+              <div className="min-w-0">
+                <dt className="flex items-center gap-2 text-caption font-bold text-ink-muted">
+                  <Building2 aria-hidden="true" className="size-4 shrink-0 text-action" />
+                  {survey.organization_id ? 'Penyelenggara' : 'Pengendali data'}
+                </dt>
+                <dd className="mt-0.5 wrap-break-word ps-6 font-semibold text-ink">{organizer}</dd>
               </div>
-            </dl>
-            <Banner tone="info" title="Tentang pemberitahuan ini">
-              Pemberitahuan dapat dibaca tanpa akun dan tetap tersedia setelah versi survei ditutup.
-            </Banner>
-            <PolicyLinks className="border-t border-n200 pt-3" privacyHref={privacyRouteForContext(ctx)} />
-          </Card>
+            )}
+            <div className="min-w-0">
+              <dt className="flex items-center gap-2 text-caption font-bold text-ink-muted">
+                <Ticket aria-hidden="true" className="size-4 shrink-0 text-action" />
+                Jenis akses
+              </dt>
+              <dd className="mt-0.5 wrap-break-word ps-6 font-semibold text-ink">{isPublicLink ? 'Tautan umum' : 'Undangan individual'}</dd>
+            </div>
+            {guardianRequired && (
+              <div className="min-w-0">
+                <dt className="flex items-center gap-2 text-caption font-bold text-ink-muted">
+                  <FileText aria-hidden="true" className="size-4 shrink-0 text-action" />
+                  Bukti pendukung
+                </dt>
+                <dd className="mt-0.5 wrap-break-word ps-6 font-semibold text-ink">Wajib diunggah</dd>
+              </div>
+            )}
+            {survey.object_label.trim() && (
+              <div className="min-w-0">
+                <dt className="flex items-center gap-2 text-caption font-bold text-ink-muted">
+                  <ClipboardList aria-hidden="true" className="size-4 shrink-0 text-action" />
+                  Objek survei
+                </dt>
+                <dd className="mt-0.5 wrap-break-word ps-6 font-semibold text-ink">{survey.object_label}</dd>
+              </div>
+            )}
+          </dl>
+        </section>
+        <StateView routeId="respondent-intro" state={effectiveState} permissionDetail="Akses ke tautan ini tidak tersedia untuk konteks Anda.">
+          <div className="flex flex-col gap-5 sm:gap-6">
+            {usedInvite && <Banner tone="warning" title="Undangan individual sudah dipakai">Satu undangan hanya menerima satu respons final. Buka tautan bukti bila perlu memeriksa pengiriman sebelumnya.</Banner>}
+            {effectiveState === 'success' && <SuccessBanner title="Persetujuan tercatat">Lanjutkan ke formulir.</SuccessBanner>}
+            {effectiveState === 'validation' && <Banner tone="warning" title="Persetujuan belum lengkap">Lengkapi konfirmasi dan persetujuan di bawah.</Banner>}
 
-          {choosing ? (
-            <UnsentAttemptChoice
-              token={token}
-              onChoose={(choice) => {
-                if (choice === 'restart') notify('Isian sebelumnya dihapus dari tab ini.');
-                onChoose(choice);
-              }}
-            />
-          ) : (
-            <>
-              <Card className="flex flex-col gap-3">
-                <SectionTitle>Persetujuan</SectionTitle>
-                <Checkbox
-                  id="consent-kelayakan"
-                  label="Saya mengonfirmasi kelayakan konteks pengisian ini."
-                  checked={eligibility}
-                  onChange={setEligibility}
-                />
-                <Checkbox
-                  id="consent-utama"
-                  label={<>Saya telah membaca pemberitahuan di atas dan menyetujui pemrosesan jawaban untuk tujuan survei ini.</>}
-                  checked={consent}
-                  onChange={setConsent}
-                />
-                {guardianRequired && (
-                  <div className="rounded-md border border-warning-soft bg-n50 p-3">
-                    <p className="text-body-sm font-bold text-ink">Bukti pendukung wajib</p>
-                    <p className="mt-1 text-body-sm text-ink-muted">
-                      Survei ini mewajibkan persetujuan disertai bukti pendukung. Unggah berkas bukti persetujuan Anda. Penyelenggara menyimpan
-                      berkas apa adanya dan tidak memeriksa keasliannya; pengelola organisasi meninjau berkas setelah persetujuan dicatat.
+            <section aria-labelledby="survey-notice-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-7">
+              <div className="flex items-start gap-3">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-action-soft text-action">
+                  <ShieldCheck aria-hidden="true" className="size-5" />
+                </span>
+                <div className="min-w-0">
+                  <h2 id="survey-notice-title" className="text-h3 font-bold text-ink">Penggunaan data Anda</h2>
+                  <p className="mt-1 text-caption text-ink-muted">Pemberitahuan versi {notice.version} · berlaku {notice.effective_date}</p>
+                </div>
+              </div>
+              <dl className="mt-5 grid gap-3 sm:grid-cols-2">
+                <div className="min-w-0 rounded-xl bg-n50 p-4">
+                  <dt className="text-body-sm font-bold text-ink">Data yang dikumpulkan</dt>
+                  <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{notice.data_categories}</dd>
+                </div>
+                <div className="min-w-0 rounded-xl bg-n50 p-4">
+                  <dt className="text-body-sm font-bold text-ink">Untuk apa data digunakan</dt>
+                  <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{notice.purpose}</dd>
+                </div>
+                <div className="min-w-0 rounded-xl bg-n50 p-4 sm:col-span-2">
+                  <dt className="text-body-sm font-bold text-ink">Hak dan kontak Anda</dt>
+                  <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">
+                    <p>{notice.rights}</p>
+                    <p className="mt-2 wrap-anywhere">
+                      <ContactChannel contact={profileContact} empty="Hubungi pengelola survei melalui kanal resmi organisasi." />
                     </p>
-                    <div className="mt-2 flex flex-col gap-2">
+                  </dd>
+                </div>
+              </dl>
+              <details className="group mt-4 rounded-xl border border-n200">
+                <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 py-3 text-body-sm font-bold text-action [&::-webkit-details-marker]:hidden">
+                  Lihat rincian penggunaan data
+                  <ChevronDown aria-hidden="true" className="size-4 shrink-0 group-open:rotate-180" />
+                </summary>
+                <dl className="divide-y divide-n200 border-t border-n200 px-4">
+                  {[
+                    ['Penerusan data ke pihak lain', notice.module15_usage],
+                    ['Masa simpan data', notice.retention_text],
+                    ['Penerima data', notice.recipients],
+                    ['Persetujuan dengan bukti pendukung', notice.child_data_text],
+                    ['Transfer lintas negara', notice.cross_border_text],
+                  ].map(([term, detail]) => (
+                    <div key={term} className="py-3">
+                      <dt className="text-body-sm font-bold text-ink">{term}</dt>
+                      <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{detail}</dd>
+                    </div>
+                  ))}
+                </dl>
+              </details>
+              <RespondentPolicyLinks privacyHref={privacyHref} />
+            </section>
+            {!blocked && (choosing ? (
+              <UnsentAttemptChoice
+                token={token}
+                onChoose={(choice) => {
+                  if (choice === 'restart') notify('Isian sebelumnya dihapus dari tab ini.');
+                  onChoose(choice);
+                }}
+              />
+            ) : (
+              <section aria-labelledby="survey-consent-title" className="overflow-hidden rounded-2xl border border-n200 bg-n0">
+                <div className="flex flex-col gap-4 p-5 sm:p-7">
+                  <div className="flex items-start gap-3">
+                    <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-action-soft text-action">
+                      <FileText aria-hidden="true" className="size-5" />
+                    </span>
+                    <h2 id="survey-consent-title" className="self-center text-h3 font-bold text-ink">Persetujuan</h2>
+                  </div>
+                  <div className="grid gap-2">
+                    <div className="rounded-xl border border-n200 px-3 py-1.5 has-[:checked]:border-action-subtle has-[:checked]:bg-action-soft/45">
                       <Checkbox
-                        id="consent-evidence"
-                        label="Saya menyatakan memiliki berkas bukti persetujuan. Statusnya dinyatakan sendiri dan belum diverifikasi pengelola."
-                        checked={guardianEvidence}
-                        onChange={setGuardianEvidence}
+                        id="consent-kelayakan"
+                        label={invitation ? 'Saya adalah penerima undangan survei ini.' : 'Saya termasuk peserta yang dituju oleh survei ini.'}
+                        checked={eligibility}
+                        onChange={setEligibility}
                       />
-                      <Field
-                        id="guardian-file"
-                        label="Berkas bukti pendukung"
-                        hint="JPG, PNG, WebP, atau PDF, maksimal 5 MB."
-                        error={guardianFileError ?? undefined}
-                        required
-                      >
-                        {(aria) => (
-                          <>
-                            <TextInput
-                              {...aria}
-                              type="file"
-                              accept="image/jpeg,image/png,image/webp,application/pdf"
-                              onChange={(event) => {
-                                const next = event.target.files?.[0] ?? null;
-                                const problem = next ? guardianFileProblem(next) : null;
-                                setGuardianFile(problem ? null : next);
-                                setGuardianFileError(problem);
-                              }}
-                              className="file:me-3 file:rounded-sm file:bg-action-soft file:px-3 file:py-2 file:font-bold file:text-action"
-                            />
-                            {guardianFile && (
-                              <p className="mt-1 text-caption text-ink-muted">
-                                Terpilih: {guardianFile.name} · {formatBytes(guardianFile.size)}
-                              </p>
-                            )}
-                          </>
-                        )}
-                      </Field>
-                      <Field
-                        id="guardian-ref"
-                        label="Catatan tambahan (opsional)"
-                        hint="Misalnya nomor surat atau keterangan singkat untuk memudahkan peninjauan."
-                      >
-                        {(aria) => (
-                          <TextInput
-                            {...aria}
-                            value={guardianRef}
-                            onChange={(e) => setGuardianRef(e.target.value)}
-                            placeholder="Contoh: surat izin 12/XI/2026 dari Ibu Sari"
-                          />
-                        )}
-                      </Field>
+                    </div>
+                    <div className="rounded-xl border border-n200 px-3 py-1.5 has-[:checked]:border-action-subtle has-[:checked]:bg-action-soft/45">
+                      <Checkbox
+                        id="consent-utama"
+                        label="Saya sudah membaca pemberitahuan dan setuju jawaban saya digunakan untuk tujuan survei ini."
+                        checked={consent}
+                        onChange={setConsent}
+                      />
                     </div>
                   </div>
-                )}
-                {!guardianRequired && (
-                  <p className="text-caption text-ink-muted">Persetujuan diri tetap mencatat ConsentRecord dan versi notice.</p>
-                )}
-                {invitation && (
-                  <p className="text-caption text-ink-muted">
-                    Undangan individual: <Code>{invitation.code}</Code>. Status <Badge tone={invitation.status === 'active' ? 'success' : 'neutral'}>{INVITE_LABEL_ID[invitation.status]}</Badge>
-                  </p>
-                )}
-              </Card>
-
-              <div className="flex flex-col gap-2">
-                {consentError && <Banner tone="danger" title="Persetujuan gagal dicatat">{consentError}</Banner>}
-                <Button
-                  block
-                  disabled={!consentComplete || blocked || busy}
-                  loading={busy}
-                  onClick={() => {
-                    setBusy(true);
-                    setConsentError(null);
-                    void createConsent(
-                      token,
-                      ctx.consent_version,
-                      guardianRequired ? guardianRef.trim() || null : null,
-                      guardianRequired ? guardianFile : null,
-                    )
-                      .then((record) => {
-                        writeConsent(token, {
-                          consent_id: record.consent_id,
-                          respondent_click: true,
-                          basis: record.basis,
-                          notice_version: record.notice_version,
-                          guardian_evidence_status: guardianRequired ? 'self_attested' : 'not_required',
-                          guardian_evidence_ref: guardianRequired ? guardianRef.trim() : null,
-                        }, { resume: attempt === 'resumed' });
-                        markFlowEntry(token);
-                        router.push(ROUTES.respondentForm(token));
-                      })
-                      .catch((error: unknown) => {
-                        // SEC-02: versi/notice berganti di antara intro dan klik setuju — muat ulang intro tanpa pesan teknis.
-                        if (error instanceof ApiError && error.code === 'notice_changed') {
-                          reload();
-                          return;
-                        }
-                        if (error instanceof ApiError && error.code === 'invalid_evidence') {
-                          setGuardianFile(null);
-                          setGuardianFileError(error.message);
-                          return;
-                        }
-                        setConsentError(
-                          error instanceof ApiError ? error.message : 'Koneksi gagal. Coba lagi sebelum mengisi formulir.',
-                        );
-                      })
-                      .finally(() => setBusy(false));
-                  }}
-                >
-                  Lanjut ke formulir
-                </Button>
-                {!consentComplete && !blocked && (
-                  <p role="status" className="text-caption font-bold text-danger">
-                    Tombol dinonaktifkan sampai persetujuan lengkap{guardianRequired ? ', pernyataan bukti dicentang, dan referensi atau berkas bukti diisi' : ''}.
-                  </p>
-                )}
-                <PolicyLinks className="mt-2" privacyHref={privacyRouteForContext(ctx)} />
-              </div>
-            </>
-          )}
-        </div>
-      </StateView>
-      
+                  {guardianRequired && (
+                    <section aria-labelledby="guardian-evidence-title" className="flex flex-col gap-4 rounded-xl border border-n200 bg-n50 p-4 sm:p-5">
+                      <div className="flex items-start gap-3">
+                        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-action-soft text-action">
+                          <FileText aria-hidden="true" className="size-4" />
+                        </span>
+                        <div className="min-w-0">
+                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <h3 id="guardian-evidence-title" className="text-body font-bold text-ink">Bukti pendukung</h3>
+                            <Badge tone="warning">Wajib</Badge>
+                          </div>
+                          <p className="mt-1 text-body-sm text-ink-muted">
+                            Unggah bukti persetujuan untuk melanjutkan ke formulir.
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex flex-col gap-4">
+                        <Field
+                          id="guardian-file"
+                          label="Berkas bukti pendukung"
+                          hint="JPG, PNG, WebP, atau PDF, maksimal 5 MB."
+                          error={guardianFileError ?? undefined}
+                          required
+                        >
+                          {(aria) => (
+                            <div className="flex flex-col gap-2 rounded-lg border border-n200 bg-n0 p-2 has-aria-invalid:border-danger-fill sm:flex-row sm:items-center sm:gap-3">
+                              <div className="relative self-start sm:shrink-0">
+                                <input
+                                  {...aria}
+                                  ref={guardianFileInput}
+                                  type="file"
+                                  accept="image/jpeg,image/png,image/webp,application/pdf"
+                                  className="peer absolute inset-0 size-full cursor-pointer opacity-0 file:size-full file:cursor-pointer"
+                                  onChange={(event) => {
+                                    const next = event.currentTarget.files?.[0] ?? null;
+                                    const problem = next ? guardianFileProblem(next) : null;
+                                    if (problem) event.currentTarget.value = '';
+                                    setGuardianFile(problem ? null : next);
+                                    setGuardianFileError(problem);
+                                  }}
+                                />
+                                <span aria-hidden="true" className="inline-flex min-h-11 items-center gap-2 rounded-lg bg-action-soft px-3 text-body-sm font-bold text-action peer-hover:bg-action-subtle peer-focus-visible:ring-2 peer-focus-visible:ring-action">
+                                  <Upload className="size-4 shrink-0" />
+                                  {guardianFile ? 'Ganti berkas' : 'Pilih berkas'}
+                                </span>
+                              </div>
+                              <div role="status" className="min-w-0 wrap-break-word px-1 text-body-sm text-ink-muted sm:px-0">
+                                {guardianFile ? (
+                                  <>
+                                    <span className="block font-semibold text-ink">{guardianFile.name}</span>
+                                    <span className="block text-caption">{formatBytes(guardianFile.size)}</span>
+                                  </>
+                                ) : 'Belum ada berkas dipilih'}
+                              </div>
+                            </div>
+                          )}
+                        </Field>
+                        <Field
+                          id="guardian-ref"
+                          label="Catatan tambahan (opsional)"
+                          hint="Misalnya nomor surat atau keterangan singkat untuk memudahkan peninjauan."
+                        >
+                          {(aria) => (
+                            <TextInput
+                              {...aria}
+                              value={guardianRef}
+                              onChange={(e) => setGuardianRef(e.target.value)}
+                              placeholder="Contoh: surat izin 12/XI/2026 dari Ibu Sari"
+                            />
+                          )}
+                        </Field>
+                      </div>
+                      <p className="border-t border-n200 pt-3 text-caption text-ink-muted">
+                        Penyelenggara menyimpan berkas apa adanya dan tidak memeriksa keasliannya. Pengelola organisasi meninjau berkas setelah persetujuan dicatat.
+                      </p>
+                    </section>
+                  )}
+                </div>
+                <div className="flex flex-col gap-3 border-t border-n200 bg-n50 px-5 py-4 sm:px-7">
+                  {consentError && <Banner tone="danger" title="Persetujuan gagal dicatat">{consentError}</Banner>}
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-end">
+                    {!consentComplete && (
+                      <p id="consent-next-action" role="status" className="min-w-0 flex-1 text-body-sm text-ink-muted">
+                        {nextConsentAction}
+                      </p>
+                    )}
+                    <Button
+                      className="w-full shrink-0 sm:w-auto"
+                      disabled={!consentComplete || blocked || busy}
+                      aria-describedby={!consentComplete ? 'consent-next-action' : undefined}
+                      loading={busy}
+                      onClick={() => {
+                        setBusy(true);
+                        setConsentError(null);
+                        void createConsent(
+                          token,
+                          ctx.consent_version,
+                          guardianRequired ? guardianRef.trim() || null : null,
+                          guardianRequired ? guardianFile : null,
+                        )
+                          .then((record) => {
+                            writeConsent(token, {
+                              consent_id: record.consent_id,
+                              respondent_click: true,
+                              basis: record.basis,
+                              notice_version: record.notice_version,
+                              guardian_evidence_status: guardianRequired ? 'self_attested' : 'not_required',
+                              guardian_evidence_ref: guardianRequired ? guardianRef.trim() : null,
+                            }, { resume: attempt === 'resumed' });
+                            markFlowEntry(token);
+                            router.push(ROUTES.respondentForm(token));
+                          })
+                          .catch((error: unknown) => {
+                            // SEC-02: versi/notice berganti di antara intro dan klik setuju — muat ulang intro tanpa pesan teknis.
+                            if (error instanceof ApiError && error.code === 'notice_changed') {
+                              reload();
+                              return;
+                            }
+                            if (error instanceof ApiError && error.code === 'invalid_evidence') {
+                              if (guardianFileInput.current) guardianFileInput.current.value = '';
+                              setGuardianFile(null);
+                              setGuardianFileError(error.message);
+                              return;
+                            }
+                            setConsentError(
+                              error instanceof ApiError ? error.message : 'Koneksi gagal. Coba lagi sebelum mengisi formulir.',
+                            );
+                          })
+                          .finally(() => setBusy(false));
+                      }}
+                    >
+                      Lanjut ke formulir <ArrowRight aria-hidden="true" className="size-4" />
+                    </Button>
+                  </div>
+                </div>
+              </section>
+            ))}
+          </div>
+        </StateView>
+      </div>
     </Shell>
   );
 }
 
 /* ---------------- Formulir ---------------- */
+
+export function resolveRespondentAnswer(
+  question: PublicContextData['questions'][number],
+  value: DraftValue | undefined,
+  options: PublicContextData['options'],
+  retryOnly = false,
+): { option: PublicContextData['options'][number] | undefined; answer: AnswerPayload | null } {
+  const text = value?.text.trim() ?? '';
+  if (question.type === 'short_text') {
+    return { option: undefined, answer: text ? { question_code: question.code, text } : null };
+  }
+
+  let option = options.find((candidate) => candidate.question_id === question.id && candidate.id === value?.optionId);
+  // Respons lama bisa dikirim sebagai teks angka. Pulihkan opsi yang dikenali server saat mengulang kiriman lama.
+  if (!option && !value?.optionId && retryOnly && question.type === 'single_choice' && text) {
+    const numeric = Number(text);
+    option = options.find((candidate) => candidate.question_id === question.id && candidate.value === numeric);
+  }
+  return { option, answer: option ? { question_code: question.code, option_id: option.id } : null };
+}
 
 export function QuestionField({
   q,
@@ -643,62 +733,88 @@ export function QuestionField({
   q: PublicContextData['questions'][number];
   token: string;
   value: { optionId: string | null; text: string };
-  setOption: (code: string, optionId: string) => void;
+  setOption: (code: string, optionId: string | null) => void;
   setText: (code: string, text: string) => void;
   highlightEmpty: boolean;
   options: Array<{ id: string; value: number | null; label: string }>;
 }) {
-  const opts = options;
-  const empty = q.required && (q.type === 'likert' ? value.optionId === null : value.text.trim() === '');
+  const fieldsetRef = useRef<HTMLFieldSetElement>(null);
+  const isChoice = q.type !== 'short_text';
+  const isLikert = q.type === 'likert';
+  const hasSelection = isChoice && options.some(({ id }) => id === value.optionId);
+  const empty = q.required && (isChoice ? !hasSelection : value.text.trim() === '');
   const showError = highlightEmpty && empty;
 
   return (
-    <fieldset className="flex flex-col gap-3 rounded-md border border-n200 p-4" aria-describedby={showError && q.type === 'likert' ? `err-${q.id}` : undefined}>
-      <legend className="px-1 text-body font-bold text-ink">
-        {q.order}. {q.label} {q.required && <span className="text-danger">*</span>}
-        {q.required && <span className="sr-only"> (wajib)</span>}
-      </legend>
-      <Label><Code>{q.code}</Code> · {q.section}</Label>
-      {q.type === 'likert' ? (
-        <div className="flex flex-col gap-2">
-          {opts.map((o) => (
-            <label
-              key={o.id}
-              htmlFor={`${token}-${q.id}-${o.id}`}
-              className={`flex min-h-[44px] cursor-pointer items-center gap-3 rounded-md border px-3 text-body-sm text-ink ${
-                value.optionId === o.id ? 'border-action bg-action-soft' : 'border-n200 hover:bg-n50'
-              }`}
-            >
-              <Radio
-                id={`${token}-${q.id}-${o.id}`}
-                name={`${token}-${q.id}`}
-                value={o.id}
-                checked={value.optionId === o.id}
-                aria-required={q.required || undefined}
-                aria-invalid={showError || undefined}
-                onChange={() => setOption(q.code, o.id)}
-              />
-              <span className="shrink-0 font-mono text-caption font-bold text-n700">{o.value}</span>
-              <span className="min-w-0 flex-1 wrap-break-word">{o.label}</span>
-            </label>
-          ))}
-          {showError && (
-            <p id={`err-${q.id}`} className="text-caption font-bold text-danger">
-              Item wajib ini belum dipilih. Pesan ditampilkan dekat item dan nilai lain tetap tersimpan.
-            </p>
-          )}
-        </div>
-      ) : (
-        <ShortTextAnswer
-          id={`${token}-${q.id}-text`}
-          required={q.required}
-          hint={q.hint}
-          error={showError ? 'Item wajib ini belum diisi.' : undefined}
-          value={value.text}
-          onChange={(text) => setText(q.code, text)}
-        />
-      )}
-    </fieldset>
+    <div className={`rounded-2xl border border-n200 bg-n0 ${isLikert ? 'px-4 py-3 sm:px-6 sm:py-4' : 'p-4 sm:p-6'}`}>
+      <fieldset ref={fieldsetRef} className="min-w-0" aria-describedby={showError && isChoice ? `err-${q.id}` : undefined}>
+        <legend className="max-w-full wrap-break-word text-body font-bold text-ink">
+          {q.order}. {q.label} {q.required && <span className="text-danger">*</span>}
+          {q.required && <span className="sr-only"> (wajib)</span>}
+        </legend>
+        <p className={`mt-1 text-caption text-ink-muted ${isLikert ? 'mb-2' : 'mb-3'}`}><Code>{q.code}</Code> · {q.section}</p>
+        {isChoice ? (
+          <div className={`flex flex-col ${isLikert ? 'gap-1' : 'gap-2'}`}>
+            <div className={isLikert ? 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))] gap-1.5' : 'contents'}>
+              {options.map((o) => (
+                <label
+                  key={o.id}
+                  htmlFor={`${token}-${q.id}-${o.id}`}
+                  className={`flex min-h-[44px] min-w-0 cursor-pointer items-center rounded-xl border text-body-sm text-ink ${
+                    isLikert ? 'flex-col gap-1 px-1.5 py-1.5 text-center has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-action' : 'gap-3 px-3 py-2'
+                  } ${
+                    value.optionId === o.id ? 'border-action bg-action-soft' : 'border-n200 bg-n50 hover:border-action-subtle hover:bg-action-soft/40'
+                  }`}
+                >
+                  <Radio
+                    id={`${token}-${q.id}-${o.id}`}
+                    name={`${token}-${q.id}`}
+                    value={o.id}
+                    checked={value.optionId === o.id}
+                    aria-required={q.required || undefined}
+                    aria-invalid={showError || undefined}
+                    className={isLikert && o.value !== null ? 'peer sr-only' : undefined}
+                    onChange={() => setOption(q.code, o.id)}
+                  />
+                  {isLikert && o.value !== null && (
+                    <span className="grid min-h-6 min-w-6 max-w-full place-items-center rounded-full bg-n0 px-1 wrap-break-word font-mono text-caption font-bold text-n700 peer-checked:bg-action peer-checked:text-white">
+                      {o.value}
+                    </span>
+                  )}
+                  <span className={`min-w-0 wrap-break-word ${isLikert ? 'w-full text-caption' : 'flex-1'}`}>{o.label}</span>
+                </label>
+              ))}
+            </div>
+            {hasSelection && (
+              <Button
+                variant="ghost"
+                className={`self-end px-2! text-sm! text-action! ${isLikert ? 'py-1! sm:min-h-8!' : ''}`}
+                onClick={() => {
+                  fieldsetRef.current?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
+                  setOption(q.code, null);
+                }}
+              >
+                Hapus pilihan
+              </Button>
+            )}
+            {showError && (
+              <p id={`err-${q.id}`} className="text-caption font-bold text-danger">
+                Pilih satu jawaban untuk pertanyaan ini.
+              </p>
+            )}
+          </div>
+        ) : (
+          <ShortTextAnswer
+            id={`${token}-${q.id}-text`}
+            required={q.required}
+            hint={q.hint}
+            error={showError ? 'Item wajib ini belum diisi.' : undefined}
+            value={value.text}
+            onChange={(text) => setText(q.code, text)}
+          />
+        )}
+      </fieldset>
+    </div>
   );
 }
 
@@ -745,7 +861,8 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   const router = useRouter();
   const items = ctx ? [...ctx.questions].sort((a, b) => a.order - b.order) : [];
   const { draft, setOption, setText } = useDraft(token, ctx?.version.number ?? null, items.map((q) => q.code));
-  const [checked, setChecked] = useState(false);
+  const [checks, setChecks] = useState(0);
+  const checked = checks > 0;
   const summaryRef = useRef<HTMLDivElement>(null);
   const [consent, setConsent] = useState<ConsentPayload | null>(initialConsent ?? null);
   const [consentReady, setConsentReady] = useState(initialConsent !== undefined);
@@ -768,28 +885,28 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
     if (!consent && effective === 'default') router.replace(ROUTES.respondentIntro(token));
   }, [consentReady, consent, ctx, state, token, router]);
 
-  const emptyRequired = items.filter((q) =>
-    q.required && (q.type === 'likert' ? draft[q.code]?.optionId == null : (draft[q.code]?.text ?? '').trim() === ''),
-  );
+  const answers = items.map((q) => ({ q, ...resolveRespondentAnswer(q, draft[q.code], ctx?.options ?? []) }));
+  const emptyRequired = answers.filter(({ q, answer }) => q.required && !answer);
+  const answeredCount = answers.filter(({ answer }) => answer !== null).length;
   useEffect(() => {
-    if (checked && emptyRequired.length > 0) summaryRef.current?.focus();
-  }, [checked, emptyRequired.length]);
-  const answeredCount = items.filter((q) =>
-    q.type === 'likert' ? draft[q.code]?.optionId != null : (draft[q.code]?.text ?? '').trim() !== '',
-  ).length;
+    if (checks > 0) summaryRef.current?.focus();
+  }, [checks]);
 
-  if (loading) return <PublicLoading />;
-  if (loadError) return <PublicLoadError token={token} error={loadError} onRetry={reload} />;
-  if (!ctx) return <MissingToken />;
-  if (!consentReady) return <PublicLoading />;
-  const { survey, version, isPublicLink } = ctx;
+  if (loading) return <PublicLoading hideFooter />;
+  if (loadError) return <PublicLoadError token={token} error={loadError} onRetry={reload} hideFooter />;
+  if (!ctx) return <MissingToken hideFooter />;
+  if (!consentReady) return <PublicLoading hideFooter />;
+  const { survey } = ctx;
+  const reviewHint = emptyRequired.length > 0
+    ? `Jawab ${emptyRequired.length} pertanyaan wajib yang masih kosong sebelum meninjau.`
+    : 'Isian siap ditinjau.';
   const effectiveState = state === 'default' ? serverState(ctx) : state;
   const usedInvite = isInvitationUsed(ctx);
   const blocked = ['closed', 'expired', 'revoked', 'permission-denied', 'error', 'loading'].includes(effectiveState) || usedInvite || !consent;
 
   if (attemptGate && consent && effectiveState === 'default') {
     return (
-      <Shell kind="respondent" title={`Formulir · ${survey.title}`} subtitle="Isian sebelumnya belum diselesaikan." privacyHref={privacyRouteForContext(ctx)}>
+      <Shell kind="respondent" title={`Formulir · ${survey.title}`} subtitle="Isian sebelumnya belum diselesaikan." hideFooter>
         <div className="mx-auto w-full max-w-[720px]">
           <UnsentAttemptChoice
             token={token}
@@ -807,40 +924,34 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   }
 
   if (!consent && effectiveState === 'default') {
-    return <PublicLoading />;
+    return <PublicLoading hideFooter />;
   }
   return (
-    <Shell kind="respondent" title={`Formulir · ${survey.title}`} subtitle={`Versi ${version.number} · ${items.length} item · ${isPublicLink ? 'tautan umum' : 'undangan individual'}`} privacyHref={privacyRouteForContext(ctx)}>
-      <StateView
-        routeId="respondent-form"
-        state={effectiveState}
-        permissionDetail="Konteks akses untuk tautan ini tidak valid."
-      >
-        <div className="mx-auto flex max-w-[720px] flex-col gap-5">
-          <Progress step={2} />
-          
-          {usedInvite && <Banner tone="warning" title="Undangan individual sudah dipakai">Satu undangan hanya menerima satu respons final. Buka tautan bukti bila perlu memeriksa pengiriman sebelumnya.</Banner>}
-
-          {effectiveState === 'validation' && (
-            <ValidationSummary items={['Item wajib kosong harus diisi.', 'Opsi yang dipilih harus berasal dari versi formulir ini.']} />
-          )}
-          {checked && emptyRequired.length > 0 && effectiveState === 'default' && (
-            <div ref={summaryRef} tabIndex={-1} className="outline-none">
-              <ValidationSummary items={emptyRequired.map((q) => `Item ${q.code} wajib belum diisi.`)} />
+    <Shell kind="respondent" title={survey.title} hideHeading hideFooter>
+      <div className="flex flex-col gap-5 sm:gap-6">
+        <section aria-labelledby="form-title" className="rounded-2xl border border-action-subtle bg-linear-to-br from-action-soft via-n0 to-n0 p-5 sm:p-8">
+          <h1 id="form-title" className="wrap-break-word text-h1 font-bold text-ink">{survey.title}</h1>
+          <div className="mt-4 flex items-start gap-3 border-t border-action-subtle pt-4">
+            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-action-soft text-action">
+              <FileText aria-hidden="true" className="size-5" />
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-body font-bold text-ink">Petunjuk pengisian</h2>
+              <p className="mt-1 whitespace-pre-line wrap-break-word text-body-sm text-ink-muted">{survey.instructions.trim() || 'Jawab setiap pertanyaan sesuai petunjuk. Pertanyaan bertanda * wajib dijawab.'}</p>
             </div>
-          )}
-          {(effectiveState === 'error') && (
-            <Banner tone="danger" title="Koneksi terputus">
-              Jawaban yang sudah diketik tetap tersimpan di perangkat selama halaman terbuka. Coba kirim ulang setelah koneksi kembali.
-              Gangguan setelah penyimpanan tidak membatalkan respons.
-            </Banner>
-          )}
-          {state === 'success' && <SuccessBanner title="Isian tersimpan sementara">Lanjut ke tinjauan sebelum kirim.</SuccessBanner>}
-
-          <Card className="flex flex-col gap-4">
-            <SectionTitle>Petunjuk</SectionTitle>
-            <p className="text-body-sm text-ink-muted">{survey.instructions || 'Pilih satu jawaban pada setiap pernyataan.'}</p>
-            <Divider />
+          </div>
+        </section>
+        <StateView routeId="respondent-form" state={effectiveState} permissionDetail="Konteks akses untuk tautan ini tidak valid.">
+          <div className="flex flex-col gap-4 sm:gap-5">
+            {usedInvite && <Banner tone="warning" title="Undangan individual sudah dipakai">Satu undangan hanya menerima satu respons final. Buka tautan bukti bila perlu memeriksa pengiriman sebelumnya.</Banner>}
+            {state === 'success' && <SuccessBanner title="Isian tersimpan sementara">Lanjut ke tinjauan sebelum kirim.</SuccessBanner>}
+            {(effectiveState === 'validation' || (checked && emptyRequired.length > 0 && effectiveState === 'default')) && (
+              <div ref={summaryRef} tabIndex={-1}>
+                <Banner tone="danger" title="Pertanyaan wajib belum dijawab">
+                  {emptyRequired.length > 0 ? 'Isi pertanyaan yang ditandai, lalu tinjau jawaban Anda.' : 'Periksa kembali pilihan jawaban Anda.'}
+                </Banner>
+              </div>
+            )}
             {items.map((q) => (
               <QuestionField
                 key={q.id}
@@ -853,47 +964,76 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                 options={ctx.options.filter((option) => option.question_id === q.id).sort((a, b) => a.order - b.order)}
               />
             ))}
-          </Card>
+            <section aria-labelledby="form-progress-title" className="overflow-hidden rounded-2xl border border-n200 bg-n0">
+              <div className="p-5 sm:p-7">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-3">
+                    <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-action-soft text-action">
+                      <ClipboardList aria-hidden="true" className="size-5" />
+                    </span>
+                    <h2 id="form-progress-title" className="text-h3 font-bold text-ink">Progres pengisian</h2>
+                  </div>
+                  <p className="text-body-sm font-semibold tabular-nums text-ink">
+                    {answeredCount} dari {items.length} terjawab
+                  </p>
+                </div>
+                <progress
+                  className="mt-4 block h-2 w-full appearance-none overflow-hidden rounded-full border-0 bg-n100 accent-action [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-action [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-n100 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-action"
+                  value={answeredCount}
+                  max={Math.max(items.length, 1)}
+                  aria-label="Jumlah pertanyaan terjawab"
+                />
+              </div>
 
-          <Card className="flex flex-col gap-3">
-            <SectionTitle>Progres dan koneksi</SectionTitle>
-            <p className="text-body-sm text-ink">
-              Terjawab {answeredCount} dari {items.length} item.
-            </p>
-            <progress
-              className="h-2 w-full appearance-none overflow-hidden rounded-full border-0 bg-n100 accent-action [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-action [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-n100 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-action"
-              value={answeredCount}
-              max={Math.max(items.length, 1)}
-              aria-label="Progres pengisian"
-            />
-            <Button variant="secondary" className="w-fit" onClick={() => setChecked(true)}>
-              Periksa kelengkapan
-            </Button>
-            <PolicyLinks privacyHref={privacyRouteForContext(ctx)} />
-          </Card>
+              <div className="flex flex-col gap-3 border-t border-n200 bg-n50 px-5 py-3 sm:flex-row sm:items-center sm:justify-end sm:px-7">
+                <div className="min-w-0 sm:flex-1">
+                  {!blocked && (
+                    <p role="status" className="text-body-sm text-ink-muted">
+                      {reviewHint}
+                    </p>
+                  )}
+                </div>
+                <div className="grid grid-cols-2 gap-2 sm:ms-auto sm:flex sm:shrink-0">
+                  <Button
+                    variant="secondary"
+                    className="px-3! py-1.5! text-sm! sm:min-h-9!"
+                    disabled={blocked}
+                    onClick={() => setChecks((count) => count + 1)}
+                  >
+                    Periksa kelengkapan
+                  </Button>
+                  <ActionLink
+                    to={ROUTES.respondentReview(token)}
+                    className="px-3! py-1.5! text-sm! sm:min-h-9!"
+                    disabled={blocked || emptyRequired.length > 0}
+                    disabledReason={blocked ? undefined : reviewHint}
+                    onClick={() => markFlowEntry(token)}
+                  >
+                    Tinjau jawaban <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
+                  </ActionLink>
+                </div>
+              </div>
 
-          <div className="flex flex-col gap-2">
-            <ActionLink
-              to={ROUTES.respondentReview(token)}
-              block
-              disabled={blocked || emptyRequired.length > 0}
-              onClick={() => markFlowEntry(token)}
-            >
-              Tinjau jawaban
-            </ActionLink>
-            {emptyRequired.length > 0 && !blocked && (
-              <p role="status" className="text-caption font-bold text-danger">
-                Lengkapi {emptyRequired.length} item wajib sebelum meninjau.
-              </p>
-            )}
-            <ActionLink to={ROUTES.respondentIntro(token)} variant="secondary" block>
-              Kembali ke pengantar
-            </ActionLink>
-            <PlainLink to={link(ROUTES.home)}>Tinggalkan formulir</PlainLink>
+              <nav aria-label="Navigasi formulir" className="grid grid-cols-2 items-center gap-3 border-t border-n200 px-5 py-2 sm:px-7">
+                <PlainLink
+                  to={link(ROUTES.respondentIntro(token))}
+                  className="min-h-11! min-w-0 gap-2 justify-self-start text-start no-underline! hover:underline! sm:min-h-9!"
+                >
+                  <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
+                  <span>Kembali ke pengantar</span>
+                </PlainLink>
+                <PlainLink
+                  to={link(ROUTES.home)}
+                  className="min-h-11! min-w-0 gap-2 justify-self-end text-end text-ink-muted! no-underline! hover:text-action! hover:underline! sm:min-h-9!"
+                >
+                  <span>Tinggalkan formulir</span>
+                  <DoorOpen aria-hidden="true" className="size-4 shrink-0" />
+                </PlainLink>
+              </nav>
+            </section>
           </div>
-        </div>
-      </StateView>
-      
+        </StateView>
+      </div>
     </Shell>
   );
 }
@@ -929,27 +1069,22 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
     if (!consent && effective === 'default') router.replace(ROUTES.respondentIntro(token));
   }, [consentReady, consent, ctx, state, token, router]);
 
-  const rows = items.map((q) => {
-    const value = draft[q.code] ?? { optionId: null, text: '' };
-    const opt = q.type === 'likert' ? ctx?.options.find((o) => o.question_id === q.id && o.id === value.optionId) : undefined;
-    const empty = q.required && (q.type === 'likert' ? !opt : value.text.trim() === '');
-    return { q, value, opt, empty };
-  });
-  const emptyCount = rows.filter((r) => r.empty).length;
+  const retryOnly = ctx?.retryOnly === true;
+  const rows = items.map((q) => ({ q, ...resolveRespondentAnswer(q, draft[q.code], ctx?.options ?? [], retryOnly) }));
+  const emptyCount = rows.filter(({ q, answer }) => q.required && !answer).length;
 
-  if (loading) return <PublicLoading />;
-  if (loadError) return <PublicLoadError token={token} error={loadError} onRetry={reload} />;
-  if (!ctx) return <MissingToken />;
-  if (!consentReady) return <PublicLoading />;
+  if (loading) return <PublicLoading hideFooter />;
+  if (loadError) return <PublicLoadError token={token} error={loadError} onRetry={reload} hideFooter />;
+  if (!ctx) return <MissingToken hideFooter />;
+  if (!consentReady) return <PublicLoading hideFooter />;
   const { survey, version } = ctx;
-  const retryOnly = ctx.retryOnly === true;
   const effectiveState = state === 'default' && !retryOnly ? serverState(ctx) : state;
   const usedInvite = isInvitationUsed(ctx);
   const blocked = ['closed', 'expired', 'revoked', 'permission-denied', 'error', 'loading', 'conflict'].includes(effectiveState) || !consent || (usedInvite && !retryOnly);
 
   if (attemptGate && consent && effectiveState === 'default') {
     return (
-      <Shell kind="respondent" title="Tinjau jawaban" subtitle="Isian sebelumnya belum diselesaikan." privacyHref={privacyRouteForContext(ctx)}>
+      <Shell kind="respondent" title="Tinjau jawaban" subtitle="Isian sebelumnya belum diselesaikan." hideFooter>
         <div className="mx-auto w-full max-w-[720px]">
           <UnsentAttemptChoice
             token={token}
@@ -967,7 +1102,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
   }
 
   if (!consent && effectiveState === 'default') {
-    return <PublicLoading />;
+    return <PublicLoading hideFooter />;
   }
 
   const onSubmit = () => {
@@ -982,12 +1117,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
     }
     setSubmitting(true);
     setSubmitError(null);
-    const answers = rows.flatMap(({ q, value }): Array<{ question_code: string; option_id?: string; text?: string }> => {
-      if (q.type === 'likert') {
-        return value.optionId ? [{ question_code: q.code, option_id: value.optionId }] : [];
-      }
-      return value.text.trim() !== '' ? [{ question_code: q.code, text: value.text.trim() }] : [];
-    });
+    const answers = rows.flatMap(({ answer }) => answer ? [answer] : []);
     void submitResponse(token, key, consent.consent_id, answers)
       .then((receipt) => {
         completeSubmission(token, receipt, key);
@@ -995,124 +1125,166 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
         router.push(link(ROUTES.respondentReceipt(token)));
       })
       .catch((error: unknown) => {
-        const message =
+        let message =
           error instanceof ApiError
             ? error.code === 'already_submitted'
               ? 'Undangan ini sudah digunakan untuk satu respons final.'
               : error.message
             : 'Koneksi gagal. Jawaban Anda tetap tersimpan di perangkat ini; coba kirim ulang.';
+        if (error instanceof ApiError && error.code === 'required_items_missing' && error.details && typeof error.details === 'object' && 'fields' in error.details && Array.isArray(error.details.fields)) {
+          const codes = error.details.fields.filter((code): code is string => typeof code === 'string');
+          if (codes.length > 0) message = 'Kembali ke formulir dan lengkapi pertanyaan wajib berikut: ' + codes.join(', ') + '.';
+        }
         setSubmitError(message);
         notify(message, 'danger');
       })
       .finally(() => setSubmitting(false));
   };
+  const answeredCount = rows.filter(({ answer }) => answer !== null).length;
+  const submissionNote = blocked
+    ? 'Pengiriman belum tersedia. Periksa status akses atau persetujuan di atas.'
+    : emptyCount > 0
+      ? `Jawab ${emptyCount} pertanyaan wajib yang masih kosong sebelum mengirim.`
+      : retryOnly
+        ? 'Kirim ulang jawaban yang sama untuk membuka bukti pengiriman.'
+        : 'Setelah dikirim, jawaban bersifat final dan tidak bisa diubah.';
+
   return (
-    <Shell kind="respondent" title="Tinjau jawaban" subtitle="Periksa kembali jawaban sebelum mengirim. Respons final tidak dapat diubah setelah terkirim." privacyHref={privacyRouteForContext(ctx)}>
-      <StateView
-        routeId="respondent-review"
-        state={effectiveState}
-        permissionDetail="Konteks pengiriman tidak cocok dengan tautan ini."
-        conflictTo={ROUTES.respondentReceipt(token)}
-      >
-        <div className="mx-auto flex max-w-[720px] flex-col gap-5">
-          <Progress step={3} />
-          
-          {retryOnly ? (
-            <Banner tone="info" title="Respons sudah terkirim">Kirim ulang jawaban yang sama untuk membuka bukti pengiriman. Respons final tidak dapat diubah.</Banner>
-          ) : usedInvite && <Banner tone="warning" title="Undangan individual sudah dipakai">Satu undangan hanya menerima satu respons final. Buka tautan bukti bila perlu memeriksa pengiriman sebelumnya.</Banner>}
-          {effectiveState === 'validation' && <ValidationSummary items={['Item kosong ditandai di bawah.', 'Periksa kembali opsi sebelum mengirim.']} />}
-          {emptyCount > 0 && effectiveState === 'default' && (
-            <ValidationSummary items={rows.filter((r) => r.empty).map((r) => `Item ${r.q.code} masih kosong.`)} />
-          )}
-          {submitError && <Banner tone="danger" title="Pengiriman gagal">{submitError}</Banner>}
-          {!consent && <Banner tone="warning" title="Persetujuan belum tercatat">Kembali ke pengantar untuk melengkapi persetujuan sebelum mengirim.</Banner>}
+    <Shell kind="respondent" title="Tinjau jawaban" hideHeading hideFooter>
+      <div className="flex flex-col gap-5 sm:gap-6">
+        <section aria-labelledby="review-title" className="rounded-2xl border border-action-subtle bg-linear-to-br from-action-soft via-n0 to-n0 p-5 sm:p-8">
+          <h1 id="review-title" className="text-h1 font-bold text-ink">Tinjau jawaban</h1>
+          <p className="mt-2 max-w-[58ch] text-body text-ink-muted">Periksa kembali jawaban Anda sebelum mengirim.</p>
+          <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-action-subtle pt-4">
+            <ClipboardList aria-hidden="true" className="size-5 shrink-0 text-action" />
+            <p className="min-w-0 wrap-break-word text-body-sm font-semibold text-ink">{survey.title}</p>
+            <Badge tone="info">Versi {version.number}</Badge>
+          </div>
+        </section>
 
-          <Card className="flex flex-col gap-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <SectionTitle>{survey.title}</SectionTitle>
-              <Badge tone="info">Versi {version.number}</Badge>
-            </div>
-            <Divider />
-            <div className="hidden sm:block">
-              <Table head={['Item', 'Jawaban', 'Status']}>
-                {rows.map(({ q, value, opt, empty }) => (
-                  <tr key={q.id}>
-                    <Th><Code>{q.code}</Code><span className="mt-1 block text-caption font-normal text-ink-muted">{q.label}</span></Th>
-                    <Td>
-                      {opt ? (
-                        <><span className="font-mono font-bold">{opt.value}</span> · {opt.label}</>
-                      ) : value.text.trim() !== '' ? (
-                        <span className="break-words">{value.text}</span>
-                      ) : (
-                        <span className="text-ink-muted">Kosong</span>
-                      )}
-                    </Td>
-                    <Td>
-                      {empty ? <Badge tone="danger">Perlu diperbaiki</Badge>
-                        : opt || value.text.trim() !== '' ? <Badge tone="success">Terjawab</Badge>
-                          : <Badge tone="neutral">Dilewati (opsional)</Badge>}
-                    </Td>
-                  </tr>
-                ))}
-              </Table>
-            </div>
-            <ul className="flex flex-col gap-3 sm:hidden">
-              {rows.map(({ q, value, opt, empty }) => (
-                <li key={q.id} className="rounded-md border border-n200 p-3">
-                  <p className="font-mono text-caption font-bold text-ink"><Code>{q.code}</Code></p>
-                  <p className="mt-1 text-body-sm text-ink">{q.label}</p>
-                  <p className="mt-2 break-words text-body-sm text-ink">
-                    {opt ? <><span className="font-mono font-bold">{opt.value}</span> · {opt.label}</> : value.text.trim() || <span className="text-ink-muted">Kosong</span>}
-                  </p>
-                  <div className="mt-2">
-                    {empty ? <Badge tone="danger">Perlu diperbaiki</Badge>
-                      : opt || value.text.trim() !== '' ? <Badge tone="success">Terjawab</Badge>
-                        : <Badge tone="neutral">Dilewati (opsional)</Badge>}
-                  </div>
-                </li>
-              ))}
-            </ul>
-            <p className="text-caption text-ink-muted">
-              Jawaban Anda ditampilkan pada tinjauan ini. Teks bebas tidak dimuat pada halaman publik lain.
-            </p>
-          </Card>
-
-          <Card className="flex flex-col gap-3">
-            <SectionTitle>Persetujuan dan pemberitahuan</SectionTitle>
-            <dl className="grid gap-3 text-body-sm sm:grid-cols-2">
-              <div><dt className="text-caption font-bold text-ink-muted">Versi pemberitahuan</dt><dd className="mt-1 text-ink">{consent?.notice_version ?? 'Tidak tercatat'}</dd></div>
-              <div><dt className="text-caption font-bold text-ink-muted">Dasar persetujuan</dt><dd className="mt-1 text-ink">{consent?.basis ?? 'Tidak tercatat'}</dd></div>
-              <div><dt className="text-caption font-bold text-ink-muted">Konfirmasi persetujuan</dt><dd className="mt-1 text-ink">{consent?.respondent_click ? 'Tercatat' : 'Tidak tercatat'}</dd></div>
-              <div><dt className="text-caption font-bold text-ink-muted">Kelayakan konteks</dt><dd className="mt-1 text-ink">Terkonfirmasi pada pengantar</dd></div>
-              <GuardianEvidenceSummary status={consent?.guardian_evidence_status ?? 'not_required'} />
-            </dl>
-          </Card>
-
-          <Card className="flex flex-col gap-3">
-            <SectionTitle>Kirim</SectionTitle>
-            <p className="text-body-sm text-ink-muted">
-              Sistem memeriksa versi yang ditampilkan, periode, izin, persetujuan, dan kelengkapan item sebelum kirim.
-            </p>
-            <div className="flex flex-wrap gap-3">
-              <Button
-                disabled={blocked || emptyCount > 0}
-                loading={submitting}
-                onClick={onSubmit}
-              >
-                {retryOnly ? 'Kirim ulang jawaban' : 'Kirim jawaban'}
-              </Button>
-              <ActionLink to={ROUTES.respondentForm(token)} variant="secondary" disabled={blocked || retryOnly} onClick={() => markFlowEntry(token)}>Perbaiki jawaban</ActionLink>
-            </div>
-            {(blocked || emptyCount > 0) && (
-              <p role="status" className="text-caption font-bold text-danger">
-                Kirim dinonaktifkan. {emptyCount > 0 ? `${emptyCount} item wajib masih kosong. ` : ''}Periksa status akses di atas.
-              </p>
+        <StateView
+          routeId="respondent-review"
+          state={effectiveState}
+          permissionDetail="Konteks pengiriman tidak cocok dengan tautan ini."
+          conflictTo={ROUTES.respondentReceipt(token)}
+        >
+          <div className="flex flex-col gap-5 sm:gap-6">
+            {retryOnly ? (
+              <Banner tone="info" title="Respons sudah terkirim">Kirim ulang jawaban yang sama untuk membuka bukti pengiriman.</Banner>
+            ) : usedInvite && (
+              <Banner tone="warning" title="Undangan individual sudah dipakai">Satu undangan hanya menerima satu respons final.</Banner>
             )}
-            <PolicyLinks className="mt-2" privacyHref={privacyRouteForContext(ctx)} />
-          </Card>
-        </div>
-      </StateView>
-      
+            {!consent && <Banner tone="warning" title="Persetujuan belum tercatat">Kembali ke pengantar untuk melengkapi persetujuan sebelum mengirim.</Banner>}
+            {effectiveState === 'validation' && (
+              <Banner tone="warning" title="Periksa jawaban Anda">Periksa jawaban yang ditandai sebelum mengirim.</Banner>
+            )}
+
+            <section aria-labelledby="review-answers-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-7">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 id="review-answers-title" className="text-h3 font-bold text-ink">Ringkasan jawaban</h2>
+                <p className="text-body-sm font-semibold tabular-nums text-ink-muted">{answeredCount} dari {rows.length} terjawab</p>
+              </div>
+              <ol className="mt-4 flex flex-col gap-2.5" role="list">
+                {rows.map(({ q, answer, option }) => (
+                  <li key={q.id} className="flex min-w-0 flex-col gap-2 rounded-xl border border-n200 p-3 sm:px-4">
+                    <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+                      <span className="inline-flex min-h-6 max-w-full items-center wrap-anywhere rounded-sm bg-n50 px-2">
+                        <Code>{q.code}</Code>
+                      </span>
+                      {q.required && !answer ? <Badge tone="danger">Wajib diisi</Badge>
+                        : answer ? <Badge tone="success">Terjawab</Badge>
+                          : <Badge tone="neutral">Dilewati (opsional)</Badge>}
+                    </div>
+                    <h3 className="wrap-anywhere text-body-sm font-bold text-ink">{q.label}</h3>
+                    <dl className="rounded-lg border-s-2 border-n200 bg-n50 px-3 py-2">
+                      <dt className="text-caption font-semibold text-ink-muted">Jawaban Anda</dt>
+                      <dd className="mt-0.5 whitespace-pre-wrap wrap-anywhere text-body-sm text-ink">
+                        {option ? (
+                          <>
+                            {q.type === 'likert' && option.value !== null && (
+                              <><span className="font-mono font-bold text-action">{option.value}</span>{' · '}</>
+                            )}
+                            {option.label}
+                          </>
+                        ) : answer?.text ?? <span className="text-ink-muted">Belum dijawab</span>}
+                      </dd>
+                    </dl>
+                  </li>
+                ))}
+              </ol>
+              <p className="mt-4 text-caption text-ink-muted">Isian teks bebas tidak ditampilkan di halaman publik lain.</p>
+            </section>
+
+            <section aria-labelledby="review-consent-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-7">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-action-soft text-action">
+                    <ShieldCheck aria-hidden="true" className="size-5" />
+                  </span>
+                  <h2 id="review-consent-title" className="text-h3 font-bold text-ink">Persetujuan</h2>
+                </div>
+                <Badge tone={consent?.respondent_click ? 'success' : 'neutral'}>
+                  {consent?.respondent_click ? 'Tercatat' : 'Belum tercatat'}
+                </Badge>
+              </div>
+              <div className="mt-4 rounded-xl bg-n50 p-4 text-body-sm">
+                <dl className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <dt className="text-caption font-bold text-ink-muted">Versi pemberitahuan</dt>
+                    <dd className="mt-1 wrap-break-word text-ink">{consent?.notice_version ?? 'Belum tercatat'}</dd>
+                  </div>
+                  <div>
+                    <dt className="text-caption font-bold text-ink-muted">Dasar persetujuan</dt>
+                    <dd className="mt-1 wrap-break-word text-ink">{consent?.basis ?? 'Belum tercatat'}</dd>
+                  </div>
+                </dl>
+                <dl className="mt-3 border-t border-n200 pt-3">
+                  {consent && consent.guardian_evidence_status !== 'not_required' ? (
+                    <GuardianEvidenceSummary status={consent.guardian_evidence_status} />
+                  ) : (
+                    <div>
+                      <dt className="text-caption font-bold text-ink-muted">Bukti pendukung</dt>
+                      <dd className="mt-1 text-ink">{consent ? 'Tidak diperlukan untuk survei ini.' : 'Belum tercatat'}</dd>
+                    </div>
+                  )}
+                </dl>
+              </div>
+            </section>
+
+            <section aria-labelledby="review-submit-title" className="overflow-hidden rounded-2xl border border-n200 bg-n0">
+              <div className="px-5 pb-4 pt-5 sm:px-7 sm:pt-6">
+                <h2 id="review-submit-title" className="text-h3 font-bold text-ink">{retryOnly ? 'Pulihkan bukti pengiriman' : 'Pengiriman jawaban'}</h2>
+                <p id="review-submit-note" className="mt-1 text-body-sm text-ink-muted">{submissionNote}</p>
+                {submitError && <div className="mt-4"><Banner tone="danger" title="Pengiriman gagal">{submitError}</Banner></div>}
+              </div>
+              <div className="flex flex-col gap-2 border-t border-n200 bg-n50 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-7">
+                {!retryOnly && (
+                  <ActionLink
+                    to={ROUTES.respondentForm(token)}
+                    variant="ghost"
+                    className="justify-center px-3! py-1.5! text-sm! text-action! sm:min-h-9!"
+                    disabled={blocked}
+                    onClick={() => markFlowEntry(token)}
+                  >
+                    <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
+                    Perbaiki jawaban
+                  </ActionLink>
+                )}
+                <Button
+                  className="px-3! py-1.5! text-sm! sm:ms-auto sm:min-h-9!"
+                  aria-describedby="review-submit-note"
+                  disabled={blocked || emptyCount > 0}
+                  loading={submitting}
+                  onClick={onSubmit}
+                >
+                  {retryOnly ? 'Kirim ulang jawaban' : 'Kirim jawaban'}
+                  <Send aria-hidden="true" className="size-4 shrink-0" />
+                </Button>
+              </div>
+            </section>
+          </div>
+        </StateView>
+      </div>
     </Shell>
   );
 }
@@ -1182,7 +1354,6 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
         conflictTo={ROUTES.respondentReceipt(token)}
       >
         <div className="mx-auto flex max-w-[720px] flex-col gap-5">
-          <Progress step={4} />
           
           {state === 'success' && <SuccessBanner title="Bukti berhasil dipulihkan">Retry identik mengembalikan bukti yang sama, bukan respons kedua.</SuccessBanner>}
           {state === 'conflict' && (
@@ -1199,8 +1370,8 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
             </div>
             {receipt ? (
               <>
-                <div className="hidden sm:block">
-                  <Table head={['Field', 'Nilai']}>
+                <div className="hidden sm:block [&_table]:table-fixed [&_thead_th:first-child]:w-[32%] [&_tbody_th]:py-2.5 [&_tbody_th]:align-top [&_tbody_td]:py-2.5 [&_tbody_td]:wrap-anywhere">
+                  <Table head={['Informasi', 'Nilai']}>
                     <tr><Th>ID bukti</Th><Td><Code>{receipt.response_id}</Code></Td></tr>
                     <tr><Th>Versi</Th><Td>{receipt.version_number}</Td></tr>
                     <tr><Th>Waktu server</Th><Td>{formatWIB(receipt.submitted_at)}</Td></tr>
@@ -1208,12 +1379,12 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                     <tr><Th>Kunci pengiriman</Th><Td><Code>{receipt.idempotency_key}</Code></Td></tr>
                   </Table>
                 </div>
-                <dl className="grid gap-3 sm:hidden">
-                  <div><dt className="text-caption font-bold text-ink-muted">ID bukti</dt><dd className="mt-1 break-all"><Code>{receipt.response_id}</Code></dd></div>
+                <dl className="divide-y divide-n100 sm:hidden [&>div]:py-2.5 [&>div:first-child]:pt-0 [&>div:last-child]:pb-0">
+                  <div><dt className="text-caption font-bold text-ink-muted">ID bukti</dt><dd className="mt-1 wrap-anywhere"><Code>{receipt.response_id}</Code></dd></div>
                   <div><dt className="text-caption font-bold text-ink-muted">Versi</dt><dd className="mt-1">{receipt.version_number}</dd></div>
                   <div><dt className="text-caption font-bold text-ink-muted">Waktu server</dt><dd className="mt-1">{formatWIB(receipt.submitted_at)}</dd></div>
                   <div><dt className="text-caption font-bold text-ink-muted">Status</dt><dd className="mt-1">{RECEIPT_STATUS_LABEL[receipt.status] ?? receipt.status}</dd></div>
-                  <div><dt className="text-caption font-bold text-ink-muted">Kunci pengiriman</dt><dd className="mt-1 break-all"><Code>{receipt.idempotency_key}</Code></dd></div>
+                  <div><dt className="text-caption font-bold text-ink-muted">Kunci pengiriman</dt><dd className="mt-1 wrap-anywhere"><Code>{receipt.idempotency_key}</Code></dd></div>
                 </dl>
               </>
             ) : (
@@ -1229,15 +1400,22 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
 
           {receipt ? (
             <Card className="flex flex-col gap-3">
-              <SectionTitle>Retry setelah waktu tunggu</SectionTitle>
-              <p className="text-body-sm text-ink-muted">
-                Bila jaringan gagal sesudah commit, klien mengirim ulang dengan kunci yang sama dan menerima bukti yang sama.
-              </p>
-              <div className="flex flex-wrap gap-3">
-                <Button variant="secondary" onClick={() => recover(receipt.response_id, storedKey)} disabled={state === 'loading' || busy} loading={busy}>
+              <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex flex-col gap-2">
+                  <SectionTitle>Pemulihan bukti</SectionTitle>
+                  <p className="text-body-sm text-ink-muted">
+                    Anda bisa membuka kembali bukti yang sama dari browser yang digunakan saat mengirim.
+                  </p>
+                </div>
+                <Button
+                  variant="secondary"
+                  className="shrink-0 px-3! py-1.5! text-sm! sm:min-h-9!"
+                  onClick={() => recover(receipt.response_id, storedKey)}
+                  disabled={state === 'loading' || busy}
+                  loading={busy}
+                >
                   {retried ? 'Bukti sama dipulihkan' : 'Pulihkan bukti'}
                 </Button>
-                <ActionLink to={ROUTES.respondentIntro(token)} variant="secondary">Kembali ke pengantar</ActionLink>
               </div>
               {retried && (
                 <Banner tone="success" title="Bukti identik">
@@ -1263,9 +1441,10 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                     <TextInput {...aria} value={recoverKey} onChange={(e) => setRecoverKey(e.target.value)} autoComplete="off" spellCheck={false} />
                   )}
                 </Field>
-                <div className="flex flex-wrap gap-3">
-                  <Button type="submit" variant="secondary" loading={busy}>Pulihkan bukti</Button>
-                  <ActionLink to={ROUTES.respondentIntro(token)} variant="secondary">Kembali ke pengantar</ActionLink>
+                <div className="flex sm:justify-end">
+                  <Button type="submit" variant="secondary" className="px-3! py-1.5! text-sm! sm:min-h-9!" loading={busy}>
+                    Pulihkan bukti
+                  </Button>
                 </div>
               </form>
               <p className="text-caption text-ink-muted">
@@ -1280,11 +1459,16 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
             <p className="text-body-sm text-ink-muted">
               Jawaban final tidak dapat diubah oleh responden. Permintaan akses, koreksi, penarikan, atau penghapusan tetap diproses pihak berwenang melalui kanal resmi.
             </p>
-            <PolicyLinks className="mt-1" privacyHref={privacyRouteForContext(ctx)} />
-            <div className="flex flex-wrap gap-3">
-              <PlainLink to={link(ROUTES.home)}>Kembali ke beranda</PlainLink>
-              <PlainLink to={privacyRouteForContext(ctx)}>Baca kebijakan privasi</PlainLink>
-            </div>
+            <nav aria-label="Navigasi bukti pengiriman" className="mt-1 flex flex-wrap items-center justify-between gap-x-4 border-t border-n200 pt-2">
+              <PlainLink to={link(ROUTES.respondentIntro(token))} className="gap-2 no-underline! hover:underline! sm:min-h-9!">
+                <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
+                Kembali ke pengantar
+              </PlainLink>
+              <PlainLink to={link(ROUTES.home)} className="gap-2 no-underline! hover:underline! sm:min-h-9!">
+                Kembali ke beranda
+                <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
+              </PlainLink>
+            </nav>
           </Card>
         </div>
       </StateView>
