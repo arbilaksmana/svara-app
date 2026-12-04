@@ -97,7 +97,7 @@ test('NEW-UX-C: bootstrap tamu berhasil tidak menggeser tata letak (tidak ada bl
   }
 });
 
-test('UIX-09: panel riwayat versi tetap tampil bila sesi benar-benar memuat versi terbit dari server', async (t) => {
+test('UIX-09: landing konsisten untuk semua pengunjung — tidak ada panel versi meski sesi memuat versi terbit', async (t) => {
   const data: BootstrapData = {
     ...EMPTY_BOOTSTRAP,
     account: { id: 'u_pemilik_demo', display_name: 'Dewi Kartika', email: 'dewi@sekolah.test', role: 'creator', status: 'active', organization_id: null },
@@ -117,8 +117,10 @@ test('UIX-09: panel riwayat versi tetap tampil bila sesi benar-benar memuat vers
   t.mock.method(globalThis, 'fetch', async () => Response.json({ data }));
   await loadBootstrap();
   const html = mainOf(render(createElement(HomePage)));
-  assert.match(html, /INSTRUMEN CONTOH/);
-  assert.match(html, /4 item pada versi aktif/, 'Panel memakai data server, bukan fixture (3 item)');
+  // Desain landing baru sengaja menghapus panel data kondisional: halaman pemasaran tampil sama
+  // untuk tamu maupun pengguna masuk (selain label CTA), jadi tidak ada konten yang berganti setelah bootstrap.
+  assertNoDemoPanel(html, 'Sesi dengan versi terbit');
+  assert.equal(count(html, /<table/g), 0, 'Landing tidak lagi memuat tabel riwayat versi untuk siapa pun');
 });
 
 /* ---------------- Sisa UIX-20: status bukti ---------------- */

@@ -53,6 +53,8 @@
   /* Tipografi: Geist (dimuat di layout lewat paket `geist`). */
   --font-sans: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: var(--font-geist-mono), ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* Aksen serif editorial landing (Instrument Serif, self-host di layout). */
+  --font-serif: var(--font-instrument-serif), ui-serif, Georgia, serif;
 
   --text-display: 3.5rem;
   --text-display--line-height: 1.11;

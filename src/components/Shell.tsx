@@ -122,7 +122,7 @@ function NavItem({ to, label, active }: NavEntry & { active: boolean }) {
   );
 }
 
-function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, homeTo, workspaceAccount = false }: { nav: NavEntry[]; activePath: string; guestOnly?: boolean; guestActions?: boolean; homeTo: string | null; workspaceAccount?: boolean }) {
+function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, homeTo, workspaceAccount = false, overlay = false }: { nav: NavEntry[]; activePath: string; guestOnly?: boolean; guestActions?: boolean; homeTo: string | null; workspaceAccount?: boolean; overlay?: boolean }) {
   const router = useRouter();
   const pathname = usePathname() ?? '';
   const notify = useToast();
@@ -161,9 +161,9 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
   }
 
   return (
-    <header className="sticky top-0 z-nav">
+    <header className={`sticky top-0 z-[var(--z-nav)] ${overlay ? '-mb-[52px]' : ''}`}>
       <div className={`relative mx-auto w-[calc(100%-3.5rem)] ${bp.fit}`}>
-        <div className={`relative flex items-center gap-3 bg-dark p-2 ${bp.gap} ${OUTER}`}>
+        <div className={`relative flex items-center gap-3 bg-dark px-2 py-1 ${bp.gap} ${OUTER}`}>
           {/* Fillet cekung, path diambil dari SVG nav referensi (20x20 per sudut). */}
           {([-1, 1] as const).map((side) => (
             <span
@@ -343,6 +343,7 @@ export function Shell({
   chromeless = false,
   bottomInset = false,
   privacyHref,
+  fullBleed = false,
 }: {
   kind: ShellKind;
   children: ReactNode;
@@ -356,6 +357,8 @@ export function Shell({
   chromeless?: boolean;
   /** Beri ruang bawah di footer saat halaman memiliki action bar tetap di mobile. */
   bottomInset?: boolean;
+  /** Landing: konten memakai lebar penuh dan menyediakan footernya sendiri (hero full-bleed, footer hitam). */
+  fullBleed?: boolean;
   /** Default /privacy; ruang org_admin otomatis membawa ?org= dan alur responden dapat meneruskan konteksnya sendiri. */
   privacyHref?: string;
 }) {
@@ -472,10 +475,11 @@ export function Shell({
           guestActions={!inWorkspace && kind !== 'respondent'}
           homeTo={kind === 'respondent' ? null : homeTo}
           workspaceAccount={inWorkspace && Boolean(activeSession)}
+          overlay={fullBleed}
         />
       )}
 
-      {chromeless ? (
+      {chromeless || fullBleed ? (
         <main id="konten-utama" ref={mainRef} tabIndex={-1} className="flex flex-1 flex-col focus:outline-none">
           {children}
         </main>
@@ -520,7 +524,7 @@ export function Shell({
       </div>
       )}
 
-      {!chromeless && (
+      {!chromeless && !fullBleed && (
       <footer className="border-t border-n200 bg-n50">
         <div className={`mx-auto flex max-w-[1200px] flex-col gap-2 px-4 lg:flex-row lg:items-center lg:justify-between lg:px-6 ${bottomInset ? 'pt-6 pb-24 lg:pb-6' : 'py-6'}`}>
           <div>
