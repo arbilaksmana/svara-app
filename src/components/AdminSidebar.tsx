@@ -4,20 +4,29 @@ import { useEffect, useState } from 'react';
 import type { CSSProperties, ReactNode, RefObject } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import {
-  Building2,
-  ChevronsUpDown,
-  ClipboardList,
-  FileCheck2,
-  FileText,
-  Inbox,
-  LayoutDashboard,
-  KeyRound,
-  Link2,
-  LogOut,
-  Users,
-  type LucideIcon,
-} from 'lucide-react';
+import { ClipboardList } from 'runeicons-react/icons/ClipboardList';
+import { FileText } from 'runeicons-react/icons/FileText';
+import { Inbox } from 'runeicons-react/icons/Inbox';
+import { LayoutGrid } from 'runeicons-react/icons/LayoutGrid';
+import { Lock } from 'runeicons-react/icons/Lock';
+import { Link2 } from 'runeicons-react/icons/Link2';
+import { LogOut } from 'runeicons-react/icons/LogOut';
+import { Users } from 'runeicons-react/icons/Users';
+import { ChevronDown } from 'runeicons-react/icons/ChevronDown';
+import { withIconClass, type ClassIcon } from './rune-icon';
+import { BuildingLocal, FileCheckLocal } from './icons-local';
+
+const LayoutDashboard = withIconClass(LayoutGrid);
+const UsersIcon = withIconClass(Users);
+const FileTextIcon = withIconClass(FileText);
+const Link2Icon = withIconClass(Link2);
+const InboxIcon = withIconClass(Inbox);
+const Building2 = withIconClass(BuildingLocal);
+const FileCheck2 = withIconClass(FileCheckLocal);
+const ClipboardListIcon = withIconClass(ClipboardList);
+const ChevronsUpDown = withIconClass(ChevronDown);
+const KeyRound = withIconClass(Lock);
+const LogOutIcon = withIconClass(LogOut);
 import { BrandMark } from './Brand';
 import { PolicyLinks } from './ui';
 import { useToast } from './Toast';
@@ -61,7 +70,7 @@ import {
  * Peran lain tetap memakai chrome lama di Shell.
  */
 
-export type WorkspaceNavGroup = { label: string; items: Array<NavEntry & { icon: LucideIcon; badgeKey?: keyof OrgPendingCounts }> };
+export type WorkspaceNavGroup = { label: string; items: Array<NavEntry & { icon: ClassIcon; badgeKey?: keyof OrgPendingCounts }> };
 
 const ADMIN_NAV_GROUPS: WorkspaceNavGroup[] = [
   {
@@ -71,10 +80,10 @@ const ADMIN_NAV_GROUPS: WorkspaceNavGroup[] = [
   {
     label: 'Operasional',
     items: [
-      { to: ROUTES.adminAccounts, label: 'Akun & izin', icon: Users },
-      { to: ROUTES.adminAudit, label: 'Log audit', icon: FileText },
-      { to: ROUTES.adminIntegration, label: 'Integrasi', icon: Link2 },
-      { to: ROUTES.adminRequests, label: 'Permintaan data', icon: Inbox },
+      { to: ROUTES.adminAccounts, label: 'Akun & izin', icon: UsersIcon },
+      { to: ROUTES.adminAudit, label: 'Log audit', icon: FileTextIcon },
+      { to: ROUTES.adminIntegration, label: 'Integrasi', icon: Link2Icon },
+      { to: ROUTES.adminRequests, label: 'Permintaan data', icon: InboxIcon },
     ],
   },
 ];
@@ -86,14 +95,14 @@ export const ORG_NAV_GROUPS: WorkspaceNavGroup[] = [
     items: [
       { to: ROUTES.adminOrgSummary, label: 'Ringkasan', icon: LayoutDashboard },
       { to: ROUTES.adminOrg, label: 'Organisasi', icon: Building2 },
-      { to: ROUTES.adminOrgMembers, label: 'Anggota', icon: Users },
+      { to: ROUTES.adminOrgMembers, label: 'Anggota', icon: UsersIcon },
       { to: ROUTES.adminOrgEvidence, label: 'Bukti pendukung', icon: FileCheck2, badgeKey: 'evidencePending' },
-      { to: ROUTES.adminOrgDataRequests, label: 'Permintaan data', icon: Inbox, badgeKey: 'dataRequestsPending' },
+      { to: ROUTES.adminOrgDataRequests, label: 'Permintaan data', icon: InboxIcon, badgeKey: 'dataRequestsPending' },
     ],
   },
   {
     label: 'Survei',
-    items: [{ to: ROUTES.creatorOrg, label: 'Daftar survei', icon: ClipboardList, aliases: [`${ROUTES.creator}/surveys`] }],
+    items: [{ to: ROUTES.creatorOrg, label: 'Daftar survei', icon: ClipboardListIcon, aliases: [`${ROUTES.creator}/surveys`] }],
   },
 ];
 
@@ -101,7 +110,7 @@ export const ORG_NAV_GROUPS: WorkspaceNavGroup[] = [
 export const CREATOR_NAV_GROUPS: WorkspaceNavGroup[] = [
   {
     label: 'Survei',
-    items: [{ to: ROUTES.creator, label: 'Daftar survei', icon: ClipboardList, aliases: [`${ROUTES.creator}/surveys`] }],
+    items: [{ to: ROUTES.creator, label: 'Daftar survei', icon: ClipboardListIcon, aliases: [`${ROUTES.creator}/surveys`] }],
   },
 ];
 
@@ -133,7 +142,7 @@ function NavMenu({ pathname, groups, label, badges }: { pathname: string; groups
                           if (!allowNavigation(event, guard)) event.preventDefault();
                         }}
                       >
-                        <item.icon aria-hidden="true" />
+                        <item.icon className="size-4" aria-hidden="true" />
                         {item.label}
                       </Link>
                     </SidebarMenuButton>
@@ -202,7 +211,7 @@ function NavUser() {
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => setPasswordDialog(true)}>
-              <KeyRound aria-hidden="true" />
+              <KeyRound className="size-4" aria-hidden="true" />
               Ganti kata sandi
             </DropdownMenuItem>
             <DropdownMenuItem
@@ -215,7 +224,7 @@ function NavUser() {
                 });
               }}
             >
-              <LogOut aria-hidden="true" />
+              <LogOutIcon className="size-4" aria-hidden="true" />
               Keluar
             </DropdownMenuItem>
           </DropdownMenuContent>

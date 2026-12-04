@@ -2,7 +2,14 @@
 
 import * as React from "react"
 import { cn } from "@/lib/utils"
-import { CheckIcon, ChevronRightIcon, CircleIcon } from "lucide-react"
+import { Check } from "runeicons-react/icons/Check"
+import { ChevronRight } from "runeicons-react/icons/ChevronRight"
+import { CircleDot } from "runeicons-react/icons/CircleDot"
+import { withIconClass } from "../rune-icon"
+
+const CheckIcon = withIconClass(Check)
+const ChevronRightIcon = withIconClass(ChevronRight)
+const CircleIcon = withIconClass(CircleDot)
 import { DropdownMenu as DropdownMenuPrimitive } from "radix-ui"
 
 function DropdownMenu({

@@ -701,7 +701,7 @@ export function StatCard({
   to?: string;
 }) {
   const card = (
-    <Card className={`@container/card h-full${to ? " transition-shadow hover:shadow-md" : ""}`}>
+    <Card className={`@container/card h-full ${to ? "transition-shadow hover:shadow-md" : ""}`}>
       <CardHeader>
         <CardDescription>{label}</CardDescription>
         <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
