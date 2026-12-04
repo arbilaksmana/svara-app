@@ -82,7 +82,7 @@ const DESKTOP_NAV = {
   long: { fit: 'min-[60rem]:w-fit', gap: 'min-[60rem]:gap-5', row: 'min-[60rem]:w-auto min-[60rem]:justify-start', block: 'min-[60rem]:block', flex: 'min-[60rem]:flex', inlineFlex: 'min-[60rem]:inline-flex', hidden: 'min-[60rem]:hidden' },
 };
 
-function Wordmark({ to }: { to: string | null }) {
+function Wordmark({ to }: { to: string }) {
   const guard = useNavigationGuard();
   const brand = (
     <>
@@ -90,10 +90,6 @@ function Wordmark({ to }: { to: string | null }) {
       <span className="hidden sm:inline">Svara</span>
     </>
   );
-  // Alur responden tanpa tautan keluar: merek tampil sebagai penanda, bukan jalan pintas ke landing.
-  if (to === null) {
-    return <span className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 px-2 text-body font-semibold text-n0 ${INNER}`}>{brand}</span>;
-  }
   return (
     <Link
       href={to}
@@ -122,7 +118,60 @@ function NavItem({ to, label, active }: NavEntry & { active: boolean }) {
   );
 }
 
-function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, homeTo, workspaceAccount = false }: { nav: NavEntry[]; activePath: string; guestOnly?: boolean; guestActions?: boolean; homeTo: string | null; workspaceAccount?: boolean }) {
+const RESPONDENT_STEPS = [
+  { label: 'Pengantar', to: ROUTES.respondentIntro },
+  { label: 'Formulir', to: ROUTES.respondentForm },
+  { label: 'Tinjau', to: ROUTES.respondentReview },
+  { label: 'Bukti', to: ROUTES.respondentReceipt },
+];
+
+function RespondentHeader({ pathname }: { pathname: string }) {
+  const path = navPath(pathname);
+  const token = path.split('/')[2];
+  const activeIndex = token ? RESPONDENT_STEPS.findIndex(({ to }) => to(token) === path) : -1;
+
+  return (
+    <header className="sticky top-0 z-nav border-b border-n200 bg-canvas px-4 lg:px-6">
+      <div className="mx-auto flex min-h-14 w-full max-w-[720px] items-center justify-between gap-3 py-2">
+        <span className="inline-flex shrink-0 items-center gap-2 text-body font-semibold text-ink">
+          <BrandMark />
+          Svara
+        </span>
+        {activeIndex >= 0 && (
+          <ol aria-label="Progres pengisian" className="flex items-center gap-4 text-body-sm">
+            {RESPONDENT_STEPS.map(({ label }, index) => {
+              const isActive = index === activeIndex;
+              return (
+                <li
+                  key={label}
+                  aria-current={isActive ? 'step' : undefined}
+                  className={isActive
+                    ? 'flex items-center gap-2 font-semibold text-action'
+                    : 'hidden items-center gap-2 text-ink-muted sm:flex'}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={isActive
+                      ? 'hidden size-6 place-items-center rounded-full bg-action text-caption font-bold text-n0 sm:grid'
+                      : 'grid size-6 place-items-center rounded-full bg-n100 text-caption font-bold text-n700'}
+                  >
+                    {index + 1}
+                  </span>
+                  <span>
+                    {isActive && <span className="sm:hidden">{index + 1} dari {RESPONDENT_STEPS.length} · </span>}
+                    {label}
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </div>
+    </header>
+  );
+}
+
+function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, homeTo, workspaceAccount = false }: { nav: NavEntry[]; activePath: string; guestOnly?: boolean; guestActions?: boolean; homeTo: string; workspaceAccount?: boolean }) {
   const router = useRouter();
   const pathname = usePathname() ?? '';
   const notify = useToast();
@@ -339,6 +388,7 @@ export function Shell({
   title,
   subtitle,
   hideHeading = false,
+  hideFooter = false,
   guestOnly = false,
   chromeless = false,
   bottomInset = false,
@@ -350,6 +400,8 @@ export function Shell({
   subtitle?: string;
   /** Halaman yang menyediakan judulnya sendiri (mis. landing) agar tidak ada dua h1. */
   hideHeading?: boolean;
+  /** Halaman yang menyediakan tautan legal sendiri dapat menyembunyikan footer umum. */
+  hideFooter?: boolean;
   /** Landing: navbar selalu tampil seperti pengunjung yang belum masuk. */
   guestOnly?: boolean;
   /** Halaman yang mengatur layout sendiri (mis. login): tanpa navbar dan footer. */
@@ -448,14 +500,16 @@ export function Shell({
       </a>
 
       {!chromeless && (
-        <PillNavbar
-          nav={topNav}
-          activePath={activePath}
-          guestOnly={guestOnly || kind === 'respondent'}
-          guestActions={!inWorkspace && kind !== 'respondent'}
-          homeTo={kind === 'respondent' ? null : homeTo}
-          workspaceAccount={inWorkspace && Boolean(activeSession)}
-        />
+        kind === 'respondent' ? <RespondentHeader pathname={pathname} /> : (
+          <PillNavbar
+            nav={topNav}
+            activePath={activePath}
+            guestOnly={guestOnly}
+            guestActions={!inWorkspace}
+            homeTo={homeTo}
+            workspaceAccount={inWorkspace && Boolean(activeSession)}
+          />
+        )
       )}
 
       {chromeless ? (
@@ -491,7 +545,14 @@ export function Shell({
           </aside>
         )}
 
-        <main id="konten-utama" ref={mainRef} tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
+        <main
+          id="konten-utama"
+          ref={mainRef}
+          tabIndex={-1}
+          className={kind === 'respondent'
+            ? 'mx-auto w-full max-w-[720px] min-w-0 flex-1 focus:outline-none'
+            : 'min-w-0 flex-1 focus:outline-none'}
+        >
           {!hideHeading && (
             <div className="mb-6 flex flex-col gap-2">
               <h1 className="text-h1 font-bold text-ink wrap-break-word">{title}</h1>
@@ -503,7 +564,7 @@ export function Shell({
       </div>
       )}
 
-      {!chromeless && (
+      {!chromeless && !hideFooter && (
       <footer className="border-t border-n200 bg-n50">
         <div className={`mx-auto flex max-w-[1200px] flex-col gap-2 px-4 lg:flex-row lg:items-center lg:justify-between lg:px-6 ${bottomInset ? 'pt-6 pb-24 lg:pb-6' : 'py-6'}`}>
           <div>
