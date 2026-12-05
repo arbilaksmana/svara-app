@@ -40,7 +40,7 @@ test('NEW-UX-B sisa: bootstrap gagal tetap menampilkan navigasi creator dan tomb
   const html = render(createElement(CreatorBootGate, null, CONTAINER));
   assert.match(html, /<header\b/, 'Header harus tetap dirender saat bootstrap gagal');
   assert.match(html, /Daftar survei/, 'Navigasi creator tidak butuh data bootstrap dan harus tetap tampil');
-  assert.match(html, /<button[^>]*>Keluar<\/button>/, 'Sesi masih valid lewat /auth/me, jadi tombol Keluar tetap ada');
+  assert.match(html, /aria-label="Menu akun Kreator Uji"/, 'Sesi masih valid lewat /auth/me, jadi menu akun (memuat aksi Keluar) tetap ada');
   assert.doesNotMatch(html, /isi anak/, 'Konten layar tidak dirender saat bootstrap gagal');
   assert.doesNotMatch(html, /Pengalaman penggunaan alat bantu tugas/, 'Tidak boleh merender data contoh');
 });

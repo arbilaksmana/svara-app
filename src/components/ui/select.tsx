@@ -2,7 +2,14 @@
 
 import * as React from "react"
 import { cn } from "@/lib/utils"
-import { CheckIcon, ChevronDownIcon, ChevronUpIcon } from "lucide-react"
+import { Check } from "runeicons-react/icons/Check"
+import { ChevronDown } from "runeicons-react/icons/ChevronDown"
+import { ChevronUp } from "runeicons-react/icons/ChevronUp"
+import { withIconClass } from "../rune-icon"
+
+const CheckIcon = withIconClass(Check)
+const ChevronDownIcon = withIconClass(ChevronDown)
+const ChevronUpIcon = withIconClass(ChevronUp)
 import { Select as SelectPrimitive } from "radix-ui"
 
 function Select({

@@ -13,10 +13,10 @@ Svara memakai kanvas putih bersih dengan teks netral gelap dan satu biru aksi. W
 
 ```
 background:        #ffffff
-surface:           #f4f7fe
-text:              #303135
-muted text:        #71747d
-border:            #d8dce8
+surface:           #f7f7f7
+text:              #313131
+muted text:        #747474
+border:            #dcdcdc
 accent:            #0064d2   (fill CTA + teks link)
 accent on light:   #0064d2   (teks, ≥4.5:1)
 on accent:         #ffffff
@@ -41,7 +41,7 @@ success:           #0a7a3b
 ### Don't
 
 - Jangan pakai `Tiket Odyssey Text`, ikon `tds_ic_*`, gradient tier (Silver/Gold/Platinum/Diamond), atau nama "Passport"/"TDS" — aset proprietary tiket.com.
-- Jangan samakan `IconLowEmphasis`/`TextDisabled` (`#AEB2BE`, 2.12:1) dengan teks biasa — hanya untuk state disabled (dikecualikan WCAG) dan dekorasi.
+- Jangan samakan `IconLowEmphasis`/`TextDisabled` (`#B2B2B2`, 2.12:1) dengan teks biasa — hanya untuk state disabled (dikecualikan WCAG) dan dekorasi.
 - Jangan pakai `#0BAE54` sebagai teks/icon status di atas putih (2.92:1). Pakai `#0A7A3B` untuk teks; `#0BAE54` hanya fill.
 - Jangan pakai 10px/`Extra Small` untuk teks yang dibaca; itu label annotation saja.
 - Jangan hardcode breakpoint 840px dari sumber tanpa rekonsiliasi (lihat §Layout) — kolom `Fluid` di tabel sumber bergeser.
@@ -56,15 +56,15 @@ success:           #0a7a3b
 | Name | Value | Token | Role |
 |---|---|---|---|
 | N0 / Paper | `#ffffff` | `--color-n0` | Page canvas, surface kartu, teks invert |
-| N50 ↻ | `#fbfcff` | `--color-n50` | Read-only input surface (sumber: token dipakai, HEX tidak dipublikasikan) |
-| N100 | `#f4f7fe` | `--color-n100` | Disabled surface, read-only, soft panel |
-| N200 | `#d8dce8` | `--color-n200` | Border, divider |
-| Control border | `#8d919c` | `--color-control-border` | Border input/select; 3.15:1 terhadap N0 (WCAG 1.4.11) |
-| N400 | `#aeb2be` | `--color-n400` | Disabled text/icon, icon low-emphasis — **dekoratif saja, bukan teks** |
-| N600 | `#71747d` | `--color-n600` | Muted / low-emphasis text (4.67:1) |
-| N700 | `#4d4f56` | `--color-n700` | High-emphasis icon (8.18:1) |
-| N800 / Ink | `#303135` | `--color-n800` | Primary text, heading, border kontras (12.99:1) |
-| Dark ↻ | `#171918` | `--color-dark` | Surface gelap (Tooltip, dark mode) — diambil dari token CSS situs sumber |
+| N50 ↻ | `#fcfcfc` | `--color-n50` | Read-only input surface (sumber: token dipakai, HEX tidak dipublikasikan) |
+| N100 | `#f7f7f7` | `--color-n100` | Disabled surface, read-only, soft panel |
+| N200 | `#dcdcdc` | `--color-n200` | Border, divider |
+| Control border | `#919191` | `--color-control-border` | Border input/select; 3.15:1 terhadap N0 (WCAG 1.4.11) |
+| N400 | `#b2b2b2` | `--color-n400` | Disabled text/icon, icon low-emphasis — **dekoratif saja, bukan teks** |
+| N600 | `#747474` | `--color-n600` | Muted / low-emphasis text (4.67:1) |
+| N700 | `#4f4f4f` | `--color-n700` | High-emphasis icon (8.18:1) |
+| N800 / Ink | `#313131` | `--color-n800` | Primary text, heading, border kontras (12.99:1) |
+| Dark ↻ | `#191919` | `--color-dark` | Surface gelap (Tooltip, dark mode) — diambil dari token CSS situs sumber |
 
 ### Brand & status
 
@@ -196,13 +196,13 @@ Line-height adalah **rasio unitless** (konversi dari px sumber).
 
 ### Elevation
 
-Shadow color dasar `#303135` (N800). Level 02 varian Android dihapus (tidak relevan di web).
+Shadow color dasar `#313131` (N800). Level 02 varian Android dihapus (tidak relevan di web).
 
 | Level | Name | Value | Token | Purpose |
 |---|---|---|---|---|
 | 00 | Canvas | `none` | `--shadow-0` | Background |
-| 01 | Raised | `0 2px 8px 0 rgba(48,49,53,.16)` | `--shadow-1` | Card, sticky button, snackbar, notification badge, bottom nav |
-| 02 | Overlay | `0 4px 12px 0 rgba(48,49,53,.20)` | `--shadow-2` | Dropdown, popover, drawer, modal, dialog, hover raise |
+| 01 | Raised | `0 2px 8px 0 rgba(49,49,49,.16)` | `--shadow-1` | Card, sticky button, snackbar, notification badge, bottom nav |
+| 02 | Overlay | `0 4px 12px 0 rgba(49,49,49,.20)` | `--shadow-2` | Dropdown, popover, drawer, modal, dialog, hover raise |
 
 **Skala z-index ↻** (sumber menyebut "z-index" tapi tidak pernah memberi angka):
 
@@ -292,8 +292,8 @@ Container 20×20 ↻, radius 4px, outline `1px inside`. States: unselected (`N0`
 |---|---|---|---|
 | 1 | Canvas | `#ffffff` | Page background |
 | 2 | Card | `#ffffff` | Cards — dipisahkan oleh `--shadow-1` atau border `--color-n200` |
-| 3 | Soft panel | `#f4f7fe` | Disabled / read-only / panel sekunder |
-| 4 | Dark | `#171918` | Tooltip, dark mode surface |
+| 3 | Soft panel | `#f7f7f7` | Disabled / read-only / panel sekunder |
+| 4 | Dark | `#191919` | Tooltip, dark mode surface |
 
 ## Accessibility ↻
 
@@ -310,18 +310,18 @@ Container 20×20 ↻, radius 4px, outline `1px inside`. States: unselected (`N0`
 
 ```
 Quick Color Reference:
-- background: #ffffff        - text: #303135       - muted: #71747d
-- border: #d8dce8            - accent: #0064d2     - on-accent: #ffffff
+- background: #ffffff        - text: #313131       - muted: #747474
+- border: #dcdcdc            - accent: #0064d2     - on-accent: #ffffff
 - danger: #c4382f            - success: #0a7a3b
 ```
 
 **Example Component Prompts**
 
-1. Buat hero section: background `#ffffff`, max-width 1200px, padding section 96px. Headline 56px weight 700 line-height 1.11 `#303135`, letter-spacing -0.01em. Subtext 18px weight 400 `#71747d`. Satu CTA biru `#0064d2` dengan teks putih, radius 8px, padding 10px 20px; secondary ghost outline `#d8dce8`.
-2. Buat primary button: fill `#0064d2`, text `#ffffff`, 16px weight 700, radius 8px, padding 10px 20px. Hover `#0534c1`. Focus-visible outline 3px `#0064d2` offset 2px. Disabled: `#d8dce8` + `#aeb2be`.
-3. Buat textfield: 52px height, radius 8px, border 1px `#d8dce8`, label di atas, placeholder 12px `#71747d`, input 14px `#303135`. State error: border `#f15c59` **dan** teks helper `#c4382f` + `aria-invalid="true"`.
+1. Buat hero section: background `#ffffff`, max-width 1200px, padding section 96px. Headline 56px weight 700 line-height 1.11 `#313131`, letter-spacing -0.01em. Subtext 18px weight 400 `#747474`. Satu CTA biru `#0064d2` dengan teks putih, radius 8px, padding 10px 20px; secondary ghost outline `#dcdcdc`.
+2. Buat primary button: fill `#0064d2`, text `#ffffff`, 16px weight 700, radius 8px, padding 10px 20px. Hover `#0534c1`. Focus-visible outline 3px `#0064d2` offset 2px. Disabled: `#dcdcdc` + `#b2b2b2`.
+3. Buat textfield: 52px height, radius 8px, border 1px `#dcdcdc`, label di atas, placeholder 12px `#747474`, input 14px `#313131`. State error: border `#f15c59` **dan** teks helper `#c4382f` + `aria-invalid="true"`.
 4. Buat status banner: background `#e7f2ff` (info) / `#ffdfdf` (alert) / `#fef8d0` (warning) / `#e2fbed` (success), radius 8px, ikon 24×24 kiri, judul 18px weight 700, body 12px max 2 baris, action link `#0064d2`.
-5. Buat card: `#ffffff`, radius 16px, padding 24px, shadow `0 2px 8px 0 rgba(48,49,53,.16)`. Jangan pakai shadow pada kartu di dalam grid — shadow hanya untuk kartu yang benar-benar melayang.
+5. Buat card: `#ffffff`, radius 16px, padding 24px, shadow `0 2px 8px 0 rgba(49,49,49,.16)`. Jangan pakai shadow pada kartu di dalam grid — shadow hanya untuk kartu yang benar-benar melayang.
 6. Buat chip: height 32px, radius 4px, background `#e7f2ff`, border 1px `#0064d2`, text 14px weight 700 `#0064d2`, ikon kiri 16×16. Tanpa `line-clamp`.
 
 ---
@@ -333,9 +333,9 @@ Quick Color Reference:
 ```css
 :root {
   /* Neutrals */
-  --color-n0: #ffffff;   --color-n50: #fbfcff;  --color-n100: #f4f7fe;
-  --color-n200: #d8dce8; --color-n400: #aeb2be; --color-n600: #71747d;
-  --color-n700: #4d4f56; --color-n800: #303135; --color-dark: #171918;
+  --color-n0: #ffffff;   --color-n50: #fcfcfc;  --color-n100: #f7f7f7;
+  --color-n200: #dcdcdc; --color-n400: #b2b2b2; --color-n600: #747474;
+  --color-n700: #4f4f4f; --color-n800: #313131; --color-dark: #191919;
 
   /* Brand & status */
   --color-action: #0064d2;        --color-action-hover: #0534c1;
@@ -385,8 +385,8 @@ Quick Color Reference:
 
   /* Elevation + z-index */
   --shadow-0: none;
-  --shadow-1: 0 2px 8px 0 rgba(48, 49, 53, .16);
-  --shadow-2: 0 4px 12px 0 rgba(48, 49, 53, .20);
+  --shadow-1: 0 2px 8px 0 rgba(49, 49, 49, .16);
+  --shadow-2: 0 4px 12px 0 rgba(49, 49, 49, .20);
   --z-base: 0; --z-raised: 10; --z-sticky: 20; --z-nav: 30;
   --z-overlay: 40; --z-modal: 50; --z-toast: 60;
 
@@ -421,8 +421,8 @@ Quick Color Reference:
 
 ```css
 @theme {
-  --color-canvas: #ffffff;      --color-ink: #303135;
-  --color-ink-muted: #71747d;   --color-border: #d8dce8;
+  --color-canvas: #ffffff;      --color-ink: #313131;
+  --color-ink-muted: #747474;   --color-border: #dcdcdc;
   --color-action: #0064d2;      --color-action-hover: #0534c1;
   --color-action-soft: #e7f2ff;
   --color-danger: #c4382f;      --color-danger-soft: #ffdfdf;
@@ -445,8 +445,8 @@ Quick Color Reference:
   --spacing-7: 64px; --spacing-8: 96px; --spacing-9: 128px;
 
   --radius-sm: 4px; --radius-md: 8px; --radius-lg: 16px; --radius-full: 999px;
-  --shadow-raised: 0 2px 8px 0 rgba(48, 49, 53, .16);
-  --shadow-overlay: 0 4px 12px 0 rgba(48, 49, 53, .20);
+  --shadow-raised: 0 2px 8px 0 rgba(49, 49, 49, .16);
+  --shadow-overlay: 0 4px 12px 0 rgba(49, 49, 49, .20);
 }
 ```
 
@@ -471,7 +471,7 @@ Penyesuaian yang berlaku untuk setiap komponen hasil registry:
 
 `--color-muted` **milik shadcn** (permukaan abu-abu `N100`). Teks sekunder karena itu bernama
 `--color-ink-muted` / `text-ink-muted`, sementara shadcn membacanya sebagai
-`--color-muted-foreground`. `--color-input` (#8d919c) adalah nama semantik batas kontrol dan
+`--color-muted-foreground`. `--color-input` (#919191) adalah nama semantik batas kontrol dan
 dibaca uji kontras `server/test/a11y-shell.test.ts`.
 
 ---
@@ -485,7 +485,7 @@ dibaca uji kontras `server/test/a11y-shell.test.ts`.
 | 3 | `B400 #007CFF` (3.94:1) untuk fill + teks | `#0064D2` (5.59:1) | WCAG AA, untuk teks link **dan** teks putih di CTA |
 | 4 | `R400 #F15C59` teks (3.27:1), `G500 #0BAE54` teks (2.92:1) | Teks `#C4382F` / `#0A7A3B`; fill lama tetap | Pemisahan peran fill vs teks |
 | 5 | `O400 / O500 / T500` tanpa HEX | `#A85C00 / #8A4F00 / #0B7A6B` | Token bolong; nilai baru didefinisikan & diuji kontras |
-| 6 | `N50, R200, R500` dipakai komponen, tak didokumentasikan | `N50 #FBFCFF`, `R200 #F9A9A7`, `R500 #C4382F` | Implementasi tidak boleh undefined |
+| 6 | `N50, R200, R500` dipakai komponen, tak didokumentasikan | `N50 #FCFCFC`, `R200 #F9A9A7`, `R500 #C4382F` | Implementasi tidak boleh undefined |
 | 7 | 2 skala tipografi (Mobile + Website) | 1 skala (Website) | Web tidak butuh skala native app |
 | 8 | `Extra Small 10px` = "Paragraph" | 10px = annotation only; body min 16px | Keterbacaan web |
 | 9 | Elevation 02 punya varian Android `#000000` | Dihapus | Tidak relevan di web |

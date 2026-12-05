@@ -19,7 +19,7 @@ import { DataTable } from '../components/data-table';
 import { BusyButton } from '../components/BusyButton';
 import { Button as UiButton } from '../components/ui/button';
 import { Badge as UiBadge } from '../components/ui/badge';
-import { Card as UiCard, CardContent as UiCardContent, CardDescription as UiCardDescription, CardHeader as UiCardHeader, CardTitle as UiCardTitle } from '../components/ui/card';
+import { Card as UiCard, CardAction as UiCardAction, CardContent as UiCardContent, CardDescription as UiCardDescription, CardHeader as UiCardHeader, CardTitle as UiCardTitle } from '../components/ui/card';
 import { Label as UiLabel } from '../components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Input as UiInput } from '../components/ui/input';
@@ -127,11 +127,11 @@ export function CreatorListPage() {
         const s = row.original;
         const canManage = canManageAs(session, s);
         return (
-          <div className="flex min-w-56 flex-col gap-1">
+          <div className="flex min-w-0 flex-col gap-1">
             <span className="font-bold text-foreground">{s.title}</span>
             <span className="text-caption text-muted-foreground">
               {canCreate && !canManage ? 'Diberikan akses · ' : ''}
-              {versionsFor(s.id).length} versi · {s.organization_id ? 'Lingkup organisasi' : 'Lingkup individu'} · diperbarui {formatWIB(s.updated_at)}
+              {s.organization_id ? 'Lingkup organisasi' : 'Lingkup individu'}
             </span>
           </div>
         );
@@ -211,42 +211,41 @@ export function CreatorListPage() {
             <UiCardHeader>
               <UiCardTitle>Buat survei baru</UiCardTitle>
               <UiCardDescription>Draf selalu dimulai sebagai versi baru sebelum dapat diterbitkan.</UiCardDescription>
+              <UiCardAction>
+                <BusyButton
+                  disabled={busy || !canCreate || state === 'closed'}
+                  loading={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    void createSurvey(scope)
+                      .then((newId) => {
+                        notify('Draf baru dibuat.');
+                        router.push(link(ROUTES.creatorEdit(newId)));
+                      })
+                      .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Draf gagal dibuat.', 'danger'))
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  <PlusIcon className="size-4" />
+                  {canCreate ? 'Buat draf baru' : 'Hanya creator dapat membuat survei'}
+                </BusyButton>
+              </UiCardAction>
             </UiCardHeader>
-            <UiCardContent className="flex flex-col gap-3 lg:flex-row lg:flex-wrap lg:items-end">
-              {session?.organizationId ? (
-                <div className="grid min-w-0 flex-1 gap-2 lg:max-w-72">
-                  <UiLabel htmlFor="new-survey-scope">Lingkup</UiLabel>
-                  <Select value={scope} onValueChange={(value) => setScopeChoice(value as SurveyScope)}>
-                    <SelectTrigger id="new-survey-scope" aria-describedby="new-survey-scope-hint" className="w-full">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="organization">Organisasi</SelectItem>
-                      <SelectItem value="individual">Individu</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <p id="new-survey-scope-hint" className="text-caption text-muted-foreground">{scopeHint}</p>
-                </div>
-              ) : null}
-              <BusyButton
-                className={session?.organizationId ? '' : 'ms-auto'}
-                disabled={busy || !canCreate || state === 'closed'}
-                loading={busy}
-                onClick={() => {
-                  setBusy(true);
-                  void createSurvey(scope)
-                    .then((newId) => {
-                      notify('Draf baru dibuat.');
-                      router.push(link(ROUTES.creatorEdit(newId)));
-                    })
-                    .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Draf gagal dibuat.', 'danger'))
-                    .finally(() => setBusy(false));
-                }}
-              >
-                <PlusIcon className="size-4" />
-                {canCreate ? 'Buat draf baru' : 'Hanya creator dapat membuat survei'}
-              </BusyButton>
-            </UiCardContent>
+            {session?.organizationId ? (
+              <UiCardContent className="grid max-w-72 gap-2">
+                <UiLabel htmlFor="new-survey-scope">Lingkup</UiLabel>
+                <Select value={scope} onValueChange={(value) => setScopeChoice(value as SurveyScope)}>
+                  <SelectTrigger id="new-survey-scope" aria-describedby="new-survey-scope-hint" className="w-full">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="organization">Organisasi</SelectItem>
+                    <SelectItem value="individual">Individu</SelectItem>
+                  </SelectContent>
+                </Select>
+                <p id="new-survey-scope-hint" className="text-caption text-muted-foreground">{scopeHint}</p>
+              </UiCardContent>
+            ) : null}
           </UiCard>
 
           {rows.length === 0 ? (

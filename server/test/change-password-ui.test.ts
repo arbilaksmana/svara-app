@@ -70,10 +70,11 @@ test('dialog ganti sandi tersedia di menu akun sidebar admin dan organisasi', as
   assert.match(orgHtml, /aria-label="Menu akun Akun Uji"/, 'org_admin memakai dropdown akun sidebar yang sama');
 });
 
-test('workspace creator tanpa sidebar menawarkan ganti sandi di chrome lama, pengunjung tidak', async (t) => {
+test('workspace creator memakai menu akun sidebar seperti admin, pengunjung tidak melihat aksi akun', async (t) => {
   const creatorHtml = render(createElement(Shell, { kind: 'creator', title: 'Daftar survei', children: 'isi' }),
     await signInAs('creator', t.mock, ROUTES.creator));
-  assert.match(creatorHtml, /Ganti kata sandi/, 'creator punya tombol ganti sandi di chrome workspace');
+  // Migrasi chrome dasbor: ganti sandi creator berada di menu akun sidebar, sama seperti super admin dan org_admin.
+  assert.match(creatorHtml, /aria-label="Menu akun Akun Uji"/, 'creator memakai dropdown akun sidebar yang sama');
 
   const guestHtml = render(createElement(Shell, { kind: 'public', title: 'Beranda', children: 'isi' }), ROUTES.home);
   assert.doesNotMatch(guestHtml, /Ganti kata sandi/, 'pengunjung tidak melihat aksi akun');
