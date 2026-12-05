@@ -1,5 +1,20 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+/* liquid-glass-react memakai utility Tailwind di dalam paketnya (bg-black, opacity-0, mix-blend-overlay, ...). */
+@source "../../node_modules/liquid-glass-react/dist";
+
+/* LiquidGlassWindow: anak ke-3 = panel kaca (dalam alur); lapisan tepi lain ditumpuk di atasnya.
+   Posisi bawaan library (top/left 50% + translate -50%) dinetralkan untuk semua lapisan. */
+.lg-window > * {
+  top: 0 !important;
+  left: 0 !important;
+  transform: none !important;
+}
+.lg-window > :not(:nth-child(3)) {
+  position: absolute !important;
+  width: 100% !important;
+  height: 100% !important;
+}
 
 /* App hanya punya tema terang: `dark:` dari registry shadcn tidak boleh ikut preferensi OS.
    Varian ini hanya aktif di bawah kelas `.dark`, yang tidak pernah dipasang. */
@@ -11,16 +26,16 @@
 @theme {
   /* Neutrals */
   --color-n0: #ffffff;
-  --color-n50: #fbfcff;
-  --color-n100: #f4f7fe;
-  --color-n200: #d8dce8;
+  --color-n50: #fcfcfc;
+  --color-n100: #f7f7f7;
+  --color-n200: #dcdcdc;
   /* Batas kontrol form halaman lama; foundation shadcn memakai --input (default netral). */
-  --color-control-border: #8d919c;
-  --color-n400: #aeb2be;
-  --color-n600: #686b74;
-  --color-n700: #4d4f56;
-  --color-n800: #303135;
-  --color-dark: #171918;
+  --color-control-border: #919191;
+  --color-n400: #b2b2b2;
+  --color-n600: #6b6b6b;
+  --color-n700: #4f4f4f;
+  --color-n800: #313131;
+  --color-dark: #191919;
 
   /* Brand & status */
   --color-action: #0064d2;
@@ -41,12 +56,12 @@
 
   /* Alias pendek dari DESIGN.md §Tailwind v4 */
   --color-canvas: #ffffff;
-  --color-ink: #303135;
+  --color-ink: #313131;
   /* Teks sekunder. Dinamai -ink-* karena `muted` di shadcn/ui berarti permukaan abu-abu. */
-  --color-ink-muted: #64676f;
-  --color-border: #d8dce8;
+  --color-ink-muted: #676767;
+  --color-border: #dcdcdc;
   /* Batas kontrol form: dibaca `border-input` pada komponen registry. */
-  --color-input: #8d919c;
+  --color-input: #919191;
   --color-danger: #b52d24;
   --color-success: #0a7a3b;
 
@@ -92,8 +107,8 @@
   --radius-full: 999px;
 
   /* Elevation */
-  --shadow-raised: 0 2px 8px 0 rgba(48, 49, 53, 0.16);
-  --shadow-overlay: 0 4px 12px 0 rgba(48, 49, 53, 0.2);
+  --shadow-raised: 0 2px 8px 0 rgba(49, 49, 49, 0.16);
+  --shadow-overlay: 0 4px 12px 0 rgba(49, 49, 49, 0.2);
 }
 
 /* Token skala penuh dari DESIGN.md §Quick Start yang tidak menjadi utility Tailwind. */
@@ -110,8 +125,8 @@
   --space-9: 128px;
 
   --shadow-0: none;
-  --shadow-1: 0 2px 8px 0 rgba(48, 49, 53, 0.16);
-  --shadow-2: 0 4px 12px 0 rgba(48, 49, 53, 0.2);
+  --shadow-1: 0 2px 8px 0 rgba(49, 49, 49, 0.16);
+  --shadow-2: 0 4px 12px 0 rgba(49, 49, 49, 0.2);
 
   --text-high: var(--color-n800);
   --text-low: var(--color-n600);
@@ -177,8 +192,9 @@ h1, h2, h3 {
   text-wrap: balance;
 }
 
+/* Permukaan gelap/foto mengisi --focus-ring (mis. putih) agar ring tetap ≥ 3:1 terhadap latarnya. */
 :focus-visible {
-  outline: 3px solid var(--color-action);
+  outline: 3px solid var(--focus-ring, var(--color-action));
   outline-offset: 2px;
 }
 
@@ -253,4 +269,10 @@ button {
   * {
     border-color: var(--color-border);
   }
+}
+
+/* Garis progres vertikal langkah di FeatureCarousel (Cult UI): satu putaran = satu interval putar otomatis. */
+@keyframes feature-carousel-progress {
+  from { transform: scaleY(0); }
+  to { transform: scaleY(1); }
 }

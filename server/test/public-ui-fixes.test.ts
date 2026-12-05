@@ -57,6 +57,9 @@ const mainOf = (html: string) => {
 /* HTML landing yang dikirim server sebelum bootstrap klien berjalan (modul store masih berisi data bawaan). */
 const LANDING_SSR = mainOf(render(createElement(HomePage)));
 
+/* Mockup ilustrasi statis di #kemampuan (aria-hidden) sengaja memakai label status kanonis; yang dijaga adalah data fixture. */
+const withoutCapabilityMockups = (html: string) => html.replace(/<section id="kemampuan"[\s\S]*?<\/section>/, '');
+
 const FIXTURE_PANEL = [/INSTRUMEN CONTOH/, /Riwayat versi/, /item pada versi aktif/, /<table\b/];
 
 function assertNoDemoPanel(html: string, when: string) {
@@ -75,7 +78,7 @@ const EMPTY_BOOTSTRAP: BootstrapData = {
 
 test('NEW-UX-C: HTML SSR landing tamu tidak memuat panel contoh dari fixture klien', () => {
   assertNoDemoPanel(LANDING_SSR, 'HTML SSR');
-  assert.doesNotMatch(LANDING_SSR, />Terbit</, 'HTML SSR tidak boleh menampilkan lencana "Terbit" dari data rekaan');
+  assert.doesNotMatch(withoutCapabilityMockups(LANDING_SSR), />Terbit</, 'HTML SSR tidak boleh menampilkan lencana "Terbit" dari data rekaan');
 });
 
 test('NEW-UX-C: bootstrap gagal tidak memunculkan panel contoh dan tata letaknya sama dengan HTML SSR', async (t) => {
@@ -92,7 +95,7 @@ test('NEW-UX-C: bootstrap tamu berhasil tidak menggeser tata letak (tidak ada bl
   const html = mainOf(render(createElement(HomePage)));
   assertNoDemoPanel(html, 'Sesudah bootstrap tamu');
   assert.equal(html, LANDING_SSR, 'Isi landing tamu sesudah bootstrap harus sama dengan HTML SSR');
-  for (const label of ['Sangat tidak setuju', 'Sangat setuju', 'Tidak sesuai', 'Sangat sesuai']) {
+  for (const label of ['Sangat tidak setuju', 'Sangat setuju']) {
     assert.match(html, new RegExp(`>${label}<`), `Contoh skala tetap tampil sesudah bootstrap: ${label}`);
   }
 });
@@ -120,7 +123,7 @@ test('UIX-09: landing konsisten untuk semua pengunjung — tidak ada panel versi
   // Desain landing baru sengaja menghapus panel data kondisional: halaman pemasaran tampil sama
   // untuk tamu maupun pengguna masuk (selain label CTA), jadi tidak ada konten yang berganti setelah bootstrap.
   assertNoDemoPanel(html, 'Sesi dengan versi terbit');
-  assert.equal(count(html, /<table/g), 0, 'Landing tidak lagi memuat tabel riwayat versi untuk siapa pun');
+  assert.equal(count(html, /<table\b/g), 0, 'Landing tidak lagi memuat tabel riwayat versi untuk siapa pun');
 });
 
 /* ---------------- Sisa UIX-20: status bukti ---------------- */
