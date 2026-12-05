@@ -312,3 +312,13 @@ test('UIX-25: item navigasi Ringkasan aktif memakai aria-current dan penanda sel
     assert.match(orgCurrent[0]!, new RegExp(`>${label}</a>$`));
   }
 });
+
+test('AUDIT-04/09: judul alert tidak dipotong dan tombol tutup memakai bahasa Indonesia', () => {
+  const alertSource = readFileSync(new URL('../../src/components/ui/alert.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(alertSource, /line-clamp-1/, 'judul alert panjang harus dapat dibaca penuh');
+  for (const name of ['dialog.tsx', 'sheet.tsx']) {
+    const source = readFileSync(new URL(`../../src/components/ui/${name}`, import.meta.url), 'utf8');
+    assert.match(source, /sr-only">Tutup</);
+    assert.doesNotMatch(source, /sr-only">Close</);
+  }
+});

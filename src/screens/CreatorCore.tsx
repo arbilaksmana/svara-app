@@ -12,7 +12,6 @@ import { Plus } from 'runeicons-react/icons/Plus';
 import { Shell } from '../components/Shell';
 import { CircleLocal, ListChecksLocal, ListOrderedLocal, TextCursorInputLocal } from '../components/icons-local';
 import {
-  Code,
   EmptyState,
   PlainLink,
 } from '../components/ui';
@@ -38,6 +37,7 @@ import { CONSENT_REQUIRED_LABEL, STATUS_LABEL } from '../lib/labels';
 import { useToast } from '../components/Toast';
 import { ApiError, previewSurveyChange, type SurveyPayload, type SurveyScope } from '../lib/api';
 import { NavigationGuardProvider } from '../lib/navigation-guard';
+import { rememberPublicLinkToken } from '../lib/public-link-token';
 import { ShortTextAnswer } from './Respondent';
 import { allPublicLinks, canManageAs, createSurvey, duplicateVersion, publishVersion, saveDraft, surveyProfileOf, useStore } from '../lib/store';
 
@@ -68,6 +68,20 @@ const QUESTION_TYPE_OPTIONS = [
 ] as const;
 
 export function MissingSurvey() {
+  const { revision } = useStore();
+  void revision;
+  const pathname = usePathname() ?? '';
+  const surveyId = pathname.match(/^\/creator\/surveys\/([^/]+)/)?.[1];
+  const survey = surveyId ? findSurvey(surveyId) : undefined;
+  if (survey) {
+    return (
+      <CreatorCard>
+        <h2 className="text-h2 font-bold text-ink">Akses hanya baca</h2>
+        <p className="mt-2 text-body text-ink-muted">Anda hanya memiliki akses baca ke survei ini.</p>
+        <div className="mt-4"><CreatorActionLink to={ROUTES.creatorResults(survey.id)}>Buka hasil survei</CreatorActionLink></div>
+      </CreatorCard>
+    );
+  }
   return (
     <CreatorCard>
       <h2 className="text-h2 font-bold text-ink">Survei tidak ditemukan</h2>
@@ -173,7 +187,7 @@ export function CreatorListPage() {
     {
       id: 'actions',
       header: 'Aksi',
-      meta: { className: 'w-px text-center' },
+      meta: { className: 'w-px text-center sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0' },
       enableSorting: false,
       enableHiding: false,
       cell: ({ row }) => {
@@ -435,7 +449,7 @@ export function EditorPage({ id }: { id: string }) {
   const [attempted, setAttempted] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
-  const [pendingSave, setPendingSave] = useState<{ payload: SurveyPayload; snapshot: string; affectedResponses: number } | null>(null);
+  const [pendingSave, setPendingSave] = useState<{ payload: SurveyPayload; affectedResponses: number } | null>(null);
   const saveTriggerRef = useRef<HTMLButtonElement | null>(null);
   const baselineRef = useRef<string | null>(null);
   const snapshot = JSON.stringify({ title, purpose, instructions, editorQuestions });
@@ -458,18 +472,22 @@ export function EditorPage({ id }: { id: string }) {
     .map((question) => question.code.trim().toUpperCase())
     .filter((code, index, list) => code !== '' && list.indexOf(code) !== index);
   const duplicateSet = new Set(duplicate);
-  const missingLabel = editorQuestions.filter((question) => question.label.trim() === '');
-  const invalidOptions = editorQuestions.filter((question) => {
-    if (question.type === 'short_text') return question.options.length > 0;
-    return question.options.length < 2 || question.options.some((option) => option.label.trim() === '');
-  });
+  const missingLabel = editorQuestions
+    .map((question, index) => ({ question, index }))
+    .filter(({ question }) => question.label.trim() === '');
+  const invalidOptions = editorQuestions
+    .map((question, index) => ({ question, index }))
+    .filter(({ question }) => {
+      if (question.type === 'short_text') return question.options.length > 0;
+      return question.options.length < 2 || question.options.some((option) => option.label.trim() === '');
+    });
   const issues: string[] = [
     ...(title.trim() === '' ? ['Judul survei belum diisi.'] : []),
     ...(editorQuestions.length === 0 ? ['Minimal satu pertanyaan diperlukan.'] : []),
     ...(duplicate.length > 0 ? [`Kode item duplikat: ${[...new Set(duplicate)].join(', ')}.`] : []),
-    ...(missingLabel.length > 0 ? [`Item tanpa label: ${missingLabel.map((q) => q.code || '(tanpa kode)').join(', ')}.`] : []),
+    ...(missingLabel.length > 0 ? [`Item tanpa label: ${missingLabel.map(({ question, index }) => question.code.trim() || `pertanyaan ${index + 1}`).join(', ')}.`] : []),
     ...(invalidOptions.length > 0
-      ? [`Opsi belum lengkap pada: ${invalidOptions.map((q) => q.code || '(tanpa kode)').join(', ')}. Pilihan non-teks memerlukan minimal dua opsi berlabel.`]
+      ? [`Opsi belum lengkap pada: ${invalidOptions.map(({ question, index }) => question.code.trim() || `pertanyaan ${index + 1}`).join(', ')}. Pilihan non-teks memerlukan minimal dua opsi berlabel.`]
       : []),
   ];
   if (state === 'validation') {
@@ -529,9 +547,31 @@ export function EditorPage({ id }: { id: string }) {
     });
   };
 
-  const persistDraft = async (payload: SurveyPayload, savedSnapshot: string) => {
+  const persistDraft = async (payload: SurveyPayload) => {
     const at = await saveDraft(id, payload);
-    baselineRef.current = savedSnapshot;
+    const freshSurvey = findSurvey(id);
+    const freshVersion = editorVersionFor(id);
+    const nextTitle = freshSurvey?.title ?? payload.title;
+    const nextPurpose = freshSurvey?.purpose ?? payload.purpose;
+    const nextInstructions = freshSurvey?.instructions ?? payload.instructions;
+    const syncedQuestions = freshVersion
+      ? editableQuestionsFor(freshVersion.id, {}, id).map((question, index) => {
+          const previous = editorQuestions[index];
+          return {
+            ...question,
+            key: previous?.key ?? question.key,
+            options: question.options.map((option, optionIndex) => ({
+              ...option,
+              key: previous?.options[optionIndex]?.key ?? option.key,
+            })),
+          };
+        })
+      : editorQuestions;
+    setTitle(nextTitle);
+    setPurpose(nextPurpose);
+    setInstructions(nextInstructions);
+    setEditorQuestions(syncedQuestions);
+    baselineRef.current = JSON.stringify({ title: nextTitle, purpose: nextPurpose, instructions: nextInstructions, editorQuestions: syncedQuestions });
     setDirty(false);
     setSaved(at);
     setPendingSave(null);
@@ -539,7 +579,19 @@ export function EditorPage({ id }: { id: string }) {
   };
 
   const reportSaveError = (error: unknown) => {
-    const message = error instanceof Error ? error.message : 'Draf gagal disimpan.';
+    let message = error instanceof Error ? error.message : 'Draf gagal disimpan.';
+    if (error instanceof ApiError && error.details && typeof error.details === 'object') {
+      const details = error.details as { field?: unknown; max?: unknown };
+      const labels: Record<string, string> = {
+        title: 'Judul survei',
+        purpose: 'Tujuan survei',
+        instructions: 'Petunjuk pengisian',
+        object_label: 'Nama objek',
+      };
+      if (typeof details.field === 'string' && typeof details.max === 'number' && labels[details.field]) {
+        message = `${labels[details.field]} maksimal ${details.max} karakter.`;
+      }
+    }
     setSaveError(message);
     notify(message, 'danger');
   };
@@ -577,10 +629,10 @@ export function EditorPage({ id }: { id: string }) {
       .then(async ({ instrumentChange }) => {
         if (instrumentChange.changed && instrumentChange.affectedResponses > 0) {
           saveTriggerRef.current = trigger;
-          setPendingSave({ payload, snapshot, affectedResponses: instrumentChange.affectedResponses });
+          setPendingSave({ payload, affectedResponses: instrumentChange.affectedResponses });
           return;
         }
-        await persistDraft(payload, snapshot);
+        await persistDraft(payload);
       })
       .catch(reportSaveError)
       .finally(() => setBusy(false));
@@ -619,13 +671,13 @@ export function EditorPage({ id }: { id: string }) {
                   required
                   error={showIssues && title.trim() === '' ? 'Judul survei wajib diisi.' : undefined}
                 >
-                  {(aria) => <UiInput {...aria} value={title} onChange={(e) => setTitle(e.target.value)} />}
+                  {(aria) => <UiInput {...aria} maxLength={200} value={title} onChange={(e) => setTitle(e.target.value)} />}
                 </Field>
                 <Field id="tujuan-survei" label="Tujuan" required hint="Ditampilkan pada pemberitahuan responden.">
-                  {(aria) => <UiTextarea {...aria} value={purpose} onChange={(e) => setPurpose(e.target.value)} />}
+                  {(aria) => <UiTextarea {...aria} maxLength={2000} value={purpose} onChange={(e) => setPurpose(e.target.value)} />}
                 </Field>
                 <Field id="petunjuk-survei" label="Petunjuk pengisian">
-                  {(aria) => <UiTextarea {...aria} value={instructions} onChange={(e) => setInstructions(e.target.value)} />}
+                  {(aria) => <UiTextarea {...aria} maxLength={2000} value={instructions} onChange={(e) => setInstructions(e.target.value)} />}
                 </Field>
               </CreatorCard>
 
@@ -676,6 +728,7 @@ export function EditorPage({ id }: { id: string }) {
                             {(aria) => (
                               <UiInput
                                 {...aria}
+                                maxLength={40}
                                 value={question.code}
                                 onChange={(e) => patchQuestion(question.key, { code: e.target.value })}
                                 placeholder="Contoh: KEPUASAN1"
@@ -732,28 +785,28 @@ export function EditorPage({ id }: { id: string }) {
                             error={showIssues && question.label.trim() === '' ? 'Label pertanyaan wajib diisi.' : undefined}
                           >
                             {(aria) => (
-                              <UiInput {...aria} value={question.label} onChange={(e) => patchQuestion(question.key, { label: e.target.value })} />
+                              <UiInput {...aria} maxLength={1000} value={question.label} onChange={(e) => patchQuestion(question.key, { label: e.target.value })} />
                             )}
                           </Field>
                           <div className="grid gap-3 sm:grid-cols-2">
                             <Field id={`section-${question.key}`} label="Bagian">
                               {(aria) => (
-                                <UiInput {...aria} value={question.section} onChange={(e) => patchQuestion(question.key, { section: e.target.value })} />
+                                <UiInput {...aria} maxLength={200} value={question.section} onChange={(e) => patchQuestion(question.key, { section: e.target.value })} />
                               )}
                             </Field>
                             <Field id={`hint-${question.key}`} label="Petunjuk item">
                               {(aria) => (
-                                <UiInput {...aria} value={question.hint} onChange={(e) => patchQuestion(question.key, { hint: e.target.value })} />
+                                <UiInput {...aria} maxLength={1000} value={question.hint} onChange={(e) => patchQuestion(question.key, { hint: e.target.value })} />
                               )}
                             </Field>
                             <Field id={`group-${question.key}`} label="Kode grup" hint="Opsional. Mengelompokkan item di kolom grup ekspor CSV.">
                               {(aria) => (
-                                <UiInput {...aria} value={question.group_code} onChange={(e) => patchQuestion(question.key, { group_code: e.target.value })} placeholder="Contoh: KEPUASAN" className="font-mono" />
+                                <UiInput {...aria} maxLength={120} value={question.group_code} onChange={(e) => patchQuestion(question.key, { group_code: e.target.value })} placeholder="Contoh: KEPUASAN" className="font-mono" />
                               )}
                             </Field>
                             <Field id={`dimension-${question.key}`} label="Dimensi" hint="Opsional. Label tema untuk analisis; ikut diekspor di kolom dimensi.">
                               {(aria) => (
-                                <UiInput {...aria} value={question.dimension_code} onChange={(e) => patchQuestion(question.key, { dimension_code: e.target.value })} placeholder="Contoh: MOTIVASI" className="font-mono" />
+                                <UiInput {...aria} maxLength={120} value={question.dimension_code} onChange={(e) => patchQuestion(question.key, { dimension_code: e.target.value })} placeholder="Contoh: MOTIVASI" className="font-mono" />
                               )}
                             </Field>
                           </div>
@@ -811,6 +864,7 @@ export function EditorPage({ id }: { id: string }) {
                                     {(aria) => (
                                       <UiInput
                                         {...aria}
+                                        maxLength={300}
                                         value={option.label}
                                         onChange={(e) => patchOption(question.key, option.key, { label: e.target.value })}
                                         placeholder={`Opsi ${optionIndex + 1}`}
@@ -926,7 +980,7 @@ export function EditorPage({ id }: { id: string }) {
           if (!pendingSave) return;
           setSaveError(null);
           setBusy(true);
-          void persistDraft(pendingSave.payload, pendingSave.snapshot)
+          void persistDraft(pendingSave.payload)
             .catch(reportSaveError)
             .finally(() => setBusy(false));
         }}
@@ -1002,7 +1056,7 @@ export function PreviewPage({ id }: { id: string }) {
                 <CreatorSectionTitle>{survey.title}</CreatorSectionTitle>
                 <p className="mt-1 text-body-sm text-ink-muted">{survey.purpose}</p>
               </div>
-              <CreatorBadge tone="info">Versi {version?.number ?? 'Belum ada'} · <Code>{version?.id}</Code></CreatorBadge>
+              <CreatorBadge tone="info">Versi {version?.number ?? 'Belum ada'}</CreatorBadge>
             </div>
             <CreatorDivider />
             {items.map((q) => (
@@ -1169,6 +1223,7 @@ export function PublishPage({ id }: { id: string }) {
                       return;
                     }
                     setPublishedToken(token);
+                    rememberPublicLinkToken(id, token);
                     notify('Versi diterbitkan dan tautan dibuat.');
                   })
                   .catch((error: unknown) => {
@@ -1196,8 +1251,22 @@ export function PublishPage({ id }: { id: string }) {
             </p>
             {publishedToken && (
               <CreatorBanner tone="success" title="Tautan responden">
-                <PlainLink to={ROUTES.respondentIntro(publishedToken)}>/s/{publishedToken}</PlainLink>
-                <div className="mt-2"><CreatorActionLink to={ROUTES.creatorShare(id)} variant="secondary">Buka halaman pembagian</CreatorActionLink></div>
+                <PlainLink to={ROUTES.respondentIntro(publishedToken)}>{typeof window === 'undefined' ? '' : window.location.origin}/s/{publishedToken}</PlainLink>
+                <div className="mt-2 flex flex-wrap gap-2">
+                  <CreatorButton
+                    type="button"
+                    variant="ghost"
+                    onClick={() => {
+                      const url = `${window.location.origin}/s/${publishedToken}`;
+                      void navigator.clipboard.writeText(url)
+                        .then(() => notify('Tautan disalin ke papan klip.'))
+                        .catch(() => notify(`Salin tautan: ${url}`, 'info'));
+                    }}
+                  >
+                    Salin tautan
+                  </CreatorButton>
+                  <CreatorActionLink to={ROUTES.creatorShare(id)} variant="secondary">Buka halaman pembagian</CreatorActionLink>
+                </div>
               </CreatorBanner>
             )}
             {!publishedToken && hasShareLink && (

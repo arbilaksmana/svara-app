@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Copy } from 'runeicons-react/icons/Copy';
 import { Eye } from 'runeicons-react/icons/Eye';
@@ -47,6 +47,7 @@ import {
   useStore,
 } from '../lib/store';
 import { MissingSurvey, SurveyNav } from './CreatorCore';
+import { readPublicLinkToken, rememberPublicLinkToken } from '../lib/public-link-token';
 import {
   COLLECTION_MODE_LABEL,
   CONSENT_REQUIRED_LABEL,
@@ -67,6 +68,97 @@ const VERSION_STATUS_VARIANT = {
   closed: 'warning',
   archived: 'outline',
 } as const;
+
+interface DateInputAria {
+  id: string;
+  'aria-describedby': string | undefined;
+  'aria-invalid': boolean;
+  'aria-required': true | undefined;
+}
+
+function IndonesianDateInput({ aria, value, onChange }: { aria: DateInputAria; value: string; onChange: (value: string) => void }) {
+  const nativeRef = useRef<HTMLInputElement | null>(null);
+  const partsFromValue = (next: string) => {
+    const [year = '', month = '', day = ''] = next.split('-');
+    return { day, month, year };
+  };
+  const [parts, setParts] = useState(() => partsFromValue(value));
+
+  useEffect(() => setParts(partsFromValue(value)), [value]);
+
+  const update = (patch: Partial<typeof parts>) => {
+    const next = { ...parts, ...patch };
+    setParts(next);
+    if (next.day === '' && next.month === '' && next.year === '') {
+      onChange('');
+      return;
+    }
+    if (/^\d{1,2}$/.test(next.day) && /^\d{1,2}$/.test(next.month) && /^\d{4}$/.test(next.year)) {
+      onChange(`${next.year}-${next.month.padStart(2, '0')}-${next.day.padStart(2, '0')}`);
+    }
+  };
+
+  const numeric = (value: string) => value.replace(/\D/g, '');
+  const segmentClass = 'w-16 px-2 text-center';
+  return (
+    <div className="flex items-center gap-1">
+      <UiInput
+        {...aria}
+        inputMode="numeric"
+        aria-label="Hari"
+        maxLength={2}
+        value={parts.day}
+        onChange={(event) => update({ day: numeric(event.target.value) })}
+        placeholder="HH"
+        className={segmentClass}
+      />
+      <span aria-hidden="true">/</span>
+      <UiInput
+        inputMode="numeric"
+        aria-label="Bulan"
+        aria-describedby={aria['aria-describedby']}
+        maxLength={2}
+        value={parts.month}
+        onChange={(event) => update({ month: numeric(event.target.value) })}
+        placeholder="BB"
+        className={segmentClass}
+      />
+      <span aria-hidden="true">/</span>
+      <UiInput
+        inputMode="numeric"
+        aria-label="Tahun"
+        aria-describedby={aria['aria-describedby']}
+        maxLength={4}
+        value={parts.year}
+        onChange={(event) => update({ year: numeric(event.target.value) })}
+        placeholder="TTTT"
+        className="w-20 px-2 text-center"
+      />
+      <button
+        type="button"
+        aria-label="Buka pemilih tanggal"
+        className="ml-1 inline-flex min-h-11 items-center rounded-md border border-border px-3 text-body-sm font-bold text-foreground"
+        onClick={() => {
+          const input = nativeRef.current;
+          if (!input) return;
+          if (typeof input.showPicker === 'function') input.showPicker();
+          else input.click();
+        }}
+      >
+        Pilih
+      </button>
+      <input
+        ref={nativeRef}
+        type="date"
+        tabIndex={-1}
+        aria-hidden="true"
+        className="sr-only"
+        value={value}
+        onChange={(event) => onChange(event.target.value)}
+      />
+    </div>
+  );
+}
 
 /* ---------------- Bagikan ---------------- */
 
@@ -90,7 +182,7 @@ export function SharePage({ id }: { id: string }) {
   const invites = allInvitations().filter((invite) => invite.survey_id === id);
   const assignments = allAssignments();
   const [copied, setCopied] = useState<string | null>(null);
-  const [printedLink, setPrintedLink] = useState<string | null>(null);
+  const [printedLink, setPrintedLink] = useState<string | null>(() => readPublicLinkToken(id));
   const [printBusy, setPrintBusy] = useState(false);
   const [tokenConfirm, setTokenConfirm] = useState(false);
 
@@ -179,6 +271,7 @@ export function SharePage({ id }: { id: string }) {
     void printPublicLinkToken(id)
       .then((issued) => {
         setPrintedLink(issued.token);
+        rememberPublicLinkToken(id, issued.token);
         notify('Token tautan umum baru diterbitkan; tautan lama tidak berlaku lagi.');
         return refreshAfterWrite();
       })
@@ -226,6 +319,7 @@ export function SharePage({ id }: { id: string }) {
       header: 'Aksi',
       enableSorting: false,
       enableHiding: false,
+      meta: { className: 'sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0' },
       cell: ({ row }) => {
         const linkItem = row.original;
         const inactive = linkItem.status !== 'active';
@@ -360,7 +454,7 @@ export function SharePage({ id }: { id: string }) {
                 {(aria) => <UiInput {...aria} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Nama kelas atau kelompok" />}
               </Field>
               <Field id="kedaluwarsa-baru" label="Berlaku sampai" hint="Kode tidak berlaku setelah tanggal ini.">
-                {(aria) => <UiInput {...aria} type="date" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />}
+                {(aria) => <IndonesianDateInput aria={aria} value={expiresAt} onChange={setExpiresAt} />}
               </Field>
             </div>
             <div className="flex flex-wrap gap-3">
@@ -991,10 +1085,10 @@ export function SettingsPage({ id }: { id: string }) {
 
           <CreatorCard className="flex flex-col gap-3">
             <CreatorSectionTitle>Akses hasil</CreatorSectionTitle>
-            <CheckboxField id="izin-agregat" label="Pembuat survei boleh melihat ringkasan agregat" checked={allowResults} onChange={setAllowResults} />
-            <CheckboxField id="izin-individual" label="Pembuat survei boleh membaca jawaban individual" checked={allowIndividual} onChange={setAllowIndividual} />
+            <CheckboxField id="izin-agregat" label="Pemegang izin akses boleh melihat ringkasan agregat" checked={allowResults} onChange={setAllowResults} />
+            <CheckboxField id="izin-individual" label="Pemegang izin akses boleh membaca jawaban individual" checked={allowIndividual} onChange={setAllowIndividual} />
             <p className="text-caption text-ink-muted">
-              Izin baca individual, izin ekspor, dan izin teks bebas adalah tiga izin terpisah.
+              Pembuat survei dan admin organisasi selalu dapat melihat hasil lengkap. Izin baca individual, izin ekspor, dan izin teks bebas adalah tiga izin terpisah untuk pemegang izin akses.
             </p>
             <div className="flex flex-wrap gap-3">
               <CreatorButton disabled={state === 'loading' || state === 'closed' || busy} loading={busy} onClick={() => {
@@ -1100,9 +1194,9 @@ export function HistoryPage({ id }: { id: string }) {
               <li>Salin survei tidak membawa respons, undangan, izin khusus, atau bukti persetujuan.</li>
             </ul>
             <CreatorPanel className="mt-2">
-              <p className="text-body-sm font-bold text-ink">Contoh versi A dan B</p>
+              <p className="text-body-sm font-bold text-ink">Versi yang sedang dibuka responden tidak berpindah otomatis</p>
               <p className="mt-1 text-body-sm text-ink-muted">
-                Versi 2 berstatus draf. Formulir yang terbuka pada versi 1 tidak dipindahkan diam-diam ke versi 2.
+                Saat versi baru diterbitkan, formulir yang sudah terbuka pada versi lama tetap mengirim ke versi tersebut selama penerimaannya masih terbuka.
               </p>
             </CreatorPanel>
           </CreatorCard>

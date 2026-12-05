@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
 import { CreatorListPage, PublishPage } from '../../src/screens/CreatorCore.tsx';
-import { HistoryPage, ResultsPage, SharePage } from '../../src/screens/CreatorData.tsx';
+import { HistoryPage, ResultsPage, SettingsPage, SharePage } from '../../src/screens/CreatorData.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
@@ -378,7 +378,14 @@ test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bu
   assert.doesNotMatch(list, ISO_DATE, 'Daftar survei tidak boleh menampilkan tanggal ISO');
   assert.match(list, /14 November 2026 pukul 16\.00 WIB/);
 
-  const invitation = row(render(createElement(SharePage, { id: 's_tanggal' }), '/creator/surveys/s_tanggal/share'), 'UND-TANGGAL');
+  const share = render(createElement(SharePage, { id: 's_tanggal' }), '/creator/surveys/s_tanggal/share');
+  assert.match(share, /aria-label="Hari"/);
+  assert.match(share, /aria-label="Bulan"/);
+  assert.match(share, /aria-label="Tahun"/);
+  assert.match(share, /aria-label="Buka pemilih tanggal"/);
+  assert.doesNotMatch(share, /aria-label="(?:Day|Month|Year|Show date picker)/);
+  assert.match(share, /sticky right-0/, 'kolom aksi tautan umum tetap terjangkau di layar sempit');
+  const invitation = row(share, 'UND-TANGGAL');
   assert.doesNotMatch(invitation, ISO_DATE, 'Tabel undangan tidak boleh menampilkan tanggal ISO');
   assert.match(invitation, /12 November 2026 pukul 09\.15 WIB/);
   // Batas waktu diisi tanggal saja; server menyimpannya sebagai akhir hari UTC. Tabel harus
@@ -387,10 +394,24 @@ test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bu
   assert.doesNotMatch(invitation, /1 Januari 2027/, 'Batas waktu tidak boleh bergeser sehari karena konversi WIB');
 
   const history = render(createElement(HistoryPage, { id: 's_tanggal' }), '/creator/surveys/s_tanggal/history');
+  assert.doesNotMatch(history, /Versi 2 berstatus draf|Contoh versi A dan B/, 'copy riwayat tidak mengklaim keadaan versi');
   const first = row(history, '>v1<');
   assert.doesNotMatch(first, ISO_DATE, 'Riwayat versi tidak boleh menampilkan tanggal ISO');
   assert.match(first, /3 November 2026 pukul 10\.00 WIB/);
   assert.match(first, /10 November 2026 pukul 12\.30 WIB/);
+});
+
+test('AUDIT-01: label akses hasil menjelaskan pemegang izin, bukan pemilik survei', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [survey('s_settings')],
+    versions: [version('v_settings_1', 's_settings')],
+    settings: { s_settings: { allowResults: true, allowIndividual: false, consentRequired: 'tidak' } },
+  });
+  const html = render(createElement(SettingsPage, { id: 's_settings' }), '/creator/surveys/s_settings/settings');
+  assert.match(html, /Pemegang izin akses boleh melihat ringkasan agregat/);
+  assert.match(html, /Pemegang izin akses boleh membaca jawaban individual/);
+  assert.match(html, /Pembuat survei dan admin organisasi selalu dapat melihat hasil lengkap/);
+  assert.doesNotMatch(html, /Pembuat survei boleh melihat ringkasan agregat|Pembuat survei boleh membaca jawaban individual/);
 });
 
 test('PR30: sinkronisasi ulang grant mempertahankan draft dirty dan membersihkan baris bersih', () => {
