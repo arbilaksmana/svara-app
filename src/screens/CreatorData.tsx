@@ -47,7 +47,7 @@ import {
   useStore,
 } from '../lib/store';
 import { MissingSurvey, SurveyNav, inaccessibleSurveySubtitle } from './CreatorCore';
-import { absoluteRespondentUrl, readPublicLinkToken, rememberPublicLinkToken } from '../lib/public-link-token';
+import { absoluteRespondentUrl, readPublicLinkToken, rememberPublicLinkToken, resolvePublicLinkTokenLinkId, type StoredPublicLinkToken } from '../lib/public-link-token';
 import { publicLinkEffectiveState } from '../lib/public-links';
 import {
   COLLECTION_MODE_LABEL,
@@ -93,7 +93,7 @@ export function SharePage({ id }: { id: string }) {
   const invites = allInvitations().filter((invite) => invite.survey_id === id);
   const assignments = allAssignments();
   const [copied, setCopied] = useState<string | null>(null);
-  const [printedLink, setPrintedLink] = useState<string | null>(null);
+  const [printedLink, setPrintedLink] = useState<StoredPublicLinkToken | null>(null);
   const [printBusy, setPrintBusy] = useState(false);
   const [tokenConfirm, setTokenConfirm] = useState(false);
 
@@ -185,8 +185,8 @@ export function SharePage({ id }: { id: string }) {
     setPrintBusy(true);
     void printPublicLinkToken(id)
       .then((issued) => {
-        setPrintedLink(issued.token);
-        rememberPublicLinkToken(id, issued.token);
+        setPrintedLink({ linkId: issued.id, token: issued.token });
+        rememberPublicLinkToken(id, issued.token, issued.id);
         notify('Token tautan umum baru diterbitkan; tautan lama tidak berlaku lagi.');
         return refreshAfterWrite();
       })
@@ -212,6 +212,12 @@ export function SharePage({ id }: { id: string }) {
     latestPublishedVersion,
   });
 
+  // Token hanya milik satu baris: baris dengan id yang tersimpan, atau baris versi terbit
+  // terbaru untuk token tanpa id (publish / nilai sessionStorage lawas).
+  const printedLinkRowId = resolvePublicLinkTokenLinkId(printedLink, links, latestPublishedVersion?.id);
+  const printedTokenFor = (linkItem: (typeof links)[number]) =>
+    printedLink && printedLinkRowId === linkItem.id ? printedLink.token : null;
+
   const publicLinkColumns: ColumnDef<(typeof links)[number]>[] = [
     {
       id: 'token',
@@ -220,10 +226,11 @@ export function SharePage({ id }: { id: string }) {
       cell: ({ row }) => {
         const linkItem = row.original;
         const linkState = linkStateFor(linkItem);
+        const rowToken = printedTokenFor(linkItem);
         return (
           <div className="flex min-w-56 flex-col gap-1">
-            {printedLink && linkState.active ? (
-              <span className="break-all font-mono text-body-sm font-bold tracking-mono text-foreground">{absoluteRespondentUrl(printedLink)}</span>
+            {rowToken && linkState.active ? (
+              <span className="break-all font-mono text-body-sm font-bold tracking-mono text-foreground">{absoluteRespondentUrl(rowToken)}</span>
             ) : (
               <span className="text-body-sm text-muted-foreground">Token tidak ditampilkan lagi setelah dibuat.</span>
             )}
@@ -256,10 +263,11 @@ export function SharePage({ id }: { id: string }) {
         const linkState = linkStateFor(linkItem);
         const inactive = !linkState.active;
         const printUsesLatest = linkState.remapped;
+        const rowToken = printedTokenFor(linkItem);
         return (
           <div className="flex items-center justify-end gap-1">
             <IconActionButton
-              label={printUsesLatest ? 'Cetak ulang memakai tautan versi terbaru' : printedLink ? 'Terbitkan ulang token' : 'Tampilkan token'}
+              label={printUsesLatest ? 'Cetak ulang memakai tautan versi terbaru' : rowToken ? 'Terbitkan ulang token' : 'Tampilkan token'}
               icon={LinkIcon}
               loading={printBusy}
               disabled={state === 'loading' || state === 'closed' || inactive || printUsesLatest}
@@ -271,17 +279,17 @@ export function SharePage({ id }: { id: string }) {
             <IconActionButton
               label="Salin tautan umum"
               icon={CopyIcon}
-              disabled={!printedLink || inactive}
-              onClick={() => void copyLink(absoluteRespondentUrl(printedLink ?? ''), printedLink ?? '')}
+              disabled={!rowToken || inactive}
+              onClick={() => void copyLink(absoluteRespondentUrl(rowToken ?? ''), rowToken ?? '')}
             />
             <IconActionLink
-              to={ROUTES.respondentIntro(printedLink ?? '')}
+              to={ROUTES.respondentIntro(rowToken ?? '')}
               label="Buka sebagai responden"
               icon={EyeIcon}
-              disabled={!printedLink || inactive}
+              disabled={!rowToken || inactive}
               disabledReason="Tampilkan token lebih dulu"
             />
-            {printedLink && copied === printedLink ? <span className="text-caption text-muted-foreground">Tersalin</span> : null}
+            {rowToken && copied === rowToken ? <span className="text-caption text-muted-foreground">Tersalin</span> : null}
             {printUsesLatest ? <span className="max-w-56 text-caption text-muted-foreground">Cetak ulang memakai tautan versi terbaru.</span> : null}
           </div>
         );

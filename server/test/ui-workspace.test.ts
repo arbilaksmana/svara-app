@@ -18,7 +18,7 @@ import type { AccessGrant, Account, OrgAuditRow, OrgInvitation, OrgMember, OrgPr
 import { countDirtyGrantDrafts, mergeGrantDrafts, newGrantScopeProblem, serverGrantPermissions } from '../../src/lib/grant-drafts.ts';
 import { crossBorderTransferText, effectiveGrantAccess, isCrossOrgGrant } from '../../src/lib/access-insights.ts';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../../src/lib/editor-sync.ts';
-import { absoluteRespondentUrl } from '../../src/lib/public-link-token.ts';
+import { absoluteRespondentUrl, parseStoredPublicLinkToken, readPublicLinkToken, rememberPublicLinkToken, resolvePublicLinkTokenLinkId } from '../../src/lib/public-link-token.ts';
 import { publicLinkEffectiveState } from '../../src/lib/public-links.ts';
 import { surveys, versions } from '../../src/lib/fixtures/surveys.ts';
 
@@ -472,6 +472,71 @@ test('AUDIT-H2-02: status efektif tautan lama menjelaskan remap dan penerbitan b
     });
     assert.equal(state.active, false, `${status}/${reason}`);
     assert.equal(state.detail, 'Tautan nonaktif tidak menerima jawaban.');
+  }
+});
+
+test('AUDIT-H3-01: token tautan umum hanya dipasang pada baris pemiliknya', () => {
+  assert.equal(parseStoredPublicLinkToken(null), null);
+  assert.equal(parseStoredPublicLinkToken(''), null);
+  assert.deepEqual(
+    parseStoredPublicLinkToken('pl_lawas'),
+    { linkId: null, token: 'pl_lawas' },
+    'string polos lawas tetap terbaca sebagai token tanpa id',
+  );
+  assert.deepEqual(
+    parseStoredPublicLinkToken(JSON.stringify({ linkId: 'pl_baris_v2', token: 'pl_tokv2' })),
+    { linkId: 'pl_baris_v2', token: 'pl_tokv2' },
+  );
+  assert.deepEqual(
+    parseStoredPublicLinkToken(JSON.stringify({ linkId: null, token: 'pl_tokpublish' })),
+    { linkId: null, token: 'pl_tokpublish' },
+  );
+
+  const rows = [
+    { id: 'pl_baris_v1', version_id: 'v1' },
+    { id: 'pl_baris_v2', version_id: 'v2' },
+  ];
+  assert.equal(
+    resolvePublicLinkTokenLinkId({ linkId: 'pl_baris_v1', token: 'x' }, rows, 'v2'),
+    'pl_baris_v1',
+    'id yang cocok menang meskipun bukan baris versi terbaru',
+  );
+  assert.equal(resolvePublicLinkTokenLinkId({ linkId: 'pl_baris_v2', token: 'x' }, rows, 'v2'), 'pl_baris_v2');
+  assert.equal(
+    resolvePublicLinkTokenLinkId({ linkId: null, token: 'x' }, rows, 'v2'),
+    'pl_baris_v2',
+    'token tanpa id dipetakan ke baris versi terbit terbaru',
+  );
+  assert.equal(
+    resolvePublicLinkTokenLinkId({ linkId: 'pl_hilang', token: 'x' }, rows, 'v2'),
+    null,
+    'id yang tidak ada di daftar tidak boleh dipaksakan ke baris lain',
+  );
+  assert.equal(resolvePublicLinkTokenLinkId({ linkId: null, token: 'x' }, rows, null), null);
+  assert.equal(resolvePublicLinkTokenLinkId({ linkId: null, token: 'x' }, rows, 'v3'), null);
+  assert.equal(resolvePublicLinkTokenLinkId(null, rows, 'v2'), null);
+
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const storage = new Map<string, string>();
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      sessionStorage: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+      },
+    },
+  });
+  try {
+    rememberPublicLinkToken('s_round', 'pl_tokabc', 'pl_baris_abc');
+    assert.deepEqual(readPublicLinkToken('s_round'), { linkId: 'pl_baris_abc', token: 'pl_tokabc' }, 'cetak ulang mengingat id baris');
+    rememberPublicLinkToken('s_roundpublish', 'pl_tokpublish2');
+    assert.deepEqual(readPublicLinkToken('s_roundpublish'), { linkId: null, token: 'pl_tokpublish2' }, 'publish menyimpan token tanpa id');
+    storage.set('svara.public-link-token.s_legacy', 'pl_legacytok');
+    assert.deepEqual(readPublicLinkToken('s_legacy'), { linkId: null, token: 'pl_legacytok' }, 'nilai lawas string polos tetap terbaca');
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
   }
 });
 
