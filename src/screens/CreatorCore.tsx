@@ -37,7 +37,7 @@ import { CONSENT_REQUIRED_LABEL, STATUS_LABEL } from '../lib/labels';
 import { useToast } from '../components/Toast';
 import { ApiError, previewSurveyChange, type SurveyPayload, type SurveyScope } from '../lib/api';
 import { NavigationGuardProvider } from '../lib/navigation-guard';
-import { rememberPublicLinkToken } from '../lib/public-link-token';
+import { absoluteRespondentUrl, rememberPublicLinkToken } from '../lib/public-link-token';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../lib/editor-sync';
 import { ShortTextAnswer } from './Respondent';
 import { allPublicLinks, canManageAs, createSurvey, duplicateVersion, publishVersion, saveDraft, surveyProfileOf, useStore } from '../lib/store';
@@ -70,6 +70,16 @@ const QUESTION_TYPE_OPTIONS = [
 
 export function inaccessibleSurveySubtitle(survey: unknown): string {
   return survey ? 'Akses hanya baca.' : 'Survei tidak ditemukan.';
+}
+
+export function saveSuccessCopy(hasDraft: boolean): { toast: string; title: string; metadataDetail: string | null } {
+  return hasDraft
+    ? { toast: 'Draf berhasil disimpan.', title: 'Draf tersimpan', metadataDetail: null }
+    : {
+        toast: 'Perubahan tersimpan.',
+        title: 'Perubahan tersimpan',
+        metadataDetail: 'Judul, tujuan, dan petunjuk diperbarui. Isi pertanyaan tidak berubah sehingga tidak ada draf baru untuk diterbitkan.',
+      };
 }
 
 export function MissingSurvey() {
@@ -448,7 +458,7 @@ export function EditorPage({ id }: { id: string }) {
   const [editorQuestions, setEditorQuestions] = useState<EditableQuestion[]>(() =>
     activeVersion ? editableQuestionsFor(activeVersion.id, drafts, id) : [],
   );
-  const [saved, setSaved] = useState<string | null>(null);
+  const [saved, setSaved] = useState<{ at: string; hasDraft: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [attempted, setAttempted] = useState(false);
@@ -578,9 +588,10 @@ export function EditorPage({ id }: { id: string }) {
       editorQuestions: applyGeneratedQuestionCodes(latest.editorQuestions, generatedCodes),
     });
     setDirty(latestSnapshot !== baselineRef.current);
-    setSaved(at);
+    const hasDraft = freshVersion?.status === 'draft';
+    setSaved({ at, hasDraft });
     setPendingSave(null);
-    notify('Draf berhasil disimpan.');
+    notify(saveSuccessCopy(hasDraft).toast);
   };
 
   const reportSaveError = (error: unknown) => {
@@ -663,7 +674,11 @@ export function EditorPage({ id }: { id: string }) {
           {showIssues && issues.length > 0 && (
             <ValidationSummary items={issues} />
           )}
-          {saved && <CreatorBanner tone="success" title="Draf tersimpan">Disimpan {formatWIB(saved)}.</CreatorBanner>}
+          {saved && (
+            <CreatorBanner tone="success" title={saveSuccessCopy(saved.hasDraft).title}>
+              {saved.hasDraft ? `Disimpan ${formatWIB(saved.at)}.` : saveSuccessCopy(false).metadataDetail}
+            </CreatorBanner>
+          )}
           {saveError && <CreatorBanner tone="danger" title="Draf gagal disimpan">{saveError}</CreatorBanner>}
 
           <div className="grid gap-5 lg:grid-cols-[1fr_280px]">
@@ -1256,13 +1271,13 @@ export function PublishPage({ id }: { id: string }) {
             </p>
             {publishedToken && (
               <CreatorBanner tone="success" title="Tautan responden">
-                <PlainLink to={ROUTES.respondentIntro(publishedToken)}>{typeof window === 'undefined' ? '' : window.location.origin}/s/{publishedToken}</PlainLink>
+                <PlainLink to={ROUTES.respondentIntro(publishedToken)}>{absoluteRespondentUrl(publishedToken)}</PlainLink>
                 <div className="mt-2 flex flex-wrap gap-2">
                   <CreatorButton
                     type="button"
                     variant="ghost"
                     onClick={() => {
-                      const url = `${window.location.origin}/s/${publishedToken}`;
+                      const url = absoluteRespondentUrl(publishedToken);
                       void navigator.clipboard.writeText(url)
                         .then(() => notify('Tautan disalin ke papan klip.'))
                         .catch(() => notify(`Salin tautan: ${url}`, 'info'));

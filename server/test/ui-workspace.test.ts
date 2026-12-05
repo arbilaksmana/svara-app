@@ -4,7 +4,7 @@ import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
-import { CreatorListPage, PublishPage } from '../../src/screens/CreatorCore.tsx';
+import { CreatorListPage, PublishPage, saveSuccessCopy } from '../../src/screens/CreatorCore.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage } from '../../src/screens/CreatorData.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
@@ -18,6 +18,7 @@ import type { AccessGrant, Account, OrgAuditRow, OrgInvitation, OrgMember, OrgPr
 import { countDirtyGrantDrafts, mergeGrantDrafts, newGrantScopeProblem, serverGrantPermissions } from '../../src/lib/grant-drafts.ts';
 import { crossBorderTransferText, effectiveGrantAccess, isCrossOrgGrant } from '../../src/lib/access-insights.ts';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../../src/lib/editor-sync.ts';
+import { absoluteRespondentUrl } from '../../src/lib/public-link-token.ts';
 import { surveys, versions } from '../../src/lib/fixtures/surveys.ts';
 
 const unexpectedNavigation = () => { throw new Error('Render tidak boleh melakukan navigasi'); };
@@ -396,6 +397,47 @@ test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bu
   assert.doesNotMatch(first, ISO_DATE, 'Riwayat versi tidak boleh menampilkan tanggal ISO');
   assert.match(first, /3 November 2026 pukul 10\.00 WIB/);
   assert.match(first, /10 November 2026 pukul 12\.30 WIB/);
+});
+
+test('AUDIT-05: URL responden absolut dan token session tidak dirender pada SSR', async (t) => {
+  const link: PublicLink = {
+    id: 'pl_sharetoken', survey_id: 's_sharetoken', version_id: 'v_sharetoken_1', token: 'pl_hash_only',
+    url: '/s/pl_hash_only', label: 'Tautan umum', status: 'active', expires_at: null,
+  };
+  await hydrate(t.mock, {
+    surveys: [survey('s_sharetoken', { status: 'published', current_version_id: 'v_sharetoken_1' })],
+    versions: [version('v_sharetoken_1', 's_sharetoken', { status: 'published', published_at: '2026-11-03T03:00:00Z' })],
+    publicLinks: [link],
+  });
+
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const storage = new Map([['svara.public-link-token.s_sharetoken', 'tok_session']]);
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      location: { origin: 'https://creator.test' },
+      sessionStorage: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+      },
+    },
+  });
+  try {
+    assert.equal(absoluteRespondentUrl('tok_session'), 'https://creator.test/s/tok_session');
+    const html = render(createElement(SharePage, { id: 's_sharetoken' }), '/creator/surveys/s_sharetoken/share');
+    assert.doesNotMatch(html, /tok_session/, 'token sessionStorage tidak boleh dirender pada HTML SSR/awal hydration');
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+});
+
+test('AUDIT-03: copy sukses simpan membedakan draf dan metadata tanpa draf', () => {
+  assert.equal(saveSuccessCopy(true).toast, 'Draf berhasil disimpan.');
+  assert.equal(saveSuccessCopy(true).title, 'Draf tersimpan');
+  assert.equal(saveSuccessCopy(false).toast, 'Perubahan tersimpan.');
+  assert.equal(saveSuccessCopy(false).title, 'Perubahan tersimpan');
+  assert.match(saveSuccessCopy(false).metadataDetail ?? '', /tidak ada draf baru untuk diterbitkan/);
 });
 
 test('AUDIT-06: sinkronisasi kode hanya mengisi kode kosong milik pertanyaan payload', () => {

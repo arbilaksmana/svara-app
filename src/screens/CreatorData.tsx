@@ -47,7 +47,7 @@ import {
   useStore,
 } from '../lib/store';
 import { MissingSurvey, SurveyNav, inaccessibleSurveySubtitle } from './CreatorCore';
-import { readPublicLinkToken, rememberPublicLinkToken } from '../lib/public-link-token';
+import { absoluteRespondentUrl, readPublicLinkToken, rememberPublicLinkToken } from '../lib/public-link-token';
 import {
   COLLECTION_MODE_LABEL,
   CONSENT_REQUIRED_LABEL,
@@ -91,9 +91,13 @@ export function SharePage({ id }: { id: string }) {
   const invites = allInvitations().filter((invite) => invite.survey_id === id);
   const assignments = allAssignments();
   const [copied, setCopied] = useState<string | null>(null);
-  const [printedLink, setPrintedLink] = useState<string | null>(() => readPublicLinkToken(id));
+  const [printedLink, setPrintedLink] = useState<string | null>(null);
   const [printBusy, setPrintBusy] = useState(false);
   const [tokenConfirm, setTokenConfirm] = useState(false);
+
+  useEffect(() => {
+    setPrintedLink(readPublicLinkToken(id));
+  }, [id]);
 
   const invitationColumns: ColumnDef<(typeof invites)[number]>[] = [
     {
@@ -111,7 +115,7 @@ export function SharePage({ id }: { id: string }) {
                 <IconActionButton
                   label={`Salin tautan undangan ${invite.code}`}
                   icon={CopyIcon}
-                  onClick={() => void copyLink(`${window.location.origin}/s/${invite.token}`, invite.token ?? '')}
+                  onClick={() => void copyLink(absoluteRespondentUrl(invite.token ?? ''), invite.token ?? '')}
                 />
                 {copied === invite.token ? <span className="text-caption text-muted-foreground">Tersalin</span> : null}
               </span>
@@ -209,7 +213,7 @@ export function SharePage({ id }: { id: string }) {
         return (
           <div className="flex min-w-56 flex-col gap-1">
             {printedLink && linkItem.status === 'active' ? (
-              <span className="break-all font-mono text-body-sm font-bold tracking-mono text-foreground">/s/{printedLink}</span>
+              <span className="break-all font-mono text-body-sm font-bold tracking-mono text-foreground">{absoluteRespondentUrl(printedLink)}</span>
             ) : (
               <span className="text-body-sm text-muted-foreground">Token tidak ditampilkan lagi setelah dibuat.</span>
             )}
@@ -248,7 +252,7 @@ export function SharePage({ id }: { id: string }) {
               label="Salin tautan umum"
               icon={CopyIcon}
               disabled={!printedLink || inactive}
-              onClick={() => void copyLink(`${window.location.origin}/s/${printedLink}`, printedLink ?? '')}
+              onClick={() => void copyLink(absoluteRespondentUrl(printedLink ?? ''), printedLink ?? '')}
             />
             <IconActionLink
               to={ROUTES.respondentIntro(printedLink ?? '')}
@@ -293,11 +297,11 @@ export function SharePage({ id }: { id: string }) {
           {newInvite && (
             <CreatorBanner tone="success" title={`Undangan ${newInvite.code} dibuat`}>
               <div className="flex flex-wrap items-center gap-3">
-                <PlainLink to={ROUTES.respondentIntro(newInvite.token)} className="min-h-[44px] break-all">/s/{newInvite.token}</PlainLink>
+                <PlainLink to={ROUTES.respondentIntro(newInvite.token)} className="min-h-[44px] break-all">{absoluteRespondentUrl(newInvite.token)}</PlainLink>
                 <CreatorButton
                   type="button"
                   variant="ghost"
-                  onClick={() => void copyLink(`${window.location.origin}/s/${newInvite.token}`, newInvite.token)}
+                  onClick={() => void copyLink(absoluteRespondentUrl(newInvite.token), newInvite.token)}
                   className="px-2 text-caption font-bold text-action underline decoration-1 underline-offset-4 hover:text-action-hover"
                 >
                   {copied === newInvite.token ? 'Tersalin' : 'Salin tautan'}

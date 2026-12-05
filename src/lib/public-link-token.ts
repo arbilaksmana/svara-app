@@ -17,3 +17,8 @@ export function readPublicLinkToken(surveyId: string): string | null {
     return null;
   }
 }
+
+export function absoluteRespondentUrl(token: string): string {
+  const path = `/s/${token}`;
+  return typeof window === 'undefined' ? path : `${window.location.origin}${path}`;
+}
