@@ -1,0 +1,276 @@
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import type { Server } from 'node:http';
+import { after, before, test } from 'node:test';
+import type { QuestionPayload, SurveyPayload } from '../../src/lib/api.ts';
+import { app } from '../app.ts';
+import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
+import { seedDemoIfEmpty } from '../seed-data.ts';
+
+process.env.NODE_ENV = 'test';
+process.env.SEED_DEMO = '1';
+process.env.SEED_PASSWORD = 'SvaraDemo123!';
+
+interface Result {
+  status: number;
+  json: { code?: string; error?: string; data?: unknown } & Record<string, unknown>;
+  headers: Headers;
+  text: string;
+}
+
+interface SurveyDetailData {
+  survey: { id: string; status: string; consent_required: string; current_version_id: string | null };
+  versions: Array<{ id: string; number: number; status: string }>;
+}
+
+let server: Server;
+let base: string;
+const sessions = new Map<string, Promise<string>>();
+
+async function request(path: string, method = 'GET', body?: unknown, headers: Record<string, string> = {}): Promise<Result> {
+  const response = await fetch(`${base}${path}`, {
+    method,
+    headers: { 'X-Svara-Client': 'web', 'Content-Type': 'application/json', Accept: 'application/json', ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await response.text();
+  const json = (text ? JSON.parse(text) : {}) as Result['json'];
+  return { status: response.status, json, headers: response.headers, text };
+}
+
+async function login(email: string): Promise<string> {
+  const response = await request('/auth/login', 'POST', { email, password: 'SvaraDemo123!' });
+  assert.equal(response.status, 200, `login ${email}: ${response.text}`);
+  return response.headers.get('set-cookie')!.split(';')[0]!;
+}
+
+function session(email: string): Promise<string> {
+  let cached = sessions.get(email);
+  if (!cached) {
+    cached = login(email);
+    sessions.set(email, cached);
+  }
+  return cached;
+}
+
+async function data<T>(cookie: string, path: string, method = 'GET', body?: unknown): Promise<T> {
+  const response = await request(path, method, body, { Cookie: cookie });
+  assert.ok(response.status < 400, `${method} ${path}: ${response.status} ${response.text}`);
+  return response.json.data as T;
+}
+
+function likert(code: string, label: string): QuestionPayload {
+  return {
+    code,
+    type: 'likert',
+    required: true,
+    section: 'Bagian 1',
+    label,
+    hint: null,
+    group_code: null,
+    dimension_code: null,
+    direction: null,
+    options: ['Sangat tidak setuju', 'Tidak setuju', 'Netral', 'Setuju', 'Sangat setuju']
+      .map((option, index) => ({ label: option, value: index + 1 })),
+  };
+}
+
+function surveyPayload(title: string, firstLabel: string): SurveyPayload {
+  return {
+    title,
+    purpose: 'Mengukur pengalaman peserta setelah kegiatan.',
+    object_label: 'Kegiatan',
+    instructions: 'Pilih satu jawaban.',
+    questions: [likert('KP01', firstLabel), likert('KP02', 'Waktu kegiatan cukup untuk berpartisipasi.')],
+  };
+}
+
+async function createPublished(cookie: string, title: string) {
+  const created = await data<{ survey: { id: string } }>(cookie, '/surveys', 'POST', { title, owner_scope: 'organization' });
+  const id = created.survey.id;
+  const payload = surveyPayload(title, 'Materi kegiatan mudah dipahami.');
+  await data(cookie, `/surveys/${id}`, 'PUT', payload);
+  const published = await data<{ version: { id: string; number: number } }>(cookie, `/surveys/${id}/publish`, 'POST');
+  return { id, payload, published };
+}
+
+async function detail(cookie: string, id: string): Promise<SurveyDetailData> {
+  return data<SurveyDetailData>(cookie, `/surveys/${id}`);
+}
+
+before(async () => {
+  await resetTestDatabase();
+  await seedDemoIfEmpty();
+  server = app.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const address = server.address();
+  assert.ok(address && typeof address === 'object');
+  base = `http://127.0.0.1:${address.port}/api/v1`;
+});
+
+after(async () => {
+  if (server) {
+    const { promise, resolve, reject } = Promise.withResolvers<void>();
+    server.close((error) => (error ? reject(error) : resolve()));
+    await promise;
+  }
+  await closeTestDatabase();
+});
+
+test('AUDIT-02: salin survei membawa kebutuhan bukti dan pengaturan hasil sumber', async () => {
+  const creator = await session('creator.a@svara.local');
+  const duplicated = await data<{ survey: { id: string; consent_required: string } }>(
+    creator,
+    '/surveys/s_demo1/duplicate',
+    'POST',
+  );
+  assert.equal(duplicated.survey.consent_required, 'wajib_upload', 'salinan s_demo1 mempertahankan consent_required');
+  const settings = await data<{ allowResults: boolean; allowIndividual: boolean; consentRequired: string }>(
+    creator,
+    `/surveys/${duplicated.survey.id}/settings`,
+  );
+  assert.deepEqual(settings, { allowResults: true, allowIndividual: true, consentRequired: 'wajib_upload' });
+});
+
+test('AUDIT-03: simpan tanpa perubahan pertanyaan tidak membangkitkan status draf pada survei tertutup', async () => {
+  const creator = await session('creator.a@svara.local');
+  const survey = await createPublished(creator, 'Survei siklus tertutup uji audit');
+  await data(creator, `/surveys/${survey.id}/close`, 'POST');
+
+  const unchanged = { ...survey.payload, title: `${survey.payload.title} diperbarui` };
+  await data(creator, `/surveys/${survey.id}`, 'PUT', unchanged);
+  const afterUnchanged = await detail(creator, survey.id);
+  assert.equal(afterUnchanged.survey.status, 'closed', 'metadata yang berubah sendiri tidak membuat survei menjadi draf');
+  assert.equal(afterUnchanged.versions.some((version) => version.status === 'draft'), false, 'tidak ada versi draf baru');
+
+  const changed = { ...unchanged, questions: [likert('KP01', 'Label berubah setelah penutupan.'), unchanged.questions[1]!] };
+  await data(creator, `/surveys/${survey.id}`, 'PUT', changed);
+  const afterChanged = await detail(creator, survey.id);
+  assert.equal(afterChanged.survey.status, 'draft');
+  assert.equal(afterChanged.versions.some((version) => version.status === 'draft'), true, 'perubahan instrumen membuat draf');
+  const republished = await request(`/surveys/${survey.id}/publish`, 'POST', undefined, { Cookie: creator });
+  assert.equal(republished.status, 200, republished.text);
+});
+
+test('AUDIT-03: simpan tanpa perubahan pertanyaan mempertahankan status arsip', async () => {
+  const creator = await session('creator.a@svara.local');
+  const survey = await createPublished(creator, 'Survei arsip uji audit');
+  await data(creator, `/surveys/${survey.id}/archive`, 'POST');
+
+  const unchanged = { ...survey.payload, title: `${survey.payload.title} diarsipkan` };
+  await data(creator, `/surveys/${survey.id}`, 'PUT', unchanged);
+  const afterUnchanged = await detail(creator, survey.id);
+  assert.equal(afterUnchanged.survey.status, 'archived');
+  assert.equal(afterUnchanged.versions.some((version) => version.status === 'draft'), false);
+
+  const changed = { ...unchanged, questions: [likert('KP01', 'Label berubah setelah pengarsipan.'), unchanged.questions[1]!] };
+  await data(creator, `/surveys/${survey.id}`, 'PUT', changed);
+  const afterChanged = await detail(creator, survey.id);
+  assert.equal(afterChanged.survey.status, 'draft');
+  assert.equal(afterChanged.versions.some((version) => version.status === 'draft'), true);
+  const republished = await request(`/surveys/${survey.id}/publish`, 'POST', undefined, { Cookie: creator });
+  assert.equal(republished.status, 200, republished.text);
+});
+
+test('AUDIT-07: pembuatan survei menolak judul lebih dari 200 karakter', async () => {
+  const creator = await session('creator.a@svara.local');
+  const result = await request('/surveys', 'POST', { title: 'x'.repeat(201), owner_scope: 'organization' }, { Cookie: creator });
+  assert.equal(result.status, 422, result.text);
+  assert.equal(result.json.code, 'validation_error');
+  assert.match(result.json.error ?? '', /Judul survei maksimal 200 karakter/);
+});
+
+test('AUDIT-07: batas instrumen dan nilai opsi nonnumerik ditolak dengan pesan yang menunjuk pertanyaan', async () => {
+  const creator = await session('creator.a@svara.local');
+  const created = await data<{ survey: { id: string } }>(creator, '/surveys', 'POST', {
+    title: 'Survei validasi instrumen uji audit',
+    owner_scope: 'organization',
+  });
+  const path = `/surveys/${created.survey.id}`;
+  const basePayload = surveyPayload('Survei validasi instrumen uji audit', 'Label dasar.');
+  const first = () => likert('Q01', 'Label dasar.');
+  const cases: Array<{ name: string; questions: unknown; pattern: RegExp }> = [
+    {
+      name: 'label pertanyaan panjang',
+      questions: [{ ...first(), label: 'x'.repeat(1001) }],
+      pattern: /pertanyaan 1/i,
+    },
+    {
+      name: 'bagian pertanyaan panjang',
+      questions: [{ ...first(), section: 'x'.repeat(201) }],
+      pattern: /pertanyaan 1/i,
+    },
+    {
+      name: 'kode pertanyaan panjang',
+      questions: [{ ...first(), code: `Q${'X'.repeat(40)}` }],
+      pattern: /pertanyaan 1/i,
+    },
+    {
+      name: 'kode pertanyaan berpola tidak sah',
+      questions: [{ ...first(), code: 'KODE!' }],
+      pattern: /pertanyaan 1/i,
+    },
+    {
+      name: 'label opsi panjang',
+      questions: [{ ...first(), options: [{ label: 'x'.repeat(301), value: 1 }, { label: 'Kedua', value: 2 }] }],
+      pattern: /Q01|pertanyaan 1/i,
+    },
+    {
+      name: 'jumlah opsi berlebih',
+      questions: [{
+        ...first(),
+        options: Array.from({ length: 51 }, (_, index) => ({ label: `Opsi ${index + 1}`, value: index + 1 })),
+      }],
+      pattern: /Q01|pertanyaan 1/i,
+    },
+    {
+      name: 'jumlah pertanyaan berlebih',
+      questions: Array.from({ length: 301 }, (_, index) => ({ ...first(), code: `Q${String(index + 1).padStart(2, '0')}` })),
+      pattern: /300 pertanyaan|maksimal 300/i,
+    },
+    {
+      name: 'nilai opsi nonnumerik',
+      questions: [{ ...first(), options: [{ label: 'Pertama', value: 'abc' }, { label: 'Kedua', value: 2 }] }],
+      pattern: /Q01|pertanyaan 1/i,
+    },
+  ];
+
+  for (const item of cases) {
+    const result = await request(path, 'PUT', { ...basePayload, questions: item.questions }, { Cookie: creator });
+    assert.equal(result.status, 422, `${item.name}: ${result.text}`);
+    assert.equal(result.json.code, 'validation_error', `${item.name}: ${result.text}`);
+    assert.match(result.json.error ?? '', item.pattern, `${item.name}: ${result.text}`);
+  }
+});
+
+test('AUDIT-10: offset respons negatif atau non-integer ditolak 422', async () => {
+  const creator = await session('creator.a@svara.local');
+  for (const offset of ['-5', '1.5', 'abc']) {
+    const result = await request(`/surveys/s_demo1/responses?version=v_demo1_1&offset=${encodeURIComponent(offset)}`, 'GET', undefined, { Cookie: creator });
+    assert.equal(result.status, 422, `offset=${offset}: ${result.text}`);
+    assert.equal(result.json.code, 'validation_error');
+    assert.match(result.json.error ?? '', /offset/i);
+  }
+});
+
+test('AUDIT-11: pembaruan pengaturan parsial mempertahankan field yang tidak dikirim', async () => {
+  const creator = await session('creator.a@svara.local');
+  const created = await data<{ survey: { id: string } }>(creator, '/surveys', 'POST', {
+    title: 'Survei pengaturan parsial uji audit',
+    owner_scope: 'organization',
+  });
+  const path = `/surveys/${created.survey.id}/settings`;
+  const initial = await request(path, 'PUT', { allowResults: false, allowIndividual: true, consent_required: 'wajib_upload' }, { Cookie: creator });
+  assert.equal(initial.status, 200, initial.text);
+
+  const partialConsent = await request(path, 'PUT', { consent_required: 'wajib_upload' }, { Cookie: creator });
+  assert.equal(partialConsent.status, 200, partialConsent.text);
+  assert.deepEqual(partialConsent.json.data, { allowResults: false, allowIndividual: true, consentRequired: 'wajib_upload' });
+
+  const partialIndividual = await request(path, 'PUT', { allowIndividual: false }, { Cookie: creator });
+  assert.equal(partialIndividual.status, 200, partialIndividual.text);
+  assert.deepEqual(partialIndividual.json.data, { allowResults: false, allowIndividual: false, consentRequired: 'wajib_upload' });
+
+  const stored = await data<{ allowResults: boolean; allowIndividual: boolean; consentRequired: string }>(creator, path);
+  assert.deepEqual(stored, { allowResults: false, allowIndividual: false, consentRequired: 'wajib_upload' });
+});
