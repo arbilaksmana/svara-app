@@ -30,7 +30,8 @@ export interface DeploymentProfile {
 export interface SurveyProfile {
   id: string;
   organization_name: string;
-  organization_type: OrganizationType;
+  /** Profil platform menyimpan 'platform' (lihat PlatformProfile); organisasi memakai OrganizationType. */
+  organization_type: OrganizationType | 'platform';
   policy_url: string;
   terms_url: string;
   retention_days: number | null;

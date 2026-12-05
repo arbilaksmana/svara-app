@@ -72,6 +72,17 @@ const VERSION_STATUS_VARIANT = {
 
 /* ---------------- Bagikan ---------------- */
 
+/**
+ * Galat konteks ekspor CSV per field. Hanya kunci yang bermasalah diisi agar aria-invalid
+ * dan fokus pertama yang kosong mengikuti urutan field di formulir.
+ */
+export function exportContextErrors(recipient: string, purpose: string): { recipient?: string; purpose?: string } {
+  const errors: { recipient?: string; purpose?: string } = {};
+  if (!recipient.trim()) errors.recipient = 'Penerima data wajib diisi.';
+  if (!purpose.trim()) errors.purpose = 'Pemakaian data wajib diisi.';
+  return errors;
+}
+
 export function SharePage({ id }: { id: string }) {
   const { state, link } = useScreenState('creator-share');
   const notify = useToast();
@@ -483,7 +494,7 @@ export function ResultsPage({ id }: { id: string }) {
   // BF-07: ekspor CSV per-responden wajib menyebut penerima dan tujuan.
   const [exportRecipient, setExportRecipient] = useState('');
   const [exportPurpose, setExportPurpose] = useState('');
-  const exportContextReady = exportRecipient.trim().length > 0 && exportPurpose.trim().length > 0;
+  const [exportErrors, setExportErrors] = useState<{ recipient?: string; purpose?: string }>({});
   useEffect(() => { setExportRequested(false); }, [versionId]);
   const [responses, setResponses] = useState<IndividualResponse[] | null>(null);
   const [responsesError, setResponsesError] = useState<Error | null>(null);
@@ -796,20 +807,27 @@ export function ResultsPage({ id }: { id: string }) {
               </CreatorBanner>
             )}
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field id="ekspor-penerima" label="Penerima data" hint="Untuk siapa ekspor ini dibuat. Wajib sebelum mengunduh CSV per-responden." required>
-                {(aria) => <UiInput {...aria} maxLength={200} value={exportRecipient} onChange={(e) => setExportRecipient(e.target.value)} />}
+              <Field id="ekspor-penerima" label="Penerima data" hint="Untuk siapa ekspor ini dibuat. Wajib sebelum mengunduh CSV per-responden." required error={exportErrors.recipient}>
+                {(aria) => <UiInput {...aria} maxLength={200} value={exportRecipient} onChange={(e) => { setExportRecipient(e.target.value); setExportErrors((current) => ({ ...current, recipient: undefined })); }} />}
               </Field>
-              <Field id="ekspor-tujuan" label="Pemakaian data" hint="Untuk apa data dipakai. Dicatat di jejak audit." required>
-                {(aria) => <UiInput {...aria} maxLength={200} value={exportPurpose} onChange={(e) => setExportPurpose(e.target.value)} />}
+              <Field id="ekspor-tujuan" label="Pemakaian data" hint="Untuk apa data dipakai. Dicatat di jejak audit." required error={exportErrors.purpose}>
+                {(aria) => <UiInput {...aria} maxLength={200} value={exportPurpose} onChange={(e) => { setExportPurpose(e.target.value); setExportErrors((current) => ({ ...current, purpose: undefined })); }} />}
               </Field>
             </div>
             <div className="flex flex-wrap gap-3">
               <CreatorButton
                 variant="secondary"
-                disabled={!csvAllowed || denied || !summary || !summary.total || loading || busy || !exportContextReady}
+                disabled={!csvAllowed || denied || !summary || !summary.total || loading || busy}
                 aria-describedby={!denied && csvBlockedReason ? 'alasan-csv-nonaktif' : undefined}
                 loading={busy}
                 onClick={() => {
+                  const missing = exportContextErrors(exportRecipient, exportPurpose);
+                  if (missing.recipient || missing.purpose) {
+                    setExportErrors(missing);
+                    document.getElementById(missing.recipient ? 'ekspor-penerima' : 'ekspor-tujuan')?.focus();
+                    return;
+                  }
+                  setExportErrors({});
                   setBusy(true);
                   void downloadExport(id, versionId, 'csv', { recipient: exportRecipient.trim(), purpose: exportPurpose.trim() })
                     .then(({ blob, filename }) => {
@@ -952,7 +970,7 @@ export function SettingsPage({ id }: { id: string }) {
             {profile ? (
               <dl className="grid gap-4 rounded-lg border border-border p-4 sm:grid-cols-2">
                 <ProfileField label="Nama organisasi">{profile.organization_name}</ProfileField>
-                <ProfileField label="Tipe organisasi">{ORGANIZATION_TYPE_LABEL[profile.organization_type]}</ProfileField>
+                <ProfileField label="Tipe organisasi">{profile.organization_type === 'platform' ? 'Platform' : ORGANIZATION_TYPE_LABEL[profile.organization_type]}</ProfileField>
                 <ProfileField label="Kebutuhan bukti persetujuan">{CONSENT_REQUIRED_LABEL[consentRequired]}</ProfileField>
                 <ProfileField label="Masa retensi">{profile.retention_days === null ? 'Mengikuti kebijakan pengendali' : `${profile.retention_days} hari`}</ProfileField>
                 <ProfileField label="Kontak permintaan data"><ContactChannel contact={profile.data_request_contact} empty="Belum ditetapkan pengendali." /></ProfileField>
@@ -1173,7 +1191,7 @@ export function HistoryPage({ id }: { id: string }) {
         tone="danger"
         title={pending === 'archive' ? 'Arsipkan survei ini?' : `Tutup versi ${activeVersion?.number ?? ''}?`}
         detail={pending === 'archive'
-          ? 'Survei disembunyikan dari daftar aktif dan semua tautan publiknya ditutup. Riwayat, respons, dan versi tetap tersimpan.'
+          ? 'Survei ditandai sebagai arsip dan semua tautan publiknya ditutup. Riwayat, respons, dan versi tetap tersimpan. Gunakan filter Arsip di daftar survei untuk menemukannya.'
           : 'Responden tidak dapat lagi mengirim jawaban ke versi ini. Versi yang sudah ditutup tidak dapat dibuka kembali.'}
         confirmLabel={pending === 'archive' ? 'Arsipkan survei' : 'Tutup versi'}
         busy={busy}

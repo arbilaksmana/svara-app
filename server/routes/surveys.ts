@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import type { Response } from 'express';
 import { all, get, nowIso, run, withTx } from '../db.ts';
-import type { AuthedRequest } from '../security.ts';
+import { rateLimit, type AuthedRequest } from '../security.ts';
 import type { AuditActor } from '../http.ts';
 import {
   accessibleSurveys,
@@ -522,6 +522,9 @@ surveysRouter.post('/surveys', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
     if (req.account.role !== 'creator') fail(403, 'forbidden_role', 'Hanya pembuat survei yang dapat membuat survei.');
+    if (!rateLimit({ key: `survey-create:${req.account.id}`, limit: 30, windowMs: 60 * 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak survei dibuat dalam satu jam. Coba lagi nanti.');
+    }
     const titleInput = surveyTitleInput(req.body?.title ?? '');
     const title = titleInput || 'Survei baru';
     // owner_scope menentukan siapa pemilik lingkup survei, bukan sekadar label.
@@ -646,6 +649,10 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
 surveysRouter.post('/surveys/:id/duplicate', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    // Duplikat membuat survei baru, jadi dihitung dalam ember yang sama dengan POST /surveys.
+    if (!rateLimit({ key: `survey-create:${req.account.id}`, limit: 30, windowMs: 60 * 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak survei dibuat dalam satu jam. Coba lagi nanti.');
+    }
     const source = await requireManageSurvey(req.account, req.params.id);
     const sourceVersion = source.current_version_id
       ? await requireVersion(source.current_version_id)
@@ -857,6 +864,9 @@ surveysRouter.post('/surveys/:id/archive', async (req: AuthedRequest, res: Respo
 surveysRouter.post('/surveys/:id/invitations', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    if (!rateLimit({ key: `invitation-create:${req.account.id}`, limit: 300, windowMs: 60 * 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak undangan dibuat dalam satu jam. Coba lagi nanti.');
+    }
     const survey = await requireManageSurvey(req.account, req.params.id);
     const published = (await versionRows(survey.id)).find((version) => version.status === 'published');
     if (!published) fail(409, 'no_published_version', 'Terbitkan versi sebelum membuat undangan.');

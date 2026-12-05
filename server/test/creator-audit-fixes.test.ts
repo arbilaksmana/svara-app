@@ -1,12 +1,13 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { Server } from 'node:http';
-import { after, before, test } from 'node:test';
+import { after, before, beforeEach, test } from 'node:test';
 import type { QuestionPayload, SurveyPayload } from '../../src/lib/api.ts';
 import { app } from '../app.ts';
 import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
 import { all } from '../db.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
+import { resetRateLimits } from '../security.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
@@ -108,6 +109,11 @@ before(async () => {
   const address = server.address();
   assert.ok(address && typeof address === 'object');
   base = `http://127.0.0.1:${address.port}/api/v1`;
+});
+
+beforeEach(() => {
+  // Batas laju per akun di memori proses dibersihkan antar tes agar urutan tes tidak saling memengaruhi.
+  resetRateLimits();
 });
 
 after(async () => {
@@ -318,4 +324,19 @@ test('AUDIT-11: pembaruan pengaturan parsial mempertahankan field yang tidak dik
 
   const stored = await data<{ allowResults: boolean; allowIndividual: boolean; consentRequired: string }>(creator, path);
   assert.deepEqual(stored, { allowResults: false, allowIndividual: false, consentRequired: 'wajib_upload' });
+});
+
+test('AUDIT-M-01: pembuatan survei dibatasi 30 per jam per akun dan berbagi ember dengan duplikat', async () => {
+  const creator = await session('creator.a@svara.local');
+  for (let index = 1; index <= 30; index += 1) {
+    const created = await request('/surveys', 'POST', { title: `Survei laju ${index}` }, { Cookie: creator });
+    assert.equal(created.status, 201, `pembuatan ke-${index}: ${created.text}`);
+  }
+  const limited = await request('/surveys', 'POST', { title: 'Survei laju 31' }, { Cookie: creator });
+  assert.equal(limited.status, 429, limited.text);
+  assert.equal(limited.json.code, 'rate_limited');
+  assert.match(limited.json.error ?? '', /Terlalu banyak survei/);
+
+  const duplicated = await request('/surveys/s_demo1/duplicate', 'POST', undefined, { Cookie: creator });
+  assert.equal(duplicated.status, 429, 'duplikat berbagi ember yang sama');
 });

@@ -583,6 +583,7 @@ export function EditorPage({ id }: { id: string }) {
 
   const insertQuestion = (index: number) => {
     const question = blankQuestion();
+    setEditorFocusTarget(`question-label-${question.key}`);
     setEditorQuestions((current) => [...current.slice(0, index), question, ...current.slice(index)]);
   };
 
@@ -870,7 +871,7 @@ export function EditorPage({ id }: { id: string }) {
                             error={showIssues && question.label.trim() === '' ? 'Label pertanyaan wajib diisi.' : undefined}
                           >
                             {(aria) => (
-                              <UiInput {...aria} maxLength={1000} value={question.label} onChange={(e) => patchQuestion(question.key, { label: e.target.value })} />
+                              <UiInput {...aria} maxLength={1000} value={question.label} onChange={(e) => patchQuestion(question.key, { label: e.target.value })} data-editor-focus={`question-label-${question.key}`} />
                             )}
                           </Field>
                           <div className="grid gap-3 sm:grid-cols-2">
@@ -986,7 +987,7 @@ export function EditorPage({ id }: { id: string }) {
                                         label: option.label || `Opsi ${optionIndex + 1}`,
                                       });
                                     }}
-                                    aria-label={`Hapus opsi ${optionIndex + 1}`}
+                                    aria-label={`Hapus opsi ${optionIndex + 1} pada pertanyaan ${index + 1}`}
                                     data-editor-focus={`delete-option-${option.key}`}
                                   >
                                     <Trash2 aria-hidden="true" className="size-4" />
@@ -1076,11 +1077,13 @@ export function EditorPage({ id }: { id: string }) {
       />
       <CreatorConfirmDialog
         open={Boolean(pendingDelete)}
-        title={pendingDelete?.kind === 'option' ? 'Hapus opsi ini?' : 'Hapus pertanyaan ini?'}
+        title={pendingDelete
+          ? `Hapus ${pendingDelete.kind === 'option' ? 'opsi' : 'pertanyaan'} “${pendingDelete.label}”?`
+          : 'Hapus item ini?'}
         detail={pendingDelete
-          ? `“${pendingDelete.label}” akan dihapus dari draf. Perubahan baru tersimpan setelah Anda menekan Simpan draf.`
+          ? `${pendingDelete.kind === 'option' ? 'Opsi' : 'Pertanyaan'} ini akan dihapus dari draf. Perubahan baru tersimpan setelah Anda menekan Simpan draf.`
           : ''}
-        confirmLabel="Hapus"
+        confirmLabel={pendingDelete?.kind === 'option' ? 'Hapus opsi' : 'Hapus pertanyaan'}
         onClose={cancelDelete}
         onConfirm={confirmDelete}
       />

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
 import { CreatorListPage, EditorPage, PublishPage, moveQuestionFocusTarget, optionDeleteFocusTarget, questionDeleteFocusTarget, saveSuccessCopy } from '../../src/screens/CreatorCore.tsx';
-import { HistoryPage, ResultsPage, SettingsPage, SharePage } from '../../src/screens/CreatorData.tsx';
+import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
@@ -583,9 +583,33 @@ test('AUDIT-H2-03: target fokus editor memilih kontrol pengganti yang benar', as
     ],
   });
   const html = render(createElement(EditorPage, { id: 's_focus' }), '/creator/surveys/s_focus/edit');
-  for (const target of ['move-q_focus_1-down', 'move-q_focus_2-up', 'delete-question-q_focus_1', 'delete-option-of_focus_1', 'add-option-q_focus_1']) {
+  for (const target of ['move-q_focus_1-down', 'move-q_focus_2-up', 'delete-question-q_focus_1', 'delete-option-of_focus_1', 'add-option-q_focus_1', 'question-label-q_focus_1', 'question-label-q_focus_2']) {
     assert.match(html, new RegExp(`data-editor-focus="${target}"`), `${target} harus tersedia sebagai target fokus`);
   }
+  assert.match(html, /aria-label="Hapus opsi 1 pada pertanyaan 1"/, 'nama aksesibel hapus opsi menyebut pertanyaannya');
+  assert.match(html, /aria-label="Hapus opsi 2 pada pertanyaan 2"/);
+});
+
+test('AUDIT-M-02: validasi konteks ekspor menandai field kosong dan tipe organisasi platform tampil', async (t) => {
+  assert.deepEqual(exportContextErrors('', ''), { recipient: 'Penerima data wajib diisi.', purpose: 'Pemakaian data wajib diisi.' });
+  assert.deepEqual(exportContextErrors('  ', 'Penelitian'), { recipient: 'Penerima data wajib diisi.' });
+  assert.deepEqual(exportContextErrors('DPM', ''), { purpose: 'Pemakaian data wajib diisi.' });
+  assert.deepEqual(exportContextErrors('DPM', 'Penelitian'), {});
+
+  await hydrate(t.mock, {
+    surveys: [survey('s_platformprof')],
+    versions: [version('v_platformprof_1', 's_platformprof')],
+    surveyProfiles: {
+      s_platformprof: {
+        id: 'platform', organization_name: 'Platform Svara', organization_type: 'platform',
+        policy_url: 'https://contoh.test/privasi', terms_url: 'https://contoh.test/ketentuan', retention_days: null,
+        data_request_contact: null, cross_border_transfer: null, source: 'platform',
+      },
+    },
+    settings: { s_platformprof: { allowResults: true, allowIndividual: false, consentRequired: 'tidak' } },
+  });
+  const html = render(createElement(SettingsPage, { id: 's_platformprof' }), '/creator/surveys/s_platformprof/settings');
+  assert.match(html, /Tipe organisasi<\/dt><dd[^>]*>Platform<\/dd>/, 'baris Tipe organisasi menampilkan Platform untuk lingkup platform');
 });
 
 test('AUDIT-06: sinkronisasi kode hanya mengisi kode kosong milik pertanyaan payload', () => {
