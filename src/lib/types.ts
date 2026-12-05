@@ -127,7 +127,7 @@ export interface Invitation {
   token?: string;
 }
 
-export type LinkStatus = 'active' | 'expired' | 'closed';
+export type LinkStatus = 'active' | 'expired' | 'closed' | 'revoked';
 
 export interface PublicLink {
   id: string;
@@ -138,6 +138,8 @@ export interface PublicLink {
   url: string;
   label: string;
   status: LinkStatus;
+  /** Alasan penutupan server; 'superseded' dan 'closed' dapat di-remap ke versi terbit terbaru. */
+  closed_reason?: string | null;
   expires_at: string | null;
 }
 

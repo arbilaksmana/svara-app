@@ -82,6 +82,26 @@ export function saveSuccessCopy(hasDraft: boolean): { toast: string; title: stri
       };
 }
 
+export function moveQuestionFocusTarget(questionKey: string, targetIndex: number, lastIndex: number, delta: -1 | 1): string {
+  const sameDirection = delta === -1 ? 'up' : 'down';
+  const focusDirection = targetIndex === 0 ? 'down' : targetIndex === lastIndex ? 'up' : sameDirection;
+  return `move-${questionKey}-${focusDirection}`;
+}
+
+export function questionDeleteFocusTarget(questionKeys: string[], deletedKey: string): string {
+  const index = questionKeys.indexOf(deletedKey);
+  const remaining = questionKeys.filter((key) => key !== deletedKey);
+  const target = index >= 0 ? remaining[index] ?? remaining[index - 1] : undefined;
+  return target ? `delete-question-${target}` : 'add-question-empty';
+}
+
+export function optionDeleteFocusTarget(optionKeys: string[], deletedKey: string, questionKey: string): string {
+  const index = optionKeys.indexOf(deletedKey);
+  const remaining = optionKeys.filter((key) => key !== deletedKey);
+  const target = index >= 0 ? remaining[index] ?? remaining[index - 1] : undefined;
+  return target ? `delete-option-${target}` : `add-option-${questionKey}`;
+}
+
 export function MissingSurvey() {
   const { revision } = useStore();
   void revision;
@@ -466,6 +486,8 @@ export function EditorPage({ id }: { id: string }) {
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
   const [pendingSave, setPendingSave] = useState<{ payload: SurveyPayload; savedQuestions: EditableQuestion[]; affectedResponses: number } | null>(null);
   const saveTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const deleteTriggerRef = useRef<HTMLButtonElement | null>(null);
+  const [editorFocusTarget, setEditorFocusTarget] = useState<string | null>(null);
   const baselineRef = useRef<string | null>(null);
   const latestEditorStateRef = useRef({ title, purpose, instructions, editorQuestions });
   const snapshot = JSON.stringify({ title, purpose, instructions, editorQuestions });
@@ -487,6 +509,14 @@ export function EditorPage({ id }: { id: string }) {
     saveTriggerRef.current.focus();
     saveTriggerRef.current = null;
   }, [pendingSave, busy]);
+
+  useEffect(() => {
+    if (!editorFocusTarget) return;
+    const element = Array.from(document.querySelectorAll<HTMLElement>('[data-editor-focus]'))
+      .find((candidate) => candidate.dataset.editorFocus === editorFocusTarget);
+    element?.focus();
+    setEditorFocusTarget(null);
+  }, [editorFocusTarget, editorQuestions]);
 
   const duplicate = editorQuestions
     .map((question) => question.code.trim().toUpperCase())
@@ -556,15 +586,46 @@ export function EditorPage({ id }: { id: string }) {
     setEditorQuestions((current) => [...current.slice(0, index), question, ...current.slice(index)]);
   };
 
-  const moveQuestion = (index: number, delta: -1 | 1) => {
+  const moveQuestion = (index: number, delta: -1 | 1, questionKey: string) => {
+    const target = index + delta;
+    if (target < 0 || target >= editorQuestions.length) return;
+    setEditorFocusTarget(moveQuestionFocusTarget(questionKey, target, editorQuestions.length - 1, delta));
     setEditorQuestions((current) => {
-      const target = index + delta;
       if (target < 0 || target >= current.length) return current;
       const next = [...current];
       const [moved] = next.splice(index, 1);
       if (moved) next.splice(target, 0, moved);
       return next;
     });
+  };
+
+  const cancelDelete = () => {
+    const trigger = deleteTriggerRef.current;
+    setPendingDelete(null);
+    window.setTimeout(() => {
+      trigger?.focus();
+      if (deleteTriggerRef.current === trigger) deleteTriggerRef.current = null;
+    }, 0);
+  };
+
+  const confirmDelete = () => {
+    if (!pendingDelete) return;
+    if (pendingDelete.kind === 'question') {
+      setEditorFocusTarget(questionDeleteFocusTarget(editorQuestions.map((question) => question.key), pendingDelete.key));
+      setEditorQuestions((current) => current.filter((question) => question.key !== pendingDelete.key));
+      notify('Pertanyaan dihapus dari draf.');
+    } else {
+      const question = editorQuestions.find((item) => item.key === pendingDelete.questionKey);
+      setEditorFocusTarget(optionDeleteFocusTarget(question?.options.map((option) => option.key) ?? [], pendingDelete.key, pendingDelete.questionKey));
+      setEditorQuestions((current) => current.map((item) => (
+        item.key === pendingDelete.questionKey
+          ? { ...item, options: item.options.filter((option) => option.key !== pendingDelete.key) }
+          : item
+      )));
+      notify('Opsi dihapus dari draf.');
+    }
+    deleteTriggerRef.current = null;
+    setPendingDelete(null);
   };
 
   const persistDraft = async (payload: SurveyPayload, savedQuestionsSnapshot: EditableQuestion[]) => {
@@ -710,7 +771,7 @@ export function EditorPage({ id }: { id: string }) {
                 {editorQuestions.length === 0 ? (
                   <div className="flex flex-col items-start gap-3">
                     <CreatorMuted>Belum ada item pada versi ini. Tambahkan pertanyaan pertama sebelum menyimpan atau menerbitkan.</CreatorMuted>
-                    <CreatorButton variant="secondary" onClick={() => insertQuestion(0)}>Tambah pertanyaan</CreatorButton>
+                    <CreatorButton variant="secondary" onClick={() => insertQuestion(0)} data-editor-focus="add-question-empty">Tambah pertanyaan</CreatorButton>
                   </div>
                 ) : (
                   <ol className="flex flex-col gap-4">
@@ -722,17 +783,21 @@ export function EditorPage({ id }: { id: string }) {
                             <p className="mt-1 text-body font-bold text-ink">{index + 1}. {question.label || 'Pertanyaan tanpa label'}</p>
                           </div>
                           <div className="flex flex-wrap gap-2">
-                            <CreatorButton variant="ghost" disabled={index === 0} onClick={() => moveQuestion(index, -1)} aria-label={`Naikkan pertanyaan ${index + 1}`}>Naik</CreatorButton>
-                            <CreatorButton variant="ghost" disabled={index === editorQuestions.length - 1} onClick={() => moveQuestion(index, 1)} aria-label={`Turunkan pertanyaan ${index + 1}`}>Turun</CreatorButton>
+                            <CreatorButton variant="ghost" disabled={index === 0} onClick={() => moveQuestion(index, -1, question.key)} aria-label={`Naikkan pertanyaan ${index + 1}`} data-editor-focus={`move-${question.key}-up`}>Naik</CreatorButton>
+                            <CreatorButton variant="ghost" disabled={index === editorQuestions.length - 1} onClick={() => moveQuestion(index, 1, question.key)} aria-label={`Turunkan pertanyaan ${index + 1}`} data-editor-focus={`move-${question.key}-down`}>Turun</CreatorButton>
                             <CreatorButton
                               variant="ghost"
                               className="text-danger hover:bg-danger-soft"
-                              onClick={() => setPendingDelete({
-                                kind: 'question',
-                                key: question.key,
-                                label: question.label || `Pertanyaan ${index + 1}`,
-                              })}
+                              onClick={(event) => {
+                                deleteTriggerRef.current = event.currentTarget;
+                                setPendingDelete({
+                                  kind: 'question',
+                                  key: question.key,
+                                  label: question.label || `Pertanyaan ${index + 1}`,
+                                });
+                              }}
                               aria-label={`Hapus pertanyaan ${index + 1}`}
+                              data-editor-focus={`delete-question-${question.key}`}
                             >
                               Hapus
                             </CreatorButton>
@@ -852,7 +917,7 @@ export function EditorPage({ id }: { id: string }) {
                               <CreatorLabel>
                                 {question.type === 'single_choice' ? 'Opsi jawaban' : 'Opsi dan nilai skala'}
                               </CreatorLabel>
-                              <CreatorButton variant="ghost" onClick={() => addOption(question)}>
+                              <CreatorButton variant="ghost" onClick={() => addOption(question)} data-editor-focus={`add-option-${question.key}`}>
                                 Tambah opsi
                               </CreatorButton>
                             </div>
@@ -912,13 +977,17 @@ export function EditorPage({ id }: { id: string }) {
                                   <CreatorButton
                                     variant="ghost"
                                     className="w-11 px-0! text-muted-foreground hover:bg-danger-soft hover:text-danger"
-                                    onClick={() => setPendingDelete({
-                                      kind: 'option',
-                                      questionKey: question.key,
-                                      key: option.key,
-                                      label: option.label || `Opsi ${optionIndex + 1}`,
-                                    })}
+                                    onClick={(event) => {
+                                      deleteTriggerRef.current = event.currentTarget;
+                                      setPendingDelete({
+                                        kind: 'option',
+                                        questionKey: question.key,
+                                        key: option.key,
+                                        label: option.label || `Opsi ${optionIndex + 1}`,
+                                      });
+                                    }}
                                     aria-label={`Hapus opsi ${optionIndex + 1}`}
+                                    data-editor-focus={`delete-option-${option.key}`}
                                   >
                                     <Trash2 aria-hidden="true" className="size-4" />
                                   </CreatorButton>
@@ -1012,22 +1081,8 @@ export function EditorPage({ id }: { id: string }) {
           ? `“${pendingDelete.label}” akan dihapus dari draf. Perubahan baru tersimpan setelah Anda menekan Simpan draf.`
           : ''}
         confirmLabel="Hapus"
-        onClose={() => setPendingDelete(null)}
-        onConfirm={() => {
-          if (!pendingDelete) return;
-          if (pendingDelete.kind === 'question') {
-            setEditorQuestions((current) => current.filter((question) => question.key !== pendingDelete.key));
-            notify('Pertanyaan dihapus dari draf.');
-          } else {
-            setEditorQuestions((current) => current.map((question) => (
-              question.key === pendingDelete.questionKey
-                ? { ...question, options: question.options.filter((option) => option.key !== pendingDelete.key) }
-                : question
-            )));
-            notify('Opsi dihapus dari draf.');
-          }
-          setPendingDelete(null);
-        }}
+        onClose={cancelDelete}
+        onConfirm={confirmDelete}
       />
     </>
   );

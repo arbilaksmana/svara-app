@@ -5,6 +5,7 @@ import { after, before, test } from 'node:test';
 import type { QuestionPayload, SurveyPayload } from '../../src/lib/api.ts';
 import { app } from '../app.ts';
 import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
+import { all } from '../db.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
 
 process.env.NODE_ENV = 'test';
@@ -21,6 +22,7 @@ interface Result {
 interface SurveyDetailData {
   survey: { id: string; status: string; consent_required: string; current_version_id: string | null };
   versions: Array<{ id: string; number: number; status: string }>;
+  publicLinks: Array<{ id: string; version_id: string; closed_reason: string | null }>;
 }
 
 let server: Server;
@@ -90,7 +92,7 @@ async function createPublished(cookie: string, title: string) {
   const id = created.survey.id;
   const payload = surveyPayload(title, 'Materi kegiatan mudah dipahami.');
   await data(cookie, `/surveys/${id}`, 'PUT', payload);
-  const published = await data<{ version: { id: string; number: number } }>(cookie, `/surveys/${id}/publish`, 'POST');
+  const published = await data<{ version: { id: string; number: number }; publicLink: { token: string | null } }>(cookie, `/surveys/${id}/publish`, 'POST');
   return { id, payload, published };
 }
 
@@ -115,6 +117,49 @@ after(async () => {
     await promise;
   }
   await closeTestDatabase();
+});
+
+
+test('AUDIT-H2-01: cetak ulang token memakai tautan versi terbit terbaru tanpa bentrok unique index', async () => {
+  const creator = await session('creator.a@svara.local');
+  const survey = await createPublished(creator, 'Survei cetak ulang tautan uji audit');
+  const changed = { ...survey.payload, questions: [likert('KP01', 'Label versi kedua.'), survey.payload.questions[1]!] };
+  await data(creator, `/surveys/${survey.id}`, 'PUT', changed);
+  const second = await data<{ version: { id: string; number: number } }>(creator, `/surveys/${survey.id}/publish`, 'POST');
+  const beforeRows = await all<{ id: string }>('SELECT id FROM public_links WHERE survey_id = ?', survey.id);
+  assert.equal(beforeRows.length, 2, 'desain terkunci: setiap versi terbit memiliki baris tautannya');
+
+  const reissued = await request(`/surveys/${survey.id}/public-link/token`, 'POST', undefined, { Cookie: creator });
+  assert.equal(reissued.status, 201, reissued.text);
+  const reissuedToken = (reissued.json.data as { token: string }).token;
+  const reissuedContext = await request(`/public/surveys/${reissuedToken}`);
+  assert.equal(reissuedContext.status, 200, reissuedContext.text);
+  assert.equal((reissuedContext.json.data as { state: string; version: { number: number } }).state, 'active');
+  assert.equal((reissuedContext.json.data as { version: { number: number } }).version.number, second.version.number);
+
+  const oldToken = survey.published.publicLink.token;
+  assert.ok(oldToken, 'publish pertama mengembalikan token awal');
+  const oldContext = await request(`/public/surveys/${oldToken}`);
+  assert.equal(oldContext.status, 200, oldContext.text);
+  assert.equal((oldContext.json.data as { state: string }).state, 'active', 'token v1 lama tetap di-remap');
+  assert.equal((oldContext.json.data as { version: { number: number } }).version.number, second.version.number);
+  const afterRows = await all<{ id: string }>('SELECT id FROM public_links WHERE survey_id = ?', survey.id);
+  assert.equal(afterRows.length, 2, 'cetak ulang tidak menambah atau mengurangi baris tautan');
+  const detailAfter = await detail(creator, survey.id);
+  assert.equal(
+    detailAfter.publicLinks.find((link) => link.version_id === survey.published.version.id)?.closed_reason,
+    'superseded',
+    'closed_reason baris lama dikirim ke klien',
+  );
+  assert.equal(
+    detailAfter.publicLinks.find((link) => link.version_id === second.version.id)?.closed_reason,
+    null,
+    'baris versi terbit terbaru aktif tanpa alasan penutupan',
+  );
+  const bootstrap = await data<{ publicLinks: Array<{ survey_id: string; version_id: string; closed_reason: string | null }> }>(creator, '/bootstrap');
+  const bootstrapLinks = bootstrap.publicLinks.filter((link) => link.survey_id === survey.id);
+  assert.equal(bootstrapLinks.find((link) => link.version_id === survey.published.version.id)?.closed_reason, 'superseded', 'bootstrap juga mengirim closed_reason baris lama');
+  assert.equal(bootstrapLinks.find((link) => link.version_id === second.version.id)?.closed_reason, null);
 });
 
 test('AUDIT-02: salin survei membawa kebutuhan bukti dan pengaturan hasil sumber', async () => {

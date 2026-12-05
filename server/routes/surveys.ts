@@ -234,7 +234,7 @@ async function detailFor(surveyId: string) {
   // Tautan umum hanya untuk survei ini: pemegang izin kelola dapat memulihkan tokennya satu per satu
   // (POST /surveys/:id/public-link/token), bukan dari daftar lintas survei di bootstrap.
   const publicLinks = await all<Record<string, unknown>>(
-    'SELECT id, survey_id, version_id, label, status, expires_at, created_at FROM public_links WHERE survey_id = ? ORDER BY created_at DESC',
+    'SELECT id, survey_id, version_id, label, status, closed_reason, expires_at, created_at FROM public_links WHERE survey_id = ? ORDER BY created_at DESC',
     surveyId,
   );
   return { survey, versions: versionDetails, questions, profile: await surveyProfileFor(survey), publicLinks };
@@ -1004,26 +1004,45 @@ surveysRouter.post('/surveys/:id/public-link/token', async (req: AuthedRequest, 
     if (!latest) fail(409, 'no_published_version', 'Terbitkan versi sebelum mencetak tautan umum.');
     const token = `pl_${randomBytes(12).toString('base64url')}`;
     const linkId = await withTx(async () => {
-      // Tautan umum per survei adalah satu baris: mencetak ulang mengganti token, label, dan versi
-      // acuannya. Tautan lama berhenti berlaku pada saat yang sama (token hanya ada sebagai hash, jadi
-      // hash-nya diganti) dan daftar tautan tidak menumpuk.
-      const created = await get<{ id: string }>(
+      // Setiap versi terbit memiliki baris tautannya. Cetak ulang memakai baris versi terbit terbaru
+      // bila ada sehingga baris lama tetap menjadi bukti tautan superseded dan tidak menabrak unique
+      // index (survey_id, version_id). Fallback baris tertua hanya dipakai bila versi terbaru belum
+      // punya baris; dalam keadaan itu tidak ada baris lain yang dapat bentrok untuk version_id ini.
+      const latestLink = await get<{ id: string }>(
+        'SELECT id FROM public_links WHERE survey_id = ? AND version_id = ? ORDER BY created_at ASC, id ASC LIMIT 1',
+        survey.id,
+        latest.id,
+      );
+      const created = latestLink ?? await get<{ id: string }>(
         'SELECT id FROM public_links WHERE survey_id = ? ORDER BY created_at ASC, id ASC LIMIT 1',
         survey.id,
       );
       const now = nowIso();
       if (created) {
-        await run(
-          `UPDATE public_links
-              SET version_id = ?, token_hash = ?, label = ?, status = 'active', closed_reason = NULL,
-                  expires_at = NULL, created_at = ?
-            WHERE id = ?`,
-          latest.id,
-          sha256Hex(token),
-          `Tautan umum · ${survey.title}`,
-          now,
-          created.id,
-        );
+        if (latestLink) {
+          await run(
+            `UPDATE public_links
+                SET token_hash = ?, label = ?, status = 'active', closed_reason = NULL,
+                    expires_at = NULL, created_at = ?
+              WHERE id = ?`,
+            sha256Hex(token),
+            `Tautan umum · ${survey.title}`,
+            now,
+            created.id,
+          );
+        } else {
+          await run(
+            `UPDATE public_links
+                SET version_id = ?, token_hash = ?, label = ?, status = 'active', closed_reason = NULL,
+                    expires_at = NULL, created_at = ?
+              WHERE id = ?`,
+            latest.id,
+            sha256Hex(token),
+            `Tautan umum · ${survey.title}`,
+            now,
+            created.id,
+          );
+        }
         return created.id;
       }
       const linkId = newId('pl');

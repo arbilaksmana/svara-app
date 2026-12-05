@@ -4,7 +4,7 @@ import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
-import { CreatorListPage, PublishPage, saveSuccessCopy } from '../../src/screens/CreatorCore.tsx';
+import { CreatorListPage, EditorPage, PublishPage, moveQuestionFocusTarget, optionDeleteFocusTarget, questionDeleteFocusTarget, saveSuccessCopy } from '../../src/screens/CreatorCore.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage } from '../../src/screens/CreatorData.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
@@ -19,6 +19,7 @@ import { countDirtyGrantDrafts, mergeGrantDrafts, newGrantScopeProblem, serverGr
 import { crossBorderTransferText, effectiveGrantAccess, isCrossOrgGrant } from '../../src/lib/access-insights.ts';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../../src/lib/editor-sync.ts';
 import { absoluteRespondentUrl } from '../../src/lib/public-link-token.ts';
+import { publicLinkEffectiveState } from '../../src/lib/public-links.ts';
 import { surveys, versions } from '../../src/lib/fixtures/surveys.ts';
 
 const unexpectedNavigation = () => { throw new Error('Render tidak boleh melakukan navigasi'); };
@@ -432,12 +433,94 @@ test('AUDIT-05: URL responden absolut dan token session tidak dirender pada SSR'
   }
 });
 
+test('AUDIT-H2-02: status efektif tautan lama menjelaskan remap dan penerbitan berikutnya', async (t) => {
+  const oldLink: PublicLink = {
+    id: 'pl_lama', survey_id: 's_linkstatus', version_id: 'v_linkstatus_1', token: '',
+    url: '', label: 'Tautan v1', status: 'closed', closed_reason: 'superseded', expires_at: null,
+  };
+  const latestLink: PublicLink = {
+    ...oldLink, id: 'pl_terbaru', version_id: 'v_linkstatus_2', label: 'Tautan v2', status: 'active', closed_reason: null,
+  };
+  await hydrate(t.mock, {
+    surveys: [survey('s_linkstatus', { status: 'published', current_version_id: 'v_linkstatus_2' })],
+    versions: [
+      version('v_linkstatus_1', 's_linkstatus', { number: 1, status: 'closed', published_at: '2026-11-01T01:00:00Z' }),
+      version('v_linkstatus_2', 's_linkstatus', { number: 2, status: 'published', published_at: '2026-11-03T01:00:00Z' }),
+    ],
+    publicLinks: [oldLink, latestLink],
+  });
+
+  const html = render(createElement(SharePage, { id: 's_linkstatus' }), '/creator/surveys/s_linkstatus/share');
+  assert.match(html, /Diarahkan ke versi terbit terbaru/);
+  assert.match(html, /Cetak ulang memakai tautan versi terbaru\./);
+
+  await hydrate(t.mock, {
+    surveys: [survey('s_linkstatus', { status: 'closed', current_version_id: 'v_linkstatus_1' })],
+    versions: [version('v_linkstatus_1', 's_linkstatus', { number: 1, status: 'closed', published_at: '2026-11-01T01:00:00Z' })],
+    publicLinks: [{ ...oldLink, closed_reason: 'closed' }],
+  });
+  const closedHtml = render(createElement(SharePage, { id: 's_linkstatus' }), '/creator/surveys/s_linkstatus/share');
+  assert.match(closedHtml, /Tautan aktif lagi saat versi baru diterbitkan\./);
+  assert.doesNotMatch(closedHtml, /Diarahkan ke versi terbit terbaru/);
+
+  for (const [status, reason] of [['closed', 'archived'], ['revoked', null], ['expired', null]] as const) {
+    const state = publicLinkEffectiveState({
+      link: { status, closed_reason: reason, expires_at: null },
+      version: { id: 'v_linkstatus_1', status: 'closed', number: 1 },
+      survey: { status: 'published', current_version_id: 'v_linkstatus_2' },
+      latestPublishedVersion: { id: 'v_linkstatus_2', status: 'published', number: 2 },
+    });
+    assert.equal(state.active, false, `${status}/${reason}`);
+    assert.equal(state.detail, 'Tautan nonaktif tidak menerima jawaban.');
+  }
+});
+
 test('AUDIT-03: copy sukses simpan membedakan draf dan metadata tanpa draf', () => {
   assert.equal(saveSuccessCopy(true).toast, 'Draf berhasil disimpan.');
   assert.equal(saveSuccessCopy(true).title, 'Draf tersimpan');
   assert.equal(saveSuccessCopy(false).toast, 'Perubahan tersimpan.');
   assert.equal(saveSuccessCopy(false).title, 'Perubahan tersimpan');
   assert.match(saveSuccessCopy(false).metadataDetail ?? '', /tidak ada draf baru untuk diterbitkan/);
+});
+
+test('AUDIT-H2-03: target fokus editor memilih kontrol pengganti yang benar', async (t) => {
+  assert.equal(moveQuestionFocusTarget('q2', 0, 2, -1), 'move-q2-down', 'di ujung atas fokus pindah ke tombol Turun');
+  assert.equal(moveQuestionFocusTarget('q2', 2, 2, 1), 'move-q2-up', 'di ujung bawah fokus pindah ke tombol Naik');
+  assert.equal(moveQuestionFocusTarget('q2', 1, 2, -1), 'move-q2-up', 'arah yang sama dipertahankan bila masih aktif');
+  assert.equal(questionDeleteFocusTarget(['q1', 'q2', 'q3'], 'q1'), 'delete-question-q2');
+  assert.equal(questionDeleteFocusTarget(['q1', 'q2', 'q3'], 'q2'), 'delete-question-q3');
+  assert.equal(questionDeleteFocusTarget(['q1', 'q2', 'q3'], 'q3'), 'delete-question-q2');
+  assert.equal(questionDeleteFocusTarget(['q1'], 'q1'), 'add-question-empty');
+  assert.equal(optionDeleteFocusTarget(['o1', 'o2'], 'o1', 'q1'), 'delete-option-o2');
+  assert.equal(optionDeleteFocusTarget(['o1', 'o2'], 'o2', 'q1'), 'delete-option-o1');
+  assert.equal(optionDeleteFocusTarget(['o1'], 'o1', 'q1'), 'add-option-q1');
+
+  await hydrate(t.mock, {
+    surveys: [survey('s_focus', { status: 'draft', current_version_id: 'v_focus' })],
+    versions: [version('v_focus', 's_focus', { number: 1, status: 'draft', question_ids: ['q_focus_1', 'q_focus_2'] })],
+    questions: [
+      {
+        id: 'q_focus_1', version_id: 'v_focus', code: 'Q01', order: 1, type: 'likert', required: true,
+        section: 'Bagian 1', label: 'Pertama', hint: null, group_code: null, dimension_code: null, direction: null,
+        option_ids: ['of_focus_1', 'of_focus_2'],
+      },
+      {
+        id: 'q_focus_2', version_id: 'v_focus', code: 'Q02', order: 2, type: 'likert', required: true,
+        section: 'Bagian 1', label: 'Kedua', hint: null, group_code: null, dimension_code: null, direction: null,
+        option_ids: ['of_focus_3', 'of_focus_4'],
+      },
+    ],
+    options: [
+      { id: 'of_focus_1', question_id: 'q_focus_1', order: 1, label: 'Satu', value: 1 },
+      { id: 'of_focus_2', question_id: 'q_focus_1', order: 2, label: 'Dua', value: 2 },
+      { id: 'of_focus_3', question_id: 'q_focus_2', order: 1, label: 'Satu', value: 1 },
+      { id: 'of_focus_4', question_id: 'q_focus_2', order: 2, label: 'Dua', value: 2 },
+    ],
+  });
+  const html = render(createElement(EditorPage, { id: 's_focus' }), '/creator/surveys/s_focus/edit');
+  for (const target of ['move-q_focus_1-down', 'move-q_focus_2-up', 'delete-question-q_focus_1', 'delete-option-of_focus_1', 'add-option-q_focus_1']) {
+    assert.match(html, new RegExp(`data-editor-focus="${target}"`), `${target} harus tersedia sebagai target fokus`);
+  }
 });
 
 test('AUDIT-06: sinkronisasi kode hanya mengisi kode kosong milik pertanyaan payload', () => {

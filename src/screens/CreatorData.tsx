@@ -48,6 +48,7 @@ import {
 } from '../lib/store';
 import { MissingSurvey, SurveyNav, inaccessibleSurveySubtitle } from './CreatorCore';
 import { absoluteRespondentUrl, readPublicLinkToken, rememberPublicLinkToken } from '../lib/public-link-token';
+import { publicLinkEffectiveState } from '../lib/public-links';
 import {
   COLLECTION_MODE_LABEL,
   CONSENT_REQUIRED_LABEL,
@@ -78,7 +79,8 @@ export function SharePage({ id }: { id: string }) {
   void revision;
   const survey = findSurvey(id);
   const canManage = canManageAs(session, survey);
-  const hasPublishedVersion = Boolean(publishedVersionFor(id));
+  const latestPublishedVersion = publishedVersionFor(id);
+  const hasPublishedVersion = Boolean(latestPublishedVersion);
   const canInvite = hasPublishedVersion && survey?.status !== 'closed' && survey?.status !== 'archived' && state !== 'closed';
   const [label, setLabel] = useState('');
   const [expiresAt, setExpiresAt] = useState('2026-12-31');
@@ -203,6 +205,13 @@ export function SharePage({ id }: { id: string }) {
     }
   }
 
+  const linkStateFor = (linkItem: (typeof links)[number]) => publicLinkEffectiveState({
+    link: linkItem,
+    version: versionsFor(id).find((version) => version.id === linkItem.version_id),
+    survey,
+    latestPublishedVersion,
+  });
+
   const publicLinkColumns: ColumnDef<(typeof links)[number]>[] = [
     {
       id: 'token',
@@ -210,9 +219,10 @@ export function SharePage({ id }: { id: string }) {
       enableHiding: false,
       cell: ({ row }) => {
         const linkItem = row.original;
+        const linkState = linkStateFor(linkItem);
         return (
           <div className="flex min-w-56 flex-col gap-1">
-            {printedLink && linkItem.status === 'active' ? (
+            {printedLink && linkState.active ? (
               <span className="break-all font-mono text-body-sm font-bold tracking-mono text-foreground">{absoluteRespondentUrl(printedLink)}</span>
             ) : (
               <span className="text-body-sm text-muted-foreground">Token tidak ditampilkan lagi setelah dibuat.</span>
@@ -225,7 +235,15 @@ export function SharePage({ id }: { id: string }) {
     {
       accessorKey: 'status',
       header: 'Status',
-      cell: ({ row }) => <UiBadge variant={row.original.status === 'active' ? 'success' : 'warning'}>{row.original.status === 'active' ? 'Aktif' : 'Tidak aktif'}</UiBadge>,
+      cell: ({ row }) => {
+        const linkState = linkStateFor(row.original);
+        return (
+          <div className="flex min-w-44 flex-col items-start gap-1">
+            <UiBadge variant={linkState.active ? 'success' : 'warning'}>{linkState.label}</UiBadge>
+            {linkState.detail ? <span className="text-caption text-muted-foreground">{linkState.detail}</span> : null}
+          </div>
+        );
+      },
     },
     {
       id: 'actions',
@@ -235,14 +253,16 @@ export function SharePage({ id }: { id: string }) {
       meta: { className: 'sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0' },
       cell: ({ row }) => {
         const linkItem = row.original;
-        const inactive = linkItem.status !== 'active';
+        const linkState = linkStateFor(linkItem);
+        const inactive = !linkState.active;
+        const printUsesLatest = linkState.remapped;
         return (
           <div className="flex items-center justify-end gap-1">
             <IconActionButton
-              label={printedLink ? 'Terbitkan ulang token' : 'Tampilkan token'}
+              label={printUsesLatest ? 'Cetak ulang memakai tautan versi terbaru' : printedLink ? 'Terbitkan ulang token' : 'Tampilkan token'}
               icon={LinkIcon}
               loading={printBusy}
-              disabled={state === 'loading' || state === 'closed' || inactive}
+              disabled={state === 'loading' || state === 'closed' || inactive || printUsesLatest}
               onClick={() => {
                 setShareError(null);
                 setTokenConfirm(true);
@@ -262,7 +282,7 @@ export function SharePage({ id }: { id: string }) {
               disabledReason="Tampilkan token lebih dulu"
             />
             {printedLink && copied === printedLink ? <span className="text-caption text-muted-foreground">Tersalin</span> : null}
-            {inactive ? <span className="text-caption text-muted-foreground">Tautan nonaktif tidak menerima jawaban.</span> : null}
+            {printUsesLatest ? <span className="max-w-56 text-caption text-muted-foreground">Cetak ulang memakai tautan versi terbaru.</span> : null}
           </div>
         );
       },
