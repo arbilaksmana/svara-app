@@ -249,7 +249,7 @@ function loadFailure(error: Error): LoadFailure {
 export function PublicLoadError({ token, error, onRetry, hideFooter = false }: { token: string; error: Error; onRetry: () => void; hideFooter?: boolean }) {
   const failure = loadFailure(error);
   return (
-    <Shell kind="respondent" title={failure.retry ? 'Survei belum dapat dimuat' : 'Tautan tidak dapat dibuka'} hideFooter={hideFooter}>
+    <Shell kind="respondent" title={failure.retry ? 'Survei belum dapat dimuat' : 'Tautan tidak dapat dibuka'} hideFooter={hideFooter} hideProgress>
       <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4">
         <ErrorState title={failure.title} detail={failure.detail} />
         {failure.blockedState && <BlockedNotice state={failure.blockedState} />}
@@ -266,7 +266,7 @@ export function PublicLoadError({ token, error, onRetry, hideFooter = false }: {
 
 function MissingToken({ hideFooter = false }: { hideFooter?: boolean }) {
   return (
-    <Shell kind="respondent" title="Tautan tidak dikenal" hideFooter={hideFooter}>
+    <Shell kind="respondent" title="Tautan tidak dikenal" hideFooter={hideFooter} hideProgress>
       <div className="mx-auto w-full max-w-[720px]">
         <EmptyState
           title="Tautan tidak dikenal"

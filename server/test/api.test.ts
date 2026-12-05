@@ -496,10 +496,10 @@ test('AC02: draf tidak lengkap tersimpan, blokir publikasi, salin konfigurasi ta
   assert.equal(publishCopy.status, 200, publishCopy.text);
   const copySummary = await call(`/surveys/${copy.survey.id}/summary?version=${copyVersionId}`, { cookie });
   assert.equal(copySummary.status, 200);
-  // SEC-16: versi tanpa respons tidak mengungkap angka nol; ambangnya dilaporkan.
+  // Keputusan owner 2026-12-06: tanpa ambang — versi tanpa respons menampilkan total 0.
   assert.deepEqual(
     { total: (copySummary.json as { data: { total: number | null; fewer_than: number | null } }).data.total },
-    { total: null },
+    { total: 0 },
   );
 });
 

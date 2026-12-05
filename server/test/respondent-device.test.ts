@@ -205,3 +205,21 @@ test('UIX-06: bukti tersimpan untuk token ini tetap tampil dan dapat dipulihkan 
   assert.match(html, /<button[^>]*>Pulihkan bukti<\/button>/);
   assert.doesNotMatch(html, /id="receipt-response-id"/);
 });
+
+test('UIX-07: halaman galat tautan tidak menampilkan penanda langkah pengisian', () => {
+  const renderAt = (node: ReactNode, pathname: string): string => renderToStaticMarkup(
+    createElement(AppRouterContext.Provider, { value: router },
+      createElement(PathnameContext.Provider, { value: pathname },
+        createElement(SearchParamsContext.Provider, { value: new URLSearchParams() },
+          createElement(ToastProvider, null, node)))),
+  );
+
+  const error = new ApiError(404, { code: 'token_not_found', error: 'Tautan tidak dikenal.' });
+  const errorPage = renderAt(createElement(respondent.PublicLoadError, { token: 'tok_a', error, onRetry: () => {} }), '/s/tok_a');
+  assert.doesNotMatch(errorPage, /Progres pengisian/, 'halaman galat tidak merender penanda langkah');
+  assert.doesNotMatch(errorPage, /1 dari 4/, 'halaman galat tidak mengklaim langkah Pengantar');
+  assert.match(errorPage, /Svara/, 'header beserta logo tetap tampil pada halaman galat');
+
+  const normalPage = renderAt(createElement(respondent.ReceiptView, { token: 'tok_a', ctx: CTX, stored: null }), '/s/tok_a/receipt');
+  assert.match(normalPage, /Progres pengisian/, 'halaman responden normal tetap menampilkan penanda langkah');
+});
