@@ -354,7 +354,7 @@ export interface VersionSummary {
   status: string;
   /** NULL bila jumlah respons di bawah ambang k-anonim (SEC-16). */
   total: number | null;
-  /** Ambang yang berlaku saat `total` NULL; menjelaskan jumlah yang ditahan. */
+  /** Dipertahankan demi kompatibilitas; selalu null sejak penghapusan ambang (keputusan owner 2026-12-06). */
   fewer_than: number | null;
   items: SummaryItem[];
 }

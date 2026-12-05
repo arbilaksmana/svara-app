@@ -672,7 +672,7 @@ export function ResultsPage({ id }: { id: string }) {
               <div className="flex flex-col justify-end gap-2">
                 <CreatorLabel>Total kiriman final</CreatorLabel>
                 <p className="text-h2 font-bold text-ink">
-                  {loading ? '…' : summary?.total ?? (summary?.fewer_than != null ? `< ${summary.fewer_than}` : 0)}
+                  {loading ? '…' : summary?.total ?? 0}
                 </p>
               </div>
             </div>
@@ -683,11 +683,6 @@ export function ResultsPage({ id }: { id: string }) {
             {denied && (
               <CreatorBanner tone="danger" title="Akses hasil ditolak">
                 Akun ini tidak memiliki izin membaca hasil pada survei ini.
-              </CreatorBanner>
-            )}
-            {!loading && summary?.fewer_than != null && (
-              <CreatorBanner tone="info" title="Hasil kelompok kecil ditahan">
-                {`Ringkasan baru ditampilkan setelah versi ini menerima sedikitnya ${summary.fewer_than} respons, agar jawaban tidak dapat menunjuk satu orang.`}
               </CreatorBanner>
             )}
           </CreatorCard>

@@ -405,3 +405,53 @@ test('AUDIT-M2-02: pulihkan arsip mengembalikan status closed tanpa menghidupkan
   const forbidden = await request(`/surveys/${survey.id}/restore`, 'POST', undefined, { Cookie: stranger });
   assert.equal(forbidden.status, 403, 'akun lain tidak boleh memulihkan');
 });
+
+test('AUDIT-M2-04: ringkasan tampil tanpa ambang untuk pemilik dan pemegang grant', async () => {
+  const creator = await session('creator.a@svara.local');
+  const survey = await createPublished(creator, 'Ringkasan tanpa ambang uji');
+  const token = survey.published.publicLink.token!;
+  const context = await request(`/public/surveys/${token}`);
+  assert.equal(context.status, 200, context.text);
+  const consentVersion = (context.json.data as { consent_version: string }).consent_version;
+  const consent = await request(`/public/surveys/${token}/consent`, 'POST', {
+    version_id: consentVersion,
+    respondent_click: true,
+    eligibility: true,
+    guardian_evidence_ref: 'm2-04-ref',
+  });
+  assert.ok([200, 201].includes(consent.status), consent.text);
+  const consentCookie = (consent.headers.get('set-cookie') ?? '').split(';')[0]!;
+  const consentId = (consent.json.data as { consent_id: string }).consent_id;
+  const formRes = await request(`/public/surveys/${token}/form?consent_id=${consentId}`, 'GET', undefined, { cookie: consentCookie });
+  assert.equal(formRes.status, 200, formRes.text);
+  const form = formRes.json.data as { questions: Array<{ code: string; option_ids: string[] }>; consent: { consent_id: string } };
+  const kp01 = form.questions.find((question) => question.code === 'KP01')!;
+  const kp02 = form.questions.find((question) => question.code === 'KP02')!;
+  const submit = await request(`/public/surveys/${token}/responses`, 'POST', {
+    consent_id: form.consent.consent_id,
+    answers: [
+      { question_code: 'KP01', option_id: kp01.option_ids[0] },
+      { question_code: 'KP02', option_id: kp02.option_ids[1] },
+    ],
+  }, { cookie: consentCookie, 'Idempotency-Key': `m2-04-${Date.now()}` });
+  assert.equal(submit.status, 201, submit.text);
+
+  const summaryUrl = `/surveys/${survey.id}/summary?version=${survey.published.version.id}`;
+  const ownerRes = await request(summaryUrl, 'GET', undefined, { Cookie: creator });
+  assert.equal(ownerRes.status, 200, ownerRes.text);
+  const ownerSummary = ownerRes.json.data as { total: number | null; fewer_than: number | null; items: Array<{ code: string; options: Array<{ count: number }> }> };
+  assert.equal(ownerSummary.total, 1, 'satu respons menampilkan total 1 tanpa penahanan');
+  assert.equal(ownerSummary.fewer_than, null, 'field kompatibilitas selalu null');
+  assert.equal(ownerSummary.items.find((item) => item.code === 'KP01')?.options[0]?.count, 1, 'hitungan opsi KP01 benar');
+  assert.equal(ownerSummary.items.find((item) => item.code === 'KP02')?.options[1]?.count, 1, 'hitungan opsi KP02 benar');
+
+  const admin = await session('admin@svara.local');
+  const grant = await request('/admin/grants/u_petugas', 'PUT', { grants: [{ survey_id: survey.id, purpose: 'Uji ringkasan tanpa ambang' }] }, { Cookie: admin });
+  assert.equal(grant.status, 200, grant.text);
+  const officer = await session('officer@svara.local');
+  const officerRes = await request(summaryUrl, 'GET', undefined, { Cookie: officer });
+  assert.equal(officerRes.status, 200, officerRes.text);
+  const officerSummary = officerRes.json.data as { total: number | null; items: unknown[] };
+  assert.equal(officerSummary.total, 1, 'pemegang grant pada survei allow_results melihat ringkasan penuh');
+  assert.ok(officerSummary.items.length > 0, 'butir pertanyaan ikut tampil untuk pemegang grant');
+});
