@@ -112,7 +112,7 @@ function NavItem({ to, label, active }: NavEntry & { active: boolean }) {
     <Link
       href={to}
       onClick={(event) => { if (!allowNavigation(event, guard)) event.preventDefault(); }}
-      aria-current={active ? 'page' : undefined}
+      aria-current={active ? (to.includes('#') ? 'location' : 'page') : undefined}
       className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-2.5 text-body-sm font-normal ${PRESS_LINK} ${
         active ? 'text-n0 underline decoration-2 underline-offset-4' : 'text-n400 no-underline hover:text-n0'
       }`}
@@ -274,7 +274,7 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
                       if (!allowNavigation(event, guard)) return;
                       setMenuOpen(false);
                     }}
-                    aria-current={activePath === item.to ? 'page' : undefined}
+                    aria-current={activePath === item.to ? (item.to.includes('#') ? 'location' : 'page') : undefined}
                     className={`flex min-h-[44px] items-center px-3 text-body-sm font-normal no-underline ${INNER} transition-colors duration-150 ease-out ${
                       activePath === item.to ? 'bg-action-soft text-action' : 'text-ink hover:bg-n100'
                     }`}
@@ -331,6 +331,34 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
       </div>
     </header>
   );
+}
+
+/** Landing: tautan nav tamu menandai section yang sedang dibaca (scroll-spy), bukan selalu tautan
+    pertama. Dihitung dari event scroll karena IntersectionObserver tidak selalu berjalan di browser
+    tertanam. Di atas section pertama (hero) tidak ada tautan yang aktif. */
+function useLandingSection(enabled: boolean, entries: NavEntry[]): string | null {
+  const [active, setActive] = useState<string | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    const targets = entries.map((entry) => entry.to).filter((to) => to.includes('#'));
+    const update = () => {
+      const line = window.innerHeight * 0.35;
+      let found: string | null = null;
+      for (const to of targets) {
+        const rect = document.getElementById(to.split('#')[1])?.getBoundingClientRect();
+        if (rect && rect.top <= line && rect.bottom > line) found = to;
+      }
+      setActive(found);
+    };
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    return () => {
+      window.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [enabled, entries]);
+  return enabled ? active : null;
 }
 
 export function Shell({
@@ -396,6 +424,10 @@ export function Shell({
   const sectionNav = session?.role === 'org_admin' && inWorkspace ? ORG_NAV : NAV[kind];
   const sidebarActiveTo = activeNavTo(sectionNav, pathname);
   const activePath = kind === 'respondent' ? ROUTES.home : sidebarActiveTo ?? pathname;
+  const landingSpy = topNav === GUEST_NAV && navPath(pathname) === navPath(ROUTES.home);
+  const landingSection = useLandingSection(landingSpy, GUEST_NAV);
+  // Tautan tamu semuanya menuju section landing: di halaman publik lain tidak ada yang aktif.
+  const navActivePath = topNav === GUEST_NAV ? landingSection ?? '' : activePath;
   // Chrome baru untuk seluruh halaman super admin: peran 'admin' (super_admin sudah dinormalisasi
   // di store) DAN path salah satu halaman platform/operasional. org_admin memakai chrome yang sama
   // pada halaman organisasi dengan navigasi sendiri; creator dan responden tetap memakai chrome lama.
@@ -470,7 +502,7 @@ export function Shell({
       {!chromeless && (
         <PillNavbar
           nav={topNav}
-          activePath={activePath}
+          activePath={navActivePath}
           guestOnly={guestOnly || kind === 'respondent'}
           guestActions={!inWorkspace && kind !== 'respondent'}
           homeTo={kind === 'respondent' ? null : homeTo}
