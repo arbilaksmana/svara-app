@@ -14,7 +14,6 @@ import {
   EmptyState,
   Field,
   PlainLink,
-  PolicyLinks,
   SectionTitle,
   TextArea,
   TextInput,
@@ -23,7 +22,7 @@ import { NativeSelect } from '../components/ui/native-select';
 import { StateView, SuccessBanner, ValidationSummary } from '../components/StateView';
 import { useScreenState } from '../lib/state';
 import { useToast } from '../components/Toast';
-import { signIn } from '../lib/store';
+import { signIn, useStore } from '../lib/store';
 import {
   ApiError,
   getPublicOrganizations,
@@ -474,9 +473,12 @@ function DataRequestTracker() {
 function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; initialOrgPrivacy?: PublicOrgPrivacy }) {
   const routeId = which;
   const { state } = useScreenState(routeId);
+  const { session } = useStore();
+  const isCreator = session?.role === 'creator';
   const isPrivacy = which === 'privacy';
   const title = isPrivacy ? 'Kebijakan privasi' : 'Ketentuan layanan';
   const sections = isPrivacy ? PRIVACY_SECTIONS : TERMS_SECTIONS;
+  const subtitle = 'Kebijakan dan ketentuan berlaku untuk seluruh survei pada workspace ini.';
   // UIX-08: kanal kontak deployment dibaca dari server; tidak ada alamat contoh yang ditebak di klien.
   const searchParams = useSearchParams();
   const rawOrgId = isPrivacy ? searchParams.get('org')?.trim() : null;
@@ -524,73 +526,67 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
   const fixedOrgId = orgId && orgPrivacyActive && orgPrivacyResolved ? orgId : null;
 
   return (
-    <Shell kind="public" title={title} subtitle="Kebijakan dan ketentuan berlaku untuk seluruh survei pada workspace ini.">
-      <StateView routeId={routeId} state={state}>
-        <div className="grid gap-6 lg:grid-cols-[1fr_260px]">
-          <div className="flex flex-col gap-6">
-            {orgPrivacy?.type === 'text' ? (
-              <section aria-labelledby="legal-org-document">
-                <h2 id="legal-org-document" className="text-h3 font-bold text-ink">Kebijakan privasi {orgPrivacy.organization_name}</h2>
-                <p className="mt-1 text-caption text-ink-muted">Versi {orgPrivacy.version} · diperbarui {orgPrivacy.updated_at ? new Date(orgPrivacy.updated_at).toLocaleString('id-ID') : '—'}</p>
-                <p className="mt-3 max-w-[70ch] whitespace-pre-wrap text-body text-ink-muted">{orgPrivacy.text}</p>
-              </section>
-            ) : orgPrivacy?.type === 'file' ? (
-              <section aria-labelledby="legal-org-document">
-                <h2 id="legal-org-document" className="text-h3 font-bold text-ink">Kebijakan privasi {orgPrivacy.organization_name}</h2>
-                <p className="mt-2 max-w-[70ch] text-body text-ink-muted">
-                  Organisasi ini menerbitkan kebijakan privasi sebagai PDF versi {orgPrivacy.version}. Dokumen dibuka di tab baru karena kebijakan keamanan situs tidak mengizinkan penyematan bingkai.
-                </p>
-                <a className="mt-3 inline-flex min-h-[44px] items-center font-medium text-primary underline underline-offset-4" href={publicOrgPrivacyFileUrl(orgPrivacy.organization_id)} target="_blank" rel="noreferrer">
-                  Buka PDF kebijakan privasi
-                </a>
-                {orgPrivacy.file_available === false && <p className="mt-2 text-body-sm text-danger">Berkas tidak ditemukan di penyimpanan; hubungi kanal kontak organisasi.</p>}
-              </section>
-            ) : (
-              sections.map((section) => (
-                <section key={section.title} aria-labelledby={`legal-${section.title.replace(/\s/g, '-')}`}>
-                  <h2 id={`legal-${section.title.replace(/\s/g, '-')}`} className="text-h3 font-bold text-ink">{section.title}</h2>
-                  <p className="mt-2 max-w-[70ch] text-body text-ink-muted">{section.body}</p>
+    <Shell kind={isCreator ? 'creator' : 'public'} title={title} subtitle={subtitle}>
+      <div>
+        <StateView routeId={routeId} state={state}>
+          <div className="grid gap-6 lg:grid-cols-[1fr_260px]">
+            <div className="flex flex-col gap-6">
+              {orgPrivacy?.type === 'text' ? (
+                <section aria-labelledby="legal-org-document">
+                  <h2 id="legal-org-document" className="text-h3 font-bold text-ink">Kebijakan privasi {orgPrivacy.organization_name}</h2>
+                  <p className="mt-1 text-caption text-ink-muted">Versi {orgPrivacy.version} · diperbarui {orgPrivacy.updated_at ? new Date(orgPrivacy.updated_at).toLocaleString('id-ID') : '—'}</p>
+                  <p className="mt-3 max-w-[70ch] whitespace-pre-wrap text-body text-ink-muted">{orgPrivacy.text}</p>
                 </section>
-              ))
-            )}
-            <PolicyLinks className="border-t border-n200 pt-4" />
-          </div>
-          <Card className="h-fit">
-            <SectionTitle>Kanal permintaan data</SectionTitle>
-            <p className="mt-2 text-body-sm text-ink-muted">
-              Akses, koreksi, penarikan persetujuan, dan penghapusan melalui kanal pengendali berikut. Verifikasi pemohon dicatat; log tidak memuat jawaban atau token.
-            </p>
-            <p className="mt-2 text-body-sm font-bold text-ink">
-              <ContactChannel
-                contact={contact ?? null}
-                empty={contact === undefined ? 'Memuat kanal kontak…' : 'Kanal kontak pengendali belum ditetapkan.'}
-              />
-            </p>
-            <p className="mt-1 text-caption text-ink-muted">
-              Kanal organisasi yang menerbitkan survei Anda tercatat pada pemberitahuan sebelum item pertama dan dapat dibuka dari tautan survei.
-            </p>
-            <div className="mt-3 flex flex-col gap-2">
-              <PlainLink to={isPrivacy ? ROUTES.terms : ROUTES.privacy}>
-                {isPrivacy ? 'Ketentuan layanan' : 'Kebijakan privasi'}
-              </PlainLink>
-              <PlainLink to={ROUTES.home}>Beranda</PlainLink>
-            </div>
-            {isPrivacy && (
-              <>
-                {orgContextPending ? (
-                  <p className="text-body-sm text-ink-muted" role="status" aria-live="polite">
-                    Memeriksa konteks organisasi…
+              ) : orgPrivacy?.type === 'file' ? (
+                <section aria-labelledby="legal-org-document">
+                  <h2 id="legal-org-document" className="text-h3 font-bold text-ink">Kebijakan privasi {orgPrivacy.organization_name}</h2>
+                  <p className="mt-2 max-w-[70ch] text-body text-ink-muted">
+                    Organisasi ini menerbitkan kebijakan privasi sebagai PDF versi {orgPrivacy.version}. Dokumen dibuka di tab baru karena kebijakan keamanan situs tidak mengizinkan penyematan bingkai.
                   </p>
-                ) : (
-                  <DataRequestForm fixedOrgId={fixedOrgId} fixedOrgName={fixedOrgId ? orgPrivacy?.organization_name : undefined} />
-                )}
-                <DataRequestTracker />
-              </>
-            )}
-          </Card>
-        </div>
-      </StateView>
-      
+                  <a className="mt-3 inline-flex min-h-[44px] items-center font-medium text-primary underline underline-offset-4" href={publicOrgPrivacyFileUrl(orgPrivacy.organization_id)} target="_blank" rel="noreferrer">
+                    Buka PDF kebijakan privasi
+                  </a>
+                  {orgPrivacy.file_available === false && <p className="mt-2 text-body-sm text-danger">Berkas tidak ditemukan di penyimpanan; hubungi kanal kontak organisasi.</p>}
+                </section>
+              ) : (
+                sections.map((section) => (
+                  <section key={section.title} aria-labelledby={`legal-${section.title.replace(/\s/g, '-')}`}>
+                    <h2 id={`legal-${section.title.replace(/\s/g, '-')}`} className="text-h3 font-bold text-ink">{section.title}</h2>
+                    <p className="mt-2 max-w-[70ch] text-body text-ink-muted">{section.body}</p>
+                  </section>
+                ))
+              )}
+            </div>
+            <Card className="h-fit">
+              <SectionTitle>Kanal permintaan data</SectionTitle>
+              <p className="mt-2 text-body-sm text-ink-muted">
+                Akses, koreksi, penarikan persetujuan, dan penghapusan melalui kanal pengendali berikut. Verifikasi pemohon dicatat; log tidak memuat jawaban atau token.
+              </p>
+              <p className="mt-2 text-body-sm font-bold text-ink">
+                <ContactChannel
+                  contact={contact ?? null}
+                  empty={contact === undefined ? 'Memuat kanal kontak…' : 'Kanal kontak pengendali belum ditetapkan.'}
+                />
+              </p>
+              <p className="mt-1 text-caption text-ink-muted">
+                Kanal organisasi yang menerbitkan survei Anda tercatat pada pemberitahuan sebelum item pertama dan dapat dibuka dari tautan survei.
+              </p>
+              {isPrivacy && (
+                <>
+                  {orgContextPending ? (
+                    <p className="text-body-sm text-ink-muted" role="status" aria-live="polite">
+                      Memeriksa konteks organisasi…
+                    </p>
+                  ) : (
+                    <DataRequestForm fixedOrgId={fixedOrgId} fixedOrgName={fixedOrgId ? orgPrivacy?.organization_name : undefined} />
+                  )}
+                  <DataRequestTracker />
+                </>
+              )}
+            </Card>
+          </div>
+        </StateView>
+      </div>
     </Shell>
   );
 }

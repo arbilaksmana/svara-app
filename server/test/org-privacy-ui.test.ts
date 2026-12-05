@@ -184,37 +184,39 @@ const CONSENT: ConsentPayload = {
 const orgHref = 'href="/privacy?org=org_smk"';
 const countMatches = (html: string, pattern: string) => html.split(pattern).length - 1;
 
-test('SSR intro/consent survei organisasi mengarahkan kebijakan privasi ke query org', () => {
+test('SSR pengantar menampilkan satu tautan privasi yang sesuai dengan organisasi survei', () => {
   const html = render(createElement(IntroView, {
     token: 'pl_org', ctx: RECEIPT_CTX, attempt: 'none', onChoose: () => {}, reload: () => {},
   }), '/s/pl_org');
-  assert.ok(countMatches(html, orgHref) >= 2, `notice dan kartu consent harus memakai query org: ${html}`);
-  assert.match(html, /href="\/terms"/);
-  assert.doesNotMatch(html, /href="\/privacy"/, 'termasuk tautan footer shell, tidak boleh bocor ke dokumen generik');
+  assert.equal(countMatches(html, orgHref), 1, 'Pengantar menautkan dokumen privasi organisasi tepat sekali');
+  assert.equal(countMatches(html, 'href="/terms"'), 1, 'Ketentuan layanan ditampilkan tepat sekali');
+  assert.doesNotMatch(html, /href="\/privacy"/, 'Pengantar tidak menautkan dokumen privasi generik');
 });
 
-test('SSR formulir survei organisasi memakai query org pada tautan privasi', () => {
+test('SSR formulir menyediakan navigasi ke pengantar tanpa mengulang tautan legal', () => {
   const html = render(createElement(FormPage, {
     token: 'pl_org', initialContext: RECEIPT_CTX, initialConsent: CONSENT,
   }), '/s/pl_org/form');
-  assert.match(html, /href="\/privacy\?org=org_smk"/);
-  assert.match(html, /href="\/terms"/);
-  assert.doesNotMatch(html, /href="\/privacy"/, 'termasuk tautan footer shell, tidak boleh bocor ke dokumen generik');
+  const navigation = html.match(/<nav[^>]*aria-label="Navigasi formulir"[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? '';
+  assert.match(navigation, /href="\/s\/pl_org"[^>]*>[\s\S]*?Kembali ke pengantar/);
+  assert.match(navigation, /href="\/"[^>]*>[\s\S]*?Tinggalkan formulir/);
+  assert.doesNotMatch(html, /href="\/(?:privacy|terms)(?:[?"#])/);
 });
 
-test('survei personal tetap memakai /privacy generik di seluruh tautan bukti', () => {
+test('bukti survei personal menampilkan tautan privasi generik sekali', () => {
   const personalCtx: PublicContextData = {
     ...RECEIPT_CTX,
     survey: { ...RECEIPT_CTX.survey, organization_id: null },
   };
   const html = render(createElement(ReceiptView, { token: 'pl_personal', ctx: personalCtx, stored: null }), '/s/pl_personal/receipt');
-  assert.ok(countMatches(html, 'href="/privacy"') >= 2, 'PolicyLinks dan tautan baca kebijakan sama-sama tetap generik');
+  assert.equal(countMatches(html, 'href="/privacy"'), 1);
+  assert.equal(countMatches(html, 'href="/terms"'), 1);
   assert.doesNotMatch(html, /privacy\?org=/);
 });
 
 test('receipt survei organisasi membawa query org pada tautan kebijakan privasi', () => {
   const html = render(createElement(ReceiptView, { token: 'pl_org', ctx: RECEIPT_CTX, stored: null }), '/s/pl_org/receipt');
-  assert.match(html, /href="\/privacy\?org=org_smk"/);
+  assert.equal(countMatches(html, 'href="/privacy?org=org_smk"'), 1);
   assert.doesNotMatch(html, /href="\/privacy"/, 'termasuk tautan footer shell, tidak boleh bocor ke dokumen generik');
 });
 

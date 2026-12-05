@@ -195,7 +195,7 @@ export function useDraft(token: string, version: number | null, questionCodes: s
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, questionCodes.join('|')]);
 
-  const setOption = useCallback((code: string, optionId: string) => {
+  const setOption = useCallback((code: string, optionId: string | null) => {
     setDraft((prev) => {
       const next = { ...prev, [code]: { ...prev[code], optionId } };
       if (key) writeJson(key, { ...readDraft(key), ...next });

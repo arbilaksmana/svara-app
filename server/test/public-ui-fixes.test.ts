@@ -245,6 +245,56 @@ function consent(id: string, guardian = false): ConsentPayload {
   };
 }
 
+test('Pilihan tunggal memakai opsi radio, dan teks lama tetap dianggap belum dijawab', () => {
+  const token = 'pl_pilihan';
+  const question: PublicContextData['questions'][number] = {
+    id: 'q_pilihan', code: 'Q02', order: 1, type: 'single_choice', required: true, section: 'Umum',
+    label: 'Pilih jawaban', hint: null, group_code: null, dimension_code: null, option_ids: ['opt_pilihan', 'opt_lain'],
+  };
+  const options: PublicContextData['options'] = [
+    { id: 'opt_pilihan', question_id: question.id, order: 1, label: 'Pilihan pertama', value: 1 },
+    { id: 'opt_lain', question_id: question.id, order: 2, label: 'Pilihan kedua', value: 2 },
+  ];
+  const ctx = { ...PUBLIC_CTX, questions: [question], options };
+  const initialConsent = consent('c_pilihan');
+  const renderPage = (Page: typeof respondent.FormPage | typeof respondent.ReviewPage, path: 'form' | 'review') =>
+    render(createElement(Page, { token, initialContext: ctx, initialConsent }), `/s/${token}/${path}`);
+  const legacyAnswer = { optionId: null, text: 'teks dari formulir lama' };
+  sessionStorage.setItem(`svara.draft.${token}.3`, JSON.stringify({ Q02: legacyAnswer }));
+  storage.markFlowEntry(token);
+
+  const form = renderPage(respondent.FormPage, 'form');
+  assert.equal(count(form, /<input[^>]*type="radio"/g), 2);
+  assert.doesNotMatch(form, /<textarea/);
+  assert.match(visibleText(form), /0 dari 1 terjawab/);
+  assert.match(visibleText(form), /Jawab 1 pertanyaan wajib/);
+
+  const review = renderPage(respondent.ReviewPage, 'review');
+  assert.match(visibleText(review), /Wajib diisi/);
+  assert.doesNotMatch(review, /teks dari formulir lama/);
+  assert.match(review, /<button[^>]*disabled[^>]*>Kirim jawaban/);
+  assert.equal(respondent.resolveRespondentAnswer(question, legacyAnswer, options).answer, null);
+
+  const selected = { optionId: 'opt_pilihan', text: legacyAnswer.text };
+  sessionStorage.setItem(`svara.draft.${token}.3`, JSON.stringify({ Q02: selected }));
+  const ready = renderPage(respondent.ReviewPage, 'review');
+  assert.match(visibleText(ready), /1 dari 1 terjawab/);
+  assert.match(visibleText(ready), /Jawaban Anda Pilihan pertama/);
+  assert.match(ready, /<button(?![^>]*disabled=)[^>]*>Kirim jawaban/);
+  assert.deepEqual(respondent.resolveRespondentAnswer(question, selected, options).answer, {
+    question_code: 'Q02', option_id: 'opt_pilihan',
+  });
+
+  const legacyNumeric = { optionId: null, text: '2' };
+  assert.equal(respondent.resolveRespondentAnswer(question, legacyNumeric, options).answer, null);
+  assert.deepEqual(respondent.resolveRespondentAnswer(question, legacyNumeric, options, true).answer, {
+    question_code: 'Q02', option_id: 'opt_lain',
+  });
+  assert.deepEqual(respondent.resolveRespondentAnswer({ ...question, type: 'short_text' }, legacyAnswer, options).answer, {
+    question_code: 'Q02', text: legacyAnswer.text,
+  });
+});
+
 function DraftProbe({ token, version }: { token: string; version: number }) {
   const { draft } = storage.useDraft(token, version, ['SK1', 'SR1']);
   return createElement('output', null, `${draft.SK1?.optionId ?? ''}|${draft.SR1?.text ?? ''}`);

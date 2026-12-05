@@ -3,11 +3,14 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import type { ColumnDef } from '@tanstack/react-table';
+import { FilePlus as FilePlusRune } from 'runeicons-react/icons/FilePlus';
+import { Trash2 as Trash2Rune } from 'runeicons-react/icons/Trash2';
 import { Copy } from 'runeicons-react/icons/Copy';
 import { ChartLine } from 'runeicons-react/icons/ChartLine';
 import { Pencil } from 'runeicons-react/icons/Pencil';
 import { Plus } from 'runeicons-react/icons/Plus';
 import { Shell } from '../components/Shell';
+import { CircleLocal, ListChecksLocal, ListOrderedLocal, TextCursorInputLocal } from '../components/icons-local';
 import {
   Code,
   EmptyState,
@@ -19,7 +22,7 @@ import { DataTable } from '../components/data-table';
 import { BusyButton } from '../components/BusyButton';
 import { Button as UiButton } from '../components/ui/button';
 import { Badge as UiBadge } from '../components/ui/badge';
-import { Card as UiCard, CardAction as UiCardAction, CardContent as UiCardContent, CardDescription as UiCardDescription, CardHeader as UiCardHeader, CardTitle as UiCardTitle } from '../components/ui/card';
+import { Card as UiCard, CardContent as UiCardContent, CardDescription as UiCardDescription, CardHeader as UiCardHeader, CardTitle as UiCardTitle } from '../components/ui/card';
 import { Label as UiLabel } from '../components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Input as UiInput } from '../components/ui/input';
@@ -49,6 +52,20 @@ const CopyIcon = withIconClass(Copy);
 const ChartLineIcon = withIconClass(ChartLine);
 const PencilIcon = withIconClass(Pencil);
 const PlusIcon = withIconClass(Plus);
+const Circle = withIconClass(CircleLocal);
+const FilePlus = withIconClass(FilePlusRune);
+const ListChecks = withIconClass(ListChecksLocal);
+const ListOrdered = withIconClass(ListOrderedLocal);
+const TextCursorInput = withIconClass(TextCursorInputLocal);
+const Trash2 = withIconClass(Trash2Rune);
+
+const LIKERT_OPTION_GRID = 'grid grid-cols-[minmax(0,1fr)_4rem_2.75rem] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_5rem_2.75rem]';
+
+const QUESTION_TYPE_OPTIONS = [
+  { value: 'likert', label: 'Likert numerik', icon: ListOrdered },
+  { value: 'single_choice', label: 'Pilihan tunggal', icon: ListChecks },
+  { value: 'short_text', label: 'Isian singkat', icon: TextCursorInput },
+] as const;
 
 export function MissingSurvey() {
   return (
@@ -127,7 +144,7 @@ export function CreatorListPage() {
         const s = row.original;
         const canManage = canManageAs(session, s);
         return (
-          <div className="flex min-w-0 flex-col gap-1">
+          <div className="flex min-w-56 flex-col gap-1 whitespace-normal wrap-anywhere">
             <span className="font-bold text-foreground">{s.title}</span>
             <span className="text-caption text-muted-foreground">
               {canCreate && !canManage ? 'Diberikan akses · ' : ''}
@@ -156,13 +173,14 @@ export function CreatorListPage() {
     {
       id: 'actions',
       header: 'Aksi',
+      meta: { className: 'w-px text-center' },
       enableSorting: false,
       enableHiding: false,
       cell: ({ row }) => {
         const s = row.original;
         const canManage = canManageAs(session, s);
         return (
-          <div className="flex items-center justify-end gap-1">
+          <div className="flex items-center justify-center gap-1">
             {canManage && <IconActionLink to={link(ROUTES.creatorEdit(s.id))} label="Buka editor" icon={PencilIcon} />}
             <IconActionLink to={link(ROUTES.creatorResults(s.id))} label="Lihat hasil" icon={ChartLineIcon} />
             {canManage && (
@@ -190,7 +208,7 @@ export function CreatorListPage() {
   ];
 
   return (
-    <Shell kind="creator" title="Daftar survei" subtitle="Kelola seluruh instrumen Anda, dari draf hingga versi yang diterbitkan.">
+    <Shell kind="creator" title="Daftar survei">
       <StateView
         routeId="creator-list"
         state={state}
@@ -207,45 +225,70 @@ export function CreatorListPage() {
           )}
           {state === 'closed' && <CreatorBanner tone="warning" title="Ada versi yang ditutup">Survei dengan versi tertutup masih dapat dibaca riwayatnya.</CreatorBanner>}
 
-          <UiCard>
-            <UiCardHeader>
-              <UiCardTitle>Buat survei baru</UiCardTitle>
-              <UiCardDescription>Draf selalu dimulai sebagai versi baru sebelum dapat diterbitkan.</UiCardDescription>
-              <UiCardAction>
-                <BusyButton
-                  disabled={busy || !canCreate || state === 'closed'}
-                  loading={busy}
-                  onClick={() => {
-                    setBusy(true);
-                    void createSurvey(scope)
-                      .then((newId) => {
-                        notify('Draf baru dibuat.');
-                        router.push(link(ROUTES.creatorEdit(newId)));
-                      })
-                      .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Draf gagal dibuat.', 'danger'))
-                      .finally(() => setBusy(false));
-                  }}
-                >
-                  <PlusIcon className="size-4" />
-                  {canCreate ? 'Buat draf baru' : 'Hanya creator dapat membuat survei'}
-                </BusyButton>
-              </UiCardAction>
+          <UiCard className="@container/create-survey gap-0 overflow-hidden py-0">
+            <UiCardHeader className="flex items-start gap-3 border-s-4 border-s-primary px-4 py-5 @md/create-survey:items-center @md/create-survey:px-6">
+              <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
+                <FilePlus aria-hidden="true" className="size-5" />
+              </span>
+              <div className="min-w-0 space-y-1.5">
+                <UiCardTitle className="text-lg leading-tight">
+                  <h2>Buat survei baru</h2>
+                </UiCardTitle>
+                <UiCardDescription>
+                  Draf selalu dimulai sebagai versi baru sebelum dapat diterbitkan.
+                </UiCardDescription>
+              </div>
             </UiCardHeader>
-            {session?.organizationId ? (
-              <UiCardContent className="grid max-w-72 gap-2">
-                <UiLabel htmlFor="new-survey-scope">Lingkup</UiLabel>
-                <Select value={scope} onValueChange={(value) => setScopeChoice(value as SurveyScope)}>
-                  <SelectTrigger id="new-survey-scope" aria-describedby="new-survey-scope-hint" className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="organization">Organisasi</SelectItem>
-                    <SelectItem value="individual">Individu</SelectItem>
-                  </SelectContent>
-                </Select>
-                <p id="new-survey-scope-hint" className="text-caption text-muted-foreground">{scopeHint}</p>
-              </UiCardContent>
-            ) : null}
+            <UiCardContent className={`border-t border-border bg-muted/35 px-4 py-4 @md/create-survey:px-6 ${
+              session?.organizationId
+                ? 'grid min-w-0 gap-x-4 gap-y-2 @md/create-survey:grid-cols-[minmax(0,1fr)_auto] @md/create-survey:items-center @3xl/create-survey:grid-cols-[minmax(12rem,17rem)_minmax(0,1fr)_auto]'
+                : 'flex justify-end'
+            }`}>
+              {session?.organizationId && (
+                <>
+                  <UiLabel htmlFor="new-survey-scope" className="@md/create-survey:col-start-1 @md/create-survey:row-start-1">
+                    Lingkup
+                  </UiLabel>
+                  <Select value={scope} onValueChange={(value) => setScopeChoice(value as SurveyScope)}>
+                    <SelectTrigger
+                      id="new-survey-scope"
+                      aria-describedby="new-survey-scope-hint"
+                      className="min-w-0 bg-background @md/create-survey:col-start-1 @md/create-survey:row-start-2"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent position="popper" align="start" className="rounded-lg">
+                      <SelectItem value="organization">Organisasi</SelectItem>
+                      <SelectItem value="individual">Individu</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <p
+                    id="new-survey-scope-hint"
+                    className="max-w-[46ch] text-sm leading-snug text-muted-foreground @md/create-survey:col-span-2 @md/create-survey:row-start-3 @3xl/create-survey:col-span-1 @3xl/create-survey:col-start-2 @3xl/create-survey:row-start-2 @3xl/create-survey:border-s @3xl/create-survey:border-border @3xl/create-survey:ps-4"
+                  >
+                    {scopeHint}
+                  </p>
+                </>
+              )}
+              <BusyButton
+                className="w-full text-wrap @md/create-survey:col-start-2 @md/create-survey:row-start-2 @md/create-survey:w-auto @3xl/create-survey:col-start-3"
+                disabled={busy || !canCreate || state === 'closed'}
+                loading={busy}
+                onClick={() => {
+                  setBusy(true);
+                  void createSurvey(scope)
+                    .then((newId) => {
+                      notify('Draf baru dibuat.');
+                      router.push(link(ROUTES.creatorEdit(newId)));
+                    })
+                    .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Draf gagal dibuat.', 'danger'))
+                    .finally(() => setBusy(false));
+                }}
+              >
+                <PlusIcon aria-hidden="true" className="size-4" />
+                {canCreate ? 'Buat draf baru' : 'Hanya creator dapat membuat survei'}
+              </BusyButton>
+            </UiCardContent>
           </UiCard>
 
           {rows.length === 0 ? (
@@ -459,6 +502,22 @@ export function EditorPage({ id }: { id: string }) {
     );
   };
 
+  const addOption = (question: EditableQuestion) => {
+    let value = question.options.length + 1;
+    if (question.type === 'single_choice') {
+      const usedValues = new Set(question.options.map((option) => Number(option.value)));
+      while (usedValues.has(value)) value += 1;
+    }
+    patchQuestion(question.key, {
+      options: [...question.options, { key: nextEditorKey('o'), label: '', value: String(value) }],
+    });
+  };
+
+  const insertQuestion = (index: number) => {
+    const question = blankQuestion();
+    setEditorQuestions((current) => [...current.slice(0, index), question, ...current.slice(index)]);
+  };
+
   const moveQuestion = (index: number, delta: -1 | 1) => {
     setEditorQuestions((current) => {
       const target = index + delta;
@@ -562,7 +621,7 @@ export function EditorPage({ id }: { id: string }) {
                 >
                   {(aria) => <UiInput {...aria} value={title} onChange={(e) => setTitle(e.target.value)} />}
                 </Field>
-                <Field id="tujuan-survei" label="Tujuan" hint="Ditampilkan pada pemberitahuan responden.">
+                <Field id="tujuan-survei" label="Tujuan" required hint="Ditampilkan pada pemberitahuan responden.">
                   {(aria) => <UiTextarea {...aria} value={purpose} onChange={(e) => setPurpose(e.target.value)} />}
                 </Field>
                 <Field id="petunjuk-survei" label="Petunjuk pengisian">
@@ -573,16 +632,14 @@ export function EditorPage({ id }: { id: string }) {
               <CreatorCard className="flex flex-col gap-4">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <CreatorSectionTitle>Pertanyaan</CreatorSectionTitle>
-                  <div className="flex items-center gap-2">
-                    <CreatorBadge tone="info">Versi {activeVersion?.number ?? 'Belum ada'}</CreatorBadge>
-                    <CreatorButton variant="secondary" onClick={() => setEditorQuestions((current) => [...current, blankQuestion()])}>
-                      Tambah pertanyaan
-                    </CreatorButton>
-                  </div>
+                  <CreatorBadge tone="info">Versi {activeVersion?.number ?? 'Belum ada'}</CreatorBadge>
                 </div>
                 <CreatorDivider />
                 {editorQuestions.length === 0 ? (
-                  <CreatorMuted>Belum ada item pada versi ini. Tambahkan pertanyaan pertama sebelum menyimpan atau menerbitkan.</CreatorMuted>
+                  <div className="flex flex-col items-start gap-3">
+                    <CreatorMuted>Belum ada item pada versi ini. Tambahkan pertanyaan pertama sebelum menyimpan atau menerbitkan.</CreatorMuted>
+                    <CreatorButton variant="secondary" onClick={() => insertQuestion(0)}>Tambah pertanyaan</CreatorButton>
+                  </div>
                 ) : (
                   <ol className="flex flex-col gap-4">
                     {editorQuestions.map((question, index) => (
@@ -626,33 +683,46 @@ export function EditorPage({ id }: { id: string }) {
                               />
                             )}
                           </Field>
-                          <div className="flex flex-col gap-1">
-                            <CreatorLabel htmlFor={`type-${question.key}`}>Tipe pertanyaan</CreatorLabel>
-                            <Select
-                              value={question.type}
-                              onValueChange={(value) => {
-                                const type = value as EditableQuestion['type'];
-                                const options = type === 'short_text'
-                                  ? []
-                                  : question.options.length >= 2
-                                    ? question.options
-                                    : [
-                                        { key: nextEditorKey('o'), label: '', value: '1' },
-                                        { key: nextEditorKey('o'), label: '', value: '2' },
-                                      ];
-                                patchQuestion(question.key, { type, options });
-                              }}
-                            >
-                              <SelectTrigger id={`type-${question.key}`} className="w-full">
-                                <SelectValue />
-                              </SelectTrigger>
-                              <SelectContent>
-                                <SelectItem value="likert">Likert numerik</SelectItem>
-                                <SelectItem value="single_choice">Pilihan tunggal</SelectItem>
-                                <SelectItem value="short_text">Isian singkat</SelectItem>
-                              </SelectContent>
-                            </Select>
-                          </div>
+                          <Field id={`type-${question.key}`} label="Tipe pertanyaan">
+                            {(aria) => (
+                              <Select
+                                value={question.type}
+                                onValueChange={(value) => {
+                                  const type = value as EditableQuestion['type'];
+                                  const options = type === 'short_text'
+                                    ? []
+                                    : question.options.length >= 2
+                                      ? question.options
+                                      : [
+                                          { key: nextEditorKey('o'), label: '', value: '1' },
+                                          { key: nextEditorKey('o'), label: '', value: '2' },
+                                        ];
+                                  patchQuestion(question.key, {
+                                    type,
+                                    options: type === 'single_choice'
+                                      ? options.map((option, index) => ({ ...option, value: String(index + 1) }))
+                                      : options,
+                                  });
+                                }}
+                              >
+                                <SelectTrigger {...aria} className="min-w-0 bg-card font-medium hover:border-primary/50 data-[state=open]:border-primary">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent position="popper" align="start" className="min-w-44 rounded-xl border-border shadow-lg">
+                                  {QUESTION_TYPE_OPTIONS.map(({ value, label, icon: Icon }) => (
+                                    <SelectItem
+                                      key={value}
+                                      value={value}
+                                      className="min-h-11 cursor-pointer rounded-lg data-[state=checked]:bg-primary/10 data-[state=checked]:font-medium data-[state=checked]:text-primary"
+                                    >
+                                      <Icon aria-hidden="true" className="size-4 text-primary" />
+                                      {label}
+                                    </SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            )}
+                          </Field>
                         </div>
                         <div className="mt-3 flex flex-col gap-3">
                           <Field
@@ -687,6 +757,15 @@ export function EditorPage({ id }: { id: string }) {
                               )}
                             </Field>
                           </div>
+                          {question.type === 'short_text' && (
+                            <fieldset disabled className="min-w-0 rounded-sm border border-n200 bg-n50 p-3">
+                              <ShortTextAnswer
+                                id={`answer-example-${question.key}`}
+                                required={question.required}
+                                hint="Contoh kolom yang akan diisi responden."
+                              />
+                            </fieldset>
+                          )}
                           <CheckboxField
                             id={`required-${question.key}`}
                             label="Wajib dijawab"
@@ -695,53 +774,70 @@ export function EditorPage({ id }: { id: string }) {
                           />
                         </div>
                         {question.type !== 'short_text' && (
-                          <div className="mt-4 rounded-sm border border-n200 bg-n50 p-3">
+                          <div className="mt-4 rounded-lg border border-border bg-muted/25 p-3 sm:p-4">
                             <div className="flex flex-wrap items-center justify-between gap-2">
-                              <CreatorLabel>Opsi dan nilai skala</CreatorLabel>
-                              <CreatorButton
-                                variant="ghost"
-                                onClick={() =>
-                                  patchQuestion(question.key, {
-                                    options: [
-                                      ...question.options,
-                                      { key: nextEditorKey('o'), label: '', value: String(question.options.length + 1) },
-                                    ],
-                                  })
-                                }
-                              >
+                              <CreatorLabel>
+                                {question.type === 'single_choice' ? 'Opsi jawaban' : 'Opsi dan nilai skala'}
+                              </CreatorLabel>
+                              <CreatorButton variant="ghost" onClick={() => addOption(question)}>
                                 Tambah opsi
                               </CreatorButton>
                             </div>
                             <div className="mt-2 flex flex-col gap-2">
+                              {question.type === 'likert' && question.options.length > 0 && (
+                                <div aria-hidden="true" className={`${LIKERT_OPTION_GRID} text-sm/5 font-semibold text-foreground`}>
+                                  <span>Label opsi</span>
+                                  <span className="text-center">Nilai</span>
+                                </div>
+                              )}
                               {question.options.map((option, optionIndex) => (
-                                <div key={option.key} className="flex flex-wrap items-end gap-2">
-                                  <div className="min-w-[180px] flex-1">
+                                <div
+                                  key={option.key}
+                                  className={question.type === 'likert'
+                                    ? LIKERT_OPTION_GRID
+                                    : 'grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-2'}
+                                >
+                                  {question.type === 'single_choice' && (
+                                    <span className="flex h-11 items-center text-muted-foreground">
+                                      <Circle aria-hidden="true" className="size-5" />
+                                    </span>
+                                  )}
+                                  <Field
+                                    id={`option-label-${option.key}`}
+                                    label={`Label opsi ${optionIndex + 1}`}
+                                    className="[&>label]:sr-only"
+                                    error={showIssues && option.label.trim() === '' ? 'Label opsi wajib diisi.' : undefined}
+                                  >
+                                    {(aria) => (
+                                      <UiInput
+                                        {...aria}
+                                        value={option.label}
+                                        onChange={(e) => patchOption(question.key, option.key, { label: e.target.value })}
+                                        placeholder={`Opsi ${optionIndex + 1}`}
+                                        className="bg-background"
+                                      />
+                                    )}
+                                  </Field>
+                                  {question.type === 'likert' && (
                                     <Field
-                                      id={`option-label-${option.key}`}
-                                      label={`Label opsi ${optionIndex + 1}`}
-                                      error={showIssues && option.label.trim() === '' ? 'Label opsi wajib diisi.' : undefined}
+                                      id={`option-value-${option.key}`}
+                                      label={`Nilai opsi ${optionIndex + 1}`}
+                                      className="[&>label]:sr-only"
                                     >
-                                      {(aria) => (
-                                        <UiInput {...aria} value={option.label} onChange={(e) => patchOption(question.key, option.key, { label: e.target.value })} />
-                                      )}
-                                    </Field>
-                                  </div>
-                                  <div className="w-24">
-                                    <Field id={`option-value-${option.key}`} label="Nilai">
                                       {(aria) => (
                                         <UiInput
                                           {...aria}
                                           type="number"
                                           value={option.value}
                                           onChange={(e) => patchOption(question.key, option.key, { value: e.target.value })}
-                                          className="font-mono"
+                                          className="bg-background px-2 text-center font-mono"
                                         />
                                       )}
                                     </Field>
-                                  </div>
+                                  )}
                                   <CreatorButton
                                     variant="ghost"
-                                    className="text-danger hover:bg-danger-soft"
+                                    className="w-11 px-0! text-muted-foreground hover:bg-danger-soft hover:text-danger"
                                     onClick={() => setPendingDelete({
                                       kind: 'option',
                                       questionKey: question.key,
@@ -750,13 +846,22 @@ export function EditorPage({ id }: { id: string }) {
                                     })}
                                     aria-label={`Hapus opsi ${optionIndex + 1}`}
                                   >
-                                    Hapus
+                                    <Trash2 aria-hidden="true" className="size-4" />
                                   </CreatorButton>
                                 </div>
                               ))}
                             </div>
                           </div>
                         )}
+                        <div className="mt-4 flex justify-end">
+                          <CreatorButton
+                            variant="secondary"
+                            onClick={() => insertQuestion(index + 1)}
+                            aria-label={`Tambah pertanyaan setelah pertanyaan ${index + 1}`}
+                          >
+                            Tambah pertanyaan
+                          </CreatorButton>
+                        </div>
                       </li>
                     ))}
                   </ol>
@@ -911,7 +1016,8 @@ export function PreviewPage({ id }: { id: string }) {
                     {optionsFor(q.id).map((o) => (
                       <label key={o.id} className="flex min-h-[44px] cursor-pointer items-center gap-2 rounded-md border border-n200 px-3 text-body-sm text-ink">
                         <input type="radio" name={`preview-${q.id}`} className="size-5 accent-action" />
-                        {o.label} <span className="font-mono text-caption text-ink-muted">({o.value})</span>
+                        {o.label}
+                        {q.type === 'likert' && <span className="font-mono text-caption text-ink-muted">({o.value})</span>}
                       </label>
                     ))}
                   </div>
