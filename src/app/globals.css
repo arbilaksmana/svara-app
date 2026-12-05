@@ -15,6 +15,12 @@
   width: 100% !important;
   height: 100% !important;
 }
+/* Lapisan tepi library memakai mix-blend-mode (overlay/screen). Blending mengisolasi grup
+   penumpuknya, sehingga backdrop-filter panel kaca tidak melihat foto di belakang dan blur hilang.
+   Dinormalkan agar blur kaca bekerja; kilau tepi tetap tampil lewat opasitas lapisannya. */
+.lg-window > * {
+  mix-blend-mode: normal !important;
+}
 
 /* App hanya punya tema terang: `dark:` dari registry shadcn tidak boleh ikut preferensi OS.
    Varian ini hanya aktif di bawah kelas `.dark`, yang tidak pernah dipasang. */

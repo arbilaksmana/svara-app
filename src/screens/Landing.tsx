@@ -195,7 +195,7 @@ function HeroVisual() {
                     </label>
                   ))}
                 </div>
-                <p aria-hidden="true" className="text-center text-caption text-white/85">
+                <p aria-hidden="true" className="text-center text-caption text-white">
                   <AnimatedNumber value={total} /> responden · rata-rata {averageLabel} · <AnimatedNumber value={agree} />% setuju
                 </p>
                 <p className="sr-only" aria-live="polite">

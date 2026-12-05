@@ -26,13 +26,15 @@ export function LiquidGlassWindow({ children, radius = 20 }: { children: ReactNo
 
   return (
     <div className="lg-window relative [container-type:inline-size]">
+      {/* Blur 4 + 0,25 x 32 = 12px dan saturasi 150%: sama dengan backdrop-blur-md + backdrop-saturate-150
+          pada kartu kaca lain di landing (GlassCard) dan pada fallback CSS di atas. */}
       <LiquidGlass
         cornerRadius={radius}
         padding="0"
         elasticity={0}
         displacementScale={48}
-        blurAmount={0.08}
-        saturation={160}
+        blurAmount={0.25}
+        saturation={150}
         aberrationIntensity={1.5}
       >
         <div className="font-sans text-base leading-normal text-white" style={{ width: '100cqw' }}>
