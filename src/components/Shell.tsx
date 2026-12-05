@@ -108,7 +108,7 @@ function NavItem({ to, label, active }: NavEntry & { active: boolean }) {
     <Link
       href={to}
       onClick={(event) => { if (!allowNavigation(event, guard)) event.preventDefault(); }}
-      aria-current={active ? 'page' : undefined}
+      aria-current={active ? (to.includes('#') ? 'location' : 'page') : undefined}
       className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-2.5 text-body-sm font-normal ${PRESS_LINK} ${
         active ? 'text-n0 underline decoration-2 underline-offset-4' : 'text-n400 no-underline hover:text-n0'
       }`}
@@ -131,7 +131,7 @@ function RespondentHeader({ pathname }: { pathname: string }) {
   const activeIndex = token ? RESPONDENT_STEPS.findIndex(({ to }) => to(token) === path) : -1;
 
   return (
-    <header className="sticky top-0 z-nav border-b border-n200 bg-canvas px-4 lg:px-6">
+    <header className="sticky top-0 z-[var(--z-nav)] border-b border-n200 bg-canvas px-4 lg:px-6">
       <div className="mx-auto flex min-h-14 w-full max-w-[720px] items-center justify-between gap-3 py-2">
         <span className="inline-flex shrink-0 items-center gap-2 text-body font-semibold text-ink">
           <BrandMark />
@@ -171,7 +171,7 @@ function RespondentHeader({ pathname }: { pathname: string }) {
   );
 }
 
-function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, homeTo, workspaceAccount = false }: { nav: NavEntry[]; activePath: string; guestOnly?: boolean; guestActions?: boolean; homeTo: string; workspaceAccount?: boolean }) {
+function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, homeTo, workspaceAccount = false, overlay = false }: { nav: NavEntry[]; activePath: string; guestOnly?: boolean; guestActions?: boolean; homeTo: string; workspaceAccount?: boolean; overlay?: boolean }) {
   const router = useRouter();
   const pathname = usePathname() ?? '';
   const notify = useToast();
@@ -210,9 +210,9 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
   }
 
   return (
-    <header className="sticky top-0 z-nav">
+    <header className={`sticky top-0 z-[var(--z-nav)] ${overlay ? '-mb-[52px]' : ''}`}>
       <div className={`relative mx-auto w-[calc(100%-3.5rem)] ${bp.fit}`}>
-        <div className={`relative flex items-center gap-3 bg-dark p-2 ${bp.gap} ${OUTER}`}>
+        <div className={`relative flex items-center gap-3 bg-dark px-2 py-1 ${bp.gap} ${OUTER}`}>
           {/* Fillet cekung, path diambil dari SVG nav referensi (20x20 per sudut). */}
           {([-1, 1] as const).map((side) => (
             <span
@@ -323,7 +323,7 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
                       if (!allowNavigation(event, guard)) return;
                       setMenuOpen(false);
                     }}
-                    aria-current={activePath === item.to ? 'page' : undefined}
+                    aria-current={activePath === item.to ? (item.to.includes('#') ? 'location' : 'page') : undefined}
                     className={`flex min-h-[44px] items-center px-3 text-body-sm font-normal no-underline ${INNER} transition-colors duration-150 ease-out ${
                       activePath === item.to ? 'bg-action-soft text-action' : 'text-ink hover:bg-n100'
                     }`}
@@ -382,6 +382,34 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
   );
 }
 
+/** Landing: tautan nav tamu menandai section yang sedang dibaca (scroll-spy), bukan selalu tautan
+    pertama. Dihitung dari event scroll karena IntersectionObserver tidak selalu berjalan di browser
+    tertanam. Di atas section pertama (hero) tidak ada tautan yang aktif. */
+function useLandingSection(enabled: boolean, entries: NavEntry[]): string | null {
+  const [active, setActive] = useState<string | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    const targets = entries.map((entry) => entry.to).filter((to) => to.includes('#'));
+    const update = () => {
+      const line = window.innerHeight * 0.35;
+      let found: string | null = null;
+      for (const to of targets) {
+        const rect = document.getElementById(to.split('#')[1])?.getBoundingClientRect();
+        if (rect && rect.top <= line && rect.bottom > line) found = to;
+      }
+      setActive(found);
+    };
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    return () => {
+      window.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [enabled, entries]);
+  return enabled ? active : null;
+}
+
 export function Shell({
   kind,
   children,
@@ -393,6 +421,7 @@ export function Shell({
   chromeless = false,
   bottomInset = false,
   privacyHref,
+  fullBleed = false,
 }: {
   kind: ShellKind;
   children: ReactNode;
@@ -402,6 +431,8 @@ export function Shell({
   hideHeading?: boolean;
   /** Halaman yang menyediakan tautan legal sendiri dapat menyembunyikan footer umum. */
   hideFooter?: boolean;
+  /** Landing: konten memakai lebar penuh dan menyediakan footernya sendiri (hero full-bleed, footer hitam). */
+  fullBleed?: boolean;
   /** Landing: navbar selalu tampil seperti pengunjung yang belum masuk. */
   guestOnly?: boolean;
   /** Halaman yang mengatur layout sendiri (mis. login): tanpa navbar dan footer. */
@@ -445,6 +476,10 @@ export function Shell({
   const sectionNav = session?.role === 'org_admin' && inWorkspace ? ORG_NAV : NAV[kind];
   const sidebarActiveTo = activeNavTo(sectionNav, pathname);
   const activePath = kind === 'respondent' ? ROUTES.home : sidebarActiveTo ?? pathname;
+  const landingSpy = topNav === GUEST_NAV && navPath(pathname) === navPath(ROUTES.home);
+  const landingSection = useLandingSection(landingSpy, GUEST_NAV);
+  // Tautan tamu semuanya menuju section landing: di halaman publik lain tidak ada yang aktif.
+  const navActivePath = topNav === GUEST_NAV ? landingSection ?? '' : activePath;
   // Chrome baru untuk seluruh halaman super admin: peran 'admin' (super_admin sudah dinormalisasi
   // di store) DAN path salah satu halaman platform/operasional. org_admin memakai chrome yang sama
   // pada halaman organisasi dengan navigasi sendiri.
@@ -519,16 +554,17 @@ export function Shell({
         kind === 'respondent' ? <RespondentHeader pathname={pathname} /> : (
           <PillNavbar
             nav={topNav}
-            activePath={activePath}
+            activePath={navActivePath}
             guestOnly={guestOnly}
             guestActions={!inWorkspace}
             homeTo={homeTo}
             workspaceAccount={inWorkspace && Boolean(activeSession)}
+            overlay={fullBleed}
           />
         )
       )}
 
-      {chromeless ? (
+      {chromeless || fullBleed ? (
         <main id="konten-utama" ref={mainRef} tabIndex={-1} className="flex flex-1 flex-col focus:outline-none">
           {children}
         </main>
@@ -580,7 +616,7 @@ export function Shell({
       </div>
       )}
 
-      {!chromeless && !hideFooter && (
+      {!chromeless && !hideFooter && !fullBleed && (
       <footer className="border-t border-n200 bg-n50">
         <div className={`mx-auto flex max-w-[1200px] flex-col gap-2 px-4 lg:flex-row lg:items-center lg:justify-between lg:px-6 ${bottomInset ? 'pt-6 pb-24 lg:pb-6' : 'py-6'}`}>
           <div>

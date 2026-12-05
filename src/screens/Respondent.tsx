@@ -2,7 +2,16 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { ArrowLeft, ArrowRight, Building2, ChevronDown, ChevronRight, ClipboardList, DoorOpen, FileText, Send, ShieldCheck, Ticket, Upload } from 'lucide-react';
+import { ArrowLeft as ArrowLeftRune } from 'runeicons-react/icons/ArrowLeft';
+import { ArrowRight as ArrowRightRune } from 'runeicons-react/icons/ArrowRight';
+import { ChevronDown as ChevronDownRune } from 'runeicons-react/icons/ChevronDown';
+import { ChevronRight as ChevronRightRune } from 'runeicons-react/icons/ChevronRight';
+import { ClipboardList as ClipboardListRune } from 'runeicons-react/icons/ClipboardList';
+import { FileText as FileTextRune } from 'runeicons-react/icons/FileText';
+import { Send as SendRune } from 'runeicons-react/icons/Send';
+import { ShieldCheck as ShieldCheckRune } from 'runeicons-react/icons/ShieldCheck';
+import { withIconClass } from '../components/rune-icon';
+import { BuildingLocal, DoorOpenLocal, TicketLocal, UploadLocal } from '../components/icons-local';
 import { Shell } from '../components/Shell';
 import {
   ActionLink,
@@ -66,6 +75,19 @@ import {
 } from '../lib/api';
 
 /** Batas unggahan bukti pendukung sama dengan server: 5 MB dan empat jenis berkas. */
+const ArrowLeft = withIconClass(ArrowLeftRune);
+const ArrowRight = withIconClass(ArrowRightRune);
+const ChevronDown = withIconClass(ChevronDownRune);
+const ChevronRight = withIconClass(ChevronRightRune);
+const ClipboardList = withIconClass(ClipboardListRune);
+const FileText = withIconClass(FileTextRune);
+const Send = withIconClass(SendRune);
+const ShieldCheck = withIconClass(ShieldCheckRune);
+const Building2 = withIconClass(BuildingLocal);
+const DoorOpen = withIconClass(DoorOpenLocal);
+const Ticket = withIconClass(TicketLocal);
+const Upload = withIconClass(UploadLocal);
+
 const GUARDIAN_FILE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
 const GUARDIAN_FILE_MAX_BYTES = 5 * 1024 * 1024;
 

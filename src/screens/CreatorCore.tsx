@@ -3,12 +3,14 @@
 import { useEffect, useRef, useState, type MouseEvent } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import type { ColumnDef } from '@tanstack/react-table';
-import { Circle, FilePlus, ListChecks, ListOrdered, TextCursorInput, Trash2 } from 'lucide-react';
+import { FilePlus as FilePlusRune } from 'runeicons-react/icons/FilePlus';
+import { Trash2 as Trash2Rune } from 'runeicons-react/icons/Trash2';
 import { Copy } from 'runeicons-react/icons/Copy';
 import { ChartLine } from 'runeicons-react/icons/ChartLine';
 import { Pencil } from 'runeicons-react/icons/Pencil';
 import { Plus } from 'runeicons-react/icons/Plus';
 import { Shell } from '../components/Shell';
+import { CircleLocal, ListChecksLocal, ListOrderedLocal, TextCursorInputLocal } from '../components/icons-local';
 import {
   Code,
   EmptyState,
@@ -50,6 +52,12 @@ const CopyIcon = withIconClass(Copy);
 const ChartLineIcon = withIconClass(ChartLine);
 const PencilIcon = withIconClass(Pencil);
 const PlusIcon = withIconClass(Plus);
+const Circle = withIconClass(CircleLocal);
+const FilePlus = withIconClass(FilePlusRune);
+const ListChecks = withIconClass(ListChecksLocal);
+const ListOrdered = withIconClass(ListOrderedLocal);
+const TextCursorInput = withIconClass(TextCursorInputLocal);
+const Trash2 = withIconClass(Trash2Rune);
 
 const LIKERT_OPTION_GRID = 'grid grid-cols-[minmax(0,1fr)_4rem_2.75rem] items-start gap-2 sm:grid-cols-[minmax(0,1fr)_5rem_2.75rem]';
 
@@ -140,7 +148,7 @@ export function CreatorListPage() {
             <span className="font-bold text-foreground">{s.title}</span>
             <span className="text-caption text-muted-foreground">
               {canCreate && !canManage ? 'Diberikan akses · ' : ''}
-              {versionsFor(s.id).length} versi · {s.organization_id ? 'Lingkup organisasi' : 'Lingkup individu'} · diperbarui {formatWIB(s.updated_at)}
+              {s.organization_id ? 'Lingkup organisasi' : 'Lingkup individu'}
             </span>
           </div>
         );
@@ -616,7 +624,7 @@ export function EditorPage({ id }: { id: string }) {
                 <Field id="tujuan-survei" label="Tujuan" required hint="Ditampilkan pada pemberitahuan responden.">
                   {(aria) => <UiTextarea {...aria} value={purpose} onChange={(e) => setPurpose(e.target.value)} />}
                 </Field>
-                <Field id="petunjuk-survei" label="Petunjuk pengisian" required>
+                <Field id="petunjuk-survei" label="Petunjuk pengisian">
                   {(aria) => <UiTextarea {...aria} value={instructions} onChange={(e) => setInstructions(e.target.value)} />}
                 </Field>
               </CreatorCard>
@@ -838,7 +846,7 @@ export function EditorPage({ id }: { id: string }) {
                                     })}
                                     aria-label={`Hapus opsi ${optionIndex + 1}`}
                                   >
-                                    <Trash2 aria-hidden="true" />
+                                    <Trash2 aria-hidden="true" className="size-4" />
                                   </CreatorButton>
                                 </div>
                               ))}

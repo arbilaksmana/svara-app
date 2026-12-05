@@ -176,11 +176,14 @@ test('W2: landing menautkan dokumentasi integrasi publik dengan kontrak partner 
   assert.match(html, /free_text_included/);
 });
 
+/* Mockup ilustrasi statis di #kemampuan (aria-hidden) sengaja memakai label status kanonis; yang dijaga adalah data fixture. */
+const withoutCapabilityMockups = (html: string) => html.replace(/<section id="kemampuan"[\s\S]*?<\/section>/, '');
+
 test('UIX-09: landing tidak merender tabel contoh kosong berlabel "Terbit" untuk tamu', async (t) => {
   // NEW-UX-C: sebelum bootstrap (HTML SSR) modul survei masih berisi fixture klien, jadi panel contoh tidak dirender.
   const beforeBootstrap = render(createElement(HomePage));
   assert.equal(count(beforeBootstrap, /<table\b/g), 0, 'Tabel contoh fixture tidak boleh dirender sebelum bootstrap');
-  assert.doesNotMatch(beforeBootstrap, />Terbit</, 'Lencana "Terbit" fixture tidak boleh tampil sebelum bootstrap');
+  assert.doesNotMatch(withoutCapabilityMockups(beforeBootstrap), />Terbit</, 'Lencana "Terbit" fixture tidak boleh tampil sebelum bootstrap');
 
   const data: BootstrapData = {
     account: null, surveys: [], versions: [], profiles: [], notices: [], surveyProfiles: {}, questions: [], options: [],
@@ -191,6 +194,6 @@ test('UIX-09: landing tidak merender tabel contoh kosong berlabel "Terbit" untuk
   await refreshBootstrap();
   const html = render(createElement(HomePage));
   assert.equal(count(html, /<table\b/g), 0, 'Tabel contoh tidak boleh dirender tanpa versi contoh');
-  assert.doesNotMatch(html, />Terbit</, 'Lencana "Terbit" tidak boleh tampil untuk data contoh kosong');
+  assert.doesNotMatch(withoutCapabilityMockups(html), />Terbit</, 'Lencana "Terbit" tidak boleh tampil untuk data contoh kosong');
   assert.doesNotMatch(html, /item pada versi aktif/, 'Keterangan jumlah item tidak boleh tampil tanpa versi aktif');
 });

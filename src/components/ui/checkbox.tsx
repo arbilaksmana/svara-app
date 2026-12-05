@@ -2,7 +2,10 @@
 
 import * as React from "react"
 import { cn } from "@/lib/utils"
-import { CheckIcon } from "lucide-react"
+import { Check } from "runeicons-react/icons/Check"
+import { withIconClass } from "../rune-icon"
+
+const CheckIcon = withIconClass(Check)
 import { Checkbox as CheckboxPrimitive } from "radix-ui"
 import { Label } from "./label"
 

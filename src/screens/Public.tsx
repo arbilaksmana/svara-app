@@ -526,14 +526,8 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
   const fixedOrgId = orgId && orgPrivacyActive && orgPrivacyResolved ? orgId : null;
 
   return (
-    <Shell kind={isCreator ? 'creator' : 'public'} title={title} subtitle={subtitle} chromeless={!isCreator}>
-      <div className={isCreator ? undefined : "mx-auto w-full max-w-[1200px] px-4 py-6 lg:px-6 lg:py-8"}>
-        {!isCreator && (
-          <div className="mb-6 flex flex-col gap-2">
-            <h1 className="text-h1 font-bold text-ink wrap-break-word">{title}</h1>
-            <p className="max-w-[70ch] text-body text-ink-muted">{subtitle}</p>
-          </div>
-        )}
+    <Shell kind={isCreator ? 'creator' : 'public'} title={title} subtitle={subtitle}>
+      <div>
         <StateView routeId={routeId} state={state}>
           <div className="grid gap-6 lg:grid-cols-[1fr_260px]">
             <div className="flex flex-col gap-6">

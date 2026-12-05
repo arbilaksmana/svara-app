@@ -224,10 +224,11 @@ test('UIX-14: semua select, textarea, dan input di src memakai token batas denga
   assert.ok(inputRatio >= 3, `Batas input di atas canvas hanya ${inputRatio.toFixed(2)}:1 (butuh ≥ 3:1)`);
 });
 
-test('UIX-15: anotasi langkah di landing memakai token teks dengan kontras ≥ 4,5:1', () => {
+test('UIX-15: label langkah alur kerja di landing memakai token teks dengan kontras ≥ 4,5:1', () => {
   const html = render(createElement(HomePage));
-  const annotations = [...html.matchAll(/<span\b[^>]*>(?:LANGKAH (?:<!-- -->)?\d|0\d)<\/span>/g)].map(([span]) => span);
-  assert.equal(annotations.length, 8, 'Landing harus memuat nomor kemampuan 01–04 dan LANGKAH 1–4');
+  // Format label mengikuti keputusan owner: "1. Susun" (anotasi "LANGKAH n" sudah dihapus).
+  const annotations = [...html.matchAll(/<span\b[^>]*>\d\. [^<]+<\/span>/g)].map(([span]) => span);
+  assert.equal(annotations.length, 4, 'Landing harus memuat label langkah 1–4 berformat "1. Susun"');
   for (const span of annotations) {
     const text = colorToken(span, 'text');
     assert.ok(text, `Anotasi harus memakai token warna teks: ${span}`);
@@ -248,7 +249,7 @@ test('UIX-16: judul halaman di shell boleh patah baris agar tidak terpotong pada
 test('UIX-16: heading landing dan halaman masuk boleh patah baris pada teks 200%', () => {
   const headings = [render(createElement(HomePage)), render(createElement(LoginPage), '/auth/login')]
     .flatMap((html) => [...html.matchAll(/<h[12]\b[^>]*>/g)].map(([tag]) => tag));
-  assert.equal(headings.length, 8, 'Landing (h1 + 6 h2) dan halaman masuk (h1) harus diperiksa');
+  assert.equal(headings.length, 7, 'Landing (h1 + 5 h2) dan halaman masuk (h1) harus diperiksa');
   for (const tag of headings) {
     assert.ok(classes(tag).some((name) => WRAPS.test(name)), `Heading harus memakai overflow-wrap: ${tag}`);
   }
