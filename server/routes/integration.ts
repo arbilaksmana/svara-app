@@ -658,6 +658,19 @@ integrationRouter.get('/integration/v1/surveys/:id/assignments/:assignmentId', a
       'SELECT id, submitted_at, version_id FROM responses WHERE assignment_id = ? LIMIT 1',
       assignment.id,
     );
+    await insertIntegrationAudit(
+      credential.consumer,
+      'Baca status penugasan',
+      `${survey.id} · assignment ${assignment.id}`,
+      'berhasil',
+      credential.scope.organization_id ?? survey.organization_id,
+      {
+        assignment_id: assignment.id,
+        invitation_status: invitation?.status ?? 'none',
+        submitted: Boolean(response),
+        response_id: response?.id ?? null,
+      },
+    );
     // `invitation_status` = status baris undangan terbaru; 'none' bila assignment tidak punya undangan.
     // `answered_version_id` = versi respons; dengan assignment tidak dipin versi, versi ini bisa
     // berbeda dari assignment.version_id setelah republish + upgrade.

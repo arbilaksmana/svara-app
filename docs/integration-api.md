@@ -33,7 +33,7 @@ Satu token memiliki tepat satu cakupan:
 
 Token boleh memiliki `expires_at`. Survei di luar cakupan dijawab **persis sama** dengan survei yang tidak ada: `404 not_found`. Pada endpoint daftar, survei di luar cakupan tidak muncul sama sekali. Kontrak ini sengaja membuat keberadaan survei lintas-cakupan tidak dapat dibedakan.
 
-Kredensial tidak diterbitkan self-service. Mitra meminta kredensial kepada administrator Svara pada organisasi/deployment yang mengelola integrasi, dengan menyebutkan nama consumer, cakupan yang dibutuhkan, dan masa berlaku yang diminta. Administrator kemudian menerbitkan token dari server yang memiliki akses database:
+Kredensial tidak diterbitkan self-service. Mitra meminta kredensial kepada administrator Svara pada organisasi/deployment yang mengelola integrasi, dengan menyebutkan nama consumer, cakupan yang dibutuhkan, dan masa berlaku yang diminta. Super admin menerbitkan token dari seksi Kredensial integrasi di `/admin/integration`, atau menjalankan perintah berikut dari server yang memiliki akses database:
 
 ```bash
 pnpm integration:issue -- --consumer modul-15-paud --organization org_smk --expires 2027-01-01T00:00:00Z
@@ -42,6 +42,8 @@ pnpm integration:issue -- --consumer modul-13-becraft --survey s_demo1
 ```
 
 `--consumer` wajib (1-120 karakter), dan tepat satu dari `--organization` atau `--survey` wajib dipilih. `--expires` opsional; tanggal `YYYY-MM-DD` berarti akhir hari UTC, sedangkan tanggal-waktu harus memiliki zona waktu dan berada di masa depan. Token mentah dicetak sekali; salin langsung ke secret manager konsumen.
+
+Token dapat dicabut kapan saja dari `/admin/integration`; pencabutan berlaku seketika — permintaan berikutnya dengan token itu dijawab `401` dan tercatat dalam audit.
 
 ## Rate limit
 
