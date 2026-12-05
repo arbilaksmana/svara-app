@@ -861,6 +861,56 @@ surveysRouter.post('/surveys/:id/archive', async (req: AuthedRequest, res: Respo
   }
 });
 
+/**
+ * Hapus draf yang belum pernah terbit. Baris turunan ikut terhapus lewat ON DELETE CASCADE;
+ * survei yang pernah punya jejak responden atau publikasi tidak boleh hilang tanpa jejak.
+ */
+surveysRouter.delete('/surveys/:id', async (req: AuthedRequest, res: Response) => {
+  try {
+    if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    const survey = await requireManageSurvey(req.account, req.params.id);
+    await withTx(async () => {
+      // Kunci baris survei agar publish yang bersamaan tidak dapat menambah versi terbit di tengah penghapusan.
+      await get('SELECT id FROM surveys WHERE id = ? FOR UPDATE', survey.id);
+      const everPublished = await get<{ id: string }>(
+        'SELECT id FROM survey_versions WHERE survey_id = ? AND published_at IS NOT NULL LIMIT 1',
+        survey.id,
+      );
+      if (everPublished) {
+        fail(409, 'survey_not_deletable', 'Survei yang pernah terbit tidak dapat dihapus. Arsipkan survei untuk menyembunyikannya dari daftar.');
+      }
+      for (const table of ['responses', 'invitations', 'assignments', 'public_links', 'consent_records']) {
+        const row = await get<{ id: string }>(`SELECT id FROM ${table} WHERE survey_id = ? LIMIT 1`, survey.id);
+        if (row) {
+          fail(409, 'survey_not_deletable', 'Survei yang sudah memiliki data responden atau tautan tidak dapat dihapus. Arsipkan survei untuk menyembunyikannya dari daftar.');
+        }
+      }
+      await run('DELETE FROM surveys WHERE id = ?', survey.id);
+    });
+    await audit(req, 'Hapus draf survei', `${survey.id} · ${survey.title}`, 'berhasil');
+    res.status(204).end();
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+/**
+ * Pulihkan survei arsip menjadi closed. Versi tetap ditutup dan tautan dengan closed_reason
+ * 'archived' tidak dihidupkan kembali; creator dapat mengubah isi lalu menerbitkan versi baru.
+ */
+surveysRouter.post('/surveys/:id/restore', async (req: AuthedRequest, res: Response) => {
+  try {
+    if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    const survey = await requireManageSurvey(req.account, req.params.id);
+    if (survey.status !== 'archived') fail(409, 'survey_not_archived', 'Hanya survei yang diarsipkan yang dapat dipulihkan.');
+    await run('UPDATE surveys SET status = ?, updated_at = ? WHERE id = ?', 'closed', nowIso(), survey.id);
+    await audit(req, 'Pulihkan survei', survey.id, 'berhasil');
+    res.json({ data: await detailFor(survey.id) });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 surveysRouter.post('/surveys/:id/invitations', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');

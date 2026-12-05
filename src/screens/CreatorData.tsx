@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Copy } from 'runeicons-react/icons/Copy';
 import { Eye } from 'runeicons-react/icons/Eye';
@@ -24,6 +25,7 @@ import { Input as UiInput } from '../components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorButton, CreatorCard, CreatorConfirmDialog, CreatorDivider, CreatorLabel, CreatorPanel, CreatorSectionTitle, IconActionButton, IconActionLink, ProfileField } from './creator-ui';
 import { useScreenState } from '../lib/state';
+import { surveyNeverPublished } from './CreatorCore';
 import { ROUTES } from '../lib/routes';
 import type { ConsentRequired } from '../lib/types';
 import { findSurvey, versionsFor, questionsFor, publishedVersionFor } from '../lib/fixtures/surveys';
@@ -45,6 +47,8 @@ import {
   surveyNoticeOf,
   surveyProfileOf,
   useStore,
+  deleteDraftSurvey,
+  restoreSurvey,
 } from '../lib/store';
 import { MissingSurvey, SurveyNav, inaccessibleSurveySubtitle } from './CreatorCore';
 import { absoluteRespondentUrl, readPublicLinkToken, rememberPublicLinkToken, resolvePublicLinkTokenLinkId, type StoredPublicLinkToken } from '../lib/public-link-token';
@@ -1078,8 +1082,9 @@ export function HistoryPage({ id }: { id: string }) {
   const versionList = versionsFor(id);
   const activeVersion = versionList.find((version) => version.status === 'published');
   const archived = survey?.status === 'archived' || state === 'closed';
-  const [pending, setPending] = useState<'close' | 'archive' | null>(null);
+  const [pending, setPending] = useState<'close' | 'archive' | 'restore' | 'delete' | null>(null);
   const [busy, setBusy] = useState(false);
+  const router = useRouter();
   const versionColumns: ColumnDef<(typeof versionList)[number]>[] = [
     {
       accessorKey: 'number',
@@ -1168,13 +1173,31 @@ export function HistoryPage({ id }: { id: string }) {
             >
               {activeVersion ? `Tutup versi ${activeVersion.number}` : 'Tidak ada versi aktif'}
             </CreatorButton>
-            <CreatorButton
-              variant="danger"
-              disabled={state === 'loading' || archived || busy}
-              onClick={() => setPending('archive')}
-            >
-              {archived ? 'Survei sudah diarsipkan' : 'Arsipkan survei'}
-            </CreatorButton>
+            {archived ? (
+              <CreatorButton
+                disabled={state === 'loading' || busy}
+                onClick={() => setPending('restore')}
+              >
+                Pulihkan survei
+              </CreatorButton>
+            ) : (
+              <CreatorButton
+                variant="danger"
+                disabled={state === 'loading' || busy}
+                onClick={() => setPending('archive')}
+              >
+                Arsipkan survei
+              </CreatorButton>
+            )}
+            {survey && surveyNeverPublished(versionList) && (
+              <CreatorButton
+                variant="danger"
+                disabled={state === 'loading' || busy}
+                onClick={() => setPending('delete')}
+              >
+                Hapus draf
+              </CreatorButton>
+            )}
             <CreatorActionLink to={link(ROUTES.creatorResults(id))} variant="secondary">Lihat hasil per versi</CreatorActionLink>
           </div>
         </div>
@@ -1189,21 +1212,50 @@ export function HistoryPage({ id }: { id: string }) {
       <CreatorConfirmDialog
         open={pending !== null}
         tone="danger"
-        title={pending === 'archive' ? 'Arsipkan survei ini?' : `Tutup versi ${activeVersion?.number ?? ''}?`}
+        title={pending === 'archive'
+          ? 'Arsipkan survei ini?'
+          : pending === 'restore'
+            ? 'Pulihkan survei ini?'
+            : pending === 'delete'
+              ? `Hapus draf “${survey?.title ?? ''}”?`
+              : `Tutup versi ${activeVersion?.number ?? ''}?`}
         detail={pending === 'archive'
-          ? 'Survei ditandai sebagai arsip dan semua tautan publiknya ditutup. Riwayat, respons, dan versi tetap tersimpan. Gunakan filter Arsip di daftar survei untuk menemukannya.'
-          : 'Responden tidak dapat lagi mengirim jawaban ke versi ini. Versi yang sudah ditutup tidak dapat dibuka kembali.'}
-        confirmLabel={pending === 'archive' ? 'Arsipkan survei' : 'Tutup versi'}
+          ? 'Survei disembunyikan dari daftar bawaan dan semua tautan publiknya ditutup. Riwayat, respons, dan versi tetap tersimpan. Pulihkan kapan saja dari filter Arsip.'
+          : pending === 'restore'
+            ? 'Survei kembali berstatus Ditutup dan dapat diubah lalu diterbitkan ulang. Tautan lama tetap tidak aktif.'
+            : pending === 'delete'
+              ? 'Draf dan semua pertanyaannya dihapus permanen dan tidak dapat dipulihkan.'
+              : 'Responden tidak dapat lagi mengirim jawaban ke versi ini. Versi yang sudah ditutup tidak dapat dibuka kembali.'}
+        confirmLabel={pending === 'archive' ? 'Arsipkan survei' : pending === 'restore' ? 'Pulihkan survei' : pending === 'delete' ? 'Hapus draf' : 'Tutup versi'}
         busy={busy}
         onClose={() => setPending(null)}
         onConfirm={() => {
           const action = pending;
           if (!action) return;
           setBusy(true);
-          const request = action === 'archive' ? archiveSurvey(id) : closeVersion(id);
+          const request =
+            action === 'archive'
+              ? archiveSurvey(id)
+              : action === 'restore'
+                ? restoreSurvey(id)
+                : action === 'delete'
+                  ? deleteDraftSurvey(id)
+                  : closeVersion(id);
           void request
             .then(() => {
-              notify(action === 'archive' ? 'Survei diarsipkan. Riwayat tetap dapat dibaca.' : `Versi ${activeVersion?.number ?? ''} ditutup. Kiriman baru tidak diterima.`);
+              if (action === 'delete') {
+                notify('Draf dihapus.');
+                setPending(null);
+                router.push(link(ROUTES.creator));
+                return;
+              }
+              notify(
+                action === 'archive'
+                  ? 'Survei diarsipkan. Riwayat tetap dapat dibaca.'
+                  : action === 'restore'
+                    ? 'Survei dipulihkan dengan status Ditutup.'
+                    : `Versi ${activeVersion?.number ?? ''} ditutup. Kiriman baru tidak diterima.`,
+              );
               setPending(null);
             })
             .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Tindakan gagal.', 'danger'))

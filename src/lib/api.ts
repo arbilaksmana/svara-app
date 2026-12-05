@@ -281,6 +281,14 @@ export async function duplicateSurvey(id: string): Promise<SurveyDetail> {
   return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/duplicate`, { method: 'POST' });
 }
 
+export async function deleteSurvey(id: string): Promise<void> {
+  await call(`/surveys/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function restoreSurvey(id: string): Promise<SurveyDetail> {
+  return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/restore`, { method: 'POST' });
+}
+
 export async function closeSurvey(id: string): Promise<void> {
   await call(`/surveys/${encodeURIComponent(id)}/close`, { method: 'POST' });
 }

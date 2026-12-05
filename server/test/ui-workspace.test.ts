@@ -4,7 +4,16 @@ import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
-import { CreatorListPage, EditorPage, PublishPage, moveQuestionFocusTarget, optionDeleteFocusTarget, questionDeleteFocusTarget, saveSuccessCopy } from '../../src/screens/CreatorCore.tsx';
+import {
+  CreatorListPage,
+  EditorPage,
+  PublishPage,
+  moveQuestionFocusTarget,
+  optionDeleteFocusTarget,
+  questionDeleteFocusTarget,
+  saveSuccessCopy,
+  surveyNeverPublished,
+} from '../../src/screens/CreatorCore.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
@@ -743,4 +752,51 @@ test('PR30 tahap 3: checkbox dan label tabel izin memiliki hit-area memadai', ()
     })), '/admin/accounts');
   assert.match(html, /<button(?=[^>]*id="g_hit_area-read")(?=[^>]*class="[^"]*size-6)[^>]*>/, 'checkbox berukuran minimal 24px');
   assert.match(html, /<label(?=[^>]*for="g_hit_area-read")(?=[^>]*class="[^"]*min-h-11)[^>]*>/, 'label punya hit-area 44px');
+});
+
+test('AUDIT-M2-03: arsip tersembunyi bawaan, aksi hapus draf di daftar, dan pulihkan di riwayat', async (t) => {
+  assert.equal(surveyNeverPublished([{ published_at: null }, {}]), true, 'draf tanpa versi terbit memenuhi syarat hapus');
+  assert.equal(surveyNeverPublished([{ published_at: '2026-11-03T03:00:00Z' }]), false, 'pernah terbit tidak memenuhi syarat hapus');
+
+  await hydrate(t.mock, {
+    surveys: [
+      survey('s_aktif_m2', { status: 'published', current_version_id: 'v_aktif_m2' }),
+      survey('s_arsip_m2', { status: 'archived' }),
+      survey('s_draf_m2', { status: 'draft' }),
+    ],
+    versions: [
+      version('v_aktif_m2', 's_aktif_m2', { status: 'published', published_at: '2026-11-03T03:00:00Z' }),
+      version('v_draf_m2', 's_draf_m2', { status: 'draft', published_at: null }),
+    ],
+  });
+
+  const list = render(createElement(CreatorListPage), '/creator');
+  assert.match(list, /Survei s_aktif_m2/, 'survei aktif tampil pada filter bawaan');
+  assert.match(list, /Survei s_draf_m2/, 'draf tampil pada filter bawaan');
+  assert.doesNotMatch(list, /Survei s_arsip_m2/, 'survei arsip tersembunyi pada filter bawaan');
+  assert.match(list, /aria-label="Hapus draf Survei s_draf_m2"/, 'draf murni punya aksi hapus dengan nama aksesibel berjudul');
+  assert.doesNotMatch(list, /Hapus draf Survei s_aktif_m2/, 'survei yang pernah terbit tidak menampilkan aksi hapus');
+
+  await hydrate(t.mock, {
+    surveys: [survey('s_arsip_saja', { status: 'archived' })],
+    versions: [],
+  });
+  const empty = render(createElement(CreatorListPage), '/creator');
+  assert.match(empty, /Pilih filter Arsip untuk melihatnya/, 'empty state mengarahkan ke filter Arsip saat semua tersembunyi');
+
+  await hydrate(t.mock, {
+    surveys: [survey('s_arsip_m2', { status: 'archived' })],
+    versions: [version('v_arsip_m2', 's_arsip_m2', { status: 'closed', published_at: '2026-11-03T03:00:00Z', closed_at: '2026-11-05T03:00:00Z' })],
+  });
+  const archivedHistory = render(createElement(HistoryPage, { id: 's_arsip_m2' }), '/creator/surveys/s_arsip_m2/history');
+  assert.match(archivedHistory, /Pulihkan survei/, 'riwayat arsip menawarkan pemulihan');
+  assert.doesNotMatch(archivedHistory, />Arsipkan survei</, 'tombol arsip tidak lagi ditampilkan untuk survei terarsip');
+  assert.doesNotMatch(archivedHistory, />Hapus draf</, 'survei yang pernah terbit tidak menawarkan hapus draf di riwayat');
+
+  await hydrate(t.mock, {
+    surveys: [survey('s_draf_m2', { status: 'draft' })],
+    versions: [version('v_draf_m2', 's_draf_m2', { status: 'draft', published_at: null })],
+  });
+  const draftHistory = render(createElement(HistoryPage, { id: 's_draf_m2' }), '/creator/surveys/s_draf_m2/history');
+  assert.match(draftHistory, />Hapus draf</, 'riwayat draf murni menawarkan hapus draf');
 });

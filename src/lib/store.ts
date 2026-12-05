@@ -446,6 +446,16 @@ export async function revokeInvitation(invitationId: string): Promise<void> {
   await refreshAfterWrite();
 }
 
+export async function deleteDraftSurvey(surveyId: string): Promise<void> {
+  await api.deleteSurvey(surveyId);
+  await refreshAfterWrite();
+}
+
+export async function restoreSurvey(surveyId: string): Promise<void> {
+  await api.restoreSurvey(surveyId);
+  await refreshAfterWrite();
+}
+
 export async function closeVersion(surveyId: string): Promise<void> {
   await api.closeSurvey(surveyId);
   await refreshAfterWrite();

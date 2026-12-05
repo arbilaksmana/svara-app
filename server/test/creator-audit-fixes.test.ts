@@ -340,3 +340,68 @@ test('AUDIT-M-01: pembuatan survei dibatasi 30 per jam per akun dan berbagi embe
   const duplicated = await request('/surveys/s_demo1/duplicate', 'POST', undefined, { Cookie: creator });
   assert.equal(duplicated.status, 429, 'duplikat berbagi ember yang sama');
 });
+
+test('AUDIT-M2-01: hapus draf yang belum pernah terbit beserta turunannya', async () => {
+  const creator = await session('creator.a@svara.local');
+  const created = await data<{ survey: { id: string } }>(creator, '/surveys', 'POST', { title: 'Draf hapus uji' });
+  const draftId = created.survey.id;
+  await data(creator, `/surveys/${draftId}`, 'PUT', surveyPayload('Draf hapus uji', 'Pertanyaan satu'));
+  const before = await all<{ id: string }>('SELECT q.id FROM questions q JOIN survey_versions v ON v.id = q.version_id WHERE v.survey_id = ?', draftId);
+  assert.ok(before.length > 0, 'draf uji punya pertanyaan agar cascade turunan teruji');
+
+  const removed = await request(`/surveys/${draftId}`, 'DELETE', undefined, { Cookie: creator });
+  assert.equal(removed.status, 204, removed.text);
+  const gone = await request(`/surveys/${draftId}`, 'GET', undefined, { Cookie: creator });
+  assert.equal(gone.status, 404, 'survei tidak lagi dapat dibaca');
+  const leftovers = await all<{ id: string }>('SELECT id FROM survey_versions WHERE survey_id = ?', draftId);
+  assert.equal(leftovers.length, 0, 'versi ikut terhapus');
+
+  const published = await createPublished(creator, 'Survei terbit tidak dapat dihapus uji');
+  const conflict = await request(`/surveys/${published.id}`, 'DELETE', undefined, { Cookie: creator });
+  assert.equal(conflict.status, 409, conflict.text);
+  assert.equal(conflict.json.code, 'survey_not_deletable');
+  assert.match(conflict.json.error ?? '', /Arsipkan/);
+
+  const otherDraft = await data<{ survey: { id: string } }>(creator, '/surveys', 'POST', { title: 'Draf milik creator a' });
+  const stranger = await session('creator.b@svara.local');
+  const forbidden = await request(`/surveys/${otherDraft.survey.id}`, 'DELETE', undefined, { Cookie: stranger });
+  assert.equal(forbidden.status, 403, 'akun lain tidak boleh menghapus');
+
+  const admin = await session('admin@svara.local');
+  const grant = await request('/admin/grants/u_petugas', 'PUT', { grants: [{ survey_id: otherDraft.survey.id, purpose: 'Uji izin hapus' }] }, { Cookie: admin });
+  assert.equal(grant.status, 200, grant.text);
+  const officer = await session('officer@svara.local');
+  const officerDelete = await request(`/surveys/${otherDraft.survey.id}`, 'DELETE', undefined, { Cookie: officer });
+  assert.equal(officerDelete.status, 403, 'pemegang grant baca tidak boleh menghapus');
+});
+
+test('AUDIT-M2-02: pulihkan arsip mengembalikan status closed tanpa menghidupkan tautan lama', async () => {
+  const creator = await session('creator.a@svara.local');
+  const survey = await createPublished(creator, 'Survei pulihkan arsip uji');
+  await data(creator, `/surveys/${survey.id}/archive`, 'POST');
+
+  const restored = await request(`/surveys/${survey.id}/restore`, 'POST', undefined, { Cookie: creator });
+  assert.equal(restored.status, 200, restored.text);
+  const afterRestore = await detail(creator, survey.id);
+  assert.equal(afterRestore.survey.status, 'closed', 'arsip yang dipulihkan menjadi closed');
+
+  const oldToken = survey.published.publicLink.token;
+  assert.ok(oldToken);
+  const context = await request(`/public/surveys/${oldToken}`);
+  assert.equal((context.json.data as { state: string }).state, 'closed', 'tautan lama tetap mati setelah pulih');
+  const linkRow = afterRestore.publicLinks.find((link) => link.version_id === survey.published.version.id);
+  assert.equal(linkRow?.closed_reason, 'archived', 'alasan arsip tidak dihapus diam-diam');
+
+  const changed = { ...survey.payload, questions: [likert('KP01', 'Label setelah pemulihan.'), survey.payload.questions[1]!] };
+  await data(creator, `/surveys/${survey.id}`, 'PUT', changed);
+  const republished = await request(`/surveys/${survey.id}/publish`, 'POST', undefined, { Cookie: creator });
+  assert.equal(republished.status, 200, 'survei yang dipulihkan dapat diterbitkan ulang seperti survei ditutup');
+
+  const activeSurvey = await createPublished(creator, 'Survei aktif tidak dapat dipulihkan uji');
+  const conflict = await request(`/surveys/${activeSurvey.id}/restore`, 'POST', undefined, { Cookie: creator });
+  assert.equal(conflict.status, 409, conflict.text);
+
+  const stranger = await session('creator.b@svara.local');
+  const forbidden = await request(`/surveys/${survey.id}/restore`, 'POST', undefined, { Cookie: stranger });
+  assert.equal(forbidden.status, 403, 'akun lain tidak boleh memulihkan');
+});

@@ -40,7 +40,17 @@ import { NavigationGuardProvider } from '../lib/navigation-guard';
 import { absoluteRespondentUrl, rememberPublicLinkToken } from '../lib/public-link-token';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../lib/editor-sync';
 import { ShortTextAnswer } from './Respondent';
-import { allPublicLinks, canManageAs, createSurvey, duplicateVersion, publishVersion, saveDraft, surveyProfileOf, useStore } from '../lib/store';
+import {
+  allPublicLinks,
+  canManageAs,
+  createSurvey,
+  duplicateVersion,
+  publishVersion,
+  saveDraft,
+  surveyProfileOf,
+  useStore,
+  deleteDraftSurvey,
+} from '../lib/store';
 
 const STATUS_VARIANT = {
   draft: 'secondary',
@@ -163,6 +173,11 @@ export function SurveyNav({ id }: { id: string }) {
 
 /* ---------------- Daftar survei ---------------- */
 
+/** Draf dapat dihapus permanen hanya bila survei tidak pernah punya versi terbit. */
+export function surveyNeverPublished(versionList: ReadonlyArray<{ published_at?: string | null }>): boolean {
+  return versionList.every((version) => !version.published_at);
+}
+
 export function CreatorListPage() {
   const { state, link } = useScreenState('creator-list');
   const router = useRouter();
@@ -170,7 +185,7 @@ export function CreatorListPage() {
   const { revision, session } = useStore();
   void revision;
   const [query, setQuery] = useState('');
-  const [filter, setFilter] = useState<'semua' | 'draft' | 'published' | 'closed' | 'archived'>('semua');
+  const [filter, setFilter] = useState<'aktif' | 'semua' | 'draft' | 'published' | 'closed' | 'archived'>('aktif');
   const [scopeChoice, setScopeChoice] = useState<SurveyScope | null>(null);
   const [busy, setBusy] = useState(false);
   const [duplicating, setDuplicating] = useState<string | null>(null);
@@ -181,7 +196,18 @@ export function CreatorListPage() {
       ? 'Lingkup organisasi: admin organisasi ikut mengelola dan melihat hasil.'
       : 'Lingkup individu: hanya Anda yang mengelola; admin organisasi tidak melihatnya.';
   const visible = surveys;
-  const rows = visible.filter((s) => filter === 'semua' || s.status === filter);
+  const rows = visible.filter((s) => {
+    if (filter === 'semua') return true;
+    if (filter === 'aktif') return s.status !== 'archived';
+    return s.status === filter;
+  });
+  const listEmptyMessage =
+    filter === 'aktif' && visible.some((s) => s.status === 'archived') && rows.length === 0
+      ? 'Semua survei disembunyikan sebagai arsip. Pilih filter Arsip untuk melihatnya.'
+      : 'Tidak ada survei yang cocok.';
+  const [deleteTarget, setDeleteTarget] = useState<(typeof visible)[number] | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const listFocusRef = useRef<HTMLDivElement | null>(null);
   const hasSearchMatch = rows.some((s) => query.trim() === '' || s.title.toLowerCase().includes(query.trim().toLowerCase()));
 
   const columns: ColumnDef<(typeof visible)[number]>[] = [
@@ -248,6 +274,15 @@ export function CreatorListPage() {
                     .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Survei gagal disalin.', 'danger'))
                     .finally(() => setDuplicating(null));
                 }}
+              />
+            )}
+            {canManage && surveyNeverPublished(versionsFor(s.id)) && (
+              <IconActionButton
+                label={`Hapus draf ${s.title}`}
+                icon={Trash2}
+                danger
+                disabled={deleting || duplicating !== null}
+                onClick={() => setDeleteTarget(s)}
               />
             )}
           </div>
@@ -342,11 +377,19 @@ export function CreatorListPage() {
 
           {rows.length === 0 ? (
             <EmptyState
-              title={filter === 'semua' ? 'Belum memiliki survei' : 'Tidak ada survei pada status ini'}
+              title={
+                visible.length === 0
+                  ? 'Belum memiliki survei'
+                  : filter === 'aktif' && visible.every((s) => s.status === 'archived')
+                    ? 'Semua survei tersembunyi sebagai arsip'
+                    : 'Tidak ada survei pada status ini'
+              }
             >
-              {filter === 'semua'
+              {visible.length === 0
                 ? 'Buat draf pertama untuk mulai menyusun pertanyaan dan skala.'
-                : 'Ubah filter status untuk melihat survei lain.'}
+                : filter === 'aktif' && visible.every((s) => s.status === 'archived')
+                  ? 'Pilih filter Arsip untuk melihatnya.'
+                  : 'Ubah filter status untuk melihat survei lain.'}
             </EmptyState>
           ) : query.trim() !== '' && !hasSearchMatch ? (
             <div className="rounded-lg border border-dashed border-border bg-muted/40 p-6">
@@ -362,7 +405,7 @@ export function CreatorListPage() {
                 columns={columns}
                 data={rows}
                 caption="Daftar survei yang dapat Anda kelola atau baca"
-                emptyMessage="Tidak ada survei yang cocok."
+                emptyMessage={listEmptyMessage}
                 title="Survei"
                 compact
                 filter={query}
@@ -375,17 +418,41 @@ export function CreatorListPage() {
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="semua">Semua</SelectItem>
+                      <SelectItem value="aktif">Aktif</SelectItem>
                       <SelectItem value="draft">Draf</SelectItem>
                       <SelectItem value="published">Terbit</SelectItem>
                       <SelectItem value="closed">Ditutup</SelectItem>
                       <SelectItem value="archived">Arsip</SelectItem>
+                      <SelectItem value="semua">Semua</SelectItem>
                     </SelectContent>
                   </Select>
                 )}
               />
             </TooltipProvider>
           )}
+          <div ref={listFocusRef} tabIndex={-1} aria-label="Daftar survei" className="outline-none" />
+          <CreatorConfirmDialog
+            open={deleteTarget !== null}
+            tone="danger"
+            busy={deleting}
+            title={deleteTarget ? `Hapus draf “${deleteTarget.title}”?` : 'Hapus draf?'}
+            detail="Draf dan semua pertanyaannya dihapus permanen dan tidak dapat dipulihkan. Riwayat ini tidak dapat dikembalikan."
+            confirmLabel="Hapus draf"
+            cancelLabel="Batal"
+            onClose={() => setDeleteTarget(null)}
+            onConfirm={() => {
+              if (!deleteTarget) return;
+              setDeleting(true);
+              void deleteDraftSurvey(deleteTarget.id)
+                .then(() => {
+                  notify('Draf dihapus.');
+                  setDeleteTarget(null);
+                  window.setTimeout(() => listFocusRef.current?.focus(), 0);
+                })
+                .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Draf gagal dihapus.', 'danger'))
+                .finally(() => setDeleting(false));
+            }}
+          />
         </div>
       </StateView>
     </Shell>
