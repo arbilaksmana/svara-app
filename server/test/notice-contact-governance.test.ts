@@ -170,10 +170,10 @@ test('UIX-08: kanal kontak pengantar = data_request_contact organisasi, bukan sa
 
     const ctx = (await request('/public/surveys/pl_demoTautanUmum1A')).json.data as PublicContextData;
     const html = render(
-      createElement(respondent.IntroView, { token: 'pl_demoTautanUmum1A', ctx, attempt: 'none', onChoose: () => {}, reload: () => {} }),
+      createElement(respondent.IntroView, { token: 'pl_demoTautanUmum1A', ctx, attempt: 'none', onChoose: () => { }, reload: () => { } }),
       '/s/pl_demoTautanUmum1A',
     );
-    const contactRow = /<dt[^>]*>Kontak<\/dt>[\s\S]*?<\/dd>/.exec(html)?.[0];
+    const contactRow = /<dt[^>]*>Hak dan kontak Anda<\/dt>[\s\S]*?<\/dd>/.exec(html)?.[0];
     assert.ok(contactRow, 'baris Kontak pada pemberitahuan harus dirender');
     assert.match(contactRow, /href="mailto:dpo@smk-nusantara\.test"/, 'kontak organisasi dirender sebagai mailto');
     assert.doesNotMatch(contactRow, /privasi@organisasi\.contoh/, 'alamat salinan notice tidak boleh dipakai');
