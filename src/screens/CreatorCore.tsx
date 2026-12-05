@@ -67,6 +67,10 @@ const QUESTION_TYPE_OPTIONS = [
   { value: 'short_text', label: 'Isian singkat', icon: TextCursorInput },
 ] as const;
 
+export function inaccessibleSurveySubtitle(survey: unknown): string {
+  return survey ? 'Akses hanya baca.' : 'Survei tidak ditemukan.';
+}
+
 export function MissingSurvey() {
   const { revision } = useStore();
   void revision;
@@ -497,7 +501,7 @@ export function EditorPage({ id }: { id: string }) {
 
   if (!survey || !canManage) {
     return (
-      <Shell kind="creator" title="Editor instrumen" subtitle="Survei tidak ditemukan.">
+      <Shell kind="creator" title="Editor instrumen" subtitle={inaccessibleSurveySubtitle(survey)}>
         <MissingSurvey />
       </Shell>
     );
@@ -1026,7 +1030,7 @@ export function PreviewPage({ id }: { id: string }) {
 
   if (!survey || !canManage) {
     return (
-      <Shell kind="creator" title="Pratinjau tampilan responden" subtitle="Survei tidak ditemukan.">
+      <Shell kind="creator" title="Pratinjau tampilan responden" subtitle={inaccessibleSurveySubtitle(survey)}>
         <MissingSurvey />
       </Shell>
     );
@@ -1156,7 +1160,7 @@ export function PublishPage({ id }: { id: string }) {
 
   if (!survey || !canManage) {
     return (
-      <Shell kind="creator" title="Publikasi versi" subtitle="Survei tidak ditemukan.">
+      <Shell kind="creator" title="Publikasi versi" subtitle={inaccessibleSurveySubtitle(survey)}>
         <MissingSurvey />
       </Shell>
     );

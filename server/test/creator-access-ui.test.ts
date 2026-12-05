@@ -88,4 +88,5 @@ test('AUDIT-12: pemegang izin baca mendapat pesan akses baca dan tautan hasil', 
   assert.match(html, /Anda hanya memiliki akses baca ke survei ini/);
   assert.match(html, /href="\/creator\/surveys\/s_granted\/results"/);
   assert.doesNotMatch(html, /Survei tidak ada dalam cakupan akun Anda/);
+  assert.doesNotMatch(html, /Survei tidak ditemukan\./, 'subtitle halaman kelola tidak boleh kontradiktif');
 });

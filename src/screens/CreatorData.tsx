@@ -46,7 +46,7 @@ import {
   surveyProfileOf,
   useStore,
 } from '../lib/store';
-import { MissingSurvey, SurveyNav } from './CreatorCore';
+import { MissingSurvey, SurveyNav, inaccessibleSurveySubtitle } from './CreatorCore';
 import { readPublicLinkToken, rememberPublicLinkToken } from '../lib/public-link-token';
 import {
   COLLECTION_MODE_LABEL,
@@ -358,7 +358,7 @@ export function SharePage({ id }: { id: string }) {
 
   if (!survey || !canManage) {
     return (
-      <Shell kind="creator" title="Bagikan survei" subtitle="Survei tidak ditemukan.">
+      <Shell kind="creator" title="Bagikan survei" subtitle={inaccessibleSurveySubtitle(survey)}>
         <MissingSurvey />
       </Shell>
     );
@@ -642,7 +642,7 @@ export function ResultsPage({ id }: { id: string }) {
 
   if (!survey) {
     return (
-      <Shell kind="creator" title="Hasil per versi" subtitle="Survei tidak ditemukan.">
+      <Shell kind="creator" title="Hasil per versi" subtitle={inaccessibleSurveySubtitle(survey)}>
         <MissingSurvey />
       </Shell>
     );
@@ -987,7 +987,7 @@ export function SettingsPage({ id }: { id: string }) {
 
   if (!survey || !canManage) {
     return (
-      <Shell kind="creator" title="Pengaturan dan pemberitahuan" subtitle="Survei tidak ditemukan.">
+      <Shell kind="creator" title="Pengaturan dan pemberitahuan" subtitle={inaccessibleSurveySubtitle(survey)}>
         <MissingSurvey />
       </Shell>
     );
@@ -1152,7 +1152,7 @@ export function HistoryPage({ id }: { id: string }) {
 
   if (!survey || !canManage) {
     return (
-      <Shell kind="creator" title="Riwayat versi" subtitle="Survei tidak ditemukan.">
+      <Shell kind="creator" title="Riwayat versi" subtitle={inaccessibleSurveySubtitle(survey)}>
         <MissingSurvey />
       </Shell>
     );
