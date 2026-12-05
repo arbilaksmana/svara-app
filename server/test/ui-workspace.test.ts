@@ -13,6 +13,7 @@ import {
   questionDeleteFocusTarget,
   saveSuccessCopy,
   surveyNeverPublished,
+  PreviewPage,
 } from '../../src/screens/CreatorCore.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
@@ -24,6 +25,7 @@ import { ToastProvider } from '../../src/components/Toast.tsx';
 import * as store from '../../src/lib/store.ts';
 import type { BootstrapData, DataRequest } from '../../src/lib/api.ts';
 import type { AccessGrant, Account, OrgAuditRow, OrgInvitation, OrgMember, OrgProfile, PublicLink, Survey, SurveyVersion } from '../../src/lib/types.ts';
+import { safeLoginNext } from '../../src/lib/routes.ts';
 import { countDirtyGrantDrafts, mergeGrantDrafts, newGrantScopeProblem, serverGrantPermissions } from '../../src/lib/grant-drafts.ts';
 import { crossBorderTransferText, effectiveGrantAccess, isCrossOrgGrant } from '../../src/lib/access-insights.ts';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../../src/lib/editor-sync.ts';
@@ -799,4 +801,56 @@ test('AUDIT-M2-03: arsip tersembunyi bawaan, aksi hapus draf di daftar, dan puli
   });
   const draftHistory = render(createElement(HistoryPage, { id: 's_draf_m2' }), '/creator/surveys/s_draf_m2/history');
   assert.match(draftHistory, />Hapus draf</, 'riwayat draf murni menawarkan hapus draf');
+});
+
+test('AUDIT-M3-01: sanitasi tujuan next sesudah login mencegah open redirect', () => {
+  // Kasus aman diteruskan apa adanya, termasuk query.
+  assert.equal(safeLoginNext('/creator/surveys/s_demo1/edit', 'creator'), '/creator/surveys/s_demo1/edit');
+  assert.equal(safeLoginNext('/creator?state=success', 'creator'), '/creator?state=success');
+  assert.equal(safeLoginNext('/admin/accounts', 'super_admin'), '/admin/accounts');
+  assert.equal(safeLoginNext('/creator/org', 'org_admin'), '/creator/org');
+  // Open redirect ditolak.
+  assert.equal(safeLoginNext('//evil.com', 'creator'), null, 'double slash');
+  assert.equal(safeLoginNext('https://evil.com', 'creator'), null, 'skema absolut');
+  assert.equal(safeLoginNext('/\\evil', 'creator'), null, 'backslash');
+  assert.equal(safeLoginNext('evil.com', 'creator'), null, 'tanpa garis miring');
+  assert.equal(safeLoginNext('', 'creator'), null);
+  assert.equal(safeLoginNext(null, 'creator'), null);
+  // Rute peran lain ditolak.
+  assert.equal(safeLoginNext('/admin/accounts', 'creator'), null, 'creator tidak ke area admin');
+  assert.equal(safeLoginNext('/creator', 'super_admin'), null, 'super_admin tidak ke area creator');
+  // Prefix palsu tidak lolos.
+  assert.equal(safeLoginNext('/creatorpalsu', 'creator'), null, 'awalan tanpa batas segmen');
+  // Panjang berlebih ditolak.
+  assert.equal(safeLoginNext('/creator/' + 'x'.repeat(300), 'creator'), null, 'panjang berlebih');
+});
+
+test('AUDIT-M3-02: pratinjau memuat pengantar responden dan keterangan bukti wajib unggah', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [survey('s_prev_m3', { status: 'draft', consent_required: 'wajib_upload' })],
+    versions: [version('v_prev_m3', 's_prev_m3', { status: 'draft', published_at: null })],
+    surveyNotices: {
+      s_prev_m3: {
+        id: 'ntc_prev', version: '2.1', effective_date: '1 November 2026', purpose: 'Menilai layanan.',
+        data_categories: 'Jawaban survei', module15_usage: 'Tidak diteruskan', retention_text: 'Satu tahun',
+        recipients: 'Pengelola survei', contact: 'dpo@contoh.test', rights: 'Hak akses dan penarikan',
+        child_data_text: 'Bukti pendukung wajib', cross_border_text: 'Tidak ada transfer', source: 'organization',
+      },
+    },
+    surveyProfiles: {
+      s_prev_m3: {
+        id: 'sp_prev', organization_name: 'SMK Pratinjau', organization_type: 'school', policy_url: 'https://contoh.test/p',
+        terms_url: 'https://contoh.test/t', retention_days: 365, data_request_contact: 'dpo@contoh.test',
+        cross_border_transfer: null, source: 'organization',
+      },
+    },
+  });
+  const html = render(createElement(PreviewPage, { id: 's_prev_m3' }), '/creator/surveys/s_prev_m3/preview');
+  assert.match(html, /Langkah pengantar yang dilihat responden/, 'bagian pengantar tampil di atas formulir');
+  assert.match(html, /Penggunaan data Anda/, 'bagian pemberitahuan tampil');
+  assert.match(html, /Pemberitahuan versi 2\.1/, 'versi notice yang berlaku tampil');
+  assert.match(html, /SMK Pratinjau/, 'penyelenggara tampil');
+  assert.match(html, /Wajib diunggah/, 'keterangan bukti pendukung tampil untuk survei wajib_upload');
+  assert.match(html, /Saya sudah membaca pemberitahuan/, 'blok persetujuan tampil');
+  assert.doesNotMatch(html, /type="file"/, 'tidak ada kontrol unggah dalam mode baca saja');
 });

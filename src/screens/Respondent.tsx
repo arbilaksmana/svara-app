@@ -376,6 +376,148 @@ export function UnsentAttemptChoiceView({
   );
 }
 
+
+/** Bagian pemberitahuan penggunaan data pada pengantar responden; dipakai ulang oleh pratinjau creator. */
+export function RespondentNoticeSection({ notice, contact, privacyHref }: { notice: { version: string; effective_date: string; data_categories: string; purpose: string; rights: string; module15_usage: string; retention_text: string; recipients: string; child_data_text: string; cross_border_text: string }; contact: string | null; privacyHref: string }) {
+  return (
+  <section aria-labelledby="survey-notice-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-7">
+    <div className="flex items-start gap-3">
+      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-action-soft text-action">
+        <ShieldCheck aria-hidden="true" className="size-5" />
+      </span>
+      <div className="min-w-0">
+        <h2 id="survey-notice-title" className="text-h3 font-bold text-ink">Penggunaan data Anda</h2>
+        <p className="mt-1 text-caption text-ink-muted">Pemberitahuan versi {notice.version} · berlaku {notice.effective_date}</p>
+      </div>
+    </div>
+    <dl className="mt-5 grid gap-3 sm:grid-cols-2">
+      <div className="min-w-0 rounded-xl bg-n50 p-4">
+        <dt className="text-body-sm font-bold text-ink">Data yang dikumpulkan</dt>
+        <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{notice.data_categories}</dd>
+      </div>
+      <div className="min-w-0 rounded-xl bg-n50 p-4">
+        <dt className="text-body-sm font-bold text-ink">Untuk apa data digunakan</dt>
+        <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{notice.purpose}</dd>
+      </div>
+      <div className="min-w-0 rounded-xl bg-n50 p-4 sm:col-span-2">
+        <dt className="text-body-sm font-bold text-ink">Hak dan kontak Anda</dt>
+        <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">
+          <p>{notice.rights}</p>
+          <p className="mt-2 wrap-anywhere">
+            <ContactChannel contact={contact} empty="Hubungi pengelola survei melalui kanal resmi organisasi." />
+          </p>
+        </dd>
+      </div>
+    </dl>
+    <details className="group mt-4 rounded-xl border border-n200">
+      <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 py-3 text-body-sm font-bold text-action [&::-webkit-details-marker]:hidden">
+        Lihat rincian penggunaan data
+        <ChevronDown aria-hidden="true" className="size-4 shrink-0 group-open:rotate-180" />
+      </summary>
+      <dl className="divide-y divide-n200 border-t border-n200 px-4">
+        {[
+          ['Penerusan data ke pihak lain', notice.module15_usage],
+          ['Masa simpan data', notice.retention_text],
+          ['Penerima data', notice.recipients],
+          ['Persetujuan dengan bukti pendukung', notice.child_data_text],
+          ['Transfer lintas negara', notice.cross_border_text],
+        ].map(([term, detail]) => (
+          <div key={term} className="py-3">
+            <dt className="text-body-sm font-bold text-ink">{term}</dt>
+            <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{detail}</dd>
+          </div>
+        ))}
+      </dl>
+    </details>
+    <RespondentPolicyLinks privacyHref={privacyHref} />
+  </section>
+  );
+}
+
+/** Label pernyataan kelayakan pada blok persetujuan; satu sumber untuk responden dan pratinjau. */
+export function consentEligibilityLabel(isInvitation: boolean): string {
+  return isInvitation ? 'Saya adalah penerima undangan survei ini.' : 'Saya termasuk peserta yang dituju oleh survei ini.';
+}
+
+/** Label persetujuan utama; satu sumber untuk responden dan pratinjau. */
+export const CONSENT_MAIN_LABEL = 'Saya sudah membaca pemberitahuan dan setuju jawaban saya digunakan untuk tujuan survei ini.';
+
+/**
+ * Pratinjau baca-saja langkah pengantar sebagaimana dilihat responden: penyelenggara, pemberitahuan
+ * penggunaan data, dan blok persetujuan nonaktif. Tidak ada unggah maupun pencatatan persetujuan.
+ */
+export function RespondentIntroPreview({
+  title,
+  purpose,
+  organizer,
+  organizationScoped,
+  objectLabel,
+  notice,
+  contact,
+  guardianRequired,
+  privacyHref,
+}: {
+  title: string;
+  purpose: string;
+  organizer: string | null;
+  organizationScoped: boolean;
+  objectLabel: string;
+  notice: Parameters<typeof RespondentNoticeSection>[0]['notice'];
+  contact: string | null;
+  guardianRequired: boolean;
+  privacyHref: string;
+}) {
+  return (
+    <div className="flex flex-col gap-5 sm:gap-6">
+      <section aria-label="Kartu pengantar" className="rounded-2xl border border-action-subtle bg-linear-to-br from-action-soft via-n0 to-n0 p-5 sm:p-8">
+        <p className="wrap-break-word text-h2 font-bold text-ink">{title}</p>
+        {purpose.trim() && <p className="mt-3 max-w-[58ch] wrap-break-word text-body text-ink-muted">{purpose}</p>}
+        <dl className="mt-5 grid gap-x-6 gap-y-4 border-t border-action-subtle pt-4 text-body-sm sm:grid-cols-2">
+          {organizer && (
+            <div className="min-w-0">
+              <dt className="text-caption font-bold text-ink-muted">{organizationScoped ? 'Penyelenggara' : 'Pengendali data'}</dt>
+              <dd className="mt-0.5 wrap-break-word font-semibold text-ink">{organizer}</dd>
+            </div>
+          )}
+          {guardianRequired && (
+            <div className="min-w-0">
+              <dt className="text-caption font-bold text-ink-muted">Bukti pendukung</dt>
+              <dd className="mt-0.5 wrap-break-word font-semibold text-ink">Wajib diunggah</dd>
+            </div>
+          )}
+          {objectLabel.trim() && (
+            <div className="min-w-0">
+              <dt className="text-caption font-bold text-ink-muted">Objek survei</dt>
+              <dd className="mt-0.5 wrap-break-word font-semibold text-ink">{objectLabel}</dd>
+            </div>
+          )}
+        </dl>
+      </section>
+      <RespondentNoticeSection notice={notice} contact={contact} privacyHref={privacyHref} />
+      <section aria-label="Persetujuan" className="overflow-hidden rounded-2xl border border-n200 bg-n0">
+        <div className="flex flex-col gap-4 p-5 sm:p-7">
+          <p className="text-h3 font-bold text-ink">Persetujuan</p>
+          <div className="grid gap-2">
+            {[consentEligibilityLabel(false), CONSENT_MAIN_LABEL].map((label) => (
+              <div key={label} className="rounded-xl border border-n200 px-3 py-1.5">
+                <span className="flex min-h-[44px] items-center gap-2 text-body-sm text-ink-muted">
+                  <input type="checkbox" disabled aria-hidden="true" tabIndex={-1} className="size-5" />
+                  {label}
+                </span>
+              </div>
+            ))}
+          </div>
+          {guardianRequired && (
+            <p className="rounded-xl bg-n50 px-4 py-3 text-body-sm text-ink-muted">
+              Responden diminta mengunggah bukti pendukung persetujuan sebelum melanjutkan.
+            </p>
+          )}
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export function IntroView({
   token,
   ctx,
@@ -491,57 +633,7 @@ export function IntroView({
             {effectiveState === 'success' && <SuccessBanner title="Persetujuan tercatat">Lanjutkan ke formulir.</SuccessBanner>}
             {effectiveState === 'validation' && <Banner tone="warning" title="Persetujuan belum lengkap">Lengkapi konfirmasi dan persetujuan di bawah.</Banner>}
 
-            <section aria-labelledby="survey-notice-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-7">
-              <div className="flex items-start gap-3">
-                <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-action-soft text-action">
-                  <ShieldCheck aria-hidden="true" className="size-5" />
-                </span>
-                <div className="min-w-0">
-                  <h2 id="survey-notice-title" className="text-h3 font-bold text-ink">Penggunaan data Anda</h2>
-                  <p className="mt-1 text-caption text-ink-muted">Pemberitahuan versi {notice.version} · berlaku {notice.effective_date}</p>
-                </div>
-              </div>
-              <dl className="mt-5 grid gap-3 sm:grid-cols-2">
-                <div className="min-w-0 rounded-xl bg-n50 p-4">
-                  <dt className="text-body-sm font-bold text-ink">Data yang dikumpulkan</dt>
-                  <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{notice.data_categories}</dd>
-                </div>
-                <div className="min-w-0 rounded-xl bg-n50 p-4">
-                  <dt className="text-body-sm font-bold text-ink">Untuk apa data digunakan</dt>
-                  <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{notice.purpose}</dd>
-                </div>
-                <div className="min-w-0 rounded-xl bg-n50 p-4 sm:col-span-2">
-                  <dt className="text-body-sm font-bold text-ink">Hak dan kontak Anda</dt>
-                  <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">
-                    <p>{notice.rights}</p>
-                    <p className="mt-2 wrap-anywhere">
-                      <ContactChannel contact={profileContact} empty="Hubungi pengelola survei melalui kanal resmi organisasi." />
-                    </p>
-                  </dd>
-                </div>
-              </dl>
-              <details className="group mt-4 rounded-xl border border-n200">
-                <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 py-3 text-body-sm font-bold text-action [&::-webkit-details-marker]:hidden">
-                  Lihat rincian penggunaan data
-                  <ChevronDown aria-hidden="true" className="size-4 shrink-0 group-open:rotate-180" />
-                </summary>
-                <dl className="divide-y divide-n200 border-t border-n200 px-4">
-                  {[
-                    ['Penerusan data ke pihak lain', notice.module15_usage],
-                    ['Masa simpan data', notice.retention_text],
-                    ['Penerima data', notice.recipients],
-                    ['Persetujuan dengan bukti pendukung', notice.child_data_text],
-                    ['Transfer lintas negara', notice.cross_border_text],
-                  ].map(([term, detail]) => (
-                    <div key={term} className="py-3">
-                      <dt className="text-body-sm font-bold text-ink">{term}</dt>
-                      <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{detail}</dd>
-                    </div>
-                  ))}
-                </dl>
-              </details>
-              <RespondentPolicyLinks privacyHref={privacyHref} />
-            </section>
+<RespondentNoticeSection notice={notice} contact={profileContact} privacyHref={privacyHref} />
             {!blocked && (choosing ? (
               <UnsentAttemptChoice
                 token={token}
@@ -563,7 +655,7 @@ export function IntroView({
                     <div className="rounded-xl border border-n200 px-3 py-1.5 has-[:checked]:border-action-subtle has-[:checked]:bg-action-soft/45">
                       <Checkbox
                         id="consent-kelayakan"
-                        label={invitation ? 'Saya adalah penerima undangan survei ini.' : 'Saya termasuk peserta yang dituju oleh survei ini.'}
+                        label={consentEligibilityLabel(Boolean(invitation))}
                         checked={eligibility}
                         onChange={setEligibility}
                       />
@@ -571,7 +663,7 @@ export function IntroView({
                     <div className="rounded-xl border border-n200 px-3 py-1.5 has-[:checked]:border-action-subtle has-[:checked]:bg-action-soft/45">
                       <Checkbox
                         id="consent-utama"
-                        label="Saya sudah membaca pemberitahuan dan setuju jawaban saya digunakan untuk tujuan survei ini."
+                        label={CONSENT_MAIN_LABEL}
                         checked={consent}
                         onChange={setConsent}
                       />

@@ -87,6 +87,20 @@ export function homeForRole(role: HomeRole | null | undefined): string {
   return ROUTES.creator;
 }
 
+/**
+ * Tujuan `next` sesudah login. Hanya path relatif satu garis miring (menolak "//host", skema,
+ * dan backslash) dengan panjang wajar, dan harus berada di area kerja peran akun yang masuk;
+ * selain itu pemanggil jatuh ke homeForRole sehingga tidak ada open redirect.
+ */
+export function safeLoginNext(next: string | null | undefined, role: 'super_admin' | 'admin' | 'org_admin' | 'creator'): string | null {
+  if (!next || next.length > 200) return null;
+  if (!next.startsWith('/') || next.startsWith('//') || next.includes('\\')) return null;
+  const pathOnly = next.split('?')[0]!.split('#')[0]!;
+  const prefixes: readonly string[] =
+    role === 'super_admin' || role === 'admin' ? ['/admin'] : role === 'org_admin' ? ['/admin/org', '/creator'] : ['/creator'];
+  return prefixes.some((prefix) => pathOnly === prefix || pathOnly.startsWith(`${prefix}/`)) ? next : null;
+}
+
 /** Simpan ?state= saat berpindah halaman agar satu skenario bisa diikuti. */
 export function withState(to: string, state: string | null): string {
   if (!state || state === 'default') return to;

@@ -30,7 +30,8 @@ import { TooltipProvider } from '../components/ui/tooltip';
 import { withIconClass } from '../components/rune-icon';
 import { CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorButton, CreatorCard, CreatorConfirmDialog, CreatorDivider, CreatorLabel, CreatorMuted, CreatorPanel, CreatorSectionTitle, IconActionButton, IconActionLink } from './creator-ui';
 import { useScreenState } from '../lib/state';
-import { ROUTES } from '../lib/routes';
+import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
+import { RespondentIntroPreview } from './Respondent';
 import { findSurvey, questionsFor, optionsFor, surveys, versionsFor, editorVersionFor, draftVersionFor, publishedVersionFor } from '../lib/fixtures/surveys';
 import { formatWIB } from '../lib/summary';
 import { CONSENT_REQUIRED_LABEL, STATUS_LABEL } from '../lib/labels';
@@ -50,6 +51,7 @@ import {
   surveyProfileOf,
   useStore,
   deleteDraftSurvey,
+  surveyNoticeOf,
 } from '../lib/store';
 
 const STATUS_VARIANT = {
@@ -436,7 +438,7 @@ export function CreatorListPage() {
             tone="danger"
             busy={deleting}
             title={deleteTarget ? `Hapus draf “${deleteTarget.title}”?` : 'Hapus draf?'}
-            detail="Draf dan semua pertanyaannya dihapus permanen dan tidak dapat dipulihkan. Riwayat ini tidak dapat dikembalikan."
+            detail="Draf dan semua pertanyaannya dihapus permanen dan tidak dapat dipulihkan."
             confirmLabel="Hapus draf"
             cancelLabel="Batal"
             onClose={() => setDeleteTarget(null)}
@@ -1195,6 +1197,31 @@ export function PreviewPage({ id }: { id: string }) {
           {state === 'validation' && <ValidationSummary items={['Pada simulasi ini satu item wajib belum berlabel.', 'Periksa nilai opsi sebelum publikasi.']} />}
           {state === 'success' && <SuccessBanner title="Pratinjau selesai">Lanjutkan ke publikasi untuk menerbitkan versi.</SuccessBanner>}
 
+          {(() => {
+            const notice = surveyNoticeOf(id);
+            const profile = surveyProfileOf(id);
+            if (!notice) return null;
+            return (
+              <CreatorCard className="flex flex-col gap-4">
+                <div>
+                  <CreatorSectionTitle>Langkah pengantar yang dilihat responden</CreatorSectionTitle>
+                  <p className="mt-1 text-body-sm text-ink-muted">Baca saja: persetujuan tidak dapat dicatat dari pratinjau.</p>
+                </div>
+                <CreatorDivider />
+                <RespondentIntroPreview
+                  title={survey.title}
+                  purpose={survey.purpose}
+                  organizer={profile?.organization_name ?? null}
+                  organizationScoped={Boolean(survey.organization_id)}
+                  objectLabel={survey.object_label}
+                  notice={notice}
+                  contact={profile?.data_request_contact ?? null}
+                  guardianRequired={survey.consent_required === 'wajib_upload'}
+                  privacyHref={survey.organization_id ? privacyRouteForOrganization(survey.organization_id) : ROUTES.privacy}
+                />
+              </CreatorCard>
+            );
+          })()}
           <CreatorCard className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
