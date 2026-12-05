@@ -11,7 +11,7 @@ import { ROUTES, homeForRole, privacyRouteForOrganization } from '../lib/routes'
 import { allowNavigation, confirmIfDirty, useNavigationGuard } from '../lib/navigation-guard';
 import { signOut, useStore } from '../lib/store';
 import { activeNavTo, navPath, type NavEntry } from '../lib/nav';
-import { AdminShell, OrgAdminShell } from './AdminSidebar';
+import { AdminShell, CreatorShell, OrgAdminShell } from './AdminSidebar';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
 
 type ShellKind = 'public' | 'creator' | 'admin' | 'respondent';
@@ -447,7 +447,7 @@ export function Shell({
   const activePath = kind === 'respondent' ? ROUTES.home : sidebarActiveTo ?? pathname;
   // Chrome baru untuk seluruh halaman super admin: peran 'admin' (super_admin sudah dinormalisasi
   // di store) DAN path salah satu halaman platform/operasional. org_admin memakai chrome yang sama
-  // pada halaman organisasi dengan navigasi sendiri; creator dan responden tetap memakai chrome lama.
+  // pada halaman organisasi dengan navigasi sendiri.
   // Hanya `session` (hasil bootstrap), bukan `activeSession` (memakai sesi mock saat request
   // /auth/me awal masih berjalan): sidebar tidak boleh berganti bentuk setelah bootstrap selesai.
   // Selama bootstrap belum selesai (`ready` false) chrome admin langsung dipakai agar sidebar tidak
@@ -464,6 +464,22 @@ export function Shell({
       ((ORG_CHROME_PATHS.has(workspacePath) && (!ready || session?.role === 'org_admin')) ||
         (ready && session?.role === 'org_admin' && workspacePath.startsWith(`${ROUTES.creator}/surveys/`))),
   );
+
+  if (!chromeless && kind === 'creator' && !usesOrgChrome && (!ready || session?.role === 'creator')) {
+    return (
+      <CreatorShell
+        pathname={pathname}
+        title={title}
+        subtitle={subtitle}
+        hideHeading={hideHeading}
+        mainRef={mainRef}
+        bottomInset={bottomInset}
+        privacyHref={effectivePrivacyHref}
+      >
+        {children}
+      </CreatorShell>
+    );
+  }
 
   if (!chromeless && (usesAdminChrome || usesOrgChrome)) {
     return usesOrgChrome ? (
