@@ -17,6 +17,7 @@ import type { BootstrapData, DataRequest } from '../../src/lib/api.ts';
 import type { AccessGrant, Account, OrgAuditRow, OrgInvitation, OrgMember, OrgProfile, PublicLink, Survey, SurveyVersion } from '../../src/lib/types.ts';
 import { countDirtyGrantDrafts, mergeGrantDrafts, newGrantScopeProblem, serverGrantPermissions } from '../../src/lib/grant-drafts.ts';
 import { crossBorderTransferText, effectiveGrantAccess, isCrossOrgGrant } from '../../src/lib/access-insights.ts';
+import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../../src/lib/editor-sync.ts';
 import { surveys, versions } from '../../src/lib/fixtures/surveys.ts';
 
 const unexpectedNavigation = () => { throw new Error('Render tidak boleh melakukan navigasi'); };
@@ -379,11 +380,7 @@ test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bu
   assert.match(list, /14 November 2026 pukul 16\.00 WIB/);
 
   const share = render(createElement(SharePage, { id: 's_tanggal' }), '/creator/surveys/s_tanggal/share');
-  assert.match(share, /aria-label="Hari"/);
-  assert.match(share, /aria-label="Bulan"/);
-  assert.match(share, /aria-label="Tahun"/);
-  assert.match(share, /aria-label="Buka pemilih tanggal"/);
-  assert.doesNotMatch(share, /aria-label="(?:Day|Month|Year|Show date picker)/);
+  assert.match(share, /type="date"/, 'pemilih tanggal memakai input date native browser');
   assert.match(share, /sticky right-0/, 'kolom aksi tautan umum tetap terjangkau di layar sempit');
   const invitation = row(share, 'UND-TANGGAL');
   assert.doesNotMatch(invitation, ISO_DATE, 'Tabel undangan tidak boleh menampilkan tanggal ISO');
@@ -399,6 +396,28 @@ test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bu
   assert.doesNotMatch(first, ISO_DATE, 'Riwayat versi tidak boleh menampilkan tanggal ISO');
   assert.match(first, /3 November 2026 pukul 10\.00 WIB/);
   assert.match(first, /10 November 2026 pukul 12\.30 WIB/);
+});
+
+test('AUDIT-06: sinkronisasi kode hanya mengisi kode kosong milik pertanyaan payload', () => {
+  const generated = generatedQuestionCodeMap(
+    [
+      { key: 'q-kosong', code: '' },
+      { key: 'q-terisi', code: 'KODE_KETIK' },
+    ],
+    [{ code: '' }, { code: 'KODE_KETIK' }],
+    [{ code: 'Q02' }, { code: 'Q99' }],
+  );
+  assert.deepEqual([...generated.entries()], [['q-kosong', 'Q02']], 'hanya kode yang kosong saat payload dikirim yang disinkronkan');
+  const result = applyGeneratedQuestionCodes([
+    { key: 'q-baru', code: '' },
+    { key: 'q-kosong', code: '' },
+    { key: 'q-terisi', code: 'KODE_KETIK' },
+  ], generated);
+  assert.deepEqual(result.map((question) => [question.key, question.code]), [
+    ['q-baru', ''],
+    ['q-kosong', 'Q02'],
+    ['q-terisi', 'KODE_KETIK'],
+  ], 'pertanyaan baru/berpindah tidak tertimpa dan ketikan pengguna dipertahankan');
 });
 
 test('AUDIT-01: label akses hasil menjelaskan pemegang izin, bukan pemilik survei', async (t) => {

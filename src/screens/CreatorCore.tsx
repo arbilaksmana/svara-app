@@ -38,6 +38,7 @@ import { useToast } from '../components/Toast';
 import { ApiError, previewSurveyChange, type SurveyPayload, type SurveyScope } from '../lib/api';
 import { NavigationGuardProvider } from '../lib/navigation-guard';
 import { rememberPublicLinkToken } from '../lib/public-link-token';
+import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../lib/editor-sync';
 import { ShortTextAnswer } from './Respondent';
 import { allPublicLinks, canManageAs, createSurvey, duplicateVersion, publishVersion, saveDraft, surveyProfileOf, useStore } from '../lib/store';
 
@@ -453,10 +454,15 @@ export function EditorPage({ id }: { id: string }) {
   const [attempted, setAttempted] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [pendingDelete, setPendingDelete] = useState<PendingDelete | null>(null);
-  const [pendingSave, setPendingSave] = useState<{ payload: SurveyPayload; affectedResponses: number } | null>(null);
+  const [pendingSave, setPendingSave] = useState<{ payload: SurveyPayload; savedQuestions: EditableQuestion[]; affectedResponses: number } | null>(null);
   const saveTriggerRef = useRef<HTMLButtonElement | null>(null);
   const baselineRef = useRef<string | null>(null);
+  const latestEditorStateRef = useRef({ title, purpose, instructions, editorQuestions });
   const snapshot = JSON.stringify({ title, purpose, instructions, editorQuestions });
+
+  useEffect(() => {
+    latestEditorStateRef.current = { title, purpose, instructions, editorQuestions };
+  }, [title, purpose, instructions, editorQuestions]);
 
   useEffect(() => {
     if (baselineRef.current === null) {
@@ -551,32 +557,27 @@ export function EditorPage({ id }: { id: string }) {
     });
   };
 
-  const persistDraft = async (payload: SurveyPayload) => {
+  const persistDraft = async (payload: SurveyPayload, savedQuestionsSnapshot: EditableQuestion[]) => {
     const at = await saveDraft(id, payload);
-    const freshSurvey = findSurvey(id);
     const freshVersion = editorVersionFor(id);
-    const nextTitle = freshSurvey?.title ?? payload.title;
-    const nextPurpose = freshSurvey?.purpose ?? payload.purpose;
-    const nextInstructions = freshSurvey?.instructions ?? payload.instructions;
-    const syncedQuestions = freshVersion
-      ? editableQuestionsFor(freshVersion.id, {}, id).map((question, index) => {
-          const previous = editorQuestions[index];
-          return {
-            ...question,
-            key: previous?.key ?? question.key,
-            options: question.options.map((option, optionIndex) => ({
-              ...option,
-              key: previous?.options[optionIndex]?.key ?? option.key,
-            })),
-          };
-        })
-      : editorQuestions;
-    setTitle(nextTitle);
-    setPurpose(nextPurpose);
-    setInstructions(nextInstructions);
-    setEditorQuestions(syncedQuestions);
-    baselineRef.current = JSON.stringify({ title: nextTitle, purpose: nextPurpose, instructions: nextInstructions, editorQuestions: syncedQuestions });
-    setDirty(false);
+    const serverQuestions = freshVersion ? questionsFor(freshVersion.id) : [];
+    const generatedCodes = generatedQuestionCodeMap(savedQuestionsSnapshot, payload.questions, serverQuestions);
+    const savedQuestions = applyGeneratedQuestionCodes(savedQuestionsSnapshot, generatedCodes);
+    setEditorQuestions((current) => applyGeneratedQuestionCodes(current, generatedCodes));
+    baselineRef.current = JSON.stringify({
+      title: payload.title,
+      purpose: payload.purpose,
+      instructions: payload.instructions,
+      editorQuestions: savedQuestions,
+    });
+    const latest = latestEditorStateRef.current;
+    const latestSnapshot = JSON.stringify({
+      title: latest.title,
+      purpose: latest.purpose,
+      instructions: latest.instructions,
+      editorQuestions: applyGeneratedQuestionCodes(latest.editorQuestions, generatedCodes),
+    });
+    setDirty(latestSnapshot !== baselineRef.current);
     setSaved(at);
     setPendingSave(null);
     notify('Draf berhasil disimpan.');
@@ -611,8 +612,8 @@ export function EditorPage({ id }: { id: string }) {
       purpose,
       object_label: survey.object_label,
       instructions,
-      questions: editorQuestions.map((question, index) => ({
-        code: question.code.trim() || `Q${String(index + 1).padStart(2, '0')}`,
+      questions: editorQuestions.map((question) => ({
+        code: question.code.trim(),
         type: question.type,
         required: question.required,
         section: question.section.trim() || 'Bagian 1',
@@ -633,10 +634,10 @@ export function EditorPage({ id }: { id: string }) {
       .then(async ({ instrumentChange }) => {
         if (instrumentChange.changed && instrumentChange.affectedResponses > 0) {
           saveTriggerRef.current = trigger;
-          setPendingSave({ payload, affectedResponses: instrumentChange.affectedResponses });
+          setPendingSave({ payload, savedQuestions: editorQuestions, affectedResponses: instrumentChange.affectedResponses });
           return;
         }
-        await persistDraft(payload);
+        await persistDraft(payload, editorQuestions);
       })
       .catch(reportSaveError)
       .finally(() => setBusy(false));
@@ -984,7 +985,7 @@ export function EditorPage({ id }: { id: string }) {
           if (!pendingSave) return;
           setSaveError(null);
           setBusy(true);
-          void persistDraft(pendingSave.payload)
+          void persistDraft(pendingSave.payload, pendingSave.savedQuestions)
             .catch(reportSaveError)
             .finally(() => setBusy(false));
         }}

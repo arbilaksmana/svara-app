@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Copy } from 'runeicons-react/icons/Copy';
 import { Eye } from 'runeicons-react/icons/Eye';
@@ -68,97 +68,6 @@ const VERSION_STATUS_VARIANT = {
   closed: 'warning',
   archived: 'outline',
 } as const;
-
-interface DateInputAria {
-  id: string;
-  'aria-describedby': string | undefined;
-  'aria-invalid': boolean;
-  'aria-required': true | undefined;
-}
-
-function IndonesianDateInput({ aria, value, onChange }: { aria: DateInputAria; value: string; onChange: (value: string) => void }) {
-  const nativeRef = useRef<HTMLInputElement | null>(null);
-  const partsFromValue = (next: string) => {
-    const [year = '', month = '', day = ''] = next.split('-');
-    return { day, month, year };
-  };
-  const [parts, setParts] = useState(() => partsFromValue(value));
-
-  useEffect(() => setParts(partsFromValue(value)), [value]);
-
-  const update = (patch: Partial<typeof parts>) => {
-    const next = { ...parts, ...patch };
-    setParts(next);
-    if (next.day === '' && next.month === '' && next.year === '') {
-      onChange('');
-      return;
-    }
-    if (/^\d{1,2}$/.test(next.day) && /^\d{1,2}$/.test(next.month) && /^\d{4}$/.test(next.year)) {
-      onChange(`${next.year}-${next.month.padStart(2, '0')}-${next.day.padStart(2, '0')}`);
-    }
-  };
-
-  const numeric = (value: string) => value.replace(/\D/g, '');
-  const segmentClass = 'w-16 px-2 text-center';
-  return (
-    <div className="flex items-center gap-1">
-      <UiInput
-        {...aria}
-        inputMode="numeric"
-        aria-label="Hari"
-        maxLength={2}
-        value={parts.day}
-        onChange={(event) => update({ day: numeric(event.target.value) })}
-        placeholder="HH"
-        className={segmentClass}
-      />
-      <span aria-hidden="true">/</span>
-      <UiInput
-        inputMode="numeric"
-        aria-label="Bulan"
-        aria-describedby={aria['aria-describedby']}
-        maxLength={2}
-        value={parts.month}
-        onChange={(event) => update({ month: numeric(event.target.value) })}
-        placeholder="BB"
-        className={segmentClass}
-      />
-      <span aria-hidden="true">/</span>
-      <UiInput
-        inputMode="numeric"
-        aria-label="Tahun"
-        aria-describedby={aria['aria-describedby']}
-        maxLength={4}
-        value={parts.year}
-        onChange={(event) => update({ year: numeric(event.target.value) })}
-        placeholder="TTTT"
-        className="w-20 px-2 text-center"
-      />
-      <button
-        type="button"
-        aria-label="Buka pemilih tanggal"
-        className="ml-1 inline-flex min-h-11 items-center rounded-md border border-border px-3 text-body-sm font-bold text-foreground"
-        onClick={() => {
-          const input = nativeRef.current;
-          if (!input) return;
-          if (typeof input.showPicker === 'function') input.showPicker();
-          else input.click();
-        }}
-      >
-        Pilih
-      </button>
-      <input
-        ref={nativeRef}
-        type="date"
-        tabIndex={-1}
-        aria-hidden="true"
-        className="sr-only"
-        value={value}
-        onChange={(event) => onChange(event.target.value)}
-      />
-    </div>
-  );
-}
 
 /* ---------------- Bagikan ---------------- */
 
@@ -454,7 +363,7 @@ export function SharePage({ id }: { id: string }) {
                 {(aria) => <UiInput {...aria} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Nama kelas atau kelompok" />}
               </Field>
               <Field id="kedaluwarsa-baru" label="Berlaku sampai" hint="Kode tidak berlaku setelah tanggal ini.">
-                {(aria) => <IndonesianDateInput aria={aria} value={expiresAt} onChange={setExpiresAt} />}
+                {(aria) => <UiInput {...aria} type="date" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />}
               </Field>
             </div>
             <div className="flex flex-wrap gap-3">

@@ -191,7 +191,6 @@ function invitationExpiresAt(raw: unknown): string | null {
   return new Date(at).toISOString();
 }
 
-
 async function versionRows(surveyId: string): Promise<VersionDbRow[]> {
   return all<VersionDbRow>('SELECT * FROM survey_versions WHERE survey_id = ? ORDER BY number', surveyId);
 }
