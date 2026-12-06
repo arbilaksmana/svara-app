@@ -1,6 +1,7 @@
 import { all, get, nowIso } from './db.ts';
 import { DATA_REQUEST_COLUMNS } from './data-requests.ts';
 import { redactAuditRow, type AccountRow } from './security.ts';
+import { decryptLinkToken } from './link-token-crypto.ts';
 import { integrationEventsPage, type IntegrationEventRecord } from './integration-events-page.ts';
 import {
   accessibleSurveys,
@@ -91,6 +92,7 @@ interface PublicLinkRow {
   survey_id: string;
   version_id: string;
   token_hash: string;
+  token_ciphertext?: string | null;
   label: string;
   status: string;
   closed_reason: string | null;
@@ -318,11 +320,12 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
             : row.status === 'active' && version?.status === 'closed'
               ? 'closed'
               : row.status;
-        // SEC-10: token mentah tidak lagi dikirim ke browser; token hanya keluar sekali pada respons
-        // publish dan dapat dicetak ulang oleh pemegang izin lewat POST /surveys/:id/public-link/token.
-        // URL bertoken tidak dimiliki lagi oleh baris dan hash tidak ikut dikirim: token adalah milik
-        // penerbitan (SEC-10), bukan payload yang dibaca berulang.
-        return { ...row, token: null, token_hash: '', url: null, status };
+        // SEC-10: hash dan ciphertext tidak dikirim. Pengelola survei (satu-satunya penerima bootstrap
+        // ini) mendapat token tautan umum aktif yang dibuka dari ciphertext, agar tautan tetap terlihat
+        // tanpa cetak ulang. Tautan nonaktif dan baris tanpa ciphertext tetap tanpa token.
+        const { token_ciphertext: ciphertext, ...rest } = row;
+        const token = status === 'active' ? decryptLinkToken(ciphertext) : null;
+        return { ...rest, token, token_hash: '', url: token ? `/s/${token}` : null, status };
       })
     : [];
   const assignments = manageableSurveyIds.length

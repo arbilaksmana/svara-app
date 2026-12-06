@@ -58,6 +58,7 @@ const VERSIONS = [
   '029_data_request_tracking.sql',
   '030_integration_token_consumer.sql',
   '031_integration_token_revocation.sql',
+  '032_public_link_token_ciphertext.sql',
 ];
 
 test('migrasi membuat 31 tabel aplikasi dan mencatat versi', async () => {

@@ -571,7 +571,7 @@ test('SEC-10: /s/:token bentuk yang tidak pernah diterbitkan tidak menyentuh bas
   }
 });
 
-test('SEC-10/BR-10: bootstrap tidak memuat salinan token mentah; tautan publik memakai hash saja', async () => {
+test('SEC-10/BR-10: bootstrap tidak memuat token undangan; tautan umum aktif hanya dari ciphertext untuk pengelola', async () => {
   const creator = await session('creator.a@svara.local');
   const created = await call('/surveys/s_demo1/invitations', {
     method: 'POST',
@@ -593,9 +593,9 @@ test('SEC-10/BR-10: bootstrap tidak memuat salinan token mentah; tautan publik m
   const links = payload.publicLinks.filter((row) => row.survey_id === 's_demo1');
   assert.ok(links.length > 0);
   for (const row of links) {
-    assert.equal(row.token, null, 'bootstrap tidak memuat token tautan umum');
-    assert.equal(row.url, null, 'bootstrap tidak membentuk URL bertoken');
     assert.equal(row.token_hash, '', 'bootstrap tidak mengirim hash token tautan umum');
+    assert.equal(row.url, row.token ? `/s/${row.token}` : null, 'URL hanya dibentuk dari token yang dibuka');
+    if ((row as { status?: string }).status !== 'active') assert.equal(row.token, null, 'tautan nonaktif tidak membawa token');
   }
   const issuedLink = data<{ token: string; url: string }>(
     await call('/surveys/s_demo1/public-link/token', { method: 'POST', cookie: creator }),
@@ -603,6 +603,11 @@ test('SEC-10/BR-10: bootstrap tidak memuat salinan token mentah; tautan publik m
   // Token hanya keluar pada respons cetak ulang; path `/s/<token>` membandingkan hash saja.
   assert.equal((await call(`/public/surveys/${issuedLink.token}`)).status, 200, issuedLink.url);
   assert.equal((await call(`/public/surveys/${issuedLink.token}x`)).status, 404);
+  const afterReissue = data<{ publicLinks: Array<{ survey_id: string; status: string; token?: string | null }> }>(await call('/bootstrap', { cookie: creator }));
+  const activeLinks = afterReissue.publicLinks.filter((row) => row.survey_id === 's_demo1' && row.status === 'active');
+  assert.deepEqual(activeLinks.map((row) => row.token), [issuedLink.token], 'pengelola melihat tautan umum aktif tanpa cetak ulang');
+  const raw = (await sql<{ token_ciphertext: string | null }>("SELECT token_ciphertext FROM public_links WHERE survey_id = $1 AND status = 'active'", ['s_demo1'])).rows[0];
+  assert.ok(raw?.token_ciphertext && !raw.token_ciphertext.includes(issuedLink.token), 'basis data menyimpan ciphertext, bukan token mentah');
 
   // Super admin tidak lagi menerima seluruh grant berisi grantor.
   const admin = await session('admin@svara.local');
