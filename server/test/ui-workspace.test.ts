@@ -16,7 +16,7 @@ import {
   PreviewPage,
 } from '../../src/screens/CreatorCore.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
-import { payloadFor as susunPayloadFor, SusunPage, versionChipsFor } from '../../src/screens/CreatorSusun.tsx';
+import { payloadFor as susunPayloadFor, SusunPage, versionChipsFor, withPositionalValues } from '../../src/screens/CreatorSusun.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
@@ -691,6 +691,15 @@ test('SUSUN-SAVE-01: flush save serial menunggu edit yang terjadi selama save ak
   await Promise.all([firstFlush, publishFlush]);
   assert.deepEqual(calls, ['edit-1', 'edit-2'], 'edit kedua disimpan dalam antrean yang sama sebelum flush publish selesai');
   assert.equal(saver.hasUnsaved(), false, 'save pertama tidak boleh menandai edit kedua sebagai tersimpan');
+});
+
+test('SUSUN-OPT-01: nilai opsi mengikuti posisi sesudah opsi dihapus lalu ditambah', () => {
+  const scale = [1, 2, 3, 4, 5].map((value) => ({ key: `o${value}`, label: `L${value}`, value }));
+  const afterDelete = withPositionalValues(scale.filter((option) => option.key !== 'o1'));
+  assert.deepEqual(afterDelete.map((option) => option.value), [1, 2, 3, 4]);
+  assert.deepEqual(afterDelete.map((option) => option.label), ['L2', 'L3', 'L4', 'L5']);
+  const afterAdd = withPositionalValues([...afterDelete, { key: 'o6', label: 'Opsi 5', value: 0 }]);
+  assert.deepEqual(afterAdd.map((option) => option.value), [1, 2, 3, 4, 5]);
 });
 
 test('SUSUN-CHIP-01: chip versi hanya memasangkan Terbit vN dan Draf vN+1 yang benar-benar ada', () => {

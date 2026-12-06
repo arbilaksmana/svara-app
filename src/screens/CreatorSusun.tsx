@@ -56,6 +56,10 @@ function nextKey(prefix: string) {
   return `${prefix}-${Date.now().toString(36)}-${keySequence}`;
 }
 
+export function withPositionalValues<T extends { value: number | null }>(options: T[]): T[] {
+  return options.map((option, index) => ({ ...option, value: index + 1 }));
+}
+
 function defaultQuestion(section: string, type: QuestionType): EditQuestion {
   const config = QUESTION_TYPE_CONFIG[type];
   return {
@@ -378,10 +382,10 @@ export function SusunPage({ id }: { id: string }) {
                         <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={(option) => (
                           <InlineOptionInput value={option.label} align={QUESTION_TYPE_CONFIG[question.type].optionAlign} ariaLabel={`Label opsi pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />
                         )} renderOptionSuffix={(option) => isSelected && question.options.length > 2 ? (
-                          <button type="button" aria-label="Hapus opsi" className="rounded p-1 text-n400 hover:text-danger" onClick={(event) => { event.stopPropagation(); mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: item.options.filter((candidate) => candidate.key !== option.id) } : item) })); }}><XIcon className="size-3.5" /></button>
+                          <button type="button" aria-label="Hapus opsi" className="rounded p-1 text-n400 hover:text-danger" onClick={(event) => { event.stopPropagation(); mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues(item.options.filter((candidate) => candidate.key !== option.id)) } : item) })); }}><XIcon className="size-3.5" /></button>
                         ) : null} />
                       )}
-                      {isSelected && question.type !== 'short_text' && <div className="mt-2"><CreatorButton variant="ghost" className="min-h-10 px-3" onClick={() => mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: [...item.options, { key: nextKey('o'), label: `Opsi ${item.options.length + 1}`, value: item.options.length + 1 }] } : item) }))}><PlusIcon className="size-4" /> Tambah opsi</CreatorButton></div>}
+                      {isSelected && question.type !== 'short_text' && <div className="mt-2"><CreatorButton variant="ghost" className="min-h-10 px-3" onClick={() => mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues([...item.options, { key: nextKey('o'), label: `Opsi ${item.options.length + 1}`, value: 0 }]) } : item) }))}><PlusIcon className="size-4" /> Tambah opsi</CreatorButton></div>}
                       {isSelected && (
                         <div className="mt-4 border-t border-n200 pt-4" onClick={(event) => event.stopPropagation()}>
                           <div className="grid gap-3 sm:grid-cols-3">
