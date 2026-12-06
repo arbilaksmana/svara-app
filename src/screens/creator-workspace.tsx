@@ -185,7 +185,7 @@ function WorkspaceTabLink({ to, active, children }: { to: string; active: boolea
   );
 }
 
-export function SurveyWorkspaceTabs({ id, activeTab }: { id: string; activeTab: SurveyWorkspaceTab }) {
+export function SurveyWorkspaceTabs({ id, activeTab }: { id: string; activeTab?: SurveyWorkspaceTab }) {
   const { revision, session } = useStore();
   void revision;
   const survey = findSurvey(id);
@@ -222,7 +222,7 @@ export function SurveyWorkspaceChrome({
   onPublished,
 }: {
   id: string;
-  activeTab: SurveyWorkspaceTab;
+  activeTab?: SurveyWorkspaceTab;
   draft?: EditDraft;
   onTitleChange?: (value: string) => void;
   saveState?: SaveState;

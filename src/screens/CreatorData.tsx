@@ -50,7 +50,7 @@ import {
   deleteDraftSurvey,
   restoreSurvey,
 } from '../lib/store';
-import { MissingSurvey, SurveyNav, inaccessibleSurveySubtitle } from './CreatorCore';
+import { MissingSurvey, inaccessibleSurveySubtitle } from './CreatorCore';
 import { SurveyWorkspaceChrome } from './creator-workspace';
 import { absoluteRespondentUrl, readPublicLinkToken, rememberPublicLinkToken, resolvePublicLinkTokenLinkId, type StoredPublicLinkToken } from '../lib/public-link-token';
 import { publicLinkEffectiveState } from '../lib/public-links';
@@ -958,15 +958,15 @@ export function SettingsPage({ id }: { id: string }) {
   }
 
   return (
-    <Shell kind="creator" title="Pengaturan dan pemberitahuan" subtitle="Kelola pemberitahuan, retensi, dan hak akses hasil untuk survei ini.">
+    <Shell kind="creator" title="Ruang kerja survei">
+      <SurveyWorkspaceChrome id={id} />
       <StateView
         routeId="creator-settings"
         state={state}
         permissionDetail="Pengaturan hanya dapat diubah pemilik atau admin organisasi survei."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
+          <p className="max-w-[70ch] text-body text-ink-muted">Kelola pemberitahuan, retensi, dan hak akses hasil untuk survei ini.</p>
           {state === 'success' && <SuccessBanner title="Pengaturan tersimpan">Hak akses hasil dan kebutuhan bukti persetujuan diperbarui.</SuccessBanner>}
           {state === 'validation' && <ValidationSummary items={['Kontak permintaan data tidak boleh kosong.', 'Masa retensi harus ditetapkan.']} />}
 
@@ -1124,7 +1124,8 @@ export function HistoryPage({ id }: { id: string }) {
   }
 
   const historyBody = (
-    <Shell kind="creator" title="Riwayat versi" subtitle="Lihat versi yang pernah diterbitkan, tutup penerimaan, atau arsipkan survei.">
+    <Shell kind="creator" title="Ruang kerja survei">
+      <SurveyWorkspaceChrome id={id} />
       <StateView
         routeId="creator-history"
         state={state}
@@ -1132,9 +1133,8 @@ export function HistoryPage({ id }: { id: string }) {
         emptyDetail="Versi dibuat saat publikasi pertama."
         permissionDetail="Riwayat hanya dapat dibaca pemilik atau admin organisasi survei."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
+          <p className="max-w-[70ch] text-body text-ink-muted">Lihat versi yang pernah diterbitkan, tutup penerimaan, atau arsipkan survei.</p>
           {state === 'success' && <SuccessBanner title="Status versi diperbarui">Riwayat tetap tersimpan.</SuccessBanner>}
           {state === 'closed' && <CreatorBanner tone="warning" title="Versi lama ditutup">Kiriman baru ditolak; riwayat versi lama tetap dapat dibaca.</CreatorBanner>}
 

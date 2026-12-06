@@ -29,6 +29,7 @@ import { Textarea as UiTextarea } from '../components/ui/textarea';
 import { TooltipProvider } from '../components/ui/tooltip';
 import { withIconClass } from '../components/rune-icon';
 import { CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorButton, CreatorCard, CreatorConfirmDialog, CreatorDivider, CreatorLabel, CreatorMuted, CreatorPanel, CreatorSectionTitle, IconActionButton, IconActionLink } from './creator-ui';
+import { SurveyWorkspaceChrome } from './creator-workspace';
 import { useScreenState } from '../lib/state';
 import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
 import { RespondentIntroPreview } from './Respondent';
@@ -135,37 +136,6 @@ export function MissingSurvey() {
       <p className="mt-2 text-body text-ink-muted">Survei ini tidak ada dalam cakupan akun Anda.</p>
       <div className="mt-4"><CreatorActionLink to={ROUTES.creator}>Kembali ke daftar survei</CreatorActionLink></div>
     </CreatorCard>
-  );
-}
-
-export function SurveyNav({ id }: { id: string }) {
-  const pathname = usePathname() ?? '';
-  const { session } = useStore();
-  const survey = findSurvey(id);
-  const canManage = canManageAs(session, survey);
-  const links = canManage
-    ? [
-        { to: ROUTES.creatorSusun(id), label: 'Susun' },
-        { to: ROUTES.creatorShare(id), label: 'Bagikan' },
-        { to: ROUTES.creatorResults(id), label: 'Hasil' },
-      ]
-    : [{ to: ROUTES.creatorResults(id), label: 'Hasil' }];
-  return (
-    <div className="mb-5">
-      <nav aria-label="Navigasi survei" className="flex flex-wrap gap-1 border-b border-n200 pb-2">
-        {links.map((l) => (
-          <CreatorActionLink
-            key={l.to}
-            to={l.to}
-            variant="ghost"
-            className="px-3 text-body-sm aria-[current=page]:bg-n100 aria-[current=page]:text-action"
-            ariaCurrent={pathname === l.to ? 'page' : undefined}
-          >
-            {l.label}
-          </CreatorActionLink>
-        ))}
-      </nav>
-    </div>
   );
 }
 
@@ -784,7 +754,8 @@ export function EditorPage({ id }: { id: string }) {
   return (
     <>
       <NavigationGuardProvider dirty={dirty} message="Perubahan editor belum disimpan. Tinggalkan halaman ini?">
-        <Shell kind="creator" title="Editor instrumen" subtitle="Susun judul, petunjuk, kode item, dan urutan. Draf tersimpan di server." bottomInset>
+        <Shell kind="creator" title="Ruang kerja survei" bottomInset>
+          <SurveyWorkspaceChrome id={id} />
           <StateView
         routeId="creator-edit"
         state={state}
@@ -793,9 +764,8 @@ export function EditorPage({ id }: { id: string }) {
         emptyAction={<CreatorActionLink to={ROUTES.creatorPublish(id)} variant="secondary">Lihat validasi publikasi</CreatorActionLink>}
         permissionDetail="Hanya pemilik atau admin organisasi survei yang dapat mengubah draf ini."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
+          <p className="max-w-[70ch] text-body text-ink-muted">Susun judul, petunjuk, kode item, dan urutan. Draf tersimpan di server.</p>
 
           {state === 'success' && <SuccessBanner title="Draf disimpan">Perubahan tersimpan dan tetap tersedia saat Anda kembali.</SuccessBanner>}
           {showIssues && issues.length > 0 && (
@@ -1176,7 +1146,8 @@ export function PreviewPage({ id }: { id: string }) {
   }
 
   return (
-    <Shell kind="creator" title="Pratinjau tampilan responden" subtitle="Pratinjau terpisah dari data produksi.">
+    <Shell kind="creator" title="Ruang kerja survei">
+      <SurveyWorkspaceChrome id={id} />
       <StateView
         routeId="creator-preview"
         state={state}
@@ -1184,9 +1155,8 @@ export function PreviewPage({ id }: { id: string }) {
         emptyDetail="Tambahkan pertanyaan pada editor terlebih dahulu."
         permissionDetail="Pratinjau hanya tersedia bagi pemilik atau admin organisasi survei."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
+          <p className="max-w-[70ch] text-body text-ink-muted">Pratinjau terpisah dari data produksi.</p>
           <CreatorBanner tone="info" title="Mode pratinjau">
             Jawaban di sini hanya untuk memeriksa tampilan. Tidak ada yang tercatat sebagai respons.
           </CreatorBanner>
@@ -1331,15 +1301,15 @@ export function PublishPage({ id }: { id: string }) {
   }
 
   return (
-    <Shell kind="creator" title="Publikasi versi" subtitle="Terbitkan versi tetap dan bagikan tautan kepada responden.">
+    <Shell kind="creator" title="Ruang kerja survei">
+      <SurveyWorkspaceChrome id={id} />
       <StateView
         routeId="creator-publish"
         state={state}
         permissionDetail="Publikasi hanya dapat dilakukan pemilik atau admin organisasi survei."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
+          <p className="max-w-[70ch] text-body text-ink-muted">Terbitkan versi tetap dan bagikan tautan kepada responden.</p>
 
           {state === 'success' && (
             <SuccessBanner title="Versi diterbitkan">

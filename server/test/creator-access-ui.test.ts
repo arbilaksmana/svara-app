@@ -4,7 +4,8 @@ import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
-import { CreatorListPage, EditorPage, SurveyNav } from '../../src/screens/CreatorCore.tsx';
+import { CreatorListPage, EditorPage } from '../../src/screens/CreatorCore.tsx';
+import { SurveyWorkspaceTabs } from '../../src/screens/creator-workspace.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import { refreshBootstrap } from '../../src/lib/store.ts';
 import type { BootstrapData } from '../../src/lib/api.ts';
@@ -73,11 +74,11 @@ test('UIX-01: petugas yang hanya memegang grant tidak melihat keadaan daftar kos
 
 test('UIX-01: navigasi survei ber-grant hanya menawarkan hasil, navigasi pemilik tetap lengkap', async (t) => {
   await hydrate([grantedSurvey, ownedSurvey], t.mock);
-  const granted = render(createElement(SurveyNav, { id: grantedSurvey.id }));
+  const granted = render(createElement(SurveyWorkspaceTabs, { id: grantedSurvey.id }));
   assert.match(granted, /href="\/creator\/surveys\/s_granted\/results"/);
   assert.doesNotMatch(granted, /Susun|Bagikan/);
   assert.doesNotMatch(granted, /Pengaturan|Riwayat/);
-  const owned = render(createElement(SurveyNav, { id: ownedSurvey.id }));
+  const owned = render(createElement(SurveyWorkspaceTabs, { id: ownedSurvey.id }));
   for (const label of ['Susun', 'Bagikan', 'Hasil']) {
     assert.ok(owned.includes(label), `Pemilik tetap dapat membuka ${label}`);
   }
