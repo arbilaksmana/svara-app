@@ -56,7 +56,7 @@ export function RequiredMark() {
 export function QuestionHeading({ order, label, required }: { order: number; label: string; required: boolean }) {
   return (
     <legend className="max-w-full wrap-break-word text-body font-bold text-ink">
-      {order}. {label} {required && <RequiredMark />}
+      {order}. {label}{required && <>{'\u00a0'}<RequiredMark /></>}
     </legend>
   );
 }
@@ -66,17 +66,15 @@ export function QuestionHint({ hint, className }: { hint: string | null | undefi
   return <p className={cn('mt-1 wrap-break-word text-caption text-ink-muted', className)}>{hint}</p>;
 }
 
-/** Kepala bagian yang sama untuk kanvas Susun, pratinjau, dan formulir responden. */
+/** Kepala bagian yang sama untuk pratinjau dan formulir responden. Hitungan item hanya milik kanvas creator. */
 export function SurveySectionHeader({
   index,
   name,
-  count,
   tools,
   className,
 }: {
   index: number;
   name: string;
-  count: number;
   tools?: ReactNode;
   className?: string;
 }) {
@@ -84,7 +82,6 @@ export function SurveySectionHeader({
     <div className={cn('flex items-center gap-2 border-b-2 border-ink px-1 pb-2', className)}>
       <span className="shrink-0 text-caption font-bold uppercase tracking-wide text-action">Bagian {index}</span>
       <span className="min-w-0 flex-1 wrap-break-word text-h3 font-bold text-ink">{name}</span>
-      <span className="hidden shrink-0 text-caption text-ink-muted sm:inline">{count} pertanyaan</span>
       {tools}
     </div>
   );

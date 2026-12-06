@@ -16,7 +16,7 @@ import {
   PreviewPage,
 } from '../../src/screens/CreatorCore.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
-import { payloadFor as susunPayloadFor } from '../../src/screens/CreatorSusun.tsx';
+import { payloadFor as susunPayloadFor, SusunPage } from '../../src/screens/CreatorSusun.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
@@ -32,7 +32,8 @@ import { crossBorderTransferText, effectiveGrantAccess, isCrossOrgGrant } from '
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../../src/lib/editor-sync.ts';
 import { absoluteRespondentUrl, parseStoredPublicLinkToken, readPublicLinkToken, rememberPublicLinkToken, resolvePublicLinkTokenLinkId } from '../../src/lib/public-link-token.ts';
 import { publicLinkEffectiveState } from '../../src/lib/public-links.ts';
-import { surveys, versions } from '../../src/lib/fixtures/surveys.ts';
+import { surveys, versions, questions as fixtureQuestions, options as fixtureOptions } from '../../src/lib/fixtures/surveys.ts';
+import { SurveySectionHeader } from '../../src/components/survey-render.tsx';
 
 const unexpectedNavigation = () => { throw new Error('Render tidak boleh melakukan navigasi'); };
 const router = {
@@ -53,6 +54,12 @@ function render(node: ReactNode, pathname: string): string {
 /* Salinan dibuat saat impor, sebelum hydrate mengganti isi array fixture. */
 const baseSurvey: Survey = { ...surveys[0]! };
 const baseVersion: SurveyVersion = { ...versions[0]! };
+const susunFixture = {
+  survey: { ...surveys.find((item) => item.id === 's_demo1')! },
+  versions: versions.filter((item) => item.survey_id === 's_demo1').map((item) => ({ ...item, question_ids: [...item.question_ids] })),
+  questions: fixtureQuestions.filter((item) => item.version_id.startsWith('v_demo1_')).map((item) => ({ ...item, option_ids: [...item.option_ids] })),
+  options: fixtureOptions.filter((item) => item.question_id.includes('_v2') || ['q_ad01', 'q_ts01'].includes(item.question_id)).map((item) => ({ ...item })),
+};
 
 const OWNER = {
   id: 'u_pemilik', display_name: 'Pemilik Survei', email: 'pemilik@svara.local',
@@ -644,6 +651,33 @@ test('AUDIT-06: sinkronisasi kode hanya mengisi kode kosong milik pertanyaan pay
     ['q-kosong', 'Q02'],
     ['q-terisi', 'KODE_KETIK'],
   ], 'pertanyaan baru/berpindah tidak tertimpa dan ketikan pengguna dipertahankan');
+});
+
+test('SUSUN-UI-01: kanvas Susun menampilkan status simpan, ghost petunjuk, dan label wajib inline', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [{ ...susunFixture.survey, owner_id: OWNER.id }],
+    versions: susunFixture.versions.map((item) => ({ ...item, question_ids: [...item.question_ids] })),
+    questions: susunFixture.questions.map((item) => ({ ...item, option_ids: [...item.option_ids] })),
+    options: susunFixture.options.map((item) => ({ ...item })),
+  });
+  const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
+  assert.match(html, /Tersimpan/, 'indikator autosave harus terlihat sejak keadaan bersih');
+  assert.match(html, /Pratinjau tampilan responden/, 'tombol pratinjau harus punya nama aksesibel');
+  assert.match(html, /placeholder="Tambahkan petunjuk untuk responden \(opsional\)"/, 'petunjuk item harus menjadi ghost-input in-place');
+  assert.match(html, /text-transparent caret-ink/, 'label pertanyaan memakai editor overlay agar tanda wajib tetap inline');
+  assert.match(
+    html,
+    /Alat bantu ini membantu saya menyelesaikan tugas yang diberikan\.\s*<span class="text-danger"[^>]*>\*<\/span>[\s\S]{0,500}aria-label="Label pertanyaan 1"/,
+    'tanda wajib harus berada di akhir label, bukan sebagai kontrol terpisah di ujung kartu',
+  );
+  assert.doesNotMatch(html, /Versi draf baru, belum diterbitkan\./, 'teks status draf tidak boleh menjadi petunjuk item');
+});
+
+test('SUSUN-UI-02: kepala bagian responden tidak menampilkan hitungan pertanyaan creator', () => {
+  const html = render(createElement(SurveySectionHeader, { index: 1, name: 'Penerimaan' }), '/creator/surveys/s_demo1/susun');
+  assert.match(html, /Bagian 1/);
+  assert.match(html, /Penerimaan/);
+  assert.doesNotMatch(html, /pertanyaan/, 'hitungan hanya boleh tampil di kepala bagian creator');
 });
 
 test('SUSUN-EXPORT-01: payload UI Susun tidak lagi mengisi group_code', () => {

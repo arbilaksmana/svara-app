@@ -1051,7 +1051,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
             )}
             {groupQuestionsBySection(items).map((section, sectionIndex) => (
               <section key={section.key} aria-label={`Bagian ${sectionIndex + 1}: ${section.name}`} className="flex flex-col gap-4 sm:gap-5">
-                <SurveySectionHeader index={sectionIndex + 1} name={section.name} count={section.questions.length} />
+                <SurveySectionHeader index={sectionIndex + 1} name={section.name} />
                 {section.questions.map((q) => (
                   <QuestionField
                     key={q.id}

@@ -169,6 +169,26 @@ function InlineInput({ value, onChange, placeholder, className, ariaLabel, multi
     : <Input value={value} aria-label={ariaLabel} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cls} />;
 }
 
+function InlineLabelInput({ value, onChange, placeholder, ariaLabel, required }: {
+  value: string; onChange: (value: string) => void; placeholder: string; ariaLabel: string; required: boolean;
+}) {
+  return (
+    <span className="relative block min-w-0 flex-1 text-body font-bold text-ink md:text-body">
+      <span aria-hidden="true" className="block whitespace-pre-wrap wrap-break-word">
+        {value ? value : <span className="text-n400">{placeholder}</span>}
+        {required && <>{'\u00a0'}<span className="text-danger">*</span></>}
+      </span>
+      <textarea
+        rows={1}
+        value={value}
+        aria-label={ariaLabel}
+        onChange={(event) => onChange(event.target.value)}
+        className="absolute inset-0 h-full w-full resize-none overflow-hidden whitespace-pre-wrap wrap-break-word border-0 bg-transparent p-0 text-transparent caret-ink shadow-none outline-none [font-family:inherit] [font-size:inherit] [font-weight:inherit] [letter-spacing:inherit] [line-height:inherit] focus-visible:ring-0"
+      />
+    </span>
+  );
+}
+
 function InlineOptionInput({ value, align, ariaLabel, onChange }: { value: string; align: 'center' | 'left'; ariaLabel: string; onChange: (value: string) => void }) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => {
@@ -216,12 +236,12 @@ function PreviewCanvas({ draft }: { draft: EditDraft }) {
       </section>
       {groupQuestionsBySection(draft.questions).map((section, sectionIndex) => (
         <section key={section.key} className="flex flex-col gap-4">
-          <SurveySectionHeader index={sectionIndex + 1} name={section.name} count={section.questions.length} />
+          <SurveySectionHeader index={sectionIndex + 1} name={section.name} />
           {section.questions.map((question) => {
             const order = draft.questions.indexOf(question) + 1;
             return (
               <fieldset key={question.key} className="rounded-lg border border-n200 bg-n0 p-4 sm:p-5">
-                <legend className="max-w-full text-body font-bold text-ink">{order}. {question.label || 'Pertanyaan tanpa label'} {question.required && <RequiredMark />}</legend>
+                <legend className="max-w-full text-body font-bold text-ink">{order}. {question.label || 'Pertanyaan tanpa label'}{question.required && <>{'\u00a0'}<RequiredMark /></>}</legend>
                 <QuestionHint hint={question.hint} className="mb-3" />
                 {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${order}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
                   <QuestionChoiceOptions type={question.type} name={`preview-${question.key}`} interactive={false} options={question.options.map((option, index) => ({ id: `${index}`, label: option.label, value: option.value }))} />
@@ -344,6 +364,8 @@ export function SusunPage({ id }: { id: string }) {
   const sections = groupQuestionsBySection(draft.questions);
   const sectionKeys = sections.map((section) => section.key);
   const versionChips = [saveState !== 'idle' ? `Draf v${editorVersionFor(id)?.number ?? 1}` : null, published ? `Terbit v${published.number}` : 'Draf'].filter(Boolean) as string[];
+  const saveText = saveState === 'saving' ? 'Menyimpan…' : saveState === 'dirty' ? 'Belum disimpan' : saveState === 'conflict' ? 'Konflik' : saveState === 'error' ? 'Gagal menyimpan' : 'Tersimpan';
+  const saveDotClass = saveState === 'saving' || saveState === 'dirty' ? 'bg-action-subtle' : saveState === 'conflict' || saveState === 'error' ? 'bg-danger' : 'bg-success';
 
   function renameSection(oldKey: string, name: string) {
     mutate((current) => ({ ...current, questions: current.questions.map((question) => question.section === oldKey ? { ...question, section: name } : question) }));
@@ -417,7 +439,7 @@ export function SusunPage({ id }: { id: string }) {
           <CreatorActionLink to={ROUTES.creator} variant="ghost" className="px-2">← Survei</CreatorActionLink>
           <Input value={draft.title} aria-label="Judul survei" onChange={(event) => mutate((current) => ({ ...current, title: event.target.value }))} className="h-10 min-w-44 flex-1 border-transparent bg-transparent text-body font-bold shadow-none focus-visible:ring-1 sm:max-w-sm md:text-body" />
           <div className="flex items-center gap-1">{versionChips.map((chip) => <span key={chip} className="rounded-full border border-n200 bg-n100 px-2 py-1 text-caption font-bold text-n700">{chip}</span>)}</div>
-          <div role="status" aria-live="polite" className="min-w-24 text-caption text-ink-muted">{saveState === 'saving' ? 'Menyimpan…' : saveState === 'saved' ? 'Tersimpan' : saveState === 'dirty' ? 'Belum disimpan' : saveState === 'conflict' ? 'Konflik' : saveState === 'error' ? 'Gagal menyimpan' : ''}</div>
+          <div role="status" aria-live="polite" className="flex min-w-24 items-center gap-1.5 whitespace-nowrap text-caption text-ink-muted"><span aria-hidden="true" className={cn('size-2 rounded-full', saveDotClass)} />{saveText}</div>
           <Tooltip><TooltipTrigger asChild><Button variant="outline" size="icon" aria-label="Pratinjau tampilan responden" onClick={() => setPreviewOpen(true)}><EyeIcon className="size-4" /></Button></TooltipTrigger><TooltipContent>Pratinjau responden</TooltipContent></Tooltip>
           <CreatorButton onClick={() => void openPublish()}>{published ? 'Terbitkan perubahan' : 'Terbitkan'}</CreatorButton>
           <DropdownMenu>
@@ -479,10 +501,9 @@ export function SusunPage({ id }: { id: string }) {
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start gap-1 text-body font-bold text-ink">
                         <span>{questionIndex + 1}.</span>
-                        <InlineInput value={question.label} ariaLabel={`Label pertanyaan ${questionIndex + 1}`} placeholder="Tulis pertanyaan" multiline onChange={(value) => updateQuestion(question.key, { label: value })} className="w-auto min-w-0 max-w-full shrink text-body font-bold text-ink md:text-body [field-sizing:content]" />
-                        {question.required && <span className="text-danger">*</span>}
+                        <InlineLabelInput value={question.label} ariaLabel={`Label pertanyaan ${questionIndex + 1}`} placeholder="Tulis pertanyaan" required={question.required} onChange={(value) => updateQuestion(question.key, { label: value })} />
                       </div>
-                      <InlineInput value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" onChange={(value) => updateQuestion(question.key, { hint: value })} className="mb-3 mt-1 text-caption text-ink-muted md:text-caption" />
+                      <InlineInput value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" multiline onChange={(value) => updateQuestion(question.key, { hint: value })} className="mb-3 mt-1 text-caption text-ink-muted md:text-caption" />
                       {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${questionIndex + 1}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
                         <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={(option) => (
                           <InlineOptionInput value={option.label} align={question.type === 'likert' ? 'center' : 'left'} ariaLabel={`Label opsi pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />
