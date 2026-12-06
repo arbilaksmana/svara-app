@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import type { Server } from 'node:http';
 import { after, before, mock, test } from 'node:test';
 import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
+import { decryptLinkToken, encryptLinkToken } from '../link-token-crypto.ts';
 import type { QuestionPayload, SurveyPayload } from '../../src/lib/api.ts';
 
 process.env.NODE_ENV = 'test';
@@ -646,4 +647,38 @@ test('Upgrade main → kini: survei yang ditutup/diarsipkan main dan permintaan 
   assert.deepEqual([expired!.status, expired!.handled_by, expired!.created_at], ['handled', 'u_wakasek', old]);
   assert.deepEqual([fresh!.contact, fresh!.anonymized_at], ['guru.tamu@example.org', null]);
   assert.equal((await anonymizeExpiredDataRequests()).anonymized, 0, 'idempoten pada data hasil upgrade');
+});
+
+test('LINK-ENC-01: token tautan umum terenkripsi bisa dibuka, ciphertext acak, dan rusak ditolak', () => {
+  const token = 'pl_contohTokenUji01';
+  const first = encryptLinkToken(token);
+  const second = encryptLinkToken(token);
+  assert.ok(first && second);
+  assert.notEqual(first, second, 'IV acak: ciphertext berbeda tiap enkripsi');
+  assert.equal(first.includes(token), false, 'ciphertext tidak memuat token mentah');
+  assert.equal(decryptLinkToken(first), token);
+  const parts = first.split(':');
+  parts[3] = parts[3]!.slice(0, -2) + (parts[3]!.endsWith('A') ? 'BB' : 'AA');
+  assert.equal(decryptLinkToken(parts.join(':')), null, 'ciphertext yang diubah ditolak oleh tag GCM');
+  assert.equal(decryptLinkToken(null), null);
+  assert.equal(decryptLinkToken('bukan-format'), null);
+});
+
+test('LINK-ENC-02: produksi tanpa PUBLIC_LINK_TOKEN_KEY tidak menulis ciphertext', () => {
+  const env = { NODE_ENV: process.env.NODE_ENV, KEY: process.env.PUBLIC_LINK_TOKEN_KEY };
+  const warn = mock.method(console, 'warn', () => {});
+  try {
+    process.env.NODE_ENV = 'production';
+    delete process.env.PUBLIC_LINK_TOKEN_KEY;
+    assert.equal(encryptLinkToken('pl_tanpaKunci'), null);
+    process.env.PUBLIC_LINK_TOKEN_KEY = Buffer.alloc(32, 7).toString('base64');
+    const sealed = encryptLinkToken('pl_denganKunci');
+    assert.equal(decryptLinkToken(sealed), 'pl_denganKunci');
+    process.env.PUBLIC_LINK_TOKEN_KEY = 'pendek';
+    assert.throws(() => encryptLinkToken('pl_kunciSalah'), /32 byte/);
+  } finally {
+    warn.mock.restore();
+    process.env.NODE_ENV = env.NODE_ENV;
+    if (env.KEY === undefined) delete process.env.PUBLIC_LINK_TOKEN_KEY; else process.env.PUBLIC_LINK_TOKEN_KEY = env.KEY;
+  }
 });

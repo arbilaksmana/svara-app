@@ -10,7 +10,8 @@ import { Trash2 } from 'runeicons-react/icons/Trash2';
 import { X } from 'runeicons-react/icons/X';
 import { Shell } from '../components/Shell';
 import { withIconClass } from '../components/rune-icon';
-import { CreatorBanner, CreatorButton, CreatorConfirmDialog } from './creator-ui';
+import { CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog } from './creator-ui';
+import { ROUTES } from '../lib/routes';
 import { MissingSurvey } from './CreatorCore';
 import { Input } from '../components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
@@ -48,12 +49,48 @@ const XIcon = withIconClass(X);
 
 type PendingConfirm =
   | { kind: 'question'; key: string; label: string }
-  | { kind: 'section'; key: string; name: string; count: number };
+  | { kind: 'section'; key: string; name: string; count: number }
+  | { kind: 'type'; key: string; type: QuestionType; count: number };
 
 let keySequence = 0;
 function nextKey(prefix: string) {
   keySequence += 1;
   return `${prefix}-${Date.now().toString(36)}-${keySequence}`;
+}
+
+export function withPositionalValues<T extends { value: number | null }>(options: T[]): T[] {
+  return options.map((option, index) => ({ ...option, value: index + 1 }));
+}
+
+export function sectionNameConflict(name: string, ownKey: string, keys: string[]): number | null {
+  const trimmed = name.trim();
+  if (!trimmed) return null;
+  const index = keys.findIndex((key) => key !== ownKey && (key.trim() === trimmed || (sectionDisplayName(key) !== '' && sectionDisplayName(key).toLowerCase() === trimmed.toLowerCase())));
+  return index >= 0 ? index : null;
+}
+
+export function unusedSectionKey(keys: string[], preferred: number): string {
+  if (!keys.includes(`Bagian ${preferred}`)) return `Bagian ${preferred}`;
+  let n = 1;
+  while (keys.includes(`Bagian ${n}`)) n += 1;
+  return `Bagian ${n}`;
+}
+
+export function deleteFocusTarget(questionKeys: string[], deletedKeys: string[]): string {
+  const first = questionKeys.findIndex((key) => deletedKeys.includes(key));
+  const remaining = questionKeys.filter((key) => !deletedKeys.includes(key));
+  return (first >= 0 ? remaining[first] ?? remaining[first - 1] : undefined) ?? 'empty';
+}
+
+export function typeChangeDropsOptions(question: EditQuestion, type: QuestionType): boolean {
+  return QUESTION_TYPE_CONFIG[question.type].choice && !QUESTION_TYPE_CONFIG[type].choice && question.options.length > 0;
+}
+
+export function withQuestionType(question: EditQuestion, type: QuestionType): EditQuestion {
+  const options = QUESTION_TYPE_CONFIG[type].choice
+    ? (question.options.length ? question.options : defaultQuestion(question.section, type).options)
+    : [];
+  return { ...question, type, options };
 }
 
 function defaultQuestion(section: string, type: QuestionType): EditQuestion {
@@ -85,14 +122,14 @@ function useAutoHeightTextarea(value: string, enabled = true) {
   return ref;
 }
 
-function InlineInput({ value, onChange, placeholder, className, ariaLabel, multiline = false }: {
-  value: string; onChange: (value: string) => void; placeholder: string; className?: string; ariaLabel: string; multiline?: boolean;
+function InlineInput({ value, onChange, placeholder, className, ariaLabel, multiline = false, invalid = false, describedBy }: {
+  value: string; onChange: (value: string) => void; placeholder: string; className?: string; ariaLabel: string; multiline?: boolean; invalid?: boolean; describedBy?: string;
 }) {
   const ref = useAutoHeightTextarea(value, multiline);
   const cls = cn('h-auto w-full min-w-0 border-0 bg-transparent p-0 text-inherit shadow-none outline-none placeholder:text-n400', className);
   return multiline
-    ? <Textarea ref={ref} value={value} aria-label={ariaLabel} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cn(cls, 'min-h-0 resize-none overflow-hidden [field-sizing:content]')} rows={1} />
-    : <Input value={value} aria-label={ariaLabel} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cls} />;
+    ? <Textarea ref={ref} value={value} aria-label={ariaLabel} aria-invalid={invalid || undefined} aria-describedby={describedBy} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cn(cls, 'min-h-0 resize-none overflow-hidden [field-sizing:content]')} rows={1} />
+    : <Input value={value} aria-label={ariaLabel} aria-invalid={invalid || undefined} aria-describedby={describedBy} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cls} />;
 }
 
 function InlineLabelInput({ value, onChange, placeholder, ariaLabel, required }: {
@@ -155,6 +192,8 @@ export function SusunPage({ id }: { id: string }) {
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dragSectionKey, setDragSectionKey] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  const focusAfterConfirmRef = useRef<string | null>(null);
+  const [sectionNameDrafts, setSectionNameDrafts] = useState<Record<string, string>>({});
   const draftRef = useRef(draft);
   const baseUpdatedAtRef = useRef<string | null>(survey?.updated_at ?? null);
   draftRef.current = draft;
@@ -286,26 +325,44 @@ export function SusunPage({ id }: { id: string }) {
     setSelectedKey(question.key);
   }
   function addSection() {
-    const question = defaultQuestion(`Bagian ${sections.length + 1}`, 'likert');
+    const question = defaultQuestion(unusedSectionKey(sectionKeys, sections.length + 1), 'likert');
     mutate((current) => ({ ...current, questions: [...current.questions, question] }));
     setSelectedKey(question.key);
   }
   function deleteSection(key: string) {
     const section = sections.find((item) => item.key === key);
-    setPendingConfirm({ kind: 'section', key, name: section?.name ?? 'Bagian', count: section?.questions.length ?? 0 });
+    const index = sections.findIndex((item) => item.key === key);
+    setPendingConfirm({ kind: 'section', key, name: section?.name || `Bagian ${index + 1}`, count: section?.questions.length ?? 0 });
+  }
+
+  function changeQuestionType(question: EditQuestion, type: QuestionType) {
+    if (type === question.type) return;
+    if (typeChangeDropsOptions(question, type)) {
+      setPendingConfirm({ kind: 'type', key: question.key, type, count: question.options.length });
+      return;
+    }
+    updateQuestion(question.key, withQuestionType(question, type));
   }
 
   async function confirmPendingAction() {
     if (!pendingConfirm) return;
     if (pendingConfirm.kind === 'question') {
       const { key } = pendingConfirm;
+      focusAfterConfirmRef.current = deleteFocusTarget(draft.questions.map((question) => question.key), [key]);
       mutate((current) => ({ ...current, questions: current.questions.filter((question) => question.key !== key) }));
       if (selectedKey === key) setSelectedKey(null);
       setPendingConfirm(null);
       return;
     }
+    if (pendingConfirm.kind === 'type') {
+      const { key, type } = pendingConfirm;
+      mutate((current) => ({ ...current, questions: current.questions.map((question) => question.key === key ? withQuestionType(question, type) : question) }));
+      setPendingConfirm(null);
+      return;
+    }
     if (pendingConfirm.kind === 'section') {
       const { key } = pendingConfirm;
+      focusAfterConfirmRef.current = deleteFocusTarget(draft.questions.map((question) => question.key), draft.questions.filter((question) => question.section === key).map((question) => question.key));
       mutate((current) => ({ ...current, questions: current.questions.filter((question) => question.section !== key) }));
       if (selectedKey && draft.questions.find((question) => question.key === selectedKey)?.section === key) setSelectedKey(null);
       setPendingConfirm(null);
@@ -322,10 +379,18 @@ export function SusunPage({ id }: { id: string }) {
         saveState={saveState}
         persist={persist}
         getBaseUpdatedAt={() => baseUpdatedAtRef.current}
-        onPublished={() => { baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current; }}
+        onServerChange={() => { baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current; }}
         onTitleChange={(value) => mutate((current) => ({ ...current, title: value }))}
       />
-      {saveMessage && <div className="mt-4"><CreatorBanner tone={saveState === 'conflict' ? 'warning' : 'danger'} title={saveState === 'conflict' ? 'Perubahan belum disimpan' : 'Penyimpanan gagal'}>{saveMessage} {saveState === 'conflict' && 'Muat ulang halaman untuk melihat versi terbaru.'}</CreatorBanner></div>}
+      {saveMessage && <div className="mt-4"><CreatorBanner tone={saveState === 'conflict' ? 'warning' : 'danger'} title={saveState === 'conflict' ? 'Perubahan belum disimpan' : 'Penyimpanan gagal'}>{saveMessage}{saveState === 'conflict' && <div className="mt-2"><CreatorButton variant="secondary" onClick={() => window.location.reload()}>Muat ulang</CreatorButton></div>}</CreatorBanner></div>}
+      {survey.status === 'archived' && (
+        <div className="mt-4">
+          <CreatorBanner tone="warning" title="Survei diarsipkan">
+            Survei tidak menerima jawaban. Mengubah pertanyaan membuat draf baru dan mengeluarkannya dari arsip.
+            <div className="mt-2"><CreatorActionLink to={ROUTES.creatorHistory(id)} variant="secondary">Pulihkan di Riwayat versi</CreatorActionLink></div>
+          </CreatorBanner>
+        </div>
+      )}
 
       <main className="mx-auto mt-5 flex w-full max-w-[720px] flex-col gap-5 pb-6">
         <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
@@ -341,12 +406,35 @@ export function SusunPage({ id }: { id: string }) {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 border-b-2 border-ink px-1 pb-2">
                   <span className="shrink-0 text-caption font-bold uppercase tracking-wide text-action">Bagian {sectionIndex + 1}</span>
-                  <InlineInput value={sectionDisplayName(section.key)} ariaLabel={`Nama bagian ${sectionIndex + 1}`} placeholder="Nama bagian" multiline onChange={(value) => renameSection(section.key, value)} className="min-w-0 flex-1 text-h3 font-bold text-ink md:text-h3" />
+                  <InlineInput
+                    value={sectionNameDrafts[section.key] ?? sectionDisplayName(section.key)}
+                    ariaLabel={`Nama bagian ${sectionIndex + 1}`}
+                    placeholder="Nama bagian"
+                    multiline
+                    invalid={sectionNameDrafts[section.key] !== undefined}
+                    describedBy={sectionNameDrafts[section.key] !== undefined ? `nama-bagian-galat-${sectionIndex + 1}` : undefined}
+                    onChange={(value) => {
+                      const others = sectionKeys.filter((key) => key !== section.key);
+                      if (sectionNameConflict(value, section.key, sectionKeys) !== null) {
+                        setSectionNameDrafts((current) => ({ ...current, [section.key]: value }));
+                        return;
+                      }
+                      setSectionNameDrafts((current) => { const next = { ...current }; delete next[section.key]; return next; });
+                      renameSection(section.key, value.trim() ? value : unusedSectionKey(others, sectionIndex + 1));
+                    }}
+                    className="min-w-0 flex-1 text-h3 font-bold text-ink md:text-h3"
+                  />
                   <span className="hidden shrink-0 text-caption text-ink-muted sm:inline">{section.questions.length} pertanyaan</span>
-                  <IconButton label="Naikkan bagian" icon={UpIcon} disabled={sectionIndex === 0} onClick={() => moveSection(section.key, -1)} />
-                  <IconButton label="Turunkan bagian" icon={DownIcon} disabled={sectionIndex === sections.length - 1} onClick={() => moveSection(section.key, 1)} />
-                  <IconButton label="Hapus bagian" icon={TrashIcon} danger onClick={() => deleteSection(section.key)} />
+                  <IconButton label={`Naikkan bagian ${sectionIndex + 1}`} icon={UpIcon} disabled={sectionIndex === 0} onClick={() => moveSection(section.key, -1)} />
+                  <IconButton label={`Turunkan bagian ${sectionIndex + 1}`} icon={DownIcon} disabled={sectionIndex === sections.length - 1} onClick={() => moveSection(section.key, 1)} />
+                  <IconButton label={`Hapus bagian ${sectionIndex + 1}`} icon={TrashIcon} danger onClick={() => deleteSection(section.key)} />
                 </div>
+                {sectionNameDrafts[section.key] !== undefined && (() => {
+                  const conflict = sectionNameConflict(sectionNameDrafts[section.key], section.key, sectionKeys);
+                  return conflict === null ? null : (
+                    <p id={`nama-bagian-galat-${sectionIndex + 1}`} className="mt-1 px-1 text-caption text-danger">Nama ini sudah dipakai Bagian {conflict + 1}. Pakai nama lain.</p>
+                  );
+                })()}
               </div>
             </div>
 
@@ -354,7 +442,7 @@ export function SusunPage({ id }: { id: string }) {
               const questionIndex = draft.questions.findIndex((item) => item.key === question.key);
               const isSelected = selectedKey === question.key;
               return (
-                <article key={question.key} onClick={() => setSelectedKey(question.key)} onDragOver={(event) => { if (dragKey) event.preventDefault(); }} onDrop={() => {
+                <article key={question.key} data-question-key={question.key} onClick={() => setSelectedKey(question.key)} onDragOver={(event) => { if (dragKey) event.preventDefault(); }} onDrop={() => {
                   if (!dragKey || dragKey === question.key) return;
                   mutate((current) => {
                     const from = current.questions.findIndex((item) => item.key === dragKey);
@@ -375,29 +463,29 @@ export function SusunPage({ id }: { id: string }) {
                       </div>
                       <InlineInput value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" multiline onChange={(value) => updateQuestion(question.key, { hint: value })} className="mb-3 mt-1 text-caption text-ink-muted md:text-caption" />
                       {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${questionIndex + 1}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
-                        <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={(option) => (
-                          <InlineOptionInput value={option.label} align={QUESTION_TYPE_CONFIG[question.type].optionAlign} ariaLabel={`Label opsi pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />
-                        )} renderOptionSuffix={(option) => isSelected && question.options.length > 2 ? (
-                          <button type="button" aria-label="Hapus opsi" className="rounded p-1 text-n400 hover:text-danger" onClick={(event) => { event.stopPropagation(); mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: item.options.filter((candidate) => candidate.key !== option.id) } : item) })); }}><XIcon className="size-3.5" /></button>
+                        <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={(option, optionIndex) => (
+                          <InlineOptionInput value={option.label} align={QUESTION_TYPE_CONFIG[question.type].optionAlign} ariaLabel={`Label opsi ${optionIndex + 1} pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />
+                        )} renderOptionSuffix={(option, optionIndex) => isSelected && question.options.length > 2 ? (
+                          <button type="button" aria-label={`Hapus opsi ${optionIndex + 1} pertanyaan ${questionIndex + 1}`} className="rounded p-1 text-n400 hover:text-danger" onClick={(event) => { event.stopPropagation(); mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues(item.options.filter((candidate) => candidate.key !== option.id)) } : item) })); }}><XIcon className="size-3.5" /></button>
                         ) : null} />
                       )}
-                      {isSelected && question.type !== 'short_text' && <div className="mt-2"><CreatorButton variant="ghost" className="min-h-10 px-3" onClick={() => mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: [...item.options, { key: nextKey('o'), label: `Opsi ${item.options.length + 1}`, value: item.options.length + 1 }] } : item) }))}><PlusIcon className="size-4" /> Tambah opsi</CreatorButton></div>}
+                      {isSelected && question.type !== 'short_text' && <div className="mt-2"><CreatorButton variant="ghost" className="min-h-10 px-3" onClick={() => mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues([...item.options, { key: nextKey('o'), label: `Opsi ${item.options.length + 1}`, value: 0 }]) } : item) }))}><PlusIcon className="size-4" /> Tambah opsi</CreatorButton></div>}
                       {isSelected && (
                         <div className="mt-4 border-t border-n200 pt-4" onClick={(event) => event.stopPropagation()}>
                           <div className="grid gap-3 sm:grid-cols-3">
-                            <label className="flex flex-col gap-1 text-caption font-bold text-n600">Tipe jawaban
-                              <Select value={question.type} onValueChange={(value) => { const type = value as QuestionType; updateQuestion(question.key, { type, options: QUESTION_TYPE_CONFIG[type].choice ? (question.options.length ? question.options : defaultQuestion(question.section, type).options) : [] }); }}>
+                            <label className="flex flex-col gap-1 text-caption text-n600"><span className="font-bold">Tipe jawaban</span>
+                              <Select value={question.type} onValueChange={(value) => changeQuestionType(question, value as QuestionType)}>
                                 <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{TYPE_OPTIONS.map((type) => <SelectItem key={type.value} value={type.value}>{type.label}</SelectItem>)}</SelectContent>
                               </Select>
                             </label>
-                            <label className="flex flex-col gap-1 text-caption font-bold text-n600">Bagian
+                            <label className="flex flex-col gap-1 text-caption text-n600"><span className="font-bold">Bagian</span>
                               <Select value={question.section} onValueChange={(value) => updateQuestion(question.key, { section: value })}>
-                                <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{sectionKeys.map((key, index) => <SelectItem key={key} value={key}>Bagian {index + 1} · {sectionDisplayName(key)}</SelectItem>)}</SelectContent>
+                                <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{sectionKeys.map((key, index) => <SelectItem key={key} value={key}>{sectionDisplayName(key) ? `Bagian ${index + 1} · ${sectionDisplayName(key)}` : `Bagian ${index + 1}`}</SelectItem>)}</SelectContent>
                               </Select>
                             </label>
-                            <label className="flex flex-col gap-1 text-caption font-bold text-n600">Dimensi <span className="font-normal text-ink-muted">opsional</span>
+                            <label className="flex flex-col gap-1 text-caption text-n600"><span className="font-bold">Dimensi <span className="font-normal text-ink-muted">(opsional)</span></span>
                               <Input value={question.dimension_code} placeholder="contoh: adopsi" onChange={(event) => updateQuestion(question.key, { dimension_code: event.target.value })} />
-                              <span className="font-normal text-ink-muted">Tema yang diukur — dipakai saat analisis. Tidak terlihat responden.</span>
+                              <span className="text-ink-muted">Tema yang diukur — dipakai saat analisis. Tidak terlihat responden.</span>
                             </label>
                           </div>
                           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-n200 pt-3">
@@ -422,17 +510,41 @@ export function SusunPage({ id }: { id: string }) {
             </div>
           </section>
         ))}
-        <div className="flex justify-center"><CreatorButton variant="secondary" onClick={addSection}><PlusIcon className="size-4" /> Tambah bagian</CreatorButton></div>
+        {draft.questions.length === 0 ? (
+          <div data-susun-empty className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-n200 bg-n50 p-6 text-center">
+            <p className="text-body font-bold text-ink">Mulai dengan pertanyaan pertama</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              {TYPE_OPTIONS.map((type) => <CreatorButton key={type.value} variant="secondary" className="min-h-10 px-3" onClick={() => addQuestion('Bagian 1', type.value)}><PlusIcon className="size-4" /> {type.label}</CreatorButton>)}
+            </div>
+          </div>
+        ) : <div className="flex justify-center"><CreatorButton variant="secondary" onClick={addSection}><PlusIcon className="size-4" /> Tambah bagian</CreatorButton></div>}
       </main>
 
       <CreatorConfirmDialog
         open={pendingConfirm !== null}
-        title={pendingConfirm?.kind === 'question' ? `Hapus pertanyaan “${pendingConfirm.label}”?` : `Hapus bagian “${pendingConfirm?.name ?? 'Bagian'}”?`}
+        title={pendingConfirm?.kind === 'question'
+          ? `Hapus pertanyaan “${pendingConfirm.label}”?`
+          : pendingConfirm?.kind === 'type'
+            ? 'Ganti ke isian?'
+            : `Hapus bagian “${pendingConfirm?.name ?? 'Bagian'}”?`}
         detail={pendingConfirm?.kind === 'question'
           ? 'Pertanyaan ini akan dihapus dari draf. Perubahan tersimpan otomatis.'
-          : `${pendingConfirm?.count ?? 0} pertanyaan di bagian ini akan dihapus dari draf. Perubahan tersimpan otomatis.`}
-        confirmLabel={pendingConfirm?.kind === 'question' ? 'Hapus pertanyaan' : 'Hapus bagian'}
+          : pendingConfirm?.kind === 'type'
+            ? `${pendingConfirm.count} opsi jawaban akan dihapus dari draf. Perubahan tersimpan otomatis.`
+            : `${pendingConfirm?.count ?? 0} pertanyaan di bagian ini akan dihapus dari draf. Perubahan tersimpan otomatis.`}
+        confirmLabel={pendingConfirm?.kind === 'question' ? 'Hapus pertanyaan' : pendingConfirm?.kind === 'type' ? 'Ganti ke isian' : 'Hapus bagian'}
         onClose={() => setPendingConfirm(null)}
+        onCloseAutoFocus={(event) => {
+          const target = focusAfterConfirmRef.current;
+          focusAfterConfirmRef.current = null;
+          if (!target) return;
+          const element = target === 'empty'
+            ? document.querySelector<HTMLElement>('[data-susun-empty] button')
+            : document.querySelector<HTMLElement>(`[data-question-key="${target}"] textarea[aria-label^="Label pertanyaan"]`);
+          if (!element) return;
+          event.preventDefault();
+          element.focus();
+        }}
         onConfirm={() => void confirmPendingAction()}
       />
 

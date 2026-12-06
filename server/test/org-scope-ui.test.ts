@@ -8,6 +8,7 @@ import { CreatorListPage, EditorPage, PublishPage } from '../../src/screens/Crea
 import { SurveyWorkspaceTabs } from '../../src/screens/creator-workspace.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage } from '../../src/screens/CreatorData.tsx';
 import { OrgSurveysPage } from '../../src/screens/OrgSurveys.tsx';
+import { SusunPage } from '../../src/screens/CreatorSusun.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import * as store from '../../src/lib/store.ts';
 import type { BootstrapData } from '../../src/lib/api.ts';
@@ -146,11 +147,12 @@ test('ORS-02a: org_admin organisasi X mendapat tombol kelola di survei organisas
   await hydrate(ORG_X_ADMIN, t.mock);
   const html = render(createElement(CreatorListPage));
   const orgRow = row(html, IN_ORG_X.title);
-  assert.match(orgRow, /Buka editor/);
+  assert.match(orgRow, /Buka Susun/);
   assert.match(orgRow, /Salin survei/);
   assert.doesNotMatch(orgRow, /Diberikan akses/);
   assertManages(IN_ORG_X.id);
   for (const screen of [
+    render(createElement(SusunPage, { id: IN_ORG_X.id })),
     render(createElement(EditorPage, { id: IN_ORG_X.id })),
     render(createElement(PublishPage, { id: IN_ORG_X.id })),
     render(createElement(SharePage, { id: IN_ORG_X.id })),
@@ -165,7 +167,7 @@ test('ORS-02e: daftar survei org_admin menawarkan salin tanpa kontrol pembuatan 
   await hydrate(ORG_X_ADMIN, t.mock);
   const html = render(createElement(OrgSurveysPage));
   const orgRow = row(html, IN_ORG_X.title);
-  assert.match(orgRow, /Buka editor/);
+  assert.match(orgRow, /Buka Susun/);
   assert.match(orgRow, /Salin survei/);
   assert.doesNotMatch(html, /Lingkup draf baru|Buat draf baru|Hanya creator dapat membuat survei/);
 });
@@ -208,7 +210,7 @@ test('ORS-02d: creator tetap mengelola survei miliknya, survei ber-grant hanya "
   await hydrate(CREATOR, t.mock);
   const html = render(createElement(CreatorListPage));
   const owned = row(html, OWN_GRANTED.title);
-  assert.match(owned, /Buka editor/);
+  assert.match(owned, /Buka Susun/);
   assert.match(owned, /Salin survei/);
   assert.doesNotMatch(owned, /Diberikan akses/);
   assertManages(OWN_GRANTED.id);

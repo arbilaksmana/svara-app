@@ -233,7 +233,7 @@ export function SharePage({ id }: { id: string }) {
   // terbaru untuk token tanpa id (publish / nilai sessionStorage lawas).
   const printedLinkRowId = resolvePublicLinkTokenLinkId(printedLink, links, latestPublishedVersion?.id);
   const printedTokenFor = (linkItem: (typeof links)[number]) =>
-    printedLink && printedLinkRowId === linkItem.id ? printedLink.token : null;
+    (printedLink && printedLinkRowId === linkItem.id ? printedLink.token : null) ?? (linkItem.token || null);
 
   const publicLinkColumns: ColumnDef<(typeof links)[number]>[] = [
     {
@@ -370,7 +370,7 @@ export function SharePage({ id }: { id: string }) {
               />
             </TooltipProvider>
             <p className="text-caption text-ink-muted">
-              Token hanya disimpan sebagai hash. Simpan tautan yang dibagikan; menampilkan token menerbitkan token baru dan mematikan tautan sebelumnya.
+              Tautan umum yang aktif selalu tampil di sini untuk pengelola survei. Terbitkan ulang token hanya bila tautan bocor: semua tautan umum lama langsung berhenti berlaku.
             </p>
           </CreatorCard>
 
@@ -694,7 +694,7 @@ export function ResultsPage({ id }: { id: string }) {
             <CreatorCard key={item.question_id} className="flex flex-col gap-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <CreatorLabel>{sectionDisplayName(item.section)}</CreatorLabel>
+                  {sectionDisplayName(item.section) && <CreatorLabel>{sectionDisplayName(item.section)}</CreatorLabel>}
                   <p className="mt-1 text-body font-bold text-ink">{itemIndex + 1}. {item.label}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">

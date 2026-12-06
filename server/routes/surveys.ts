@@ -35,6 +35,7 @@ import {
 import { summaryFor } from '../summary.ts';
 import { allocateQuestionCodes } from '../question-codes.ts';
 import { CONTINUABLE_CLOSE_REASONS, requirePublishableNotice } from './public.ts';
+import { encryptLinkToken } from '../link-token-crypto.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
@@ -807,12 +808,13 @@ surveysRouter.post('/surveys/:id/publish', async (req: AuthedRequest, res: Respo
       }
       const publicToken = `pl_${randomBytes(12).toString('base64url')}`;
       await run(
-        `INSERT INTO public_links (id, survey_id, version_id, token_hash, label, status, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?, 'active', NULL, ?)`,
+        `INSERT INTO public_links (id, survey_id, version_id, token_hash, token_ciphertext, label, status, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'active', NULL, ?)`,
         newId('pl'),
         survey.id,
         draft.id,
         sha256Hex(publicToken),
+        encryptLinkToken(publicToken),
         `Tautan umum · ${survey.title}`,
         now,
       );
@@ -1084,8 +1086,23 @@ surveysRouter.post('/surveys/:id/public-link/token', async (req: AuthedRequest, 
       survey.id,
     );
     if (!latest) fail(409, 'no_published_version', 'Terbitkan versi sebelum mencetak tautan umum.');
+    const latestVersionId = latest.id;
     const token = `pl_${randomBytes(12).toString('base64url')}`;
     const linkId = await withTx(async () => {
+      const rotatedId = await rotateLatestPublicLink();
+      // Cetak ulang mematikan semua tautan umum lain survei ini, termasuk tautan versi lama yang
+      // masih dilayani ulang ke versi terbaru: cetak ulang dipakai bila tautan bocor.
+      await run(
+        `UPDATE public_links SET status = 'closed', closed_reason = 'rotated', token_ciphertext = NULL
+          WHERE survey_id = ? AND id <> ?
+            AND (status = 'active' OR (status = 'closed' AND closed_reason IN (${CONTINUABLE_CLOSE_REASONS.map(() => '?').join(', ')})))`,
+        survey.id,
+        rotatedId,
+        ...CONTINUABLE_CLOSE_REASONS,
+      );
+      return rotatedId;
+    });
+    async function rotateLatestPublicLink(): Promise<string> {
       // Setiap versi terbit memiliki baris tautannya. Cetak ulang memakai baris versi terbit terbaru
       // bila ada sehingga baris lama tetap menjadi bukti tautan superseded dan tidak menabrak unique
       // index (survey_id, version_id). Fallback baris tertua hanya dipakai bila versi terbaru belum
@@ -1093,7 +1110,7 @@ surveysRouter.post('/surveys/:id/public-link/token', async (req: AuthedRequest, 
       const latestLink = await get<{ id: string }>(
         'SELECT id FROM public_links WHERE survey_id = ? AND version_id = ? ORDER BY created_at ASC, id ASC LIMIT 1',
         survey.id,
-        latest.id,
+        latestVersionId,
       );
       const created = latestLink ?? await get<{ id: string }>(
         'SELECT id FROM public_links WHERE survey_id = ? ORDER BY created_at ASC, id ASC LIMIT 1',
@@ -1104,10 +1121,11 @@ surveysRouter.post('/surveys/:id/public-link/token', async (req: AuthedRequest, 
         if (latestLink) {
           await run(
             `UPDATE public_links
-                SET token_hash = ?, label = ?, status = 'active', closed_reason = NULL,
+                SET token_hash = ?, token_ciphertext = ?, label = ?, status = 'active', closed_reason = NULL,
                     expires_at = NULL, created_at = ?
               WHERE id = ?`,
             sha256Hex(token),
+            encryptLinkToken(token),
             `Tautan umum · ${survey.title}`,
             now,
             created.id,
@@ -1115,11 +1133,12 @@ surveysRouter.post('/surveys/:id/public-link/token', async (req: AuthedRequest, 
         } else {
           await run(
             `UPDATE public_links
-                SET version_id = ?, token_hash = ?, label = ?, status = 'active', closed_reason = NULL,
+                SET version_id = ?, token_hash = ?, token_ciphertext = ?, label = ?, status = 'active', closed_reason = NULL,
                     expires_at = NULL, created_at = ?
               WHERE id = ?`,
-            latest.id,
+            latestVersionId,
             sha256Hex(token),
+            encryptLinkToken(token),
             `Tautan umum · ${survey.title}`,
             now,
             created.id,
@@ -1129,17 +1148,18 @@ surveysRouter.post('/surveys/:id/public-link/token', async (req: AuthedRequest, 
       }
       const linkId = newId('pl');
       await run(
-        `INSERT INTO public_links (id, survey_id, version_id, token_hash, label, status, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?, 'active', NULL, ?)`,
+        `INSERT INTO public_links (id, survey_id, version_id, token_hash, token_ciphertext, label, status, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, 'active', NULL, ?)`,
         linkId,
         survey.id,
-        latest.id,
+        latestVersionId,
         sha256Hex(token),
+        encryptLinkToken(token),
         `Tautan umum · ${survey.title}`,
         now,
       );
       return linkId;
-    });
+    }
     await audit(req, 'Terbitkan token tautan umum', `${survey.id} · ${linkId}`, 'berhasil');
     res.status(201).json({ data: { id: linkId, token, url: `/s/${token}` } });
   } catch (error) {

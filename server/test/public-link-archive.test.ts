@@ -189,6 +189,24 @@ test('Tautan yang ditutup oleh publish versi baru tetap menyajikan versi terbaru
   assert.equal(after.version.number, 1, 'tetap di versi milik tautan; tidak memuat versi baru');
 });
 
+test('Cetak ulang token mematikan semua tautan umum lama, termasuk versi lama yang dilayani ulang', async () => {
+  const f = await fixture();
+  const { token: oldVersionToken } = f.first.publicLink;
+  const second = await f.publishNew();
+  const before = (await request(`/public/surveys/${oldVersionToken}`)).json.data as { state: string; canSubmit: boolean };
+  assert.equal(before.canSubmit, true, 'sebelum cetak ulang, tautan versi lama masih dilayani ulang ke versi terbaru');
+
+  const reissued = await call<{ token: string }>(`/surveys/${f.id}/public-link/token`, 'POST');
+  const oldAfter = (await request(`/public/surveys/${oldVersionToken}`)).json.data as { state: string; canSubmit: boolean };
+  assert.equal(oldAfter.canSubmit, false, 'tautan versi lama berhenti berlaku sesudah cetak ulang');
+  assert.equal(oldAfter.state, 'closed');
+  assert.equal((await f.link(f.first.version.id))!.closed_reason, 'rotated');
+
+  const fresh = (await request(`/public/surveys/${reissued.token}`)).json.data as { state: string; canSubmit: boolean; version: { number: number } };
+  assert.equal(fresh.canSubmit, true);
+  assert.equal(fresh.version.number, second.version.number);
+});
+
 test('Tautan used tidak berubah status saat arsip', async () => {
   const f = await fixture();
   const { token } = f.first.publicLink;

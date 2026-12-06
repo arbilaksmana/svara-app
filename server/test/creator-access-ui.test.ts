@@ -6,6 +6,7 @@ import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
 import { CreatorListPage, EditorPage } from '../../src/screens/CreatorCore.tsx';
 import { SurveyWorkspaceTabs } from '../../src/screens/creator-workspace.tsx';
+import { SusunPage } from '../../src/screens/CreatorSusun.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import { refreshBootstrap } from '../../src/lib/store.ts';
 import type { BootstrapData } from '../../src/lib/api.ts';
@@ -48,7 +49,7 @@ function row(html: string, title: string): string {
   return match[0];
 }
 
-const ownerActions = /Buka editor|Salin survei|Publikasi|Bagikan|Pengaturan|Riwayat|Pratinjau/;
+const ownerActions = /Buka Susun|Salin survei|Publikasi|Bagikan|Pengaturan|Riwayat|Pratinjau/;
 
 test('UIX-01: daftar grant tetap terlihat dan membedakan akses dari kepemilikan', async (t) => {
   await hydrate([grantedSurvey, ownedSurvey], t.mock);
@@ -59,7 +60,8 @@ test('UIX-01: daftar grant tetap terlihat dan membedakan akses dari kepemilikan'
   assert.match(granted, /href="\/creator\/surveys\/s_granted\/results"/);
   assert.doesNotMatch(granted, ownerActions, 'Bukan pemilik tidak mendapat aksi pengelolaan');
   const owned = row(html, ownedSurvey.title);
-  assert.match(owned, /Buka editor/);
+  assert.match(owned, /Buka Susun/);
+  assert.match(owned, /href="\/creator\/surveys\/s_owned\/susun"/, 'daftar langsung ke Susun tanpa lewat redirect /edit');
   assert.match(owned, /Salin survei/);
   assert.doesNotMatch(owned, /Diberikan akses/);
 });
@@ -71,12 +73,20 @@ test('UIX-01b: kolom aksi menyimpan slot tetap sehingga ikon sejajar antarbaris'
   const slots = (title: string) => {
     const cells = [...row(html, title).matchAll(/<td\b[^>]*>[\s\S]*?<\/td>/g)];
     const actions = cells.at(-1)![0];
-    return [...actions.matchAll(/<(?:a|button)\b[^>]*\bsize-9\b|class="size-9 shrink-0"/g)].length;
+    return [...actions.matchAll(/<(?:a|button)\b[^>]*\bsize-11\b|class="size-11 shrink-0"/g)].length;
   };
   assert.match(row(html, draftSurvey.title), /Hapus draf/);
   assert.equal(slots(ownedSurvey.title), 4, 'survei terbit menyisakan slot hapus agar ikon lain tidak bergeser');
   assert.equal(slots(grantedSurvey.title), 4, 'survei ber-grant menyisakan slot pengelolaan');
   assert.equal(slots(draftSurvey.title), 4);
+});
+
+test('UIX-01c: pemegang grant yang membuka Susun diarahkan ke hasil, bukan "tidak ditemukan"', async (t) => {
+  await hydrate([grantedSurvey, ownedSurvey], t.mock);
+  const html = render(createElement(SusunPage, { id: grantedSurvey.id }), `/creator/surveys/${grantedSurvey.id}/susun`);
+  assert.match(html, /Akses hanya baca/);
+  assert.match(html, /href="\/creator\/surveys\/s_granted\/results"/);
+  assert.doesNotMatch(html, /Survei tidak ditemukan/);
 });
 
 test('UIX-01: petugas yang hanya memegang grant tidak melihat keadaan daftar kosong', async (t) => {

@@ -16,7 +16,7 @@ import {
   PreviewPage,
 } from '../../src/screens/CreatorCore.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
-import { payloadFor as susunPayloadFor, SusunPage, versionChipsFor } from '../../src/screens/CreatorSusun.tsx';
+import { deleteFocusTarget, payloadFor as susunPayloadFor, sectionNameConflict, SusunPage, typeChangeDropsOptions, unusedSectionKey, versionChipsFor, withPositionalValues, withQuestionType } from '../../src/screens/CreatorSusun.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
@@ -34,7 +34,9 @@ import { createSerialSaver } from '../../src/lib/serial-saver.ts';
 import { absoluteRespondentUrl, parseStoredPublicLinkToken, readPublicLinkToken, rememberPublicLinkToken, resolvePublicLinkTokenLinkId } from '../../src/lib/public-link-token.ts';
 import { publicLinkEffectiveState } from '../../src/lib/public-links.ts';
 import { surveys, versions, questions as fixtureQuestions, options as fixtureOptions } from '../../src/lib/fixtures/surveys.ts';
-import { SurveySectionHeader } from '../../src/components/survey-render.tsx';
+import { SurveySectionHeader, sectionDisplayName } from '../../src/components/survey-render.tsx';
+import { Button } from '../../src/components/ui/button.tsx';
+import { SidebarProvider, SidebarTrigger } from '../../src/components/ui/sidebar.tsx';
 
 const unexpectedNavigation = () => { throw new Error('Render tidak boleh melakukan navigasi'); };
 const router = {
@@ -693,6 +695,28 @@ test('SUSUN-SAVE-01: flush save serial menunggu edit yang terjadi selama save ak
   assert.equal(saver.hasUnsaved(), false, 'save pertama tidak boleh menandai edit kedua sebagai tersimpan');
 });
 
+test('SUSUN-OPT-01: nilai opsi mengikuti posisi sesudah opsi dihapus lalu ditambah', () => {
+  const scale = [1, 2, 3, 4, 5].map((value) => ({ key: `o${value}`, label: `L${value}`, value }));
+  const afterDelete = withPositionalValues(scale.filter((option) => option.key !== 'o1'));
+  assert.deepEqual(afterDelete.map((option) => option.value), [1, 2, 3, 4]);
+  assert.deepEqual(afterDelete.map((option) => option.label), ['L2', 'L3', 'L4', 'L5']);
+  const afterAdd = withPositionalValues([...afterDelete, { key: 'o6', label: 'Opsi 5', value: 0 }]);
+  assert.deepEqual(afterAdd.map((option) => option.value), [1, 2, 3, 4, 5]);
+});
+
+test('SUSUN-TYPE-01: ganti ke isian meminta konfirmasi bila opsi akan terbuang; antar tipe pilihan opsi dipertahankan', () => {
+  const question = {
+    key: 'q1', code: 'Q1', type: 'likert' as const, required: true, section: 'Bagian 1', label: 'L', hint: '', dimension_code: '', direction: null,
+    options: [{ key: 'o1', label: 'Kustom A', value: 1 }, { key: 'o2', label: 'Kustom B', value: 2 }],
+  };
+  assert.equal(typeChangeDropsOptions(question, 'short_text'), true);
+  assert.equal(typeChangeDropsOptions(question, 'single_choice'), false);
+  assert.equal(typeChangeDropsOptions({ ...question, options: [] }, 'short_text'), false);
+  const asChoice = withQuestionType(question, 'single_choice');
+  assert.deepEqual(asChoice.options.map((option) => option.label), ['Kustom A', 'Kustom B']);
+  assert.deepEqual(withQuestionType(question, 'short_text').options, []);
+});
+
 test('SUSUN-CHIP-01: chip versi hanya memasangkan Terbit vN dan Draf vN+1 yang benar-benar ada', () => {
   assert.deepEqual(versionChipsFor(undefined, { id: 'v1', number: 1, status: 'draft' }), ['Draf v1']);
   assert.deepEqual(
@@ -770,6 +794,83 @@ test('SUSUN-UI-02: kepala bagian responden tidak menampilkan hitungan pertanyaan
   assert.match(html, /Bagian 1/);
   assert.match(html, /Penerimaan/);
   assert.doesNotMatch(html, /pertanyaan/, 'hitungan hanya boleh tampil di kepala bagian creator');
+});
+
+test('SUSUN-UI-03: bagian tanpa nama tidak memakai nama tiruan "Umum"', () => {
+  assert.equal(sectionDisplayName('Bagian 2'), '');
+  assert.equal(sectionDisplayName(''), '');
+  assert.equal(sectionDisplayName('Bagian 1 · Penerimaan'), 'Penerimaan');
+  assert.equal(sectionDisplayName('Layanan'), 'Layanan');
+});
+
+test('SUSUN-UI-04: kontrol opsi dan bagian punya nama aksesibel bernomor', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [{ ...susunFixture.survey, owner_id: OWNER.id }],
+    versions: susunFixture.versions.map((item) => ({ ...item, question_ids: [...item.question_ids] })),
+    questions: susunFixture.questions.map((item) => ({ ...item, option_ids: [...item.option_ids] })),
+    options: susunFixture.options.map((item) => ({ ...item })),
+  });
+  const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
+  assert.match(html, /aria-label="Label opsi 1 pertanyaan 1"/);
+  assert.match(html, /aria-label="Label opsi 2 pertanyaan 1"/);
+  assert.doesNotMatch(html, /aria-label="Label opsi pertanyaan 1"/);
+  assert.match(html, /aria-label="Turunkan bagian 1"/);
+  assert.match(html, /aria-label="Hapus bagian 1"/);
+});
+
+test('SUSUN-UI-05: survei tanpa pertanyaan menawarkan tipe pertanyaan pertama', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [{ ...susunFixture.survey, owner_id: OWNER.id }],
+    versions: susunFixture.versions.map((item) => ({ ...item, question_ids: [] })),
+    questions: [],
+    options: [],
+  });
+  const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
+  assert.match(html, /Mulai dengan pertanyaan pertama/);
+  for (const label of ['Skala', 'Pilihan', 'Isian']) assert.match(html, new RegExp(`</svg></span> ${label}</button>`));
+  assert.doesNotMatch(html, /Tambah bagian/, 'tambah bagian baru muncul setelah ada pertanyaan');
+});
+
+test('SUSUN-UI-06: fokus sesudah hapus pindah ke pertanyaan tetangga, atau ke awal survei kosong', () => {
+  const keys = ['a', 'b', 'c', 'd'];
+  assert.equal(deleteFocusTarget(keys, ['b']), 'c');
+  assert.equal(deleteFocusTarget(keys, ['d']), 'c');
+  assert.equal(deleteFocusTarget(keys, ['b', 'c']), 'd');
+  assert.equal(deleteFocusTarget(keys, ['c', 'd']), 'b');
+  assert.equal(deleteFocusTarget(['a'], ['a']), 'empty');
+});
+
+test('SUSUN-UI-07: survei arsip di Susun menjelaskan akibat mengedit dan jalan memulihkan', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [{ ...susunFixture.survey, owner_id: OWNER.id, status: 'archived' as const }],
+    versions: susunFixture.versions.map((item) => ({ ...item, question_ids: [...item.question_ids] })),
+    questions: susunFixture.questions.map((item) => ({ ...item, option_ids: [...item.option_ids] })),
+    options: susunFixture.options.map((item) => ({ ...item })),
+  });
+  const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
+  assert.match(html, /Survei diarsipkan/);
+  assert.match(html, /href="\/creator\/surveys\/s_demo1\/history"/);
+});
+
+test('UI-TARGET-01: tombol ikon dan pemicu sidebar memenuhi target sentuh 44px', () => {
+  const icon = renderToStaticMarkup(createElement(Button, { size: 'icon', 'aria-label': 'Uji' }));
+  assert.match(icon, /class="[^"]*\bsize-11\b/);
+  assert.doesNotMatch(icon, /\bsize-9\b/);
+  const trigger = renderToStaticMarkup(createElement(SidebarProvider, null, createElement(SidebarTrigger)));
+  assert.match(trigger, /data-slot="sidebar-trigger"[^>]*\bsize-11\b/);
+});
+
+test('SUSUN-SEC-01: nama bagian kembar ditolak agar dua bagian tidak tergabung diam-diam', () => {
+  const keys = ['Layanan', 'Bagian 2', 'Bagian 1 · Fasilitas'];
+  assert.equal(sectionNameConflict('Layanan', 'Bagian 2', keys), 0);
+  assert.equal(sectionNameConflict('  layanan ', 'Bagian 2', keys), 0, 'perbandingan abaikan huruf besar dan spasi');
+  assert.equal(sectionNameConflict('Fasilitas', 'Bagian 2', keys), 2, 'nama tampilan data lama ikut dihitung');
+  assert.equal(sectionNameConflict('Bagian 2', 'Layanan', keys), 1, 'kunci bawaan bagian lain juga bentrok');
+  assert.equal(sectionNameConflict('Layanan', 'Layanan', keys), null, 'nama sendiri tidak bentrok');
+  assert.equal(sectionNameConflict('Komentar', 'Bagian 2', keys), null);
+  assert.equal(sectionNameConflict('', 'Bagian 2', keys), null);
+  assert.equal(unusedSectionKey(['Bagian 1', 'Bagian 3'], 3), 'Bagian 2');
+  assert.equal(unusedSectionKey(['Bagian 1'], 2), 'Bagian 2');
 });
 
 test('SUSUN-EXPORT-01: payload UI Susun tidak lagi mengisi group_code', () => {

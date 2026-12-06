@@ -198,7 +198,7 @@ export function SurveyWorkspaceTabs({ id, activeTab }: { id: string; activeTab?:
       ]
     : [{ key: 'results' as const, to: ROUTES.creatorResults(id), label: 'Hasil' }];
   return (
-    <nav aria-label="Navigasi survei" data-survey-workspace="tabs" className="flex h-[52px] items-stretch gap-1 overflow-x-auto border-b border-n200">
+    <nav aria-label="Navigasi survei" data-survey-workspace="tabs" className="flex h-[52px] items-stretch gap-1 overflow-x-auto overflow-y-hidden border-b border-n200">
       {links.map((link) => <WorkspaceTabLink key={link.key} to={link.to} active={activeTab === link.key}>{link.label}</WorkspaceTabLink>)}
     </nav>
   );
@@ -219,7 +219,7 @@ export function SurveyWorkspaceChrome({
   saveState = 'saved',
   persist,
   getBaseUpdatedAt,
-  onPublished,
+  onServerChange,
 }: {
   id: string;
   activeTab?: SurveyWorkspaceTab;
@@ -228,7 +228,7 @@ export function SurveyWorkspaceChrome({
   saveState?: SaveState;
   persist?: () => Promise<boolean>;
   getBaseUpdatedAt?: () => string | null;
-  onPublished?: () => void;
+  onServerChange?: () => void;
 }) {
   const { revision, session } = useStore();
   void revision;
@@ -285,7 +285,7 @@ export function SurveyWorkspaceChrome({
       const token = await publishVersion(id);
       if (token) rememberPublicLinkToken(id, token);
       setPublishToken(token ?? '');
-      onPublished?.();
+      onServerChange?.();
       notify('Versi baru berhasil diterbitkan.');
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Versi gagal diterbitkan.', 'danger');
@@ -305,6 +305,7 @@ export function SurveyWorkspaceChrome({
         await archiveSurvey(id);
         notify('Survei berhasil diarsipkan.');
       }
+      onServerChange?.();
       setSurveyAction(null);
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Aksi survei gagal dijalankan.', 'danger');
@@ -398,10 +399,10 @@ export function SurveyWorkspaceChrome({
         <PreviewCanvas draft={effectiveDraft} />
       </CreatorFormDialog>
 
-      <CreatorFormDialog open={publishOpen} title={published ? 'Terbitkan perubahan' : 'Terbitkan survei'} description="Penerbitan membuat versi baru yang dapat dibagikan kepada responden." onClose={() => setPublishOpen(false)} className="sm:max-w-xl">
+      <CreatorFormDialog open={publishOpen} title={publishToken !== null ? 'Versi baru terbit' : published ? 'Terbitkan perubahan' : 'Terbitkan survei'} description={publishToken !== null ? 'Survei siap menerima jawaban.' : 'Penerbitan membuat versi baru yang dapat dibagikan kepada responden.'} onClose={() => setPublishOpen(false)} className="sm:max-w-xl">
         {publishToken !== null ? (
           <div className="flex flex-col gap-4">
-            <CreatorBanner tone="success" title="Versi baru terbit">Bagikan tautan responden berikut.</CreatorBanner>
+            <CreatorBanner tone="success" title="Siap dibagikan">Bagikan tautan responden berikut.</CreatorBanner>
             {publishToken ? <Input readOnly value={absoluteRespondentUrl(publishToken)} aria-label="Tautan responden" onFocus={(event) => event.target.select()} /> : <p className="text-body-sm text-ink-muted">Token tidak ditampilkan lagi. Buka tab Bagikan untuk menerbitkan token baru.</p>}
             <DialogFooter><CreatorActionLink to={ROUTES.creatorShare(id)}>Buka Bagikan</CreatorActionLink><CreatorButton variant="secondary" onClick={() => setPublishOpen(false)}>Selesai</CreatorButton></DialogFooter>
           </div>

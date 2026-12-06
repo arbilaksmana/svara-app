@@ -2874,7 +2874,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                         }
                         aria-pressed={orgPasswordVisible}
                         onClick={() => setOrgPasswordVisible((value) => !value)}
-                        className="absolute inset-y-0 end-1 my-auto inline-flex size-9 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
+                        className="absolute inset-y-0 end-0 my-auto inline-flex size-11 items-center justify-center rounded-md text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring"
                       >
                         {orgPasswordVisible ? (
                           <EyeClosedIcon className="size-4" />

@@ -259,8 +259,8 @@ function hydrate(data: api.BootstrapData): void {
     publicLinks,
     data.publicLinks.map((link) => ({
       ...link,
-      token: '',
-      url: '',
+      token: link.token ?? '',
+      url: link.url ?? '',
       status: link.status as PublicLink['status'],
     })),
   );

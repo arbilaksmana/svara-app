@@ -1,6 +1,7 @@
 import { get, nowIso, run, withTx } from './db.ts';
 import { hashPassword, sha256 } from './security.ts';
 import { demoSeedEnabled } from './seed-policy.ts';
+import { encryptLinkToken } from './link-token-crypto.ts';
 
 const SEED_PASSWORD = process.env.SEED_PASSWORD ?? 'SvaraDemo123!';
 
@@ -422,12 +423,13 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
     ];
     for (const [id, survey, version, token, label, status] of links) {
       await run(
-        `INSERT INTO public_links (id, survey_id, version_id, token_hash, label, status, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`,
+        `INSERT INTO public_links (id, survey_id, version_id, token_hash, token_ciphertext, label, status, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
         id,
         survey,
         version,
         sha256(token),
+        encryptLinkToken(token),
         label,
         status,
         '2026-11-03T03:00:00Z',
