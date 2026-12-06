@@ -385,19 +385,19 @@ export function SusunPage({ id }: { id: string }) {
                       {isSelected && (
                         <div className="mt-4 border-t border-n200 pt-4" onClick={(event) => event.stopPropagation()}>
                           <div className="grid gap-3 sm:grid-cols-3">
-                            <label className="flex flex-col gap-1 text-caption font-bold text-n600">Tipe jawaban
+                            <label className="flex flex-col gap-1 text-caption text-n600"><span className="font-bold">Tipe jawaban</span>
                               <Select value={question.type} onValueChange={(value) => { const type = value as QuestionType; updateQuestion(question.key, { type, options: QUESTION_TYPE_CONFIG[type].choice ? (question.options.length ? question.options : defaultQuestion(question.section, type).options) : [] }); }}>
                                 <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{TYPE_OPTIONS.map((type) => <SelectItem key={type.value} value={type.value}>{type.label}</SelectItem>)}</SelectContent>
                               </Select>
                             </label>
-                            <label className="flex flex-col gap-1 text-caption font-bold text-n600">Bagian
+                            <label className="flex flex-col gap-1 text-caption text-n600"><span className="font-bold">Bagian</span>
                               <Select value={question.section} onValueChange={(value) => updateQuestion(question.key, { section: value })}>
                                 <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{sectionKeys.map((key, index) => <SelectItem key={key} value={key}>Bagian {index + 1} · {sectionDisplayName(key)}</SelectItem>)}</SelectContent>
                               </Select>
                             </label>
-                            <label className="flex flex-col gap-1 text-caption font-bold text-n600">Dimensi <span className="font-normal text-ink-muted">opsional</span>
+                            <label className="flex flex-col gap-1 text-caption text-n600"><span className="font-bold">Dimensi <span className="font-normal text-ink-muted">(opsional)</span></span>
                               <Input value={question.dimension_code} placeholder="contoh: adopsi" onChange={(event) => updateQuestion(question.key, { dimension_code: event.target.value })} />
-                              <span className="font-normal text-ink-muted">Tema yang diukur — dipakai saat analisis. Tidak terlihat responden.</span>
+                              <span className="text-ink-muted">Tema yang diukur — dipakai saat analisis. Tidak terlihat responden.</span>
                             </label>
                           </div>
                           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-n200 pt-3">

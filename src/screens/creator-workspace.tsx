@@ -198,7 +198,7 @@ export function SurveyWorkspaceTabs({ id, activeTab }: { id: string; activeTab?:
       ]
     : [{ key: 'results' as const, to: ROUTES.creatorResults(id), label: 'Hasil' }];
   return (
-    <nav aria-label="Navigasi survei" data-survey-workspace="tabs" className="flex h-[52px] items-stretch gap-1 overflow-x-auto border-b border-n200">
+    <nav aria-label="Navigasi survei" data-survey-workspace="tabs" className="flex h-[52px] items-stretch gap-1 overflow-x-auto overflow-y-hidden border-b border-n200">
       {links.map((link) => <WorkspaceTabLink key={link.key} to={link.to} active={activeTab === link.key}>{link.label}</WorkspaceTabLink>)}
     </nav>
   );
