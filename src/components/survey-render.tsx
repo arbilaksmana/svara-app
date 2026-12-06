@@ -16,9 +16,8 @@ export interface SurveyRenderOption {
  *  disembunyikan karena nomor bagian kini dihitung dari urutan kemunculan. */
 export function sectionDisplayName(section: string): string {
   const trimmed = section.trim();
-  if (!trimmed || /^bagian\s+\d+$/i.test(trimmed)) return 'Umum';
-  const withoutLegacyPrefix = trimmed.replace(/^bagian\s+\d+\s*[·:—–-]\s*/i, '').trim();
-  return withoutLegacyPrefix || 'Umum';
+  if (!trimmed || /^bagian\s+\d+$/i.test(trimmed)) return '';
+  return trimmed.replace(/^bagian\s+\d+\s*[·:—–-]\s*/i, '').trim();
 }
 
 export interface QuestionSection<T> {

@@ -398,10 +398,10 @@ export function SurveyWorkspaceChrome({
         <PreviewCanvas draft={effectiveDraft} />
       </CreatorFormDialog>
 
-      <CreatorFormDialog open={publishOpen} title={published ? 'Terbitkan perubahan' : 'Terbitkan survei'} description="Penerbitan membuat versi baru yang dapat dibagikan kepada responden." onClose={() => setPublishOpen(false)} className="sm:max-w-xl">
+      <CreatorFormDialog open={publishOpen} title={publishToken !== null ? 'Versi baru terbit' : published ? 'Terbitkan perubahan' : 'Terbitkan survei'} description={publishToken !== null ? 'Survei siap menerima jawaban.' : 'Penerbitan membuat versi baru yang dapat dibagikan kepada responden.'} onClose={() => setPublishOpen(false)} className="sm:max-w-xl">
         {publishToken !== null ? (
           <div className="flex flex-col gap-4">
-            <CreatorBanner tone="success" title="Versi baru terbit">Bagikan tautan responden berikut.</CreatorBanner>
+            <CreatorBanner tone="success" title="Siap dibagikan">Bagikan tautan responden berikut.</CreatorBanner>
             {publishToken ? <Input readOnly value={absoluteRespondentUrl(publishToken)} aria-label="Tautan responden" onFocus={(event) => event.target.select()} /> : <p className="text-body-sm text-ink-muted">Token tidak ditampilkan lagi. Buka tab Bagikan untuk menerbitkan token baru.</p>}
             <DialogFooter><CreatorActionLink to={ROUTES.creatorShare(id)}>Buka Bagikan</CreatorActionLink><CreatorButton variant="secondary" onClick={() => setPublishOpen(false)}>Selesai</CreatorButton></DialogFooter>
           </div>

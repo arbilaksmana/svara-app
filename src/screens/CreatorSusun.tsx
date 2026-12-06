@@ -308,7 +308,8 @@ export function SusunPage({ id }: { id: string }) {
   }
   function deleteSection(key: string) {
     const section = sections.find((item) => item.key === key);
-    setPendingConfirm({ kind: 'section', key, name: section?.name ?? 'Bagian', count: section?.questions.length ?? 0 });
+    const index = sections.findIndex((item) => item.key === key);
+    setPendingConfirm({ kind: 'section', key, name: section?.name || `Bagian ${index + 1}`, count: section?.questions.length ?? 0 });
   }
 
   function changeQuestionType(question: EditQuestion, type: QuestionType) {
@@ -356,7 +357,7 @@ export function SusunPage({ id }: { id: string }) {
         onPublished={() => { baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current; }}
         onTitleChange={(value) => mutate((current) => ({ ...current, title: value }))}
       />
-      {saveMessage && <div className="mt-4"><CreatorBanner tone={saveState === 'conflict' ? 'warning' : 'danger'} title={saveState === 'conflict' ? 'Perubahan belum disimpan' : 'Penyimpanan gagal'}>{saveMessage} {saveState === 'conflict' && 'Muat ulang halaman untuk melihat versi terbaru.'}</CreatorBanner></div>}
+      {saveMessage && <div className="mt-4"><CreatorBanner tone={saveState === 'conflict' ? 'warning' : 'danger'} title={saveState === 'conflict' ? 'Perubahan belum disimpan' : 'Penyimpanan gagal'}>{saveMessage}{saveState === 'conflict' && <div className="mt-2"><CreatorButton variant="secondary" onClick={() => window.location.reload()}>Muat ulang</CreatorButton></div>}</CreatorBanner></div>}
 
       <main className="mx-auto mt-5 flex w-full max-w-[720px] flex-col gap-5 pb-6">
         <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
@@ -372,11 +373,11 @@ export function SusunPage({ id }: { id: string }) {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 border-b-2 border-ink px-1 pb-2">
                   <span className="shrink-0 text-caption font-bold uppercase tracking-wide text-action">Bagian {sectionIndex + 1}</span>
-                  <InlineInput value={sectionDisplayName(section.key)} ariaLabel={`Nama bagian ${sectionIndex + 1}`} placeholder="Nama bagian" multiline onChange={(value) => renameSection(section.key, value)} className="min-w-0 flex-1 text-h3 font-bold text-ink md:text-h3" />
+                  <InlineInput value={sectionDisplayName(section.key)} ariaLabel={`Nama bagian ${sectionIndex + 1}`} placeholder="Nama bagian" multiline onChange={(value) => renameSection(section.key, value.trim() ? value : `Bagian ${sectionIndex + 1}`)} className="min-w-0 flex-1 text-h3 font-bold text-ink md:text-h3" />
                   <span className="hidden shrink-0 text-caption text-ink-muted sm:inline">{section.questions.length} pertanyaan</span>
-                  <IconButton label="Naikkan bagian" icon={UpIcon} disabled={sectionIndex === 0} onClick={() => moveSection(section.key, -1)} />
-                  <IconButton label="Turunkan bagian" icon={DownIcon} disabled={sectionIndex === sections.length - 1} onClick={() => moveSection(section.key, 1)} />
-                  <IconButton label="Hapus bagian" icon={TrashIcon} danger onClick={() => deleteSection(section.key)} />
+                  <IconButton label={`Naikkan bagian ${sectionIndex + 1}`} icon={UpIcon} disabled={sectionIndex === 0} onClick={() => moveSection(section.key, -1)} />
+                  <IconButton label={`Turunkan bagian ${sectionIndex + 1}`} icon={DownIcon} disabled={sectionIndex === sections.length - 1} onClick={() => moveSection(section.key, 1)} />
+                  <IconButton label={`Hapus bagian ${sectionIndex + 1}`} icon={TrashIcon} danger onClick={() => deleteSection(section.key)} />
                 </div>
               </div>
             </div>
@@ -406,10 +407,10 @@ export function SusunPage({ id }: { id: string }) {
                       </div>
                       <InlineInput value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" multiline onChange={(value) => updateQuestion(question.key, { hint: value })} className="mb-3 mt-1 text-caption text-ink-muted md:text-caption" />
                       {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${questionIndex + 1}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
-                        <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={(option) => (
-                          <InlineOptionInput value={option.label} align={QUESTION_TYPE_CONFIG[question.type].optionAlign} ariaLabel={`Label opsi pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />
-                        )} renderOptionSuffix={(option) => isSelected && question.options.length > 2 ? (
-                          <button type="button" aria-label="Hapus opsi" className="rounded p-1 text-n400 hover:text-danger" onClick={(event) => { event.stopPropagation(); mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues(item.options.filter((candidate) => candidate.key !== option.id)) } : item) })); }}><XIcon className="size-3.5" /></button>
+                        <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={(option, optionIndex) => (
+                          <InlineOptionInput value={option.label} align={QUESTION_TYPE_CONFIG[question.type].optionAlign} ariaLabel={`Label opsi ${optionIndex + 1} pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />
+                        )} renderOptionSuffix={(option, optionIndex) => isSelected && question.options.length > 2 ? (
+                          <button type="button" aria-label={`Hapus opsi ${optionIndex + 1} pertanyaan ${questionIndex + 1}`} className="rounded p-1 text-n400 hover:text-danger" onClick={(event) => { event.stopPropagation(); mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues(item.options.filter((candidate) => candidate.key !== option.id)) } : item) })); }}><XIcon className="size-3.5" /></button>
                         ) : null} />
                       )}
                       {isSelected && question.type !== 'short_text' && <div className="mt-2"><CreatorButton variant="ghost" className="min-h-10 px-3" onClick={() => mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues([...item.options, { key: nextKey('o'), label: `Opsi ${item.options.length + 1}`, value: 0 }]) } : item) }))}><PlusIcon className="size-4" /> Tambah opsi</CreatorButton></div>}
@@ -423,7 +424,7 @@ export function SusunPage({ id }: { id: string }) {
                             </label>
                             <label className="flex flex-col gap-1 text-caption text-n600"><span className="font-bold">Bagian</span>
                               <Select value={question.section} onValueChange={(value) => updateQuestion(question.key, { section: value })}>
-                                <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{sectionKeys.map((key, index) => <SelectItem key={key} value={key}>Bagian {index + 1} · {sectionDisplayName(key)}</SelectItem>)}</SelectContent>
+                                <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{sectionKeys.map((key, index) => <SelectItem key={key} value={key}>{sectionDisplayName(key) ? `Bagian ${index + 1} · ${sectionDisplayName(key)}` : `Bagian ${index + 1}`}</SelectItem>)}</SelectContent>
                               </Select>
                             </label>
                             <label className="flex flex-col gap-1 text-caption text-n600"><span className="font-bold">Dimensi <span className="font-normal text-ink-muted">(opsional)</span></span>
@@ -453,7 +454,14 @@ export function SusunPage({ id }: { id: string }) {
             </div>
           </section>
         ))}
-        <div className="flex justify-center"><CreatorButton variant="secondary" onClick={addSection}><PlusIcon className="size-4" /> Tambah bagian</CreatorButton></div>
+        {draft.questions.length === 0 ? (
+          <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-n200 bg-n50 p-6 text-center">
+            <p className="text-body font-bold text-ink">Mulai dengan pertanyaan pertama</p>
+            <div className="flex flex-wrap justify-center gap-2">
+              {TYPE_OPTIONS.map((type) => <CreatorButton key={type.value} variant="secondary" className="min-h-10 px-3" onClick={() => addQuestion('Bagian 1', type.value)}><PlusIcon className="size-4" /> {type.label}</CreatorButton>)}
+            </div>
+          </div>
+        ) : <div className="flex justify-center"><CreatorButton variant="secondary" onClick={addSection}><PlusIcon className="size-4" /> Tambah bagian</CreatorButton></div>}
       </main>
 
       <CreatorConfirmDialog

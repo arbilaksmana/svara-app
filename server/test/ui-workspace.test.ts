@@ -34,7 +34,7 @@ import { createSerialSaver } from '../../src/lib/serial-saver.ts';
 import { absoluteRespondentUrl, parseStoredPublicLinkToken, readPublicLinkToken, rememberPublicLinkToken, resolvePublicLinkTokenLinkId } from '../../src/lib/public-link-token.ts';
 import { publicLinkEffectiveState } from '../../src/lib/public-links.ts';
 import { surveys, versions, questions as fixtureQuestions, options as fixtureOptions } from '../../src/lib/fixtures/surveys.ts';
-import { SurveySectionHeader } from '../../src/components/survey-render.tsx';
+import { SurveySectionHeader, sectionDisplayName } from '../../src/components/survey-render.tsx';
 
 const unexpectedNavigation = () => { throw new Error('Render tidak boleh melakukan navigasi'); };
 const router = {
@@ -792,6 +792,41 @@ test('SUSUN-UI-02: kepala bagian responden tidak menampilkan hitungan pertanyaan
   assert.match(html, /Bagian 1/);
   assert.match(html, /Penerimaan/);
   assert.doesNotMatch(html, /pertanyaan/, 'hitungan hanya boleh tampil di kepala bagian creator');
+});
+
+test('SUSUN-UI-03: bagian tanpa nama tidak memakai nama tiruan "Umum"', () => {
+  assert.equal(sectionDisplayName('Bagian 2'), '');
+  assert.equal(sectionDisplayName(''), '');
+  assert.equal(sectionDisplayName('Bagian 1 · Penerimaan'), 'Penerimaan');
+  assert.equal(sectionDisplayName('Layanan'), 'Layanan');
+});
+
+test('SUSUN-UI-04: kontrol opsi dan bagian punya nama aksesibel bernomor', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [{ ...susunFixture.survey, owner_id: OWNER.id }],
+    versions: susunFixture.versions.map((item) => ({ ...item, question_ids: [...item.question_ids] })),
+    questions: susunFixture.questions.map((item) => ({ ...item, option_ids: [...item.option_ids] })),
+    options: susunFixture.options.map((item) => ({ ...item })),
+  });
+  const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
+  assert.match(html, /aria-label="Label opsi 1 pertanyaan 1"/);
+  assert.match(html, /aria-label="Label opsi 2 pertanyaan 1"/);
+  assert.doesNotMatch(html, /aria-label="Label opsi pertanyaan 1"/);
+  assert.match(html, /aria-label="Turunkan bagian 1"/);
+  assert.match(html, /aria-label="Hapus bagian 1"/);
+});
+
+test('SUSUN-UI-05: survei tanpa pertanyaan menawarkan tipe pertanyaan pertama', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [{ ...susunFixture.survey, owner_id: OWNER.id }],
+    versions: susunFixture.versions.map((item) => ({ ...item, question_ids: [] })),
+    questions: [],
+    options: [],
+  });
+  const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
+  assert.match(html, /Mulai dengan pertanyaan pertama/);
+  for (const label of ['Skala', 'Pilihan', 'Isian']) assert.match(html, new RegExp(`</svg></span> ${label}</button>`));
+  assert.doesNotMatch(html, /Tambah bagian/, 'tambah bagian baru muncul setelah ada pertanyaan');
 });
 
 test('SUSUN-EXPORT-01: payload UI Susun tidak lagi mengisi group_code', () => {
