@@ -170,16 +170,18 @@ function PreviewCanvas({ draft }: { draft: EditDraft }) {
 
 function WorkspaceTabLink({ to, active, children }: { to: string; active: boolean; children: string }) {
   return (
-    <StateLink
-      to={to}
-      ariaCurrent={active ? 'page' : undefined}
-      className={cn(
-        '-mb-px inline-flex h-[52px] shrink-0 items-center border-b-[3px] border-transparent px-3 text-body-sm font-bold text-n600 no-underline transition-colors hover:text-ink focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
-        active && 'border-action text-action',
-      )}
-    >
-      {children}
-    </StateLink>
+    <span data-survey-workspace="tab" className="contents">
+      <StateLink
+        to={to}
+        ariaCurrent={active ? 'page' : undefined}
+        className={cn(
+          '-mb-px inline-flex h-[52px] shrink-0 items-center border-b-[3px] border-transparent px-3 text-body-sm font-bold text-n600 no-underline transition-colors hover:text-ink focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+          active && 'border-action text-action',
+        )}
+      >
+        {children}
+      </StateLink>
+    </span>
   );
 }
 

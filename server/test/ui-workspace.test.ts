@@ -726,6 +726,45 @@ test('SUSUN-UI-01: kanvas Susun menampilkan status simpan, ghost petunjuk, dan l
   assert.doesNotMatch(html, /Versi draf baru, belum diterbitkan\./, 'teks status draf tidak boleh menjadi petunjuk item');
 });
 
+test('SUSUN-CHROME-01: chrome workspace sama di Susun, Bagikan, dan Hasil', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [{ ...susunFixture.survey, owner_id: OWNER.id }],
+    versions: susunFixture.versions.map((item) => ({ ...item, question_ids: [...item.question_ids] })),
+    questions: susunFixture.questions.map((item) => ({ ...item, option_ids: [...item.option_ids] })),
+    options: susunFixture.options.map((item) => ({ ...item })),
+  });
+
+  const pages = [
+    { key: 'susun', label: 'Susun', html: render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun') },
+    { key: 'share', label: 'Bagikan', html: render(createElement(SharePage, { id: 's_demo1' }), '/creator/surveys/s_demo1/share') },
+    { key: 'results', label: 'Hasil', html: render(createElement(ResultsPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/results') },
+  ];
+  const sequence = [
+    'data-survey-workspace="title"',
+    'data-survey-workspace="version-chips"',
+    'data-survey-workspace="actions"',
+    'data-survey-workspace="save-indicator"',
+    'data-survey-workspace="publish-button"',
+    'data-survey-workspace="tabs"',
+  ];
+
+  for (const page of pages) {
+    assert.match(page.html, /Ruang kerja survei/, `${page.label} memakai judul shell workspace yang sama`);
+    assert.match(page.html, /data-survey-workspace="chrome"/, `${page.label} merender chrome bersama`);
+    assert.match(page.html, /Pengalaman penggunaan alat bantu tugas/, `${page.label} menampilkan judul survei`);
+    assert.match(page.html, /Terbit v1/, `${page.label} menampilkan chip versi terbit`);
+    assert.match(page.html, /Draf v2/, `${page.label} menampilkan chip versi draf`);
+    assert.match(page.html, /Tersimpan/, `${page.label} menyimpan ruang indikator autosave`);
+    assert.match(page.html, /Pratinjau tampilan responden/, `${page.label} menampilkan aksi pratinjau`);
+    assert.match(page.html, /Menu survei/, `${page.label} menampilkan menu survei`);
+    const positions = sequence.map((needle) => page.html.indexOf(needle));
+    assert.ok(positions.every((position) => position >= 0), `${page.label} memuat seluruh slot chrome`);
+    assert.deepEqual([...positions].sort((a, b) => a - b), positions, `${page.label} memakai urutan slot chrome yang sama`);
+    const active = new RegExp(`<span data-survey-workspace="tab"[^>]*><a[^>]*aria-current="page"[^>]*>\s*${page.label}\s*</a>`);
+    assert.match(page.html, active, `${page.label} menandai tab aktif`);
+  }
+});
+
 test('SUSUN-UI-02: kepala bagian responden tidak menampilkan hitungan pertanyaan creator', () => {
   const html = render(createElement(SurveySectionHeader, { index: 1, name: 'Penerimaan' }), '/creator/surveys/s_demo1/susun');
   assert.match(html, /Bagian 1/);
