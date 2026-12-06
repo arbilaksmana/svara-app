@@ -230,7 +230,7 @@ export function CreatorListPage() {
         const canManage = canManageAs(session, s);
         return (
           <div className="flex items-center justify-center gap-1">
-            {canManage ? <IconActionLink to={link(ROUTES.creatorEdit(s.id))} label="Buka editor" icon={PencilIcon} /> : anyManageable && <ActionSlot />}
+            {canManage ? <IconActionLink to={link(ROUTES.creatorSusun(s.id))} label="Buka Susun" icon={PencilIcon} /> : anyManageable && <ActionSlot />}
             <IconActionLink to={link(ROUTES.creatorResults(s.id))} label="Lihat hasil" icon={ChartLineIcon} />
             {canManage ? (
               <IconActionButton
@@ -243,7 +243,7 @@ export function CreatorListPage() {
                   void duplicateVersion(s.id)
                     .then((newId) => {
                       notify('Survei disalin tanpa respons, undangan, atau izin khusus.');
-                      router.push(link(ROUTES.creatorEdit(newId)));
+                      router.push(link(ROUTES.creatorSusun(newId)));
                     })
                     .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Survei gagal disalin.', 'danger'))
                     .finally(() => setDuplicating(null));
@@ -272,13 +272,13 @@ export function CreatorListPage() {
         state={state}
         emptyTitle="Belum memiliki survei"
         emptyDetail="Buat draf pertama untuk mulai menyusun pertanyaan dan skala."
-        emptyAction={<CreatorActionLink to={ROUTES.creatorEdit('s_demo1')}>Buka editor draf</CreatorActionLink>}
+        emptyAction={<CreatorActionLink to={ROUTES.creatorSusun('s_demo1')}>Buka Susun</CreatorActionLink>}
         permissionDetail="Daftar survei milik creator lain tidak dapat dibaca."
       >
         <div className="flex flex-col gap-5">
           {state === 'success' && (
             <SuccessBanner title="Draf tersimpan">
-              <CreatorActionLink to={ROUTES.creatorEdit('s_demo1')} variant="secondary">Buka editor</CreatorActionLink>
+              <CreatorActionLink to={ROUTES.creatorSusun('s_demo1')} variant="secondary">Buka Susun</CreatorActionLink>
             </SuccessBanner>
           )}
           {state === 'closed' && <CreatorBanner tone="warning" title="Ada versi yang ditutup">Survei dengan versi tertutup masih dapat dibaca riwayatnya.</CreatorBanner>}
@@ -337,7 +337,7 @@ export function CreatorListPage() {
                   void createSurvey(scope)
                     .then((newId) => {
                       notify('Draf baru dibuat.');
-                      router.push(link(ROUTES.creatorEdit(newId)));
+                      router.push(link(ROUTES.creatorSusun(newId)));
                     })
                     .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Draf gagal dibuat.', 'danger'))
                     .finally(() => setBusy(false));

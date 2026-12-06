@@ -146,7 +146,7 @@ test('ORS-02a: org_admin organisasi X mendapat tombol kelola di survei organisas
   await hydrate(ORG_X_ADMIN, t.mock);
   const html = render(createElement(CreatorListPage));
   const orgRow = row(html, IN_ORG_X.title);
-  assert.match(orgRow, /Buka editor/);
+  assert.match(orgRow, /Buka Susun/);
   assert.match(orgRow, /Salin survei/);
   assert.doesNotMatch(orgRow, /Diberikan akses/);
   assertManages(IN_ORG_X.id);
@@ -165,7 +165,7 @@ test('ORS-02e: daftar survei org_admin menawarkan salin tanpa kontrol pembuatan 
   await hydrate(ORG_X_ADMIN, t.mock);
   const html = render(createElement(OrgSurveysPage));
   const orgRow = row(html, IN_ORG_X.title);
-  assert.match(orgRow, /Buka editor/);
+  assert.match(orgRow, /Buka Susun/);
   assert.match(orgRow, /Salin survei/);
   assert.doesNotMatch(html, /Lingkup draf baru|Buat draf baru|Hanya creator dapat membuat survei/);
 });
@@ -208,7 +208,7 @@ test('ORS-02d: creator tetap mengelola survei miliknya, survei ber-grant hanya "
   await hydrate(CREATOR, t.mock);
   const html = render(createElement(CreatorListPage));
   const owned = row(html, OWN_GRANTED.title);
-  assert.match(owned, /Buka editor/);
+  assert.match(owned, /Buka Susun/);
   assert.match(owned, /Salin survei/);
   assert.doesNotMatch(owned, /Diberikan akses/);
   assertManages(OWN_GRANTED.id);
