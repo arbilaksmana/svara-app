@@ -145,13 +145,9 @@ export function SurveyNav({ id }: { id: string }) {
   const canManage = canManageAs(session, survey);
   const links = canManage
     ? [
-        { to: ROUTES.creatorEdit(id), label: 'Editor' },
-        { to: ROUTES.creatorPreview(id), label: 'Pratinjau' },
-        { to: ROUTES.creatorPublish(id), label: 'Publikasi' },
+        { to: ROUTES.creatorSusun(id), label: 'Susun' },
         { to: ROUTES.creatorShare(id), label: 'Bagikan' },
         { to: ROUTES.creatorResults(id), label: 'Hasil' },
-        { to: ROUTES.creatorSettings(id), label: 'Pengaturan' },
-        { to: ROUTES.creatorHistory(id), label: 'Riwayat' },
       ]
     : [{ to: ROUTES.creatorResults(id), label: 'Hasil' }];
   return (
@@ -1413,7 +1409,7 @@ export function PublishPage({ id }: { id: string }) {
               }}>
                 {publishedToken ? 'Versi sudah diterbitkan' : hasDraft ? 'Terbitkan versi' : 'Tidak ada draf'}
               </CreatorButton>
-              <CreatorActionLink to={ROUTES.creatorEdit(id)} variant="secondary">Kembali ke editor</CreatorActionLink>
+              <CreatorActionLink to={ROUTES.creatorSusun(id)} variant="secondary">Kembali ke editor</CreatorActionLink>
               <CreatorActionLink to={link(ROUTES.creatorShare(id))} variant="secondary" disabled={!hasShareLink && !published} disabledReason="Terbitkan satu versi terlebih dahulu">
                 Kelola tautan
               </CreatorActionLink>

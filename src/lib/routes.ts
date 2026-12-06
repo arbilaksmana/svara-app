@@ -5,6 +5,7 @@ export const ROUTE_IDS = [
   'login',
   'register',
   'creator-list',
+  'creator-susun',
   'creator-edit',
   'creator-preview',
   'creator-publish',
@@ -47,6 +48,7 @@ export const ROUTES = {
   creator: '/creator',
   /** Daftar survei lingkup organisasi untuk org_admin, memakai chrome dasbor yang sama. */
   creatorOrg: '/creator/org',
+  creatorSusun: (id: string) => `/creator/surveys/${id}/susun`,
   creatorEdit: (id: string) => `/creator/surveys/${id}/edit`,
   creatorPreview: (id: string) => `/creator/surveys/${id}/preview`,
   creatorPublish: (id: string) => `/creator/surveys/${id}/publish`,

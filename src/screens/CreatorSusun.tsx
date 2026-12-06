@@ -1,0 +1,522 @@
+'use client';
+
+import { useEffect, useRef, useState } from 'react';
+import { ArrowDown } from 'runeicons-react/icons/ArrowDown';
+import { ArrowUp } from 'runeicons-react/icons/ArrowUp';
+import { Check } from 'runeicons-react/icons/Check';
+import { Copy } from 'runeicons-react/icons/Copy';
+import { Eye } from 'runeicons-react/icons/Eye';
+import { GripVertical } from 'runeicons-react/icons/GripVertical';
+import { Plus } from 'runeicons-react/icons/Plus';
+import { Trash2 } from 'runeicons-react/icons/Trash2';
+import { X } from 'runeicons-react/icons/X';
+import { Shell } from '../components/Shell';
+import { withIconClass } from '../components/rune-icon';
+import { CreatorActionLink, CreatorBanner, CreatorButton, CreatorFormDialog } from './creator-ui';
+import { MissingSurvey } from './CreatorCore';
+import { Button } from '../components/ui/button';
+import { Checkbox } from '../components/ui/checkbox';
+import { DialogFooter } from '../components/ui/dialog';
+import { Input } from '../components/ui/input';
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
+import { Textarea } from '../components/ui/textarea';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
+import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip';
+import { useToast } from '../components/Toast';
+import { QuestionChoiceOptions, QuestionHint, RequiredMark, SurveySectionHeader, groupQuestionsBySection, sectionDisplayName } from '../components/survey-render';
+import { editorVersionFor, findSurvey, optionsFor, questionsFor, publishedVersionFor } from '../lib/fixtures/surveys';
+import { ROUTES } from '../lib/routes';
+import { ApiError, previewSurveyChange, type SurveyPayload } from '../lib/api';
+import { archiveSurvey, canManageAs, closeVersion, duplicateVersion, publishVersion, saveDraft, useStore } from '../lib/store';
+import { absoluteRespondentUrl, rememberPublicLinkToken } from '../lib/public-link-token';
+import { cn } from '../lib/utils';
+import type { QuestionType } from '../lib/types';
+
+const EyeIcon = withIconClass(Eye);
+const PlusIcon = withIconClass(Plus);
+const CopyIcon = withIconClass(Copy);
+const TrashIcon = withIconClass(Trash2);
+const UpIcon = withIconClass(ArrowUp);
+const DownIcon = withIconClass(ArrowDown);
+const GripIcon = withIconClass(GripVertical);
+const XIcon = withIconClass(X);
+const CheckIcon = withIconClass(Check);
+
+const TYPE_OPTIONS: Array<{ value: QuestionType; label: string }> = [
+  { value: 'likert', label: 'Skala' },
+  { value: 'single_choice', label: 'Pilihan' },
+  { value: 'short_text', label: 'Isian' },
+];
+
+interface EditOption { key: string; label: string; value: number | null }
+interface EditQuestion {
+  key: string;
+  code: string;
+  type: QuestionType;
+  required: boolean;
+  section: string;
+  label: string;
+  hint: string;
+  group_code: string | null;
+  dimension_code: string;
+  direction: string | null;
+  options: EditOption[];
+}
+interface EditDraft { title: string; purpose: string; object_label: string; instructions: string; questions: EditQuestion[] }
+type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'conflict';
+
+let keySequence = 0;
+function nextKey(prefix: string) {
+  keySequence += 1;
+  return `${prefix}-${Date.now().toString(36)}-${keySequence}`;
+}
+
+function loadDraft(surveyId: string): EditDraft {
+  const survey = findSurvey(surveyId);
+  const version = editorVersionFor(surveyId);
+  return {
+    title: survey?.title ?? '',
+    purpose: survey?.purpose ?? '',
+    object_label: survey?.object_label ?? '',
+    instructions: survey?.instructions ?? '',
+    questions: version ? questionsFor(version.id).map((question) => ({
+      key: `q-${question.id}`,
+      code: question.code,
+      type: question.type,
+      required: question.required,
+      section: question.section,
+      label: question.label,
+      hint: question.hint ?? '',
+      group_code: question.group_code,
+      dimension_code: question.dimension_code ?? '',
+      direction: question.direction ?? null,
+      options: optionsFor(question.id).map((option) => ({ key: `o-${option.id}`, label: option.label, value: option.value })),
+    })) : [],
+  };
+}
+
+function payloadFor(draft: EditDraft, baseUpdatedAt: string | null): SurveyPayload {
+  return {
+    title: draft.title,
+    purpose: draft.purpose,
+    object_label: draft.object_label,
+    instructions: draft.instructions,
+    base_updated_at: baseUpdatedAt,
+    questions: draft.questions.map((question) => ({
+      code: question.code,
+      type: question.type,
+      required: question.required,
+      section: question.section || 'Bagian 1',
+      label: question.label,
+      hint: question.hint.trim() || null,
+      group_code: question.group_code,
+      dimension_code: question.dimension_code.trim() || null,
+      direction: question.direction,
+      options: question.type === 'short_text' ? [] : question.options.map((option) => ({ label: option.label, value: option.value ?? 0 })),
+    })),
+  };
+}
+
+function draftProblems(draft: EditDraft): string[] {
+  const problems: string[] = [];
+  if (!draft.title.trim()) problems.push('Judul survei wajib diisi.');
+  if (!draft.purpose.trim()) problems.push('Tujuan survei wajib diisi.');
+  if (draft.questions.length === 0) problems.push('Minimal satu pertanyaan diperlukan.');
+  draft.questions.forEach((question, index) => {
+    const item = `Pertanyaan ${index + 1}`;
+    if (!question.label.trim()) problems.push(`${item}: label wajib diisi.`);
+    if (question.type !== 'short_text') {
+      if (question.options.length < 2) problems.push(`${item}: minimal dua opsi.`);
+      question.options.forEach((option) => { if (!option.label.trim()) problems.push(`${item}: semua label opsi wajib diisi.`); });
+    }
+  });
+  return problems;
+}
+
+function defaultQuestion(section: string, type: QuestionType): EditQuestion {
+  const choice = type !== 'short_text';
+  return {
+    key: nextKey('q'), code: '', type, required: true, section, label: '', hint: '', group_code: null, dimension_code: '', direction: null,
+    options: choice ? Array.from({ length: type === 'likert' ? 5 : 2 }, (_, index) => ({
+      key: nextKey('o'),
+      label: type === 'likert' ? ['Sangat tidak setuju', 'Tidak setuju', 'Netral', 'Setuju', 'Sangat setuju'][index] ?? `Opsi ${index + 1}` : `Opsi ${index + 1}`,
+      value: index + 1,
+    })) : [],
+  };
+}
+
+function moveItem<T>(items: T[], from: number, to: number): T[] {
+  const next = [...items];
+  const [item] = next.splice(from, 1);
+  next.splice(to, 0, item);
+  return next;
+}
+
+function InlineInput({ value, onChange, placeholder, className, ariaLabel, multiline = false }: {
+  value: string; onChange: (value: string) => void; placeholder: string; className?: string; ariaLabel: string; multiline?: boolean;
+}) {
+  const cls = cn('h-auto w-full min-w-0 border-0 bg-transparent p-0 text-inherit shadow-none outline-none placeholder:text-n400 focus-visible:ring-0', className);
+  return multiline
+    ? <Textarea value={value} aria-label={ariaLabel} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cn(cls, 'min-h-0 resize-none overflow-hidden')} rows={Math.max(1, value.split('\n').length)} />
+    : <Input value={value} aria-label={ariaLabel} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cls} />;
+}
+
+function IconButton({ label, icon: Icon, onClick, disabled, danger = false }: { label: string; icon: typeof PlusIcon; onClick: () => void; disabled?: boolean; danger?: boolean }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <button type="button" aria-label={label} title={label} disabled={disabled} onClick={onClick} className={cn('grid size-9 place-items-center rounded-md text-n500 hover:bg-n100 disabled:opacity-35', danger && 'text-danger hover:bg-danger-soft')}>
+          <Icon className="size-4" />
+        </button>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
+
+function PreviewCanvas({ draft }: { draft: EditDraft }) {
+  return (
+    <div className="mx-auto flex w-full max-w-[720px] flex-col gap-5">
+      <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
+        <h1 className="text-h1 font-bold text-ink">{draft.title || 'Tanpa judul'}</h1>
+        {draft.purpose && <p className="mt-3 text-body text-ink">{draft.purpose}</p>}
+        {draft.instructions && <p className="mt-3 text-body-sm text-ink-muted">{draft.instructions}</p>}
+      </section>
+      {groupQuestionsBySection(draft.questions).map((section, sectionIndex) => (
+        <section key={section.key} className="flex flex-col gap-4">
+          <SurveySectionHeader index={sectionIndex + 1} name={section.name} count={section.questions.length} />
+          {section.questions.map((question) => {
+            const order = draft.questions.indexOf(question) + 1;
+            return (
+              <fieldset key={question.key} className="rounded-lg border border-n200 bg-n0 p-4 sm:p-5">
+                <legend className="max-w-full text-body font-bold text-ink">{order}. {question.label || 'Pertanyaan tanpa label'} {question.required && <RequiredMark />}</legend>
+                <QuestionHint hint={question.hint} className="mb-3" />
+                {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${order}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
+                  <QuestionChoiceOptions type={question.type} name={`preview-${question.key}`} interactive={false} options={question.options.map((option, index) => ({ id: `${index}`, label: option.label, value: option.value }))} />
+                )}
+              </fieldset>
+            );
+          })}
+        </section>
+      ))}
+    </div>
+  );
+}
+
+export function SusunPage({ id }: { id: string }) {
+  const { revision, session } = useStore();
+  void revision;
+  const notify = useToast();
+  const survey = findSurvey(id);
+  const canManage = canManageAs(session, survey);
+  const [draft, setDraft] = useState<EditDraft>(() => loadDraft(id));
+  const [saveState, setSaveState] = useState<SaveState>('idle');
+  const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [publishOpen, setPublishOpen] = useState(false);
+  const [publishing, setPublishing] = useState(false);
+  const [acknowledged, setAcknowledged] = useState(false);
+  const [publishInfo, setPublishInfo] = useState<{ errors: string[]; affected: number; changed: boolean } | null>(null);
+  const [publishToken, setPublishToken] = useState<string | null>(null);
+  const [dragKey, setDragKey] = useState<string | null>(null);
+  const draftRef = useRef(draft);
+  const savingRef = useRef(false);
+  const pendingRef = useRef(false);
+  const baseUpdatedAtRef = useRef<string | null>(survey?.updated_at ?? null);
+  draftRef.current = draft;
+
+  const mutate = (recipe: (current: EditDraft) => EditDraft) => {
+    setDraft((current) => recipe(current));
+    setSaveState('dirty');
+    setSaveMessage(null);
+  };
+  const updateQuestion = (key: string, patch: Partial<EditQuestion>) => mutate((current) => ({
+    ...current,
+    questions: current.questions.map((question) => question.key === key ? { ...question, ...patch } : question),
+  }));
+  const updateOption = (questionKey: string, optionKey: string, patch: Partial<EditOption>) => mutate((current) => ({
+    ...current,
+    questions: current.questions.map((question) => question.key === questionKey ? {
+      ...question,
+      options: question.options.map((option) => option.key === optionKey ? { ...option, ...patch } : option),
+    } : question),
+  }));
+
+  async function persist() {
+    if (savingRef.current) { pendingRef.current = true; return; }
+    savingRef.current = true;
+    setSaveState('saving');
+    try {
+      await saveDraft(id, payloadFor(draftRef.current, baseUpdatedAtRef.current));
+      baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current;
+      setSaveState('saved');
+    } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        setSaveState('conflict');
+        setSaveMessage(error.message);
+      } else {
+        setSaveState('error');
+        setSaveMessage(error instanceof Error ? error.message : 'Draf gagal disimpan.');
+      }
+    } finally {
+      savingRef.current = false;
+      if (pendingRef.current) {
+        pendingRef.current = false;
+        void persist();
+      }
+    }
+  }
+
+  useEffect(() => {
+    if (!canManage || saveState !== 'dirty') return;
+    const timer = window.setTimeout(() => void persist(), 1500);
+    return () => window.clearTimeout(timer);
+  }, [draft, saveState, canManage]);
+
+  async function openPublish() {
+    setPublishOpen(true);
+    setAcknowledged(false);
+    setPublishToken(null);
+    const errors = draftProblems(draft);
+    try {
+      const preview = await previewSurveyChange(id, payloadFor(draft, baseUpdatedAtRef.current));
+      setPublishInfo({ errors, affected: preview.instrumentChange.affectedResponses, changed: preview.instrumentChange.changed });
+    } catch (error) {
+      const details = error instanceof ApiError ? error.details as { errors?: unknown[] } | undefined : undefined;
+      const serverErrors = Array.isArray(details?.errors) ? details.errors.map(String) : [];
+      setPublishInfo({ errors: [...errors, ...serverErrors], affected: 0, changed: false });
+    }
+  }
+
+  async function doPublish() {
+    if (saveState === 'dirty') await persist();
+    setPublishing(true);
+    try {
+      const token = await publishVersion(id);
+      if (token) rememberPublicLinkToken(id, token);
+      setPublishToken(token ?? '');
+      notify('Versi baru berhasil diterbitkan.');
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Versi gagal diterbitkan.', 'danger');
+    } finally {
+      setPublishing(false);
+    }
+  }
+
+  if (!survey || !canManage) return <Shell kind="creator" title="Susun survei" hideHeading><MissingSurvey /></Shell>;
+
+  const problems = draftProblems(draft);
+  const published = publishedVersionFor(id);
+  const sections = groupQuestionsBySection(draft.questions);
+  const sectionKeys = sections.map((section) => section.key);
+  const versionChips = [saveState !== 'idle' ? `Draf v${editorVersionFor(id)?.number ?? 1}` : null, published ? `Terbit v${published.number}` : 'Draf'].filter(Boolean) as string[];
+
+  function renameSection(oldKey: string, name: string) {
+    mutate((current) => ({ ...current, questions: current.questions.map((question) => question.section === oldKey ? { ...question, section: name } : question) }));
+  }
+  function moveQuestion(key: string, delta: -1 | 1) {
+    mutate((current) => {
+      const index = current.questions.findIndex((question) => question.key === key);
+      const target = index + delta;
+      if (index < 0 || target < 0 || target >= current.questions.length) return current;
+      const questions = moveItem(current.questions, index, target);
+      const neighbor = questions[target + delta] ?? questions[target - delta];
+      if (neighbor) questions[target] = { ...questions[target], section: neighbor.section };
+      return { ...current, questions };
+    });
+  }
+  function moveSection(key: string, delta: -1 | 1) {
+    mutate((current) => {
+      const groups = groupQuestionsBySection(current.questions);
+      const index = groups.findIndex((group) => group.key === key);
+      const target = index + delta;
+      if (index < 0 || target < 0 || target >= groups.length) return current;
+      return { ...current, questions: moveItem(groups, index, target).flatMap((group) => group.questions) };
+    });
+  }
+  function duplicateQuestion(key: string) {
+    mutate((current) => {
+      const index = current.questions.findIndex((question) => question.key === key);
+      const source = current.questions[index];
+      if (!source) return current;
+      const copy = { ...source, key: nextKey('q'), code: '', options: source.options.map((option) => ({ ...option, key: nextKey('o') })) };
+      const questions = [...current.questions];
+      questions.splice(index + 1, 0, copy);
+      return { ...current, questions };
+    });
+  }
+  function deleteQuestion(key: string) {
+    mutate((current) => ({ ...current, questions: current.questions.filter((question) => question.key !== key) }));
+    if (selectedKey === key) setSelectedKey(null);
+  }
+  function addQuestion(sectionKey: string, type: QuestionType) {
+    const question = defaultQuestion(sectionKey, type);
+    mutate((current) => {
+      const index = current.questions.map((item) => item.section).lastIndexOf(sectionKey);
+      const questions = [...current.questions];
+      questions.splice(index + 1, 0, question);
+      return { ...current, questions };
+    });
+    setSelectedKey(question.key);
+  }
+  function addSection() {
+    const question = defaultQuestion(`Bagian ${sections.length + 1}`, 'likert');
+    mutate((current) => ({ ...current, questions: [...current.questions, question] }));
+    setSelectedKey(question.key);
+  }
+  function deleteSection(key: string) {
+    mutate((current) => ({ ...current, questions: current.questions.filter((question) => question.section !== key) }));
+  }
+
+  return (
+    <Shell kind="creator" title="Susun survei" hideHeading>
+      <div className="sticky top-14 z-20 -mx-4 border-b border-n200 bg-canvas px-4 py-2 lg:-mx-6 lg:px-6">
+        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2">
+          <CreatorActionLink to={ROUTES.creator} variant="ghost" className="px-2">← Survei</CreatorActionLink>
+          <Input value={draft.title} aria-label="Judul survei" onChange={(event) => mutate((current) => ({ ...current, title: event.target.value }))} className="h-10 min-w-44 flex-1 border-transparent bg-transparent text-body font-bold shadow-none focus-visible:ring-1 sm:max-w-sm" />
+          <div className="flex items-center gap-1">{versionChips.map((chip) => <span key={chip} className="rounded-full border border-n200 bg-n100 px-2 py-1 text-caption font-bold text-n700">{chip}</span>)}</div>
+          <div role="status" aria-live="polite" className="min-w-24 text-caption text-ink-muted">{saveState === 'saving' ? 'Menyimpan…' : saveState === 'saved' ? 'Tersimpan' : saveState === 'dirty' ? 'Belum disimpan' : saveState === 'conflict' ? 'Konflik' : saveState === 'error' ? 'Gagal menyimpan' : ''}</div>
+          <Tooltip><TooltipTrigger asChild><Button variant="outline" size="icon" aria-label="Pratinjau tampilan responden" onClick={() => setPreviewOpen(true)}><EyeIcon className="size-4" /></Button></TooltipTrigger><TooltipContent>Pratinjau responden</TooltipContent></Tooltip>
+          <CreatorButton onClick={() => void openPublish()}>{published ? 'Terbitkan perubahan' : 'Terbitkan'}</CreatorButton>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild><Button variant="outline" aria-label="Menu survei">⋯</Button></DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => { window.location.href = ROUTES.creatorSettings(id); }}>Pengaturan</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => { window.location.href = ROUTES.creatorHistory(id); }}>Riwayat versi</DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => void duplicateVersion(id).then((next) => { window.location.href = ROUTES.creatorSusun(next); })}>Duplikat survei</DropdownMenuItem>
+              {survey.status === 'published' && <DropdownMenuItem onSelect={() => void closeVersion(id)}>Tutup survei</DropdownMenuItem>}
+              {survey.status !== 'archived' && <DropdownMenuItem onSelect={() => void archiveSurvey(id)}>Arsipkan</DropdownMenuItem>}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+      {saveMessage && <div className="mt-4"><CreatorBanner tone={saveState === 'conflict' ? 'warning' : 'danger'} title={saveState === 'conflict' ? 'Perubahan belum disimpan' : 'Penyimpanan gagal'}>{saveMessage} {saveState === 'conflict' && 'Muat ulang halaman untuk melihat versi terbaru.'}</CreatorBanner></div>}
+
+      <main className="mx-auto flex w-full max-w-[720px] flex-col gap-5 py-6">
+        <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
+          <InlineInput value={draft.title} ariaLabel="Judul survei" placeholder="Judul survei" onChange={(value) => mutate((current) => ({ ...current, title: value }))} className="text-h1 font-bold text-ink" />
+          <InlineInput value={draft.purpose} ariaLabel="Tujuan survei" placeholder="Tujuan survei" multiline onChange={(value) => mutate((current) => ({ ...current, purpose: value }))} className="mt-3 text-body text-ink" />
+          <InlineInput value={draft.instructions} ariaLabel="Petunjuk pengisian" placeholder="Petunjuk pengisian" multiline onChange={(value) => mutate((current) => ({ ...current, instructions: value }))} className="mt-3 text-body-sm text-ink-muted" />
+        </section>
+
+        {sections.map((section, sectionIndex) => (
+          <section key={section.key} aria-label={`Bagian ${sectionIndex + 1}`} className="flex flex-col gap-4">
+            <div className="flex items-center gap-1">
+              <span draggable aria-label={`Seret bagian ${sectionIndex + 1}`} className="hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-2 border-b-2 border-ink px-1 pb-2">
+                  <span className="shrink-0 text-caption font-bold uppercase tracking-wide text-action">Bagian {sectionIndex + 1}</span>
+                  <InlineInput value={sectionDisplayName(section.key)} ariaLabel={`Nama bagian ${sectionIndex + 1}`} placeholder="Nama bagian" onChange={(value) => renameSection(section.key, value)} className="min-w-0 flex-1 text-h3 font-bold text-ink" />
+                  <span className="hidden shrink-0 text-caption text-ink-muted sm:inline">{section.questions.length} pertanyaan</span>
+                  <IconButton label="Naikkan bagian" icon={UpIcon} disabled={sectionIndex === 0} onClick={() => moveSection(section.key, -1)} />
+                  <IconButton label="Turunkan bagian" icon={DownIcon} disabled={sectionIndex === sections.length - 1} onClick={() => moveSection(section.key, 1)} />
+                  <IconButton label="Hapus bagian" icon={TrashIcon} danger onClick={() => deleteSection(section.key)} />
+                </div>
+              </div>
+            </div>
+
+            {section.questions.map((question) => {
+              const questionIndex = draft.questions.findIndex((item) => item.key === question.key);
+              const isSelected = selectedKey === question.key;
+              return (
+                <article key={question.key} onClick={() => setSelectedKey(question.key)} onDragOver={(event) => { if (dragKey) event.preventDefault(); }} onDrop={() => {
+                  if (!dragKey || dragKey === question.key) return;
+                  mutate((current) => {
+                    const from = current.questions.findIndex((item) => item.key === dragKey);
+                    const to = current.questions.findIndex((item) => item.key === question.key);
+                    if (from < 0 || to < 0) return current;
+                    const questions = moveItem(current.questions, from, to);
+                    questions[to] = { ...questions[to], section: question.section };
+                    return { ...current, questions };
+                  });
+                  setDragKey(null);
+                }} className={cn('rounded-lg border bg-n0 p-4 transition sm:p-5', isSelected ? 'border-action ring-2 ring-action/20' : 'border-n200 hover:border-n300')}>
+                  <div className="flex items-start gap-2">
+                    <span draggable aria-label={`Seret pertanyaan ${questionIndex + 1}`} onDragStart={() => setDragKey(question.key)} onDragEnd={() => setDragKey(null)} className="mt-1 hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-start gap-1 text-body font-bold text-ink">
+                        <span className="pt-2">{questionIndex + 1}.</span>
+                        <InlineInput value={question.label} ariaLabel={`Label pertanyaan ${questionIndex + 1}`} placeholder="Tulis pertanyaan" multiline onChange={(value) => updateQuestion(question.key, { label: value })} className="pt-2 text-body font-bold text-ink" />
+                        {question.required && <span className="pt-2 text-danger">*</span>}
+                      </div>
+                      <InlineInput value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" onChange={(value) => updateQuestion(question.key, { hint: value })} className="mb-3 mt-1 text-caption text-ink-muted" />
+                      {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${questionIndex + 1}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
+                        <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={(option) => (
+                          <Input value={option.label} aria-label={`Label opsi pertanyaan ${questionIndex + 1}`} onClick={(event) => event.stopPropagation()} onChange={(event) => updateOption(question.key, option.id, { label: event.target.value })} className="h-auto border-0 bg-transparent p-0 text-inherit shadow-none focus-visible:ring-0" />
+                        )} renderOptionSuffix={(option) => isSelected && question.options.length > 2 ? (
+                          <button type="button" aria-label="Hapus opsi" className="rounded p-1 text-n400 hover:text-danger" onClick={(event) => { event.stopPropagation(); mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: item.options.filter((candidate) => candidate.key !== option.id) } : item) })); }}><XIcon className="size-3.5" /></button>
+                        ) : null} />
+                      )}
+                      {isSelected && question.type !== 'short_text' && <div className="mt-2"><CreatorButton variant="ghost" className="min-h-10 px-3" onClick={() => mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: [...item.options, { key: nextKey('o'), label: `Opsi ${item.options.length + 1}`, value: item.options.length + 1 }] } : item) }))}><PlusIcon className="size-4" /> Tambah opsi</CreatorButton></div>}
+                      {isSelected && (
+                        <div className="mt-4 border-t border-n200 pt-4" onClick={(event) => event.stopPropagation()}>
+                          <div className="grid gap-3 sm:grid-cols-3">
+                            <label className="flex flex-col gap-1 text-caption font-bold text-n600">Tipe jawaban
+                              <Select value={question.type} onValueChange={(value) => updateQuestion(question.key, { type: value as QuestionType, options: value === 'short_text' ? [] : question.options.length ? question.options : defaultQuestion(question.section, value as QuestionType).options })}>
+                                <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{TYPE_OPTIONS.map((type) => <SelectItem key={type.value} value={type.value}>{type.label}</SelectItem>)}</SelectContent>
+                              </Select>
+                            </label>
+                            <label className="flex flex-col gap-1 text-caption font-bold text-n600">Bagian
+                              <Select value={question.section} onValueChange={(value) => updateQuestion(question.key, { section: value })}>
+                                <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{sectionKeys.map((key, index) => <SelectItem key={key} value={key}>Bagian {index + 1} · {sectionDisplayName(key)}</SelectItem>)}</SelectContent>
+                              </Select>
+                            </label>
+                            <label className="flex flex-col gap-1 text-caption font-bold text-n600">Dimensi <span className="font-normal text-ink-muted">opsional</span>
+                              <Input value={question.dimension_code} placeholder="contoh: adopsi" onChange={(event) => updateQuestion(question.key, { dimension_code: event.target.value })} />
+                              <span className="font-normal text-ink-muted">Tema yang diukur — dipakai saat analisis. Tidak terlihat responden.</span>
+                            </label>
+                          </div>
+                          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-n200 pt-3">
+                            <div className="flex items-center gap-0.5">
+                              <IconButton label="Naikkan pertanyaan" icon={UpIcon} disabled={questionIndex === 0} onClick={() => moveQuestion(question.key, -1)} />
+                              <IconButton label="Turunkan pertanyaan" icon={DownIcon} disabled={questionIndex === draft.questions.length - 1} onClick={() => moveQuestion(question.key, 1)} />
+                              <IconButton label="Duplikat pertanyaan" icon={CopyIcon} onClick={() => duplicateQuestion(question.key)} />
+                              <IconButton label="Hapus pertanyaan" icon={TrashIcon} danger onClick={() => deleteQuestion(question.key)} />
+                            </div>
+                            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-body-sm text-ink"><input type="checkbox" checked={question.required} onChange={(event) => updateQuestion(question.key, { required: event.target.checked })} className="peer sr-only" /><span className="relative h-6 w-11 rounded-full bg-n300 transition peer-checked:bg-action after:absolute after:left-1 after:top-1 after:size-4 after:rounded-full after:bg-white after:transition peer-checked:after:translate-x-5" />Wajib dijawab</label>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-n300 bg-n50 p-3">
+              <span className="text-body-sm font-bold text-ink-muted">Tambah pertanyaan:</span>
+              {TYPE_OPTIONS.map((type) => <CreatorButton key={type.value} variant="ghost" className="min-h-10 px-3" onClick={() => addQuestion(section.key, type.value)}><PlusIcon className="size-4" /> {type.label}</CreatorButton>)}
+            </div>
+          </section>
+        ))}
+        <div className="flex justify-center"><CreatorButton variant="secondary" onClick={addSection}><PlusIcon className="size-4" /> Tambah bagian</CreatorButton></div>
+      </main>
+
+      <CreatorFormDialog open={previewOpen} title="Pratinjau responden" description="Tampilan ini memakai struktur yang sama dengan formulir responden." onClose={() => setPreviewOpen(false)} className="sm:max-w-3xl"><PreviewCanvas draft={draft} /></CreatorFormDialog>
+
+      <CreatorFormDialog open={publishOpen} title={published ? 'Terbitkan perubahan' : 'Terbitkan survei'} description="Penerbitan membuat versi baru yang dapat dibagikan kepada responden." onClose={() => setPublishOpen(false)} className="sm:max-w-xl">
+        {publishToken !== null ? (
+          <div className="flex flex-col gap-4">
+            <CreatorBanner tone="success" title="Versi baru terbit">Bagikan tautan responden berikut.</CreatorBanner>
+            {publishToken ? <Input readOnly value={absoluteRespondentUrl(publishToken)} aria-label="Tautan responden" onFocus={(event) => event.target.select()} /> : <p className="text-body-sm text-ink-muted">Token tidak ditampilkan lagi. Buka tab Bagikan untuk menerbitkan token baru.</p>}
+            <DialogFooter><CreatorActionLink to={ROUTES.creatorShare(id)}>Buka Bagikan</CreatorActionLink><CreatorButton variant="secondary" onClick={() => setPublishOpen(false)}>Selesai</CreatorButton></DialogFooter>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-4">
+            <div><h3 className="text-body font-bold text-ink">Checklist kesiapan</h3>
+              <ul className="mt-2 flex flex-col gap-2 text-body-sm">
+                {(publishInfo?.errors.length ? publishInfo.errors : problems).length === 0 ? <li className="flex items-center gap-2 text-success"><CheckIcon className="size-4" /> Siap diterbitkan</li> : (publishInfo?.errors.length ? publishInfo.errors : problems).slice(0, 8).map((problem) => <li key={problem} className="flex items-start gap-2 text-danger"><XIcon className="mt-0.5 size-4" /> {problem}</li>)}
+              </ul>
+            </div>
+            {publishInfo?.changed && publishInfo.affected > 0 && <CreatorBanner tone="warning" title="Perubahan instrumen memengaruhi respons lama">{publishInfo.affected} respons pada versi sebelumnya tidak sepenuhnya sebanding dengan versi baru.</CreatorBanner>}
+            {publishInfo?.changed && publishInfo.affected > 0 && <label className="flex min-h-11 items-center gap-2 text-body-sm"><Checkbox checked={acknowledged} onCheckedChange={(value) => setAcknowledged(value === true)} />Saya memahami perubahan instrumen ini.</label>}
+            <DialogFooter>
+              <CreatorButton variant="secondary" onClick={() => setPublishOpen(false)}>Batal</CreatorButton>
+              <CreatorButton loading={publishing} disabled={(publishInfo?.errors.length ? publishInfo.errors.length : problems.length) > 0 || Boolean(publishInfo?.changed && publishInfo.affected > 0 && !acknowledged)} onClick={() => void doPublish()}>Terbitkan</CreatorButton>
+            </DialogFooter>
+          </div>
+        )}
+      </CreatorFormDialog>
+    </Shell>
+  );
+}
