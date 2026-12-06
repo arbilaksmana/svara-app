@@ -5,9 +5,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
 import { CreatorListPage, surveyNeverPublished } from '../../src/screens/CreatorCore.tsx';
-import { draftProblems } from '../../src/screens/creator-workspace.tsx';
+import { draftProblems, PreviewCanvas } from '../../src/screens/creator-workspace.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
-import { deleteFocusTarget, nonSequentialOptionValues, OptionSequenceNotice, payloadFor as susunPayloadFor, sectionNameConflict, SusunPage, typeChangeDropsOptions, unusedSectionKey, versionChipsFor, withPositionalValues, withQuestionType } from '../../src/screens/CreatorSusun.tsx';
+import { deleteFocusTarget, payloadFor as susunPayloadFor, sectionNameConflict, SusunPage, typeChangeDropsOptions, unusedSectionKey, versionChipsFor, withPositionalValues, withQuestionType } from '../../src/screens/CreatorSusun.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
@@ -1004,4 +1004,50 @@ test('AUDIT-M3-01: sanitasi tujuan next sesudah login mencegah open redirect', (
   assert.equal(safeLoginNext('/creatorpalsu', 'creator'), null, 'awalan tanpa batas segmen');
   // Panjang berlebih ditolak.
   assert.equal(safeLoginNext('/creator/' + 'x'.repeat(300), 'creator'), null, 'panjang berlebih');
+});
+
+test('AUDIT-M3-02: pratinjau memuat pengantar responden dan keterangan bukti wajib unggah', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [survey('s_prev_m3', { status: 'draft', consent_required: 'wajib_upload' })],
+    versions: [version('v_prev_m3', 's_prev_m3', { status: 'draft', published_at: null })],
+    surveyNotices: {
+      s_prev_m3: {
+        id: 'ntc_prev', version: '2.1', effective_date: '1 November 2026', purpose: 'Menilai layanan.',
+        data_categories: 'Jawaban survei', module15_usage: 'Tidak diteruskan', retention_text: 'Satu tahun',
+        recipients: 'Pengelola survei', contact: 'dpo@contoh.test', rights: 'Hak akses dan penarikan',
+        child_data_text: 'Bukti pendukung wajib', cross_border_text: 'Tidak ada transfer', source: 'organization',
+      },
+    },
+    surveyProfiles: {
+      s_prev_m3: {
+        id: 'sp_prev', organization_name: 'SMK Pratinjau', organization_type: 'school', policy_url: 'https://contoh.test/p',
+        terms_url: 'https://contoh.test/t', retention_days: 365, data_request_contact: 'dpo@contoh.test',
+        cross_border_transfer: null, source: 'organization',
+      },
+    },
+  });
+  const html = render(createElement(PreviewCanvas, {
+    surveyId: 's_prev_m3',
+    draft: { title: 'Survei s_prev_m3', purpose: 'Menilai layanan.', object_label: 'Siswa', instructions: '', questions: [] },
+  }), '/creator/surveys/s_prev_m3/susun');
+  assert.match(html, /Pratinjau pengantar responden/, 'langkah pengantar menjadi langkah awal pratinjau');
+  assert.match(html, /Jenis akses/);
+  assert.match(html, /Tautan umum/);
+  assert.match(html, /Penggunaan data Anda/, 'bagian pemberitahuan tampil');
+  assert.match(html, /Pemberitahuan versi 2\.1/, 'versi notice yang berlaku tampil');
+  assert.match(html, /SMK Pratinjau/, 'penyelenggara tampil');
+  assert.match(html, /Wajib diunggah/, 'keterangan bukti pendukung tampil untuk survei wajib_upload');
+  assert.match(html, /Saya sudah membaca pemberitahuan/, 'blok persetujuan tampil');
+  assert.doesNotMatch(html, /type="file"/, 'tidak ada kontrol unggah dalam mode baca saja');
+  const introTab = control(html, 'Pengantar');
+  const formTab = control(html, 'Formulir');
+  assert.match(introTab.attrs, /aria-pressed="true"/, 'Pengantar menjadi langkah awal');
+  assert.match(formTab.attrs, /aria-pressed="false"/, 'Formulir tersedia sebagai langkah berikutnya');
+
+  const formHtml = render(createElement(PreviewCanvas, {
+    surveyId: 's_prev_m3', initialStep: 'form',
+    draft: { title: 'Survei s_prev_m3', purpose: 'Menilai layanan.', object_label: 'Siswa', instructions: 'Isi dengan jujur.', questions: [] },
+  }), '/creator/surveys/s_prev_m3/susun');
+  assert.match(formHtml, /Isi dengan jujur/, 'langkah Formulir tetap menampilkan isi survei');
+  assert.doesNotMatch(formHtml, /Pemberitahuan versi 2\.1/, 'notice tidak dirender ulang di langkah Formulir');
 });

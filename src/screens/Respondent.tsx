@@ -479,6 +479,10 @@ export function RespondentIntroPreview({
               <dd className="mt-0.5 wrap-break-word font-semibold text-ink">{organizer}</dd>
             </div>
           )}
+          <div className="min-w-0">
+            <dt className="text-caption font-bold text-ink-muted">Jenis akses</dt>
+            <dd className="mt-0.5 wrap-break-word font-semibold text-ink">Tautan umum</dd>
+          </div>
           {guardianRequired && (
             <div className="min-w-0">
               <dt className="text-caption font-bold text-ink-muted">Bukti pendukung</dt>
@@ -918,6 +922,7 @@ export function ShortTextAnswer({
   error,
   value,
   onChange,
+  disabled,
 }: {
   id: string;
   label?: string;
@@ -926,6 +931,7 @@ export function ShortTextAnswer({
   error?: string;
   value?: string;
   onChange?: (text: string) => void;
+  disabled?: boolean;
 }) {
   return (
     <Field
@@ -943,6 +949,7 @@ export function ShortTextAnswer({
           value={value}
           onChange={onChange && ((e) => onChange(e.target.value))}
           placeholder="Tulis jawaban singkat…"
+          disabled={disabled}
         />
       )}
     </Field>
