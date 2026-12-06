@@ -12,7 +12,7 @@ import { Trash2 } from 'runeicons-react/icons/Trash2';
 import { X } from 'runeicons-react/icons/X';
 import { Shell } from '../components/Shell';
 import { withIconClass } from '../components/rune-icon';
-import { CreatorActionLink, CreatorBanner, CreatorButton, CreatorFormDialog } from './creator-ui';
+import { CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog, CreatorFormDialog } from './creator-ui';
 import { MissingSurvey, SurveyNav } from './CreatorCore';
 import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
@@ -65,6 +65,12 @@ interface EditQuestion {
 }
 interface EditDraft { title: string; purpose: string; object_label: string; instructions: string; questions: EditQuestion[] }
 type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'conflict';
+
+type PendingConfirm =
+  | { kind: 'question'; key: string; label: string }
+  | { kind: 'section'; key: string; name: string; count: number }
+  | { kind: 'close' }
+  | { kind: 'archive' };
 
 type VersionChipVersion = Pick<SurveyVersion, 'id' | 'number' | 'status'>;
 
@@ -284,6 +290,8 @@ export function SusunPage({ id }: { id: string }) {
   const [publishToken, setPublishToken] = useState<string | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dragSectionKey, setDragSectionKey] = useState<string | null>(null);
+  const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
   const draftRef = useRef(draft);
   const baseUpdatedAtRef = useRef<string | null>(survey?.updated_at ?? null);
   draftRef.current = draft;
@@ -446,8 +454,8 @@ export function SusunPage({ id }: { id: string }) {
     });
   }
   function deleteQuestion(key: string) {
-    mutate((current) => ({ ...current, questions: current.questions.filter((question) => question.key !== key) }));
-    if (selectedKey === key) setSelectedKey(null);
+    const question = draft.questions.find((item) => item.key === key);
+    setPendingConfirm({ kind: 'question', key, label: question?.label.trim() || 'Pertanyaan tanpa label' });
   }
   function addQuestion(sectionKey: string, type: QuestionType) {
     const question = defaultQuestion(sectionKey, type);
@@ -465,7 +473,41 @@ export function SusunPage({ id }: { id: string }) {
     setSelectedKey(question.key);
   }
   function deleteSection(key: string) {
-    mutate((current) => ({ ...current, questions: current.questions.filter((question) => question.section !== key) }));
+    const section = sections.find((item) => item.key === key);
+    setPendingConfirm({ kind: 'section', key, name: section?.name ?? 'Bagian', count: section?.questions.length ?? 0 });
+  }
+
+  async function confirmPendingAction() {
+    if (!pendingConfirm) return;
+    if (pendingConfirm.kind === 'question') {
+      const { key } = pendingConfirm;
+      mutate((current) => ({ ...current, questions: current.questions.filter((question) => question.key !== key) }));
+      if (selectedKey === key) setSelectedKey(null);
+      setPendingConfirm(null);
+      return;
+    }
+    if (pendingConfirm.kind === 'section') {
+      const { key } = pendingConfirm;
+      mutate((current) => ({ ...current, questions: current.questions.filter((question) => question.section !== key) }));
+      if (selectedKey && draft.questions.find((question) => question.key === selectedKey)?.section === key) setSelectedKey(null);
+      setPendingConfirm(null);
+      return;
+    }
+    setConfirmBusy(true);
+    try {
+      if (pendingConfirm.kind === 'close') {
+        await closeVersion(id);
+        notify('Survei berhasil ditutup.');
+      } else {
+        await archiveSurvey(id);
+        notify('Survei berhasil diarsipkan.');
+      }
+      setPendingConfirm(null);
+    } catch (error) {
+      notify(error instanceof Error ? error.message : 'Aksi survei gagal dijalankan.', 'danger');
+    } finally {
+      setConfirmBusy(false);
+    }
   }
 
   return (
@@ -484,8 +526,8 @@ export function SusunPage({ id }: { id: string }) {
               <DropdownMenuItem onSelect={() => { window.location.href = ROUTES.creatorSettings(id); }}>Pengaturan</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => { window.location.href = ROUTES.creatorHistory(id); }}>Riwayat versi</DropdownMenuItem>
               <DropdownMenuItem onSelect={() => void duplicateVersion(id).then((next) => { window.location.href = ROUTES.creatorSusun(next); })}>Duplikat survei</DropdownMenuItem>
-              {survey.status === 'published' && <DropdownMenuItem onSelect={() => void closeVersion(id)}>Tutup survei</DropdownMenuItem>}
-              {survey.status !== 'archived' && <DropdownMenuItem onSelect={() => void archiveSurvey(id)}>Arsipkan</DropdownMenuItem>}
+              {survey.status === 'published' && <DropdownMenuItem onSelect={() => setPendingConfirm({ kind: 'close' })}>Tutup survei</DropdownMenuItem>}
+              {survey.status !== 'archived' && <DropdownMenuItem onSelect={() => setPendingConfirm({ kind: 'archive' })}>Arsipkan</DropdownMenuItem>}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
@@ -590,6 +632,34 @@ export function SusunPage({ id }: { id: string }) {
         ))}
         <div className="flex justify-center"><CreatorButton variant="secondary" onClick={addSection}><PlusIcon className="size-4" /> Tambah bagian</CreatorButton></div>
       </main>
+
+      <CreatorConfirmDialog
+        open={pendingConfirm !== null}
+        title={pendingConfirm?.kind === 'question'
+          ? `Hapus pertanyaan “${pendingConfirm.label}”?`
+          : pendingConfirm?.kind === 'section'
+            ? `Hapus bagian “${pendingConfirm.name}”?`
+            : pendingConfirm?.kind === 'close'
+              ? 'Tutup survei ini?'
+              : 'Arsipkan survei ini?'}
+        detail={pendingConfirm?.kind === 'question'
+          ? 'Pertanyaan ini akan dihapus dari draf. Perubahan tersimpan otomatis.'
+          : pendingConfirm?.kind === 'section'
+            ? `${pendingConfirm.count} pertanyaan di bagian ini akan dihapus dari draf. Perubahan tersimpan otomatis.`
+            : pendingConfirm?.kind === 'close'
+              ? 'Responden tidak dapat lagi mengirim jawaban ke versi aktif. Versi yang sudah ditutup tidak dapat dibuka kembali.'
+              : 'Survei disembunyikan dari daftar bawaan dan semua tautan publiknya ditutup. Riwayat, respons, dan versi tetap tersimpan.'}
+        confirmLabel={pendingConfirm?.kind === 'question'
+          ? 'Hapus pertanyaan'
+          : pendingConfirm?.kind === 'section'
+            ? 'Hapus bagian'
+            : pendingConfirm?.kind === 'close'
+              ? 'Tutup survei'
+              : 'Arsipkan survei'}
+        busy={confirmBusy}
+        onClose={() => setPendingConfirm(null)}
+        onConfirm={() => void confirmPendingAction()}
+      />
 
       <CreatorFormDialog open={previewOpen} title="Pratinjau responden" description="Tampilan ini memakai struktur yang sama dengan formulir responden." onClose={() => setPreviewOpen(false)} className="sm:max-w-3xl"><PreviewCanvas draft={draft} /></CreatorFormDialog>
 
