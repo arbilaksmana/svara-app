@@ -4,7 +4,7 @@ import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
-import { CreatorListPage, EditorPage } from '../../src/screens/CreatorCore.tsx';
+import { CreatorListPage } from '../../src/screens/CreatorCore.tsx';
 import { SurveyWorkspaceTabs } from '../../src/screens/creator-workspace.tsx';
 import { SusunPage } from '../../src/screens/CreatorSusun.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
@@ -111,7 +111,7 @@ test('UIX-01: navigasi survei ber-grant hanya menawarkan hasil, navigasi pemilik
 
 test('AUDIT-12: pemegang izin baca mendapat pesan akses baca dan tautan hasil', async (t) => {
   await hydrate([grantedSurvey], t.mock);
-  const html = render(createElement(EditorPage, { id: grantedSurvey.id }), `/creator/surveys/${grantedSurvey.id}/edit`);
+  const html = render(createElement(SusunPage, { id: grantedSurvey.id }), `/creator/surveys/${grantedSurvey.id}/susun`);
   assert.match(html, /Anda hanya memiliki akses baca ke survei ini/);
   assert.match(html, /href="\/creator\/surveys\/s_granted\/results"/);
   assert.doesNotMatch(html, /Survei tidak ada dalam cakupan akun Anda/);

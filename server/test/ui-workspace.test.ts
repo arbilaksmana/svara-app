@@ -4,19 +4,10 @@ import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
-import {
-  CreatorListPage,
-  EditorPage,
-  PublishPage,
-  moveQuestionFocusTarget,
-  optionDeleteFocusTarget,
-  questionDeleteFocusTarget,
-  saveSuccessCopy,
-  surveyNeverPublished,
-  PreviewPage,
-} from '../../src/screens/CreatorCore.tsx';
+import { CreatorListPage, surveyNeverPublished } from '../../src/screens/CreatorCore.tsx';
+import { draftProblems } from '../../src/screens/creator-workspace.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
-import { deleteFocusTarget, payloadFor as susunPayloadFor, sectionNameConflict, SusunPage, typeChangeDropsOptions, unusedSectionKey, versionChipsFor, withPositionalValues, withQuestionType } from '../../src/screens/CreatorSusun.tsx';
+import { deleteFocusTarget, nonSequentialOptionValues, OptionSequenceNotice, payloadFor as susunPayloadFor, sectionNameConflict, SusunPage, typeChangeDropsOptions, unusedSectionKey, versionChipsFor, withPositionalValues, withQuestionType } from '../../src/screens/CreatorSusun.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
@@ -272,28 +263,6 @@ test('UIX-18: daftar permintaan yang benar-benar kosong tetap menampilkan keadaa
 });
 
 /* ---------- UIX-05 ---------- */
-
-test('UIX-05: kontrol Kelola tautan tetap tautan aktif saat versi terbit dimuat ulang dari bootstrap', async (t) => {
-  const link: PublicLink = {
-    id: 'pl_terbit', survey_id: 's_terbit', version_id: 'v_terbit_1', token: 'pl_token_terbit',
-    url: '/s/pl_token_terbit', label: 'Tautan umum', status: 'active', expires_at: null,
-  };
-  await hydrate(t.mock, {
-    surveys: [survey('s_terbit', { status: 'published', current_version_id: 'v_terbit_1' })],
-    versions: [version('v_terbit_1', 's_terbit', { status: 'published', published_at: '2026-11-03T03:00:00Z' })],
-    publicLinks: [link],
-  });
-
-  const html = render(createElement(PublishPage, { id: 's_terbit' }), '/creator/surveys/s_terbit/publish');
-  const manage = control(html, 'Kelola tautan');
-  assert.equal(manage.tag, 'a', 'Kelola tautan harus berupa tautan, bukan span nonaktif');
-  assert.match(manage.attrs, /href="\/creator\/surveys\/s_terbit\/share"/);
-  assert.doesNotMatch(manage.attrs, /aria-disabled/);
-  // SEC-10: token tidak lagi disalin di bootstrap, jadi halaman publikasi menunjuk halaman pembagian untuk
-  // mencetak ulang token, bukan merender tautan `/s/<token>`.
-  assert.doesNotMatch(html, /href="\/s\/pl_token_terbit"/, 'token tidak dirender dari bootstrap');
-  assert.match(html, /href="\/creator\/surveys\/s_terbit\/share"/, 'halaman pembagian ditawarkan');
-});
 
 /* ---------- UIX-17 ---------- */
 
@@ -562,56 +531,6 @@ test('AUDIT-H3-01: token tautan umum hanya dipasang pada baris pemiliknya', () =
   }
 });
 
-test('AUDIT-03: copy sukses simpan membedakan draf dan metadata tanpa draf', () => {
-  assert.equal(saveSuccessCopy(true).toast, 'Draf berhasil disimpan.');
-  assert.equal(saveSuccessCopy(true).title, 'Draf tersimpan');
-  assert.equal(saveSuccessCopy(false).toast, 'Perubahan tersimpan.');
-  assert.equal(saveSuccessCopy(false).title, 'Perubahan tersimpan');
-  assert.match(saveSuccessCopy(false).metadataDetail ?? '', /tidak ada draf baru untuk diterbitkan/);
-});
-
-test('AUDIT-H2-03: target fokus editor memilih kontrol pengganti yang benar', async (t) => {
-  assert.equal(moveQuestionFocusTarget('q2', 0, 2, -1), 'move-q2-down', 'di ujung atas fokus pindah ke tombol Turun');
-  assert.equal(moveQuestionFocusTarget('q2', 2, 2, 1), 'move-q2-up', 'di ujung bawah fokus pindah ke tombol Naik');
-  assert.equal(moveQuestionFocusTarget('q2', 1, 2, -1), 'move-q2-up', 'arah yang sama dipertahankan bila masih aktif');
-  assert.equal(questionDeleteFocusTarget(['q1', 'q2', 'q3'], 'q1'), 'delete-question-q2');
-  assert.equal(questionDeleteFocusTarget(['q1', 'q2', 'q3'], 'q2'), 'delete-question-q3');
-  assert.equal(questionDeleteFocusTarget(['q1', 'q2', 'q3'], 'q3'), 'delete-question-q2');
-  assert.equal(questionDeleteFocusTarget(['q1'], 'q1'), 'add-question-empty');
-  assert.equal(optionDeleteFocusTarget(['o1', 'o2'], 'o1', 'q1'), 'delete-option-o2');
-  assert.equal(optionDeleteFocusTarget(['o1', 'o2'], 'o2', 'q1'), 'delete-option-o1');
-  assert.equal(optionDeleteFocusTarget(['o1'], 'o1', 'q1'), 'add-option-q1');
-
-  await hydrate(t.mock, {
-    surveys: [survey('s_focus', { status: 'draft', current_version_id: 'v_focus' })],
-    versions: [version('v_focus', 's_focus', { number: 1, status: 'draft', question_ids: ['q_focus_1', 'q_focus_2'] })],
-    questions: [
-      {
-        id: 'q_focus_1', version_id: 'v_focus', code: 'Q01', order: 1, type: 'likert', required: true,
-        section: 'Bagian 1', label: 'Pertama', hint: null, group_code: null, dimension_code: null, direction: null,
-        option_ids: ['of_focus_1', 'of_focus_2'],
-      },
-      {
-        id: 'q_focus_2', version_id: 'v_focus', code: 'Q02', order: 2, type: 'likert', required: true,
-        section: 'Bagian 1', label: 'Kedua', hint: null, group_code: null, dimension_code: null, direction: null,
-        option_ids: ['of_focus_3', 'of_focus_4'],
-      },
-    ],
-    options: [
-      { id: 'of_focus_1', question_id: 'q_focus_1', order: 1, label: 'Satu', value: 1 },
-      { id: 'of_focus_2', question_id: 'q_focus_1', order: 2, label: 'Dua', value: 2 },
-      { id: 'of_focus_3', question_id: 'q_focus_2', order: 1, label: 'Satu', value: 1 },
-      { id: 'of_focus_4', question_id: 'q_focus_2', order: 2, label: 'Dua', value: 2 },
-    ],
-  });
-  const html = render(createElement(EditorPage, { id: 's_focus' }), '/creator/surveys/s_focus/edit');
-  for (const target of ['move-q_focus_1-down', 'move-q_focus_2-up', 'delete-question-q_focus_1', 'delete-option-of_focus_1', 'add-option-q_focus_1', 'question-label-q_focus_1', 'question-label-q_focus_2']) {
-    assert.match(html, new RegExp(`data-editor-focus="${target}"`), `${target} harus tersedia sebagai target fokus`);
-  }
-  assert.match(html, /aria-label="Hapus opsi 1 pada pertanyaan 1"/, 'nama aksesibel hapus opsi menyebut pertanyaannya');
-  assert.match(html, /aria-label="Hapus opsi 2 pada pertanyaan 2"/);
-});
-
 test('AUDIT-M-02: validasi konteks ekspor menandai field kosong dan tipe organisasi platform tampil', async (t) => {
   assert.deepEqual(exportContextErrors('', ''), { recipient: 'Penerima data wajib diisi.', purpose: 'Pemakaian data wajib diisi.' });
   assert.deepEqual(exportContextErrors('  ', 'Penelitian'), { recipient: 'Penerima data wajib diisi.' });
@@ -715,6 +634,22 @@ test('SUSUN-TYPE-01: ganti ke isian meminta konfirmasi bila opsi akan terbuang; 
   const asChoice = withQuestionType(question, 'single_choice');
   assert.deepEqual(asChoice.options.map((option) => option.label), ['Kustom A', 'Kustom B']);
   assert.deepEqual(withQuestionType(question, 'short_text').options, []);
+});
+
+test('SUSUN-PUBLISH-01: pemeriksaan sebelum terbit menolak metadata kosong, item tidak lengkap, dan kode duplikat', () => {
+  const base = { title: 'Judul', purpose: 'Tujuan', object_label: 'Siswa', instructions: '', questions: [{
+    key: 'q1', code: 'Q1', type: 'likert' as const, required: true, section: 'Bagian 1', label: 'Label', hint: '', dimension_code: '', direction: null,
+    options: [{ key: 'o1', label: 'A', value: 1 }, { key: 'o2', label: 'B', value: 2 }],
+  }] };
+  assert.deepEqual(draftProblems(base), []);
+  assert.ok(draftProblems({ ...base, title: ' ' }).includes('Judul survei wajib diisi.'));
+  assert.ok(draftProblems({ ...base, questions: [] }).includes('Minimal satu pertanyaan diperlukan.'));
+  assert.ok(draftProblems({ ...base, questions: [{ ...base.questions[0], label: ' ' }] }).includes('Pertanyaan 1: label wajib diisi.'));
+  assert.ok(draftProblems({ ...base, questions: [{ ...base.questions[0], options: [{ key: 'o1', label: 'A', value: 1 }] }] }).includes('Pertanyaan 1: minimal dua opsi.'));
+  assert.ok(
+    draftProblems({ ...base, questions: [base.questions[0], { ...base.questions[0], key: 'q2' }] }).includes('Kode item duplikat: Q1.'),
+    'kode duplikat tetap ditolak sebelum dialog terbit memanggil server',
+  );
 });
 
 test('SUSUN-CHIP-01: chip versi hanya memasangkan Terbit vN dan Draf vN+1 yang benar-benar ada', () => {
@@ -1069,34 +1004,4 @@ test('AUDIT-M3-01: sanitasi tujuan next sesudah login mencegah open redirect', (
   assert.equal(safeLoginNext('/creatorpalsu', 'creator'), null, 'awalan tanpa batas segmen');
   // Panjang berlebih ditolak.
   assert.equal(safeLoginNext('/creator/' + 'x'.repeat(300), 'creator'), null, 'panjang berlebih');
-});
-
-test('AUDIT-M3-02: pratinjau memuat pengantar responden dan keterangan bukti wajib unggah', async (t) => {
-  await hydrate(t.mock, {
-    surveys: [survey('s_prev_m3', { status: 'draft', consent_required: 'wajib_upload' })],
-    versions: [version('v_prev_m3', 's_prev_m3', { status: 'draft', published_at: null })],
-    surveyNotices: {
-      s_prev_m3: {
-        id: 'ntc_prev', version: '2.1', effective_date: '1 November 2026', purpose: 'Menilai layanan.',
-        data_categories: 'Jawaban survei', module15_usage: 'Tidak diteruskan', retention_text: 'Satu tahun',
-        recipients: 'Pengelola survei', contact: 'dpo@contoh.test', rights: 'Hak akses dan penarikan',
-        child_data_text: 'Bukti pendukung wajib', cross_border_text: 'Tidak ada transfer', source: 'organization',
-      },
-    },
-    surveyProfiles: {
-      s_prev_m3: {
-        id: 'sp_prev', organization_name: 'SMK Pratinjau', organization_type: 'school', policy_url: 'https://contoh.test/p',
-        terms_url: 'https://contoh.test/t', retention_days: 365, data_request_contact: 'dpo@contoh.test',
-        cross_border_transfer: null, source: 'organization',
-      },
-    },
-  });
-  const html = render(createElement(PreviewPage, { id: 's_prev_m3' }), '/creator/surveys/s_prev_m3/preview');
-  assert.match(html, /Langkah pengantar yang dilihat responden/, 'bagian pengantar tampil di atas formulir');
-  assert.match(html, /Penggunaan data Anda/, 'bagian pemberitahuan tampil');
-  assert.match(html, /Pemberitahuan versi 2\.1/, 'versi notice yang berlaku tampil');
-  assert.match(html, /SMK Pratinjau/, 'penyelenggara tampil');
-  assert.match(html, /Wajib diunggah/, 'keterangan bukti pendukung tampil untuk survei wajib_upload');
-  assert.match(html, /Saya sudah membaca pemberitahuan/, 'blok persetujuan tampil');
-  assert.doesNotMatch(html, /type="file"/, 'tidak ada kontrol unggah dalam mode baca saja');
 });

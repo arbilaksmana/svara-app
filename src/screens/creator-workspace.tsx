@@ -128,6 +128,10 @@ export function draftProblems(draft: EditDraft): string[] {
   if (!draft.title.trim()) problems.push('Judul survei wajib diisi.');
   if (!draft.purpose.trim()) problems.push('Tujuan survei wajib diisi.');
   if (draft.questions.length === 0) problems.push('Minimal satu pertanyaan diperlukan.');
+  const duplicateCodes = draft.questions
+    .map((question) => question.code.trim().toUpperCase())
+    .filter((code, index, list) => code !== '' && list.indexOf(code) !== index);
+  if (duplicateCodes.length > 0) problems.push(`Kode item duplikat: ${[...new Set(duplicateCodes)].join(', ')}.`);
   draft.questions.forEach((question, index) => {
     const item = `Pertanyaan ${index + 1}`;
     if (!question.label.trim()) problems.push(`${item}: label wajib diisi.`);

@@ -8,7 +8,7 @@ import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks
 import { Shell } from '../../src/components/Shell.tsx';
 import { TextArea } from '../../src/components/ui.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
-import { PreviewPage } from '../../src/screens/CreatorCore.tsx';
+import { SusunPage } from '../../src/screens/CreatorSusun.tsx';
 import { HomePage } from '../../src/screens/Landing.tsx';
 import { LoginPage, PrivacyPage } from '../../src/screens/Public.tsx';
 import { RegisterPage } from '../../src/screens/Register.tsx';
@@ -124,7 +124,7 @@ test('UIX-11: halaman daftar memiliki tepat satu h1', () => {
 });
 
 test('UIX-22: halaman survei tidak ditemukan memiliki tepat satu h1', () => {
-  const html = render(createElement(PreviewPage, { id: 's_tidak_ada' }), '/creator/surveys/s_tidak_ada/preview');
+  const html = render(createElement(SusunPage, { id: 's_tidak_ada' }), '/creator/surveys/s_tidak_ada/susun');
   assert.match(html, /Survei tidak ditemukan/);
   assert.equal(count(html, /<h1\b/g), 1, 'Shell dan MissingSurvey tidak boleh sama-sama merender h1');
 });
@@ -209,7 +209,7 @@ test('UIX-14: semua select, textarea, dan input di src memakai token batas denga
     ['components/ui/input.tsx', 1],
     ['components/ui/textarea.tsx', 1],
     ['components/ui/native-select.tsx', 1],
-    ['screens/CreatorCore.tsx', 3],
+    ['screens/CreatorCore.tsx', 2],
     ['screens/CreatorData.tsx', 1],
   ] as const;
   for (const [file, minimum] of minimums) {
