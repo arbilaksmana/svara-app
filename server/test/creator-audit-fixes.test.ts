@@ -148,14 +148,13 @@ test('AUDIT-H2-01: cetak ulang token memakai tautan versi terbit terbaru tanpa b
   assert.ok(oldToken, 'publish pertama mengembalikan token awal');
   const oldContext = await request(`/public/surveys/${oldToken}`);
   assert.equal(oldContext.status, 200, oldContext.text);
-  assert.equal((oldContext.json.data as { state: string }).state, 'active', 'token v1 lama tetap di-remap');
-  assert.equal((oldContext.json.data as { version: { number: number } }).version.number, second.version.number);
+  assert.equal((oldContext.json.data as { state: string }).state, 'closed', 'cetak ulang mematikan token v1 lama (keputusan owner: tautan bocor harus mati)');
   const afterRows = await all<{ id: string }>('SELECT id FROM public_links WHERE survey_id = ?', survey.id);
   assert.equal(afterRows.length, 2, 'cetak ulang tidak menambah atau mengurangi baris tautan');
   const detailAfter = await detail(creator, survey.id);
   assert.equal(
     detailAfter.publicLinks.find((link) => link.version_id === survey.published.version.id)?.closed_reason,
-    'superseded',
+    'rotated',
     'closed_reason baris lama dikirim ke klien',
   );
   assert.equal(
@@ -165,7 +164,7 @@ test('AUDIT-H2-01: cetak ulang token memakai tautan versi terbit terbaru tanpa b
   );
   const bootstrap = await data<{ publicLinks: Array<{ survey_id: string; version_id: string; closed_reason: string | null }> }>(creator, '/bootstrap');
   const bootstrapLinks = bootstrap.publicLinks.filter((link) => link.survey_id === survey.id);
-  assert.equal(bootstrapLinks.find((link) => link.version_id === survey.published.version.id)?.closed_reason, 'superseded', 'bootstrap juga mengirim closed_reason baris lama');
+  assert.equal(bootstrapLinks.find((link) => link.version_id === survey.published.version.id)?.closed_reason, 'rotated', 'bootstrap juga mengirim closed_reason baris lama');
   assert.equal(bootstrapLinks.find((link) => link.version_id === second.version.id)?.closed_reason, null);
 });
 
