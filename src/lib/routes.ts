@@ -81,10 +81,10 @@ export const ROUTES = {
  * Rumah per peran; satu-satunya peta "sesudah masuk mendarat di mana". `org_admin` mengelola
  * organisasinya di `/admin/org` dan survei organisasinya di `/creator/org` (tautan sidebar).
  */
-export type HomeRole = 'admin' | 'org_admin' | 'creator';
+export type HomeRole = 'super_admin' | 'admin' | 'org_admin' | 'creator';
 
 export function homeForRole(role: HomeRole | null | undefined): string {
-  if (role === 'admin') return ROUTES.admin;
+  if (role === 'admin' || role === 'super_admin') return ROUTES.admin;
   if (role === 'org_admin') return ROUTES.adminOrg;
   return ROUTES.creator;
 }
