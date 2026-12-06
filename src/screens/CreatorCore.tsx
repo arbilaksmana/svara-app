@@ -1244,7 +1244,7 @@ export function PreviewPage({ id }: { id: string }) {
                     ))}
                   </div>
                 ) : (
-                  <ShortTextAnswer id={`preview-${q.id}-text`} required={q.required} hint={q.hint} />
+                  <ShortTextAnswer id={`preview-${q.id}-text`} label={q.label} required={q.required} hint={q.hint} />
                 )}
                 {q.type !== 'short_text' && q.hint && <p className="text-caption text-ink-muted">{q.hint}</p>}
               </fieldset>

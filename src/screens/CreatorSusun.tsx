@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { ArrowDown } from 'runeicons-react/icons/ArrowDown';
 import { ArrowUp } from 'runeicons-react/icons/ArrowUp';
 import { Check } from 'runeicons-react/icons/Check';
@@ -244,7 +244,7 @@ export function SusunPage({ id }: { id: string }) {
     } : question),
   }));
 
-  async function persist() {
+  const persist = useCallback(async () => {
     if (savingRef.current) { pendingRef.current = true; return; }
     savingRef.current = true;
     setSaveState('saving');
@@ -267,13 +267,13 @@ export function SusunPage({ id }: { id: string }) {
         void persist();
       }
     }
-  }
+  }, [id]);
 
   useEffect(() => {
     if (!canManage || saveState !== 'dirty') return;
     const timer = window.setTimeout(() => void persist(), 1500);
     return () => window.clearTimeout(timer);
-  }, [draft, saveState, canManage]);
+  }, [draft, saveState, canManage, persist]);
 
   async function openPublish() {
     setPublishOpen(true);

@@ -109,13 +109,13 @@ function row(html: string, title: string): string {
   return match[0];
 }
 
-const manageLinks = /href="\/creator\/surveys\/[^"]+\/(edit|preview|publish|share|settings|history)"/;
-const navManageLabels = /Editor|Pratinjau|Publikasi|Bagikan|Pengaturan|Riwayat/;
+const manageLinks = /href="\/creator\/surveys\/[^"]+\/(susun|share|settings|history)"/;
+const navManageLabels = /Susun|Bagikan|Pengaturan|Riwayat/;
 
 function assertManages(surveyId: string): void {
   const html = render(createElement(SurveyNav, { id: surveyId }));
-  assert.match(html, /href="\/creator\/surveys\/[^"]+\/edit"/, 'Navigasi harus menawarkan Editor');
-  for (const label of ['Editor', 'Pratinjau', 'Publikasi', 'Bagikan', 'Pengaturan', 'Riwayat']) {
+  assert.match(html, /href="\/creator\/surveys\/[^"]+\/susun"/, 'Navigasi harus menawarkan Susun');
+  for (const label of ['Susun', 'Bagikan', 'Hasil']) {
     assert.ok(html.includes(label), `Navigasi harus menawarkan ${label}`);
   }
 }

@@ -75,9 +75,10 @@ test('UIX-01: navigasi survei ber-grant hanya menawarkan hasil, navigasi pemilik
   await hydrate([grantedSurvey, ownedSurvey], t.mock);
   const granted = render(createElement(SurveyNav, { id: grantedSurvey.id }));
   assert.match(granted, /href="\/creator\/surveys\/s_granted\/results"/);
-  assert.doesNotMatch(granted, /Editor|Pratinjau|Publikasi|Bagikan|Pengaturan|Riwayat/);
+  assert.doesNotMatch(granted, /Susun|Bagikan/);
+  assert.doesNotMatch(granted, /Pengaturan|Riwayat/);
   const owned = render(createElement(SurveyNav, { id: ownedSurvey.id }));
-  for (const label of ['Editor', 'Pratinjau', 'Publikasi', 'Bagikan', 'Hasil', 'Pengaturan', 'Riwayat']) {
+  for (const label of ['Susun', 'Bagikan', 'Hasil']) {
     assert.ok(owned.includes(label), `Pemilik tetap dapat membuka ${label}`);
   }
 });
