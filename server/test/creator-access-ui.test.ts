@@ -73,7 +73,7 @@ test('UIX-01b: kolom aksi menyimpan slot tetap sehingga ikon sejajar antarbaris'
   const slots = (title: string) => {
     const cells = [...row(html, title).matchAll(/<td\b[^>]*>[\s\S]*?<\/td>/g)];
     const actions = cells.at(-1)![0];
-    return [...actions.matchAll(/<(?:a|button)\b[^>]*\bsize-9\b|class="size-9 shrink-0"/g)].length;
+    return [...actions.matchAll(/<(?:a|button)\b[^>]*\bsize-11\b|class="size-11 shrink-0"/g)].length;
   };
   assert.match(row(html, draftSurvey.title), /Hapus draf/);
   assert.equal(slots(ownedSurvey.title), 4, 'survei terbit menyisakan slot hapus agar ikon lain tidak bergeser');

@@ -147,7 +147,7 @@ export function surveyNeverPublished(versionList: ReadonlyArray<{ published_at?:
 }
 
 function ActionSlot() {
-  return <span aria-hidden="true" className="size-9 shrink-0" />;
+  return <span aria-hidden="true" className="size-11 shrink-0" />;
 }
 
 export function CreatorListPage() {

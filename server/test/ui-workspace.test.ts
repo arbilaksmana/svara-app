@@ -35,6 +35,8 @@ import { absoluteRespondentUrl, parseStoredPublicLinkToken, readPublicLinkToken,
 import { publicLinkEffectiveState } from '../../src/lib/public-links.ts';
 import { surveys, versions, questions as fixtureQuestions, options as fixtureOptions } from '../../src/lib/fixtures/surveys.ts';
 import { SurveySectionHeader, sectionDisplayName } from '../../src/components/survey-render.tsx';
+import { Button } from '../../src/components/ui/button.tsx';
+import { SidebarProvider, SidebarTrigger } from '../../src/components/ui/sidebar.tsx';
 
 const unexpectedNavigation = () => { throw new Error('Render tidak boleh melakukan navigasi'); };
 const router = {
@@ -848,6 +850,14 @@ test('SUSUN-UI-07: survei arsip di Susun menjelaskan akibat mengedit dan jalan m
   const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
   assert.match(html, /Survei diarsipkan/);
   assert.match(html, /href="\/creator\/surveys\/s_demo1\/history"/);
+});
+
+test('UI-TARGET-01: tombol ikon dan pemicu sidebar memenuhi target sentuh 44px', () => {
+  const icon = renderToStaticMarkup(createElement(Button, { size: 'icon', 'aria-label': 'Uji' }));
+  assert.match(icon, /class="[^"]*\bsize-11\b/);
+  assert.doesNotMatch(icon, /\bsize-9\b/);
+  const trigger = renderToStaticMarkup(createElement(SidebarProvider, null, createElement(SidebarTrigger)));
+  assert.match(trigger, /data-slot="sidebar-trigger"[^>]*\bsize-11\b/);
 });
 
 test('SUSUN-EXPORT-01: payload UI Susun tidak lagi mengisi group_code', () => {
