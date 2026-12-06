@@ -619,10 +619,10 @@ export function ResultsPage({ id }: { id: string }) {
             <SurveyNav id={id} />
             <EmptyState
               title="Belum ada versi diterbitkan"
-              action={canManage ? <CreatorActionLink to={ROUTES.creatorPublish(id)}>Lanjut ke publikasi</CreatorActionLink> : undefined}
+              action={canManage ? <CreatorActionLink to={ROUTES.creatorSusun(id)}>Lanjut ke Susun</CreatorActionLink> : undefined}
             >
               {canManage
-                ? 'Hasil dan ekspor tersedia setelah versi diterbitkan. Terbitkan draf dari halaman publikasi untuk mulai menerima jawaban.'
+                ? 'Hasil dan ekspor tersedia setelah versi diterbitkan. Terbitkan draf dari halaman Susun untuk mulai menerima jawaban.'
                 : 'Hasil dan ekspor tersedia setelah pemilik atau admin organisasi menerbitkan versi.'}
             </EmptyState>
           </div>
@@ -687,12 +687,12 @@ export function ResultsPage({ id }: { id: string }) {
             )}
           </CreatorCard>
 
-          {summary?.items.map((item) => (
+          {summary?.items.map((item, itemIndex) => (
             <CreatorCard key={item.question_id} className="flex flex-col gap-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <CreatorLabel><Code>{item.code}</Code> · {item.section}</CreatorLabel>
-                  <p className="mt-1 text-body font-bold text-ink">{item.label}</p>
+                  <CreatorLabel>Bagian · {item.section}</CreatorLabel>
+                  <p className="mt-1 text-body font-bold text-ink">{itemIndex + 1}. {item.label}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <CreatorBadge tone="neutral">Terjawab {item.answered}</CreatorBadge>
@@ -892,9 +892,11 @@ export function ResultsPage({ id }: { id: string }) {
               <div className="flex flex-col gap-2">
                 <h3 className="text-body-sm font-bold text-foreground">Jawaban per item</h3>
                 <dl className="flex flex-col gap-2">
-                  {selectedResponse.answers.map((answer) => (
+                  {selectedResponse.answers.map((answer, answerIndex) => {
+                    const resultQuestion = questionsFor(versionId).find((question) => question.code === answer.question_code);
+                    return (
                     <div key={`${selectedResponse.id}-${answer.question_code}`} className="rounded-md border border-border p-3">
-                      <dt className="font-mono text-caption font-bold text-foreground">{answer.question_code}</dt>
+                      <dt className="text-caption font-bold text-foreground">{answerIndex + 1}. {resultQuestion?.label ?? 'Pertanyaan'}</dt>
                       <dd className="mt-1 text-body-sm text-foreground">
                         {answer.skipped
                           ? 'Dilewati'
@@ -905,7 +907,8 @@ export function ResultsPage({ id }: { id: string }) {
                               : '—'}
                       </dd>
                     </div>
-                  ))}
+                    );
+                  })}
                 </dl>
               </div>
             </div>

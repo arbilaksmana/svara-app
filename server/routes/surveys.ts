@@ -592,10 +592,17 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
     const objectLabel = asString(req.body?.object_label ?? '', 'object_label', 200);
     const instructions = asString(req.body?.instructions ?? '', 'instructions', 2000);
     const questions = parseQuestions(req.body?.questions ?? []);
+    const baseUpdatedAt = typeof req.body?.base_updated_at === 'string' ? req.body.base_updated_at : null;
+    if (!rateLimit({ key: `survey-save:${req.account.id}`, limit: 600, windowMs: 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Penyimpanan terlalu sering. Tunggu sebentar lalu coba lagi.');
+    }
     const notice = await noticeVersionFor(survey.organization_id);
     const preview = req.query.preview === 'true';
     const instrumentChange = await withTx(async () => {
-      await get<{ id: string }>('SELECT id FROM surveys WHERE id = ? FOR UPDATE', survey.id);
+      const locked = await get<{ id: string; updated_at: string }>('SELECT id, updated_at FROM surveys WHERE id = ? FOR UPDATE', survey.id);
+      if (baseUpdatedAt && locked?.updated_at !== baseUpdatedAt) {
+        fail(409, 'survey_conflict', 'Survei sudah berubah di sesi lain. Muat ulang sebelum melanjutkan.');
+      }
       const versions = await versionRows(survey.id);
       const draft = versions.find((version) => version.status === 'draft');
       // Versi yang sudah ditutup tetap menjadi acuan bila survei pernah terbit.
