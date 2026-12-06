@@ -237,18 +237,20 @@ interface FieldProps {
   hint?: string;
   error?: string;
   required?: boolean;
+  /** Kelas tambahan label; dipakai bila kontrol sudah dinamai oleh legend pertanyaan di sekitarnya. */
+  labelClassName?: string;
   /** Galat diumumkan sebagai alert. Matikan bila formulir sudah memakai ErrorSummary agar tidak ada banyak alert serentak. */
   announceError?: boolean;
   children: (aria: { 'aria-describedby': string | undefined; 'aria-invalid': boolean; 'aria-required': true | undefined; id: string }) => ReactNode;
 }
 
-export function Field({ id, label, hint, error, required, announceError = true, children }: FieldProps) {
+export function Field({ id, label, hint, error, required, labelClassName, announceError = true, children }: FieldProps) {
   const describedBy = [hint ? `${id}-hint` : null, error ? `${id}-error` : null]
     .filter(Boolean)
     .join(' ') || undefined;
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <label htmlFor={id} className="text-body-sm font-bold text-ink">
+      <label htmlFor={id} className={cn('text-body-sm font-bold text-ink', labelClassName)}>
         {label}
         {required && <span className="text-danger"> *</span>}
         {required && <span className="sr-only"> (wajib)</span>}

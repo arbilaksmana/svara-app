@@ -53,6 +53,7 @@ import {
 import { MissingSurvey, SurveyNav, inaccessibleSurveySubtitle } from './CreatorCore';
 import { absoluteRespondentUrl, readPublicLinkToken, rememberPublicLinkToken, resolvePublicLinkTokenLinkId, type StoredPublicLinkToken } from '../lib/public-link-token';
 import { publicLinkEffectiveState } from '../lib/public-links';
+import { sectionDisplayName } from '../components/survey-render';
 import {
   COLLECTION_MODE_LABEL,
   CONSENT_REQUIRED_LABEL,
@@ -691,7 +692,7 @@ export function ResultsPage({ id }: { id: string }) {
             <CreatorCard key={item.question_id} className="flex flex-col gap-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <CreatorLabel>Bagian · {item.section}</CreatorLabel>
+                  <CreatorLabel>{sectionDisplayName(item.section)}</CreatorLabel>
                   <p className="mt-1 text-body font-bold text-ink">{itemIndex + 1}. {item.label}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">

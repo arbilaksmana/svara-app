@@ -934,6 +934,7 @@ export function ShortTextAnswer({
     <Field
       id={id}
       label={label}
+      labelClassName="sr-only"
       required={required}
       hint={hint ?? undefined}
       error={error}
@@ -1286,11 +1287,11 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
                 <p className="text-body-sm font-semibold tabular-nums text-ink-muted">{answeredCount} dari {rows.length} terjawab</p>
               </div>
               <ol className="mt-4 flex flex-col gap-2.5" role="list">
-                {rows.map(({ q, answer, option }) => (
+                {rows.map(({ q, answer, option }, rowIndex) => (
                   <li key={q.id} className="flex min-w-0 flex-col gap-2 rounded-xl border border-n200 p-3 sm:px-4">
                     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                      <span className="inline-flex min-h-6 max-w-full items-center wrap-anywhere rounded-sm bg-n50 px-2">
-                        <Code>{q.code}</Code>
+                      <span className="inline-flex min-h-6 max-w-full items-center wrap-anywhere rounded-sm bg-n50 px-2 text-caption font-bold text-ink-muted">
+                        Pertanyaan {rowIndex + 1}
                       </span>
                       {q.required && !answer ? <Badge tone="danger">Wajib diisi</Badge>
                         : answer ? <Badge tone="success">Terjawab</Badge>
