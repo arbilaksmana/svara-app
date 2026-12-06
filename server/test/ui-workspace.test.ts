@@ -760,7 +760,7 @@ test('SUSUN-CHROME-01: chrome workspace sama di Susun, Bagikan, dan Hasil', asyn
     const positions = sequence.map((needle) => page.html.indexOf(needle));
     assert.ok(positions.every((position) => position >= 0), `${page.label} memuat seluruh slot chrome`);
     assert.deepEqual([...positions].sort((a, b) => a - b), positions, `${page.label} memakai urutan slot chrome yang sama`);
-    const active = new RegExp(`<span data-survey-workspace="tab"[^>]*><a[^>]*aria-current="page"[^>]*>[\s]*${page.label}[\s]*</a>`);
+    const active = new RegExp(`<span data-survey-workspace="tab"[^>]*><a[^>]*aria-current="page"[^>]*>${page.label}</a>`);
     assert.match(page.html, active, `${page.label} menandai tab aktif`);
   }
 });
