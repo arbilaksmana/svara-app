@@ -44,11 +44,29 @@ const GripIcon = withIconClass(GripVertical);
 const XIcon = withIconClass(X);
 const CheckIcon = withIconClass(Check);
 
-const TYPE_OPTIONS: Array<{ value: QuestionType; label: string }> = [
-  { value: 'likert', label: 'Skala' },
-  { value: 'single_choice', label: 'Pilihan' },
-  { value: 'short_text', label: 'Isian' },
-];
+const QUESTION_TYPE_CONFIG = {
+  likert: {
+    label: 'Skala',
+    choice: true,
+    optionAlign: 'center',
+    defaultOptions: ['Sangat tidak setuju', 'Tidak setuju', 'Netral', 'Setuju', 'Sangat setuju'],
+  },
+  single_choice: {
+    label: 'Pilihan',
+    choice: true,
+    optionAlign: 'left',
+    defaultOptions: ['Opsi 1', 'Opsi 2'],
+  },
+  short_text: {
+    label: 'Isian',
+    choice: false,
+    optionAlign: 'left',
+    defaultOptions: [],
+  },
+} as const satisfies Record<QuestionType, { label: string; choice: boolean; optionAlign: 'center' | 'left'; defaultOptions: readonly string[] }>;
+
+const TYPE_OPTIONS: Array<{ value: QuestionType; label: string }> = (Object.keys(QUESTION_TYPE_CONFIG) as QuestionType[])
+  .map((value) => ({ value, label: QUESTION_TYPE_CONFIG[value].label }));
 
 interface EditOption { key: string; label: string; value: number | null }
 interface EditQuestion {
@@ -127,7 +145,7 @@ export function payloadFor(draft: EditDraft, baseUpdatedAt: string | null): Surv
       group_code: null,
       dimension_code: question.dimension_code.trim() || null,
       direction: question.direction,
-      options: question.type === 'short_text' ? [] : question.options.map((option) => ({ label: option.label, value: option.value ?? 0 })),
+      options: QUESTION_TYPE_CONFIG[question.type].choice ? question.options.map((option) => ({ label: option.label, value: option.value ?? 0 })) : [],
     })),
   };
 }
@@ -140,7 +158,7 @@ function draftProblems(draft: EditDraft): string[] {
   draft.questions.forEach((question, index) => {
     const item = `Pertanyaan ${index + 1}`;
     if (!question.label.trim()) problems.push(`${item}: label wajib diisi.`);
-    if (question.type !== 'short_text') {
+    if (QUESTION_TYPE_CONFIG[question.type].choice) {
       if (question.options.length < 2) problems.push(`${item}: minimal dua opsi.`);
       question.options.forEach((option) => { if (!option.label.trim()) problems.push(`${item}: semua label opsi wajib diisi.`); });
     }
@@ -149,14 +167,10 @@ function draftProblems(draft: EditDraft): string[] {
 }
 
 function defaultQuestion(section: string, type: QuestionType): EditQuestion {
-  const choice = type !== 'short_text';
+  const config = QUESTION_TYPE_CONFIG[type];
   return {
     key: nextKey('q'), code: '', type, required: true, section, label: '', hint: '', dimension_code: '', direction: null,
-    options: choice ? Array.from({ length: type === 'likert' ? 5 : 2 }, (_, index) => ({
-      key: nextKey('o'),
-      label: type === 'likert' ? ['Sangat tidak setuju', 'Tidak setuju', 'Netral', 'Setuju', 'Sangat setuju'][index] ?? `Opsi ${index + 1}` : `Opsi ${index + 1}`,
-      value: index + 1,
-    })) : [],
+    options: config.defaultOptions.map((label, index) => ({ key: nextKey('o'), label, value: index + 1 })),
   };
 }
 
@@ -167,20 +181,25 @@ function moveItem<T>(items: T[], from: number, to: number): T[] {
   return next;
 }
 
-function InlineInput({ value, onChange, placeholder, className, ariaLabel, multiline = false }: {
-  value: string; onChange: (value: string) => void; placeholder: string; className?: string; ariaLabel: string; multiline?: boolean;
-}) {
+function useAutoHeightTextarea(value: string, enabled = true) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => {
-    if (!multiline || !ref.current) return;
+    if (!enabled || !ref.current) return;
     if (window.CSS?.supports?.('field-sizing', 'content')) {
       ref.current.style.height = '';
       return;
     }
     ref.current.style.height = '0px';
     ref.current.style.height = `${ref.current.scrollHeight}px`;
-  }, [multiline, value]);
-  const cls = cn('h-auto w-full min-w-0 border-0 bg-transparent p-0 text-inherit shadow-none outline-none placeholder:text-n400 focus-visible:ring-0', className);
+  }, [enabled, value]);
+  return ref;
+}
+
+function InlineInput({ value, onChange, placeholder, className, ariaLabel, multiline = false }: {
+  value: string; onChange: (value: string) => void; placeholder: string; className?: string; ariaLabel: string; multiline?: boolean;
+}) {
+  const ref = useAutoHeightTextarea(value, multiline);
+  const cls = cn('h-auto w-full min-w-0 border-0 bg-transparent p-0 text-inherit shadow-none outline-none placeholder:text-n400', className);
   return multiline
     ? <Textarea ref={ref} value={value} aria-label={ariaLabel} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cn(cls, 'min-h-0 resize-none overflow-hidden [field-sizing:content]')} rows={1} />
     : <Input value={value} aria-label={ariaLabel} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cls} />;
@@ -200,23 +219,14 @@ function InlineLabelInput({ value, onChange, placeholder, ariaLabel, required }:
         value={value}
         aria-label={ariaLabel}
         onChange={(event) => onChange(event.target.value)}
-        className="absolute inset-0 h-full w-full resize-none overflow-hidden whitespace-pre-wrap wrap-break-word border-0 bg-transparent p-0 text-transparent caret-ink shadow-none outline-none [font-family:inherit] [font-size:inherit] [font-weight:inherit] [letter-spacing:inherit] [line-height:inherit] focus-visible:ring-0"
+        className="absolute inset-0 h-full w-full resize-none overflow-hidden whitespace-pre-wrap wrap-break-word border-0 bg-transparent p-0 text-transparent caret-ink shadow-none outline-none [font-family:inherit] [font-size:inherit] [font-weight:inherit] [letter-spacing:inherit] [line-height:inherit] focus-visible:ring-[3px] focus-visible:ring-ring/50"
       />
     </span>
   );
 }
 
 function InlineOptionInput({ value, align, ariaLabel, onChange }: { value: string; align: 'center' | 'left'; ariaLabel: string; onChange: (value: string) => void }) {
-  const ref = useRef<HTMLTextAreaElement | null>(null);
-  useEffect(() => {
-    if (!ref.current) return;
-    if (window.CSS?.supports?.('field-sizing', 'content')) {
-      ref.current.style.height = '';
-      return;
-    }
-    ref.current.style.height = '0px';
-    ref.current.style.height = `${ref.current.scrollHeight}px`;
-  }, [value]);
+  const ref = useAutoHeightTextarea(value);
   return (
     <textarea
       ref={ref}
@@ -225,7 +235,7 @@ function InlineOptionInput({ value, align, ariaLabel, onChange }: { value: strin
       aria-label={ariaLabel}
       onClick={(event) => event.stopPropagation()}
       onChange={(event) => onChange(event.target.value)}
-      className={cn('block h-auto min-h-0 w-full min-w-0 resize-none overflow-hidden border-0 bg-transparent p-0 text-inherit shadow-none outline-none [field-sizing:content] [font-size:inherit] [line-height:inherit] focus-visible:ring-0', align === 'center' ? 'text-center' : 'text-left')}
+      className={cn('block h-auto min-h-0 w-full min-w-0 resize-none overflow-hidden border-0 bg-transparent p-0 text-inherit shadow-none outline-none [field-sizing:content] [font-size:inherit] [line-height:inherit] focus-visible:ring-[3px] focus-visible:ring-ring/50', align === 'center' ? 'text-center' : 'text-left')}
     />
   );
 }
@@ -234,7 +244,7 @@ function IconButton({ label, icon: Icon, onClick, disabled, danger = false }: { 
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button type="button" aria-label={label} title={label} disabled={disabled} onClick={onClick} className={cn('grid size-9 place-items-center rounded-md text-n500 hover:bg-n100 disabled:opacity-35', danger && 'text-danger hover:bg-danger-soft')}>
+        <button type="button" aria-label={label} title={label} disabled={disabled} onClick={onClick} className={cn('grid size-11 place-items-center rounded-md text-n600 hover:bg-n100 disabled:opacity-35', danger && 'text-danger hover:bg-danger-soft')}>
           <Icon className="size-4" />
         </button>
       </TooltipTrigger>
@@ -515,10 +525,10 @@ export function SusunPage({ id }: { id: string }) {
       <div className="sticky top-14 z-20 -mx-4 border-b border-n200 bg-canvas px-4 py-2 lg:-mx-6 lg:px-6">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2">
           <CreatorActionLink to={ROUTES.creator} variant="ghost" className="px-2">← Survei</CreatorActionLink>
-          <Input value={draft.title} aria-label="Judul survei" onChange={(event) => mutate((current) => ({ ...current, title: event.target.value }))} className="h-10 min-w-44 flex-1 border-transparent bg-transparent text-body font-bold shadow-none focus-visible:ring-1 sm:max-w-sm md:text-body" />
+          <Input value={draft.title} aria-label="Judul survei" onChange={(event) => mutate((current) => ({ ...current, title: event.target.value }))} className="h-10 min-w-44 flex-1 border-transparent bg-transparent text-body font-bold shadow-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:max-w-sm md:text-body" />
           <div className="flex items-center gap-1">{versionChips.map((chip) => <span key={chip} className="rounded-full border border-n200 bg-n100 px-2 py-1 text-caption font-bold text-n700">{chip}</span>)}</div>
           <div role="status" aria-live="polite" className="flex min-w-24 items-center gap-1.5 whitespace-nowrap text-caption text-ink-muted"><span aria-hidden="true" className={cn('size-2 rounded-full', saveDotClass)} />{saveText}</div>
-          <Tooltip><TooltipTrigger asChild><Button variant="outline" size="icon" aria-label="Pratinjau tampilan responden" onClick={() => setPreviewOpen(true)}><EyeIcon className="size-4" /></Button></TooltipTrigger><TooltipContent>Pratinjau responden</TooltipContent></Tooltip>
+          <Tooltip><TooltipTrigger asChild><Button variant="outline" size="icon" className="size-11" aria-label="Pratinjau tampilan responden" onClick={() => setPreviewOpen(true)}><EyeIcon className="size-4" /></Button></TooltipTrigger><TooltipContent>Pratinjau responden</TooltipContent></Tooltip>
           <CreatorButton onClick={() => void openPublish()}>{published ? 'Terbitkan perubahan' : 'Terbitkan'}</CreatorButton>
           <DropdownMenu>
             <DropdownMenuTrigger asChild><Button variant="outline" aria-label="Menu survei">⋯</Button></DropdownMenuTrigger>
@@ -573,7 +583,7 @@ export function SusunPage({ id }: { id: string }) {
                     return { ...current, questions };
                   });
                   setDragKey(null);
-                }} className={cn('rounded-lg border bg-n0 p-4 transition sm:p-5', isSelected ? 'border-action ring-2 ring-action/20' : 'border-n200 hover:border-n300')}>
+                }} className={cn('rounded-lg border bg-n0 p-4 transition sm:p-5', isSelected ? 'border-action ring-2 ring-action/20' : 'border-n200 hover:border-control-border')}>
                   <div className="flex items-start gap-2">
                     <span draggable aria-label={`Seret pertanyaan ${questionIndex + 1}`} onDragStart={() => setDragKey(question.key)} onDragEnd={() => setDragKey(null)} className="mt-1 hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
                     <div className="min-w-0 flex-1">
@@ -584,7 +594,7 @@ export function SusunPage({ id }: { id: string }) {
                       <InlineInput value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" multiline onChange={(value) => updateQuestion(question.key, { hint: value })} className="mb-3 mt-1 text-caption text-ink-muted md:text-caption" />
                       {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${questionIndex + 1}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
                         <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={(option) => (
-                          <InlineOptionInput value={option.label} align={question.type === 'likert' ? 'center' : 'left'} ariaLabel={`Label opsi pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />
+                          <InlineOptionInput value={option.label} align={QUESTION_TYPE_CONFIG[question.type].optionAlign} ariaLabel={`Label opsi pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />
                         )} renderOptionSuffix={(option) => isSelected && question.options.length > 2 ? (
                           <button type="button" aria-label="Hapus opsi" className="rounded p-1 text-n400 hover:text-danger" onClick={(event) => { event.stopPropagation(); mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: item.options.filter((candidate) => candidate.key !== option.id) } : item) })); }}><XIcon className="size-3.5" /></button>
                         ) : null} />
@@ -594,7 +604,7 @@ export function SusunPage({ id }: { id: string }) {
                         <div className="mt-4 border-t border-n200 pt-4" onClick={(event) => event.stopPropagation()}>
                           <div className="grid gap-3 sm:grid-cols-3">
                             <label className="flex flex-col gap-1 text-caption font-bold text-n600">Tipe jawaban
-                              <Select value={question.type} onValueChange={(value) => updateQuestion(question.key, { type: value as QuestionType, options: value === 'short_text' ? [] : question.options.length ? question.options : defaultQuestion(question.section, value as QuestionType).options })}>
+                              <Select value={question.type} onValueChange={(value) => { const type = value as QuestionType; updateQuestion(question.key, { type, options: QUESTION_TYPE_CONFIG[type].choice ? (question.options.length ? question.options : defaultQuestion(question.section, type).options) : [] }); }}>
                                 <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{TYPE_OPTIONS.map((type) => <SelectItem key={type.value} value={type.value}>{type.label}</SelectItem>)}</SelectContent>
                               </Select>
                             </label>
@@ -624,7 +634,7 @@ export function SusunPage({ id }: { id: string }) {
                 </article>
               );
             })}
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-n300 bg-n50 p-3">
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-n200 bg-n50 p-3">
               <span className="text-body-sm font-bold text-ink-muted">Tambah pertanyaan:</span>
               {TYPE_OPTIONS.map((type) => <CreatorButton key={type.value} variant="ghost" className="min-h-10 px-3" onClick={() => addQuestion(section.key, type.value)}><PlusIcon className="size-4" /> {type.label}</CreatorButton>)}
             </div>

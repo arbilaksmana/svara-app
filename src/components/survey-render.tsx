@@ -121,7 +121,7 @@ export function QuestionChoiceOptions({
         const selected = selectedId === option.id;
         const inputId = `${name}-${option.id}`;
         const tileClass = cn(
-          'flex min-h-[44px] min-w-0 rounded-xl border text-body-sm text-ink',
+          'flex min-h-[44px] min-w-0 rounded-lg border text-body-sm text-ink',
           isLikert ? 'flex-col items-center gap-1 px-1.5 py-1.5 text-center' : 'items-center gap-3 px-3 py-2',
           interactive && 'cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-action',
           selected ? 'border-action bg-action-soft' : 'border-n200 bg-n50',

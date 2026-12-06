@@ -42,7 +42,7 @@ import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
 import { useToast } from '../components/Toast';
 import { GuardianEvidenceSummary } from '../components/GuardianEvidence';
 import { formatBytes, formatWIB } from '../lib/summary';
-import { QuestionChoiceOptions, QuestionHint, SurveySectionHeader, groupQuestionsBySection } from '../components/survey-render';
+import { QuestionChoiceOptions, QuestionHeading, QuestionHint, SurveySectionHeader, groupQuestionsBySection } from '../components/survey-render';
 import { RECEIPT_STATUS_LABEL } from '../lib/labels';
 import {
   attemptGateNeeded,
@@ -862,10 +862,7 @@ export function QuestionField({
   return (
     <div className={`rounded-2xl border border-n200 bg-n0 ${isLikert ? 'px-4 py-3 sm:px-6 sm:py-4' : 'p-4 sm:p-6'}`}>
       <fieldset ref={fieldsetRef} className="min-w-0" aria-describedby={showError && isChoice ? `err-${q.id}` : undefined}>
-        <legend className="max-w-full wrap-break-word text-body font-bold text-ink">
-          {q.order}. {q.label} {q.required && <span className="text-danger">*</span>}
-          {q.required && <span className="sr-only"> (wajib)</span>}
-        </legend>
+        <QuestionHeading order={q.order} label={q.label} required={q.required} />
         <QuestionHint hint={q.hint} className={isLikert ? 'mb-2' : 'mb-3'} />
         {isChoice ? (
           <div className={`flex flex-col ${isLikert ? 'gap-1' : 'gap-2'}`}>
