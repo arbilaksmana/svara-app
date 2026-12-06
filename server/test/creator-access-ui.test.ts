@@ -30,11 +30,11 @@ function render(node: ReactNode, pathname = '/creator'): string {
   );
 }
 
-async function hydrate(surveyList: BootstrapData['surveys'], mock: TestContext['mock']) {
+async function hydrate(surveyList: BootstrapData['surveys'], mock: TestContext['mock'], unpublished: ReadonlySet<string> = new Set()) {
   const data: BootstrapData = {
     account: { id: 'u_petugas', display_name: 'Petugas', email: 'officer@svara.local', role: 'creator', status: 'active', organization_id: 'org_smk' },
     surveys: surveyList,
-    versions: surveyList.map((s) => ({ ...version, id: `v_${s.id}`, survey_id: s.id })),
+    versions: surveyList.map((s) => ({ ...version, id: `v_${s.id}`, survey_id: s.id, ...(unpublished.has(s.id) ? { status: 'draft' as const, published_at: null } : {}) })),
     profiles: [], notices: [], surveyProfiles: {}, questions: [], options: [], invitations: [], publicLinks: [], assignments: [],
     settings: {}, grants: [], accounts: [], organizations: [], auditLogs: [], integrationEvents: [], dataRequests: [], serverTime: '2026-11-21T00:00:00Z',
   };
@@ -62,6 +62,21 @@ test('UIX-01: daftar grant tetap terlihat dan membedakan akses dari kepemilikan'
   assert.match(owned, /Buka editor/);
   assert.match(owned, /Salin survei/);
   assert.doesNotMatch(owned, /Diberikan akses/);
+});
+
+test('UIX-01b: kolom aksi menyimpan slot tetap sehingga ikon sejajar antarbaris', async (t) => {
+  const draftSurvey = { ...ownedSurvey, id: 's_draft', title: 'Draf belum terbit' };
+  await hydrate([grantedSurvey, ownedSurvey, draftSurvey], t.mock, new Set([draftSurvey.id]));
+  const html = render(createElement(CreatorListPage));
+  const slots = (title: string) => {
+    const cells = [...row(html, title).matchAll(/<td\b[^>]*>[\s\S]*?<\/td>/g)];
+    const actions = cells.at(-1)![0];
+    return [...actions.matchAll(/<(?:a|button)\b[^>]*\bsize-9\b|class="size-9 shrink-0"/g)].length;
+  };
+  assert.match(row(html, draftSurvey.title), /Hapus draf/);
+  assert.equal(slots(ownedSurvey.title), 4, 'survei terbit menyisakan slot hapus agar ikon lain tidak bergeser');
+  assert.equal(slots(grantedSurvey.title), 4, 'survei ber-grant menyisakan slot pengelolaan');
+  assert.equal(slots(draftSurvey.title), 4);
 });
 
 test('UIX-01: petugas yang hanya memegang grant tidak melihat keadaan daftar kosong', async (t) => {

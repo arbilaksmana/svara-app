@@ -146,6 +146,10 @@ export function surveyNeverPublished(versionList: ReadonlyArray<{ published_at?:
   return versionList.every((version) => !version.published_at);
 }
 
+function ActionSlot() {
+  return <span aria-hidden="true" className="size-9 shrink-0" />;
+}
+
 export function CreatorListPage() {
   const { state, link } = useScreenState('creator-list');
   const router = useRouter();
@@ -178,6 +182,8 @@ export function CreatorListPage() {
   const listFocusRef = useRef<HTMLDivElement | null>(null);
   const hasSearchMatch = rows.some((s) => query.trim() === '' || s.title.toLowerCase().includes(query.trim().toLowerCase()));
 
+  const anyManageable = rows.some((s) => canManageAs(session, s));
+  const anyDeletable = rows.some((s) => canManageAs(session, s) && surveyNeverPublished(versionsFor(s.id)));
   const columns: ColumnDef<(typeof visible)[number]>[] = [
     {
       accessorKey: 'title',
@@ -224,9 +230,9 @@ export function CreatorListPage() {
         const canManage = canManageAs(session, s);
         return (
           <div className="flex items-center justify-center gap-1">
-            {canManage && <IconActionLink to={link(ROUTES.creatorEdit(s.id))} label="Buka editor" icon={PencilIcon} />}
+            {canManage ? <IconActionLink to={link(ROUTES.creatorEdit(s.id))} label="Buka editor" icon={PencilIcon} /> : anyManageable && <ActionSlot />}
             <IconActionLink to={link(ROUTES.creatorResults(s.id))} label="Lihat hasil" icon={ChartLineIcon} />
-            {canManage && (
+            {canManage ? (
               <IconActionButton
                 label="Salin survei"
                 icon={CopyIcon}
@@ -243,8 +249,8 @@ export function CreatorListPage() {
                     .finally(() => setDuplicating(null));
                 }}
               />
-            )}
-            {canManage && surveyNeverPublished(versionsFor(s.id)) && (
+            ) : anyManageable && <ActionSlot />}
+            {canManage && surveyNeverPublished(versionsFor(s.id)) ? (
               <IconActionButton
                 label={`Hapus draf ${s.title}`}
                 icon={Trash2}
@@ -252,7 +258,7 @@ export function CreatorListPage() {
                 disabled={deleting || duplicating !== null}
                 onClick={() => setDeleteTarget(s)}
               />
-            )}
+            ) : anyDeletable && <ActionSlot />}
           </div>
         );
       },
