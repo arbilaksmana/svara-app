@@ -62,6 +62,20 @@ export function withPositionalValues<T extends { value: number | null }>(options
   return options.map((option, index) => ({ ...option, value: index + 1 }));
 }
 
+export function sectionNameConflict(name: string, ownKey: string, keys: string[]): number | null {
+  const trimmed = name.trim();
+  if (!trimmed) return null;
+  const index = keys.findIndex((key) => key !== ownKey && (key.trim() === trimmed || (sectionDisplayName(key) !== '' && sectionDisplayName(key).toLowerCase() === trimmed.toLowerCase())));
+  return index >= 0 ? index : null;
+}
+
+export function unusedSectionKey(keys: string[], preferred: number): string {
+  if (!keys.includes(`Bagian ${preferred}`)) return `Bagian ${preferred}`;
+  let n = 1;
+  while (keys.includes(`Bagian ${n}`)) n += 1;
+  return `Bagian ${n}`;
+}
+
 export function deleteFocusTarget(questionKeys: string[], deletedKeys: string[]): string {
   const first = questionKeys.findIndex((key) => deletedKeys.includes(key));
   const remaining = questionKeys.filter((key) => !deletedKeys.includes(key));
@@ -108,14 +122,14 @@ function useAutoHeightTextarea(value: string, enabled = true) {
   return ref;
 }
 
-function InlineInput({ value, onChange, placeholder, className, ariaLabel, multiline = false }: {
-  value: string; onChange: (value: string) => void; placeholder: string; className?: string; ariaLabel: string; multiline?: boolean;
+function InlineInput({ value, onChange, placeholder, className, ariaLabel, multiline = false, invalid = false, describedBy }: {
+  value: string; onChange: (value: string) => void; placeholder: string; className?: string; ariaLabel: string; multiline?: boolean; invalid?: boolean; describedBy?: string;
 }) {
   const ref = useAutoHeightTextarea(value, multiline);
   const cls = cn('h-auto w-full min-w-0 border-0 bg-transparent p-0 text-inherit shadow-none outline-none placeholder:text-n400', className);
   return multiline
-    ? <Textarea ref={ref} value={value} aria-label={ariaLabel} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cn(cls, 'min-h-0 resize-none overflow-hidden [field-sizing:content]')} rows={1} />
-    : <Input value={value} aria-label={ariaLabel} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cls} />;
+    ? <Textarea ref={ref} value={value} aria-label={ariaLabel} aria-invalid={invalid || undefined} aria-describedby={describedBy} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cn(cls, 'min-h-0 resize-none overflow-hidden [field-sizing:content]')} rows={1} />
+    : <Input value={value} aria-label={ariaLabel} aria-invalid={invalid || undefined} aria-describedby={describedBy} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cls} />;
 }
 
 function InlineLabelInput({ value, onChange, placeholder, ariaLabel, required }: {
@@ -179,6 +193,7 @@ export function SusunPage({ id }: { id: string }) {
   const [dragSectionKey, setDragSectionKey] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   const focusAfterConfirmRef = useRef<string | null>(null);
+  const [sectionNameDrafts, setSectionNameDrafts] = useState<Record<string, string>>({});
   const draftRef = useRef(draft);
   const baseUpdatedAtRef = useRef<string | null>(survey?.updated_at ?? null);
   draftRef.current = draft;
@@ -310,7 +325,7 @@ export function SusunPage({ id }: { id: string }) {
     setSelectedKey(question.key);
   }
   function addSection() {
-    const question = defaultQuestion(`Bagian ${sections.length + 1}`, 'likert');
+    const question = defaultQuestion(unusedSectionKey(sectionKeys, sections.length + 1), 'likert');
     mutate((current) => ({ ...current, questions: [...current.questions, question] }));
     setSelectedKey(question.key);
   }
@@ -391,12 +406,35 @@ export function SusunPage({ id }: { id: string }) {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 border-b-2 border-ink px-1 pb-2">
                   <span className="shrink-0 text-caption font-bold uppercase tracking-wide text-action">Bagian {sectionIndex + 1}</span>
-                  <InlineInput value={sectionDisplayName(section.key)} ariaLabel={`Nama bagian ${sectionIndex + 1}`} placeholder="Nama bagian" multiline onChange={(value) => renameSection(section.key, value.trim() ? value : `Bagian ${sectionIndex + 1}`)} className="min-w-0 flex-1 text-h3 font-bold text-ink md:text-h3" />
+                  <InlineInput
+                    value={sectionNameDrafts[section.key] ?? sectionDisplayName(section.key)}
+                    ariaLabel={`Nama bagian ${sectionIndex + 1}`}
+                    placeholder="Nama bagian"
+                    multiline
+                    invalid={sectionNameDrafts[section.key] !== undefined}
+                    describedBy={sectionNameDrafts[section.key] !== undefined ? `nama-bagian-galat-${sectionIndex + 1}` : undefined}
+                    onChange={(value) => {
+                      const others = sectionKeys.filter((key) => key !== section.key);
+                      if (sectionNameConflict(value, section.key, sectionKeys) !== null) {
+                        setSectionNameDrafts((current) => ({ ...current, [section.key]: value }));
+                        return;
+                      }
+                      setSectionNameDrafts((current) => { const next = { ...current }; delete next[section.key]; return next; });
+                      renameSection(section.key, value.trim() ? value : unusedSectionKey(others, sectionIndex + 1));
+                    }}
+                    className="min-w-0 flex-1 text-h3 font-bold text-ink md:text-h3"
+                  />
                   <span className="hidden shrink-0 text-caption text-ink-muted sm:inline">{section.questions.length} pertanyaan</span>
                   <IconButton label={`Naikkan bagian ${sectionIndex + 1}`} icon={UpIcon} disabled={sectionIndex === 0} onClick={() => moveSection(section.key, -1)} />
                   <IconButton label={`Turunkan bagian ${sectionIndex + 1}`} icon={DownIcon} disabled={sectionIndex === sections.length - 1} onClick={() => moveSection(section.key, 1)} />
                   <IconButton label={`Hapus bagian ${sectionIndex + 1}`} icon={TrashIcon} danger onClick={() => deleteSection(section.key)} />
                 </div>
+                {sectionNameDrafts[section.key] !== undefined && (() => {
+                  const conflict = sectionNameConflict(sectionNameDrafts[section.key], section.key, sectionKeys);
+                  return conflict === null ? null : (
+                    <p id={`nama-bagian-galat-${sectionIndex + 1}`} className="mt-1 px-1 text-caption text-danger">Nama ini sudah dipakai Bagian {conflict + 1}. Pakai nama lain.</p>
+                  );
+                })()}
               </div>
             </div>
 

@@ -16,7 +16,7 @@ import {
   PreviewPage,
 } from '../../src/screens/CreatorCore.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
-import { deleteFocusTarget, payloadFor as susunPayloadFor, SusunPage, typeChangeDropsOptions, versionChipsFor, withPositionalValues, withQuestionType } from '../../src/screens/CreatorSusun.tsx';
+import { deleteFocusTarget, payloadFor as susunPayloadFor, sectionNameConflict, SusunPage, typeChangeDropsOptions, unusedSectionKey, versionChipsFor, withPositionalValues, withQuestionType } from '../../src/screens/CreatorSusun.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
@@ -858,6 +858,19 @@ test('UI-TARGET-01: tombol ikon dan pemicu sidebar memenuhi target sentuh 44px',
   assert.doesNotMatch(icon, /\bsize-9\b/);
   const trigger = renderToStaticMarkup(createElement(SidebarProvider, null, createElement(SidebarTrigger)));
   assert.match(trigger, /data-slot="sidebar-trigger"[^>]*\bsize-11\b/);
+});
+
+test('SUSUN-SEC-01: nama bagian kembar ditolak agar dua bagian tidak tergabung diam-diam', () => {
+  const keys = ['Layanan', 'Bagian 2', 'Bagian 1 · Fasilitas'];
+  assert.equal(sectionNameConflict('Layanan', 'Bagian 2', keys), 0);
+  assert.equal(sectionNameConflict('  layanan ', 'Bagian 2', keys), 0, 'perbandingan abaikan huruf besar dan spasi');
+  assert.equal(sectionNameConflict('Fasilitas', 'Bagian 2', keys), 2, 'nama tampilan data lama ikut dihitung');
+  assert.equal(sectionNameConflict('Bagian 2', 'Layanan', keys), 1, 'kunci bawaan bagian lain juga bentrok');
+  assert.equal(sectionNameConflict('Layanan', 'Layanan', keys), null, 'nama sendiri tidak bentrok');
+  assert.equal(sectionNameConflict('Komentar', 'Bagian 2', keys), null);
+  assert.equal(sectionNameConflict('', 'Bagian 2', keys), null);
+  assert.equal(unusedSectionKey(['Bagian 1', 'Bagian 3'], 3), 'Bagian 2');
+  assert.equal(unusedSectionKey(['Bagian 1'], 2), 'Bagian 2');
 });
 
 test('SUSUN-EXPORT-01: payload UI Susun tidak lagi mengisi group_code', () => {
