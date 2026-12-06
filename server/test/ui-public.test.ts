@@ -159,10 +159,8 @@ test('judul dokumen halaman creator akurat dan berbahasa Indonesia', async () =>
   const pages = [
     ['../../src/app/creator/page.tsx', 'Daftar survei'],
     ['../../src/app/creator/org/page.tsx', 'Daftar survei organisasi'],
-    ['../../src/app/creator/surveys/[id]/edit/page.tsx', 'Editor instrumen'],
+    ['../../src/app/creator/surveys/[id]/susun/page.tsx', 'Susun survei'],
     ['../../src/app/creator/surveys/[id]/history/page.tsx', 'Riwayat versi'],
-    ['../../src/app/creator/surveys/[id]/preview/page.tsx', 'Pratinjau instrumen'],
-    ['../../src/app/creator/surveys/[id]/publish/page.tsx', 'Publikasi versi'],
     ['../../src/app/creator/surveys/[id]/results/page.tsx', 'Hasil per versi'],
     ['../../src/app/creator/surveys/[id]/settings/page.tsx', 'Pengaturan survei'],
     ['../../src/app/creator/surveys/[id]/share/page.tsx', 'Bagikan survei'],

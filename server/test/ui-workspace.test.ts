@@ -294,9 +294,9 @@ test('UIX-17: survei tanpa versi terbit menampilkan keadaan kosong, bukan select
   assert.doesNotMatch(html, /Ekspor diizinkan/, 'Banner ekspor tidak boleh bertentangan dengan tombol nonaktif');
   assert.doesNotMatch(html, /Unduh CSV/);
   assert.match(html, /Belum ada versi diterbitkan/);
-  const next = control(html, 'Lanjut ke publikasi');
+  const next = control(html, 'Lanjut ke Susun');
   assert.equal(next.tag, 'a');
-  assert.match(next.attrs, /href="\/creator\/surveys\/s_tanpa_versi\/publish"/);
+  assert.match(next.attrs, /href="\/creator\/surveys\/s_tanpa_versi\/susun"/);
 });
 
 /* ---------- UIX-19 ---------- */
