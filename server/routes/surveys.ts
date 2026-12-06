@@ -308,6 +308,20 @@ function instrumentSignature(questions: QuestionInput[]): string {
   ])).sort());
 }
 
+/** Urutan ekspor mengikuti Bagian sebagai blok: bagian diurutkan dari kemunculan pertama,
+ * lalu pertanyaan di dalamnya mengikuti urutan instrumen. Data lama yang bagiannya berselang-seling
+ * tetap terekspor berkelompok tanpa memakai group_code. */
+function questionsGroupedBySection<T extends { section: string }>(questions: T[]): T[] {
+  const groups = new Map<string, T[]>();
+  for (const question of questions) {
+    const key = question.section.trim() || 'Bagian 1';
+    const group = groups.get(key) ?? [];
+    group.push(question);
+    groups.set(key, group);
+  }
+  return [...groups.values()].flat();
+}
+
 function validateForPublish(title: string, purpose: string, questions: QuestionInput[]): string[] {
   const errors: string[] = [];
   if (!title.trim()) errors.push('Judul survei wajib diisi.');
@@ -1289,7 +1303,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
       const rows: unknown[][] = [
         ['survey_version', 'code', 'label', 'type', 'required', 'section', 'group_code', 'dimension_code', 'direction', 'value', 'value_label', 'empty_meaning'],
       ];
-      for (const question of codebookQuestions) {
+      for (const question of questionsGroupedBySection(codebookQuestions)) {
         const options = await optionRows(question.id);
         if (options.length === 0) {
           rows.push([version.number, question.code, question.label, question.type, question.required, question.section, question.group_code, question.dimension_code, question.direction, '', '', includeText ? 'Tidak dijawab / kosong' : 'Tidak dijawab / kosong (teks dibatasi izin)']);
@@ -1315,7 +1329,8 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
       return;
     }
     const textQuestions = new Set(questions.filter((question) => question.type === 'short_text').map((question) => question.code));
-    const exportQuestions = includeText ? questions : questions.filter((question) => !textQuestions.has(question.code));
+    const unorderedExportQuestions = includeText ? questions : questions.filter((question) => !textQuestions.has(question.code));
+    const exportQuestions = questionsGroupedBySection(unorderedExportQuestions);
     // `surveys` dibaca sekali per ekspor; batch berikutnya hanya membaca `responses`.
     // `organisasi` = id organisasi pemilik survei atau literal `publik`, `cara_masuk` = asal kiriman.
     const organisasi = survey.organization_id ?? 'publik';

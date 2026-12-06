@@ -163,6 +163,36 @@ test('Ekspor CSV dan codebook hanya memuat isi versi yang diminta', async () => 
   assert.equal(foreign.body?.code, 'forbidden_version');
 });
 
+test('Ekspor mengelompokkan kolom menurut Bagian tanpa memakai group_code', async () => {
+  const creator = await login('creator.a@svara.local');
+  const created = await call('/surveys', { method: 'POST', body: { title: 'Uji pengelompokan bagian' }, cookie: creator });
+  assert.equal(created.status, 201, created.text);
+  const surveyId = created.body?.data?.survey?.id ?? '';
+  const withSection = (question: ReturnType<typeof likert>, section: string) => ({ ...question, section, group_code: 'GRUP_LEGACY' });
+  const questions = [
+    withSection(likert('SA', 'Alfa satu'), 'Bagian 1 · Alfa'),
+    withSection(likert('SB', 'Beta satu'), 'Bagian 2 · Beta'),
+    withSection(likert('SC', 'Alfa dua'), 'Bagian 1 · Alfa'),
+  ];
+  const save = await call(`/surveys/${surveyId}`, {
+    method: 'PUT',
+    cookie: creator,
+    body: { title: 'Uji pengelompokan bagian', purpose: 'Menguji urutan ekspor', object_label: 'Karyawan', instructions: '', questions },
+  });
+  assert.equal(save.status, 200, save.text);
+  const publish = await call(`/surveys/${surveyId}/publish`, { method: 'POST', cookie: creator });
+  assert.equal(publish.status, 200, publish.text);
+  const versionId = publish.body?.data?.version?.id ?? '';
+
+  const csv = await call(`/surveys/${surveyId}/export?version=${versionId}&recipient=Uji&purpose=Uji`, { cookie: creator });
+  const header = csvRows(csv.text)[0]!;
+  assert.ok(header.indexOf('SA') < header.indexOf('SC') && header.indexOf('SC') < header.indexOf('SB'), `CSV harus mengelompokkan Bagian Alfa: ${header.join(',')}`);
+
+  const codebook = await call(`/surveys/${surveyId}/export?format=codebook&version=${versionId}`, { cookie: creator });
+  const order = [...new Set(csvRows(codebook.text).slice(1).map((row) => row[1]))];
+  assert.deepEqual(order, ['SA', 'SC', 'SB']);
+});
+
 test('SEC-03: izin ekspor grant tidak melewati allow_individual', async () => {
   const owner = await login('creator.a@svara.local');
   const admin = await login('admin@svara.local');

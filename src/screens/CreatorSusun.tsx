@@ -220,6 +220,7 @@ export function SusunPage({ id }: { id: string }) {
   const [publishInfo, setPublishInfo] = useState<{ errors: string[]; affected: number; changed: boolean } | null>(null);
   const [publishToken, setPublishToken] = useState<string | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null);
+  const [dragSectionKey, setDragSectionKey] = useState<string | null>(null);
   const draftRef = useRef(draft);
   const savingRef = useRef(false);
   const pendingRef = useRef(false);
@@ -335,6 +336,14 @@ export function SusunPage({ id }: { id: string }) {
       return { ...current, questions: moveItem(groups, index, target).flatMap((group) => group.questions) };
     });
   }
+  function moveSectionTo(key: string, targetIndex: number) {
+    mutate((current) => {
+      const groups = groupQuestionsBySection(current.questions);
+      const index = groups.findIndex((group) => group.key === key);
+      if (index < 0 || targetIndex < 0 || targetIndex >= groups.length || index === targetIndex) return current;
+      return { ...current, questions: moveItem(groups, index, targetIndex).flatMap((group) => group.questions) };
+    });
+  }
   function duplicateQuestion(key: string) {
     mutate((current) => {
       const index = current.questions.findIndex((question) => question.key === key);
@@ -401,9 +410,9 @@ export function SusunPage({ id }: { id: string }) {
         </section>
 
         {sections.map((section, sectionIndex) => (
-          <section key={section.key} aria-label={`Bagian ${sectionIndex + 1}`} className="flex flex-col gap-4">
+          <section key={section.key} aria-label={`Bagian ${sectionIndex + 1}`} className="flex flex-col gap-4" onDragOver={(event) => { if (dragSectionKey) event.preventDefault(); }} onDrop={() => { if (dragSectionKey) moveSectionTo(dragSectionKey, sectionIndex); setDragSectionKey(null); }}>
             <div className="flex items-center gap-1">
-              <span draggable aria-label={`Seret bagian ${sectionIndex + 1}`} className="hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
+              <span draggable aria-label={`Seret bagian ${sectionIndex + 1}`} onDragStart={() => setDragSectionKey(section.key)} onDragEnd={() => setDragSectionKey(null)} className="hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 border-b-2 border-ink px-1 pb-2">
                   <span className="shrink-0 text-caption font-bold uppercase tracking-wide text-action">Bagian {sectionIndex + 1}</span>
