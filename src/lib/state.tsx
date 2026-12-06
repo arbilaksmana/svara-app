@@ -31,6 +31,7 @@ export const ROUTE_STATES: Record<RouteId, readonly StateCode[]> = {
   login: ['default', 'loading', 'error', 'validation', 'permission-denied', 'expired', 'revoked', 'success'],
   register: ['default', 'loading', 'error', 'validation', 'success'],
   'creator-list': ['default', 'empty', 'search-empty', 'loading', 'error', 'permission-denied', 'closed', 'success'],
+  'creator-susun': ['default'],
   'creator-edit': ['default', 'empty', 'loading', 'error', 'validation', 'permission-denied', 'success'],
   'creator-preview': ['default', 'empty', 'loading', 'error', 'validation', 'permission-denied', 'closed', 'expired', 'success'],
   'creator-publish': ['default', 'loading', 'error', 'validation', 'permission-denied', 'closed', 'success'],

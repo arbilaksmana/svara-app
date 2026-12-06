@@ -409,14 +409,23 @@ export async function createSurvey(ownerScope: SurveyScope, title = 'Survei baru
   return detail.survey.id;
 }
 
-export async function saveDraft(surveyId: string, payload: api.SurveyPayload): Promise<string> {
+async function writeSurveyDraft(surveyId: string, payload: api.SurveyPayload): Promise<{ detail: api.SurveySaveResult; savedAt: string }> {
   const detail = await api.saveSurvey(surveyId, payload);
   const savedAt = new Date().toISOString();
   const codes: Record<string, string> = {};
   for (const question of detail.questions) codes[question.id] = question.code;
   drafts = { ...drafts, [surveyId]: { title: payload.title, codes, savedAt } };
   await refreshAfterWrite();
+  return { detail, savedAt };
+}
+
+export async function saveDraft(surveyId: string, payload: api.SurveyPayload): Promise<string> {
+  const { savedAt } = await writeSurveyDraft(surveyId, payload);
   return savedAt;
+}
+
+export async function saveDraftWithDetail(surveyId: string, payload: api.SurveyPayload): Promise<{ detail: api.SurveySaveResult; savedAt: string }> {
+  return writeSurveyDraft(surveyId, payload);
 }
 
 export async function publishVersion(surveyId: string): Promise<string | null> {

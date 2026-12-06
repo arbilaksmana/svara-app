@@ -24,6 +24,7 @@ interface SurveyDetailData {
   survey: { id: string; status: string; consent_required: string; current_version_id: string | null };
   versions: Array<{ id: string; number: number; status: string }>;
   publicLinks: Array<{ id: string; version_id: string; closed_reason: string | null }>;
+  questions: Array<{ code: string; label: string; version_id: string; order: number }>;
 }
 
 let server: Server;
@@ -166,6 +167,43 @@ test('AUDIT-H2-01: cetak ulang token memakai tautan versi terbit terbaru tanpa b
   const bootstrapLinks = bootstrap.publicLinks.filter((link) => link.survey_id === survey.id);
   assert.equal(bootstrapLinks.find((link) => link.version_id === survey.published.version.id)?.closed_reason, 'superseded', 'bootstrap juga mengirim closed_reason baris lama');
   assert.equal(bootstrapLinks.find((link) => link.version_id === second.version.id)?.closed_reason, null);
+});
+
+test('SUSUN-CODE-01: kode item tetap melekat pada item yang sama lintas insert dan reorder', async () => {
+  const creator = await session('creator.a@svara.local');
+  const created = await data<{ survey: { id: string } }>(creator, '/surveys', 'POST', {
+    title: 'Survei stabilitas kode susun',
+    owner_scope: 'organization',
+  });
+  const path = `/surveys/${created.survey.id}`;
+  const base = surveyPayload('Survei stabilitas kode susun', 'Label lama.');
+  const inserted = likert('', 'Pertanyaan baru disisipkan.');
+  const existing = likert('Q01', 'Label lama.');
+  const firstPayload = { ...base, questions: [inserted, existing] };
+  await data(creator, path, 'PUT', firstPayload);
+
+  const firstDetail = await detail(creator, created.survey.id);
+  const firstCodes = new Map(firstDetail.questions.map((question) => [question.label, question.code]));
+  assert.equal(firstCodes.get('Label lama.'), 'Q01', 'kode eksplisit item lama tidak boleh digeser');
+  assert.equal(firstCodes.get('Pertanyaan baru disisipkan.'), 'Q02', 'item baru mendapatkan kode bebas, bukan menabrak Q01');
+  assert.equal(new Set(firstCodes.values()).size, 2, 'kode dalam satu versi wajib unik');
+
+  const syncedNew = { ...inserted, code: 'Q02' };
+  const reorderedPayload = { ...base, questions: [existing, syncedNew] };
+  await data(creator, path, 'PUT', reorderedPayload);
+  const reorderedDetail = await detail(creator, created.survey.id);
+  const reorderedCodes = new Map(reorderedDetail.questions.map((question) => [question.label, question.code]));
+  assert.equal(reorderedCodes.get('Label lama.'), 'Q01', 'reorder tidak mengubah kode item lama');
+  assert.equal(reorderedCodes.get('Pertanyaan baru disisipkan.'), 'Q02', 'reorder tidak mengubah kode item baru');
+
+  const anotherInsert = likert('', 'Pertanyaan sisipan kedua.');
+  await data(creator, path, 'PUT', { ...base, questions: [anotherInsert, existing, syncedNew] });
+  const finalDetail = await detail(creator, created.survey.id);
+  const finalCodes = new Map(finalDetail.questions.map((question) => [question.label, question.code]));
+  assert.equal(finalCodes.get('Pertanyaan sisipan kedua.'), 'Q03', 'insert berikutnya memakai nomor bebas setelah kode yang sudah dipakai');
+  assert.equal(finalCodes.get('Label lama.'), 'Q01');
+  assert.equal(finalCodes.get('Pertanyaan baru disisipkan.'), 'Q02');
+  assert.equal(new Set(finalCodes.values()).size, 3, 'insert/reorder tidak boleh menimbulkan tabrakan Qnn');
 });
 
 test('AUDIT-02: salin survei membawa kebutuhan bukti dan pengaturan hasil sumber', async () => {

@@ -237,6 +237,8 @@ export interface SurveyPayload {
   purpose: string;
   object_label: string;
   instructions: string;
+  /** Stempel versi yang menjadi dasar edit; server menolak 409 bila survei sudah berubah. */
+  base_updated_at?: string | null;
   questions: QuestionPayload[];
 }
 

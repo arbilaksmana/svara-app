@@ -29,6 +29,7 @@ import { Textarea as UiTextarea } from '../components/ui/textarea';
 import { TooltipProvider } from '../components/ui/tooltip';
 import { withIconClass } from '../components/rune-icon';
 import { CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorButton, CreatorCard, CreatorConfirmDialog, CreatorDivider, CreatorLabel, CreatorMuted, CreatorPanel, CreatorSectionTitle, IconActionButton, IconActionLink } from './creator-ui';
+import { SurveyWorkspaceChrome } from './creator-workspace';
 import { useScreenState } from '../lib/state';
 import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
 import { RespondentIntroPreview } from './Respondent';
@@ -138,46 +139,15 @@ export function MissingSurvey() {
   );
 }
 
-export function SurveyNav({ id }: { id: string }) {
-  const pathname = usePathname() ?? '';
-  const { session } = useStore();
-  const survey = findSurvey(id);
-  const canManage = canManageAs(session, survey);
-  const links = canManage
-    ? [
-        { to: ROUTES.creatorEdit(id), label: 'Editor' },
-        { to: ROUTES.creatorPreview(id), label: 'Pratinjau' },
-        { to: ROUTES.creatorPublish(id), label: 'Publikasi' },
-        { to: ROUTES.creatorShare(id), label: 'Bagikan' },
-        { to: ROUTES.creatorResults(id), label: 'Hasil' },
-        { to: ROUTES.creatorSettings(id), label: 'Pengaturan' },
-        { to: ROUTES.creatorHistory(id), label: 'Riwayat' },
-      ]
-    : [{ to: ROUTES.creatorResults(id), label: 'Hasil' }];
-  return (
-    <div className="mb-5">
-      <nav aria-label="Navigasi survei" className="flex flex-wrap gap-1 border-b border-n200 pb-2">
-        {links.map((l) => (
-          <CreatorActionLink
-            key={l.to}
-            to={l.to}
-            variant="ghost"
-            className="px-3 text-body-sm aria-[current=page]:bg-n100 aria-[current=page]:text-action"
-            ariaCurrent={pathname === l.to ? 'page' : undefined}
-          >
-            {l.label}
-          </CreatorActionLink>
-        ))}
-      </nav>
-    </div>
-  );
-}
-
 /* ---------------- Daftar survei ---------------- */
 
 /** Draf dapat dihapus permanen hanya bila survei tidak pernah punya versi terbit. */
 export function surveyNeverPublished(versionList: ReadonlyArray<{ published_at?: string | null }>): boolean {
   return versionList.every((version) => !version.published_at);
+}
+
+function ActionSlot() {
+  return <span aria-hidden="true" className="size-9 shrink-0" />;
 }
 
 export function CreatorListPage() {
@@ -212,6 +182,8 @@ export function CreatorListPage() {
   const listFocusRef = useRef<HTMLDivElement | null>(null);
   const hasSearchMatch = rows.some((s) => query.trim() === '' || s.title.toLowerCase().includes(query.trim().toLowerCase()));
 
+  const anyManageable = rows.some((s) => canManageAs(session, s));
+  const anyDeletable = rows.some((s) => canManageAs(session, s) && surveyNeverPublished(versionsFor(s.id)));
   const columns: ColumnDef<(typeof visible)[number]>[] = [
     {
       accessorKey: 'title',
@@ -258,9 +230,9 @@ export function CreatorListPage() {
         const canManage = canManageAs(session, s);
         return (
           <div className="flex items-center justify-center gap-1">
-            {canManage && <IconActionLink to={link(ROUTES.creatorEdit(s.id))} label="Buka editor" icon={PencilIcon} />}
+            {canManage ? <IconActionLink to={link(ROUTES.creatorEdit(s.id))} label="Buka editor" icon={PencilIcon} /> : anyManageable && <ActionSlot />}
             <IconActionLink to={link(ROUTES.creatorResults(s.id))} label="Lihat hasil" icon={ChartLineIcon} />
-            {canManage && (
+            {canManage ? (
               <IconActionButton
                 label="Salin survei"
                 icon={CopyIcon}
@@ -277,8 +249,8 @@ export function CreatorListPage() {
                     .finally(() => setDuplicating(null));
                 }}
               />
-            )}
-            {canManage && surveyNeverPublished(versionsFor(s.id)) && (
+            ) : anyManageable && <ActionSlot />}
+            {canManage && surveyNeverPublished(versionsFor(s.id)) ? (
               <IconActionButton
                 label={`Hapus draf ${s.title}`}
                 icon={Trash2}
@@ -286,7 +258,7 @@ export function CreatorListPage() {
                 disabled={deleting || duplicating !== null}
                 onClick={() => setDeleteTarget(s)}
               />
-            )}
+            ) : anyDeletable && <ActionSlot />}
           </div>
         );
       },
@@ -788,7 +760,8 @@ export function EditorPage({ id }: { id: string }) {
   return (
     <>
       <NavigationGuardProvider dirty={dirty} message="Perubahan editor belum disimpan. Tinggalkan halaman ini?">
-        <Shell kind="creator" title="Editor instrumen" subtitle="Susun judul, petunjuk, kode item, dan urutan. Draf tersimpan di server." bottomInset>
+        <Shell kind="creator" title="Ruang kerja survei" bottomInset>
+          <SurveyWorkspaceChrome id={id} />
           <StateView
         routeId="creator-edit"
         state={state}
@@ -797,9 +770,8 @@ export function EditorPage({ id }: { id: string }) {
         emptyAction={<CreatorActionLink to={ROUTES.creatorPublish(id)} variant="secondary">Lihat validasi publikasi</CreatorActionLink>}
         permissionDetail="Hanya pemilik atau admin organisasi survei yang dapat mengubah draf ini."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
+          <p className="max-w-[70ch] text-body text-ink-muted">Susun judul, petunjuk, kode item, dan urutan. Draf tersimpan di server.</p>
 
           {state === 'success' && <SuccessBanner title="Draf disimpan">Perubahan tersimpan dan tetap tersedia saat Anda kembali.</SuccessBanner>}
           {showIssues && issues.length > 0 && (
@@ -1180,7 +1152,8 @@ export function PreviewPage({ id }: { id: string }) {
   }
 
   return (
-    <Shell kind="creator" title="Pratinjau tampilan responden" subtitle="Pratinjau terpisah dari data produksi.">
+    <Shell kind="creator" title="Ruang kerja survei">
+      <SurveyWorkspaceChrome id={id} />
       <StateView
         routeId="creator-preview"
         state={state}
@@ -1188,9 +1161,8 @@ export function PreviewPage({ id }: { id: string }) {
         emptyDetail="Tambahkan pertanyaan pada editor terlebih dahulu."
         permissionDetail="Pratinjau hanya tersedia bagi pemilik atau admin organisasi survei."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
+          <p className="max-w-[70ch] text-body text-ink-muted">Pratinjau terpisah dari data produksi.</p>
           <CreatorBanner tone="info" title="Mode pratinjau">
             Jawaban di sini hanya untuk memeriksa tampilan. Tidak ada yang tercatat sebagai respons.
           </CreatorBanner>
@@ -1248,7 +1220,7 @@ export function PreviewPage({ id }: { id: string }) {
                     ))}
                   </div>
                 ) : (
-                  <ShortTextAnswer id={`preview-${q.id}-text`} required={q.required} hint={q.hint} />
+                  <ShortTextAnswer id={`preview-${q.id}-text`} label={q.label} required={q.required} hint={q.hint} />
                 )}
                 {q.type !== 'short_text' && q.hint && <p className="text-caption text-ink-muted">{q.hint}</p>}
               </fieldset>
@@ -1335,15 +1307,15 @@ export function PublishPage({ id }: { id: string }) {
   }
 
   return (
-    <Shell kind="creator" title="Publikasi versi" subtitle="Terbitkan versi tetap dan bagikan tautan kepada responden.">
+    <Shell kind="creator" title="Ruang kerja survei">
+      <SurveyWorkspaceChrome id={id} />
       <StateView
         routeId="creator-publish"
         state={state}
         permissionDetail="Publikasi hanya dapat dilakukan pemilik atau admin organisasi survei."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
+          <p className="max-w-[70ch] text-body text-ink-muted">Terbitkan versi tetap dan bagikan tautan kepada responden.</p>
 
           {state === 'success' && (
             <SuccessBanner title="Versi diterbitkan">
@@ -1413,7 +1385,7 @@ export function PublishPage({ id }: { id: string }) {
               }}>
                 {publishedToken ? 'Versi sudah diterbitkan' : hasDraft ? 'Terbitkan versi' : 'Tidak ada draf'}
               </CreatorButton>
-              <CreatorActionLink to={ROUTES.creatorEdit(id)} variant="secondary">Kembali ke editor</CreatorActionLink>
+              <CreatorActionLink to={ROUTES.creatorSusun(id)} variant="secondary">Kembali ke editor</CreatorActionLink>
               <CreatorActionLink to={link(ROUTES.creatorShare(id))} variant="secondary" disabled={!hasShareLink && !published} disabledReason="Terbitkan satu versi terlebih dahulu">
                 Kelola tautan
               </CreatorActionLink>

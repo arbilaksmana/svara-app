@@ -16,6 +16,7 @@ import {
   PreviewPage,
 } from '../../src/screens/CreatorCore.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
+import { payloadFor as susunPayloadFor, SusunPage, versionChipsFor } from '../../src/screens/CreatorSusun.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
@@ -29,9 +30,11 @@ import { safeLoginNext } from '../../src/lib/routes.ts';
 import { countDirtyGrantDrafts, mergeGrantDrafts, newGrantScopeProblem, serverGrantPermissions } from '../../src/lib/grant-drafts.ts';
 import { crossBorderTransferText, effectiveGrantAccess, isCrossOrgGrant } from '../../src/lib/access-insights.ts';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../../src/lib/editor-sync.ts';
+import { createSerialSaver } from '../../src/lib/serial-saver.ts';
 import { absoluteRespondentUrl, parseStoredPublicLinkToken, readPublicLinkToken, rememberPublicLinkToken, resolvePublicLinkTokenLinkId } from '../../src/lib/public-link-token.ts';
 import { publicLinkEffectiveState } from '../../src/lib/public-links.ts';
-import { surveys, versions } from '../../src/lib/fixtures/surveys.ts';
+import { surveys, versions, questions as fixtureQuestions, options as fixtureOptions } from '../../src/lib/fixtures/surveys.ts';
+import { SurveySectionHeader } from '../../src/components/survey-render.tsx';
 
 const unexpectedNavigation = () => { throw new Error('Render tidak boleh melakukan navigasi'); };
 const router = {
@@ -52,6 +55,12 @@ function render(node: ReactNode, pathname: string): string {
 /* Salinan dibuat saat impor, sebelum hydrate mengganti isi array fixture. */
 const baseSurvey: Survey = { ...surveys[0]! };
 const baseVersion: SurveyVersion = { ...versions[0]! };
+const susunFixture = {
+  survey: { ...surveys.find((item) => item.id === 's_demo1')! },
+  versions: versions.filter((item) => item.survey_id === 's_demo1').map((item) => ({ ...item, question_ids: [...item.question_ids] })),
+  questions: fixtureQuestions.filter((item) => item.version_id.startsWith('v_demo1_')).map((item) => ({ ...item, option_ids: [...item.option_ids] })),
+  options: fixtureOptions.filter((item) => item.question_id.includes('_v2') || ['q_ad01', 'q_ts01'].includes(item.question_id)).map((item) => ({ ...item })),
+};
 
 const OWNER = {
   id: 'u_pemilik', display_name: 'Pemilik Survei', email: 'pemilik@svara.local',
@@ -294,9 +303,9 @@ test('UIX-17: survei tanpa versi terbit menampilkan keadaan kosong, bukan select
   assert.doesNotMatch(html, /Ekspor diizinkan/, 'Banner ekspor tidak boleh bertentangan dengan tombol nonaktif');
   assert.doesNotMatch(html, /Unduh CSV/);
   assert.match(html, /Belum ada versi diterbitkan/);
-  const next = control(html, 'Lanjut ke publikasi');
+  const next = control(html, 'Lanjut ke Susun');
   assert.equal(next.tag, 'a');
-  assert.match(next.attrs, /href="\/creator\/surveys\/s_tanpa_versi\/publish"/);
+  assert.match(next.attrs, /href="\/creator\/surveys\/s_tanpa_versi\/susun"/);
 });
 
 /* ---------- UIX-19 ---------- */
@@ -643,6 +652,142 @@ test('AUDIT-06: sinkronisasi kode hanya mengisi kode kosong milik pertanyaan pay
     ['q-kosong', 'Q02'],
     ['q-terisi', 'KODE_KETIK'],
   ], 'pertanyaan baru/berpindah tidak tertimpa dan ketikan pengguna dipertahankan');
+});
+
+test('SUSUN-CODE-01: rekonsiliasi kode mengikuti key item meski urutan berubah saat save', () => {
+  const snapshot = [
+    { key: 'q-baru', code: '' },
+    { key: 'q-lama', code: 'Q01' },
+  ];
+  const generated = generatedQuestionCodeMap(
+    snapshot,
+    [{ code: '' }, { code: 'Q01' }],
+    [{ code: 'Q02' }, { code: 'Q01' }],
+  );
+  assert.deepEqual([...generated.entries()], [['q-baru', 'Q02']], 'server memberi kode bebas tanpa menabrak Q01 milik item lama');
+  const reorderedCurrent = [snapshot[1]!, snapshot[0]!];
+  const synced = applyGeneratedQuestionCodes(reorderedCurrent, generated);
+  assert.deepEqual(synced.map((question) => [question.key, question.code]), [
+    ['q-lama', 'Q01'],
+    ['q-baru', 'Q02'],
+  ], 'reorder selama save tidak memindahkan kode ke item lain');
+});
+
+test('SUSUN-SAVE-01: flush save serial menunggu edit yang terjadi selama save aktif', async () => {
+  let latest = 'edit-1';
+  const calls: string[] = [];
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  const saver = createSerialSaver<string>(async (snapshot) => {
+    calls.push(snapshot);
+    if (calls.length === 1) await firstGate;
+  });
+  saver.markDirty();
+  const firstFlush = saver.flush(() => latest);
+  latest = 'edit-2';
+  saver.markDirty();
+  const publishFlush = saver.flush(() => latest);
+  releaseFirst();
+  await Promise.all([firstFlush, publishFlush]);
+  assert.deepEqual(calls, ['edit-1', 'edit-2'], 'edit kedua disimpan dalam antrean yang sama sebelum flush publish selesai');
+  assert.equal(saver.hasUnsaved(), false, 'save pertama tidak boleh menandai edit kedua sebagai tersimpan');
+});
+
+test('SUSUN-CHIP-01: chip versi hanya memasangkan Terbit vN dan Draf vN+1 yang benar-benar ada', () => {
+  assert.deepEqual(versionChipsFor(undefined, { id: 'v1', number: 1, status: 'draft' }), ['Draf v1']);
+  assert.deepEqual(
+    versionChipsFor({ id: 'v1', number: 1, status: 'published' }, { id: 'v2', number: 2, status: 'draft' }),
+    ['Terbit v1', 'Draf v2'],
+  );
+  assert.deepEqual(
+    versionChipsFor({ id: 'v2', number: 2, status: 'published' }, { id: 'v2', number: 2, status: 'published' }),
+    ['Terbit v2'],
+    'versi yang baru diterbitkan tidak boleh tampil ganda sebagai draf dan terbit',
+  );
+});
+
+test('SUSUN-UI-01: kanvas Susun menampilkan status simpan, ghost petunjuk, dan label wajib inline', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [{ ...susunFixture.survey, owner_id: OWNER.id }],
+    versions: susunFixture.versions.map((item) => ({ ...item, question_ids: [...item.question_ids] })),
+    questions: susunFixture.questions.map((item) => ({ ...item, option_ids: [...item.option_ids] })),
+    options: susunFixture.options.map((item) => ({ ...item })),
+  });
+  const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
+  assert.match(html, /Tersimpan/, 'indikator autosave harus terlihat sejak keadaan bersih');
+  assert.match(html, /Pratinjau tampilan responden/, 'tombol pratinjau harus punya nama aksesibel');
+  assert.match(html, /placeholder="Tambahkan petunjuk untuk responden \(opsional\)"/, 'petunjuk item harus menjadi ghost-input in-place');
+  assert.match(html, /text-transparent caret-ink/, 'label pertanyaan memakai editor overlay agar tanda wajib tetap inline');
+  assert.match(
+    html,
+    /Alat bantu ini membantu saya menyelesaikan tugas yang diberikan\.\s*<span class="text-danger"[^>]*>\*<\/span>[\s\S]{0,500}aria-label="Label pertanyaan 1"/,
+    'tanda wajib harus berada di akhir label, bukan sebagai kontrol terpisah di ujung kartu',
+  );
+  assert.doesNotMatch(html, /Versi draf baru, belum diterbitkan\./, 'teks status draf tidak boleh menjadi petunjuk item');
+});
+
+test('SUSUN-CHROME-01: chrome workspace sama di Susun, Bagikan, dan Hasil', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [{ ...susunFixture.survey, owner_id: OWNER.id }],
+    versions: susunFixture.versions.map((item) => ({ ...item, question_ids: [...item.question_ids] })),
+    questions: susunFixture.questions.map((item) => ({ ...item, option_ids: [...item.option_ids] })),
+    options: susunFixture.options.map((item) => ({ ...item })),
+  });
+
+  const pages = [
+    { key: 'susun', label: 'Susun', html: render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun') },
+    { key: 'share', label: 'Bagikan', html: render(createElement(SharePage, { id: 's_demo1' }), '/creator/surveys/s_demo1/share') },
+    { key: 'results', label: 'Hasil', html: render(createElement(ResultsPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/results') },
+  ];
+  const sequence = [
+    'data-survey-workspace="title"',
+    'data-survey-workspace="version-chips"',
+    'data-survey-workspace="actions"',
+    'data-survey-workspace="save-indicator"',
+    'data-survey-workspace="publish-button"',
+    'data-survey-workspace="tabs"',
+  ];
+
+  for (const page of pages) {
+    assert.match(page.html, /Ruang kerja survei/, `${page.label} memakai judul shell workspace yang sama`);
+    assert.match(page.html, /data-survey-workspace="chrome"/, `${page.label} merender chrome bersama`);
+    assert.match(page.html, /Pengalaman penggunaan alat bantu tugas/, `${page.label} menampilkan judul survei`);
+    assert.match(page.html, /Terbit v1/, `${page.label} menampilkan chip versi terbit`);
+    assert.match(page.html, /Draf v2/, `${page.label} menampilkan chip versi draf`);
+    assert.match(page.html, /Tersimpan/, `${page.label} menyimpan ruang indikator autosave`);
+    assert.match(page.html, /Pratinjau tampilan responden/, `${page.label} menampilkan aksi pratinjau`);
+    assert.match(page.html, /Menu survei/, `${page.label} menampilkan menu survei`);
+    const positions = sequence.map((needle) => page.html.indexOf(needle));
+    assert.ok(positions.every((position) => position >= 0), `${page.label} memuat seluruh slot chrome`);
+    assert.deepEqual([...positions].sort((a, b) => a - b), positions, `${page.label} memakai urutan slot chrome yang sama`);
+    const active = new RegExp(`<span data-survey-workspace="tab"[^>]*><a[^>]*aria-current="page"[^>]*>${page.label}</a>`);
+    assert.match(page.html, active, `${page.label} menandai tab aktif`);
+  }
+});
+
+test('SUSUN-UI-02: kepala bagian responden tidak menampilkan hitungan pertanyaan creator', () => {
+  const html = render(createElement(SurveySectionHeader, { index: 1, name: 'Penerimaan' }), '/creator/surveys/s_demo1/susun');
+  assert.match(html, /Bagian 1/);
+  assert.match(html, /Penerimaan/);
+  assert.doesNotMatch(html, /pertanyaan/, 'hitungan hanya boleh tampil di kepala bagian creator');
+});
+
+test('SUSUN-EXPORT-01: payload UI Susun tidak lagi mengisi group_code', () => {
+  const payload = susunPayloadFor({
+    title: 'Survei uji',
+    purpose: 'Menguji payload',
+    object_label: 'Layanan',
+    instructions: '',
+    questions: [{
+      key: 'q1', code: '', type: 'likert', required: true, section: 'Bagian 1 · Layanan', label: 'Pertanyaan uji', hint: '',
+      dimension_code: '', direction: null,
+      options: [
+        { key: 'o1', label: 'Tidak setuju', value: 1 },
+        { key: 'o2', label: 'Setuju', value: 2 },
+      ],
+    }],
+  }, null);
+  assert.deepEqual(payload.questions.map((question) => question.group_code), [null], 'versi yang disusun UI baru tidak boleh mengisi ulang kode grup legacy');
 });
 
 test('AUDIT-01: label akses hasil menjelaskan pemegang izin, bukan pemilik survei', async (t) => {

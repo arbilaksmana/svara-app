@@ -49,6 +49,14 @@ async function fetchAccount(): Promise<ServerAccount | null> {
   return mock.UI_MOCK ? mock.fetchMockAccount() : accountForCookie(cookie);
 }
 
+export async function optionalAccount(): Promise<ServerAccount | null> {
+  try {
+    return await fetchAccount();
+  } catch {
+    return null;
+  }
+}
+
 /** URL login dengan jejak halaman saat ini agar pengguna kembali ke tujuannya. */
 async function loginUrl(): Promise<string> {
   const current = (await headers()).get('x-request-path');

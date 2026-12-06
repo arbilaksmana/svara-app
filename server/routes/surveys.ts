@@ -33,6 +33,7 @@ import {
   type VersionRow,
 } from '../http.ts';
 import { summaryFor } from '../summary.ts';
+import { allocateQuestionCodes } from '../question-codes.ts';
 import { CONTINUABLE_CLOSE_REASONS, requirePublishableNotice } from './public.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
@@ -243,6 +244,7 @@ async function detailFor(surveyId: string) {
 function parseQuestions(raw: unknown): QuestionInput[] {
   if (!Array.isArray(raw)) fail(422, 'validation_error', 'questions wajib berupa array.');
   if (raw.length > 300) fail(422, 'validation_error', 'Instrumen maksimal 300 pertanyaan.');
+  const allocatedCodes = allocateQuestionCodes(raw);
   return raw.map((item, index) => {
     if (!item || typeof item !== 'object') fail(422, 'validation_error', `Pertanyaan ${index + 1} tidak valid.`);
     const row = item as Record<string, unknown>;
@@ -250,8 +252,7 @@ function parseQuestions(raw: unknown): QuestionInput[] {
     if (!['likert', 'short_text', 'single_choice'].includes(type)) {
       fail(422, 'validation_error', `Tipe pertanyaan ${index + 1} tidak dikenal.`);
     }
-    const codeRaw = typeof row.code === 'string' ? row.code.trim().toUpperCase() : '';
-    const code = codeRaw || `Q${String(index + 1).padStart(2, '0')}`;
+    const code = allocatedCodes[index]!;
     if (code.length > 40 || !/^[\p{L}\p{N}_-]+$/u.test(code)) {
       fail(
         422,
@@ -306,6 +307,20 @@ function instrumentSignature(questions: QuestionInput[]): string {
     question.required,
     question.options.map(({ label, value }) => JSON.stringify([label, value])).sort(),
   ])).sort());
+}
+
+/** Urutan ekspor mengikuti Bagian sebagai blok: bagian diurutkan dari kemunculan pertama,
+ * lalu pertanyaan di dalamnya mengikuti urutan instrumen. Data lama yang bagiannya berselang-seling
+ * tetap terekspor berkelompok tanpa memakai group_code. */
+function questionsGroupedBySection<T extends { section: string }>(questions: T[]): T[] {
+  const groups = new Map<string, T[]>();
+  for (const question of questions) {
+    const key = question.section.trim() || 'Bagian 1';
+    const group = groups.get(key) ?? [];
+    group.push(question);
+    groups.set(key, group);
+  }
+  return [...groups.values()].flat();
 }
 
 function validateForPublish(title: string, purpose: string, questions: QuestionInput[]): string[] {
@@ -592,10 +607,17 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
     const objectLabel = asString(req.body?.object_label ?? '', 'object_label', 200);
     const instructions = asString(req.body?.instructions ?? '', 'instructions', 2000);
     const questions = parseQuestions(req.body?.questions ?? []);
+    const baseUpdatedAt = typeof req.body?.base_updated_at === 'string' ? req.body.base_updated_at : null;
+    if (!rateLimit({ key: `survey-save:${req.account.id}`, limit: 600, windowMs: 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Penyimpanan terlalu sering. Tunggu sebentar lalu coba lagi.');
+    }
     const notice = await noticeVersionFor(survey.organization_id);
     const preview = req.query.preview === 'true';
     const instrumentChange = await withTx(async () => {
-      await get<{ id: string }>('SELECT id FROM surveys WHERE id = ? FOR UPDATE', survey.id);
+      const locked = await get<{ id: string; updated_at: string }>('SELECT id, updated_at FROM surveys WHERE id = ? FOR UPDATE', survey.id);
+      if (baseUpdatedAt && locked?.updated_at !== baseUpdatedAt) {
+        fail(409, 'survey_conflict', 'Survei sudah berubah di sesi lain. Muat ulang sebelum melanjutkan.');
+      }
       const versions = await versionRows(survey.id);
       const draft = versions.find((version) => version.status === 'draft');
       // Versi yang sudah ditutup tetap menjadi acuan bila survei pernah terbit.
@@ -1282,7 +1304,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
       const rows: unknown[][] = [
         ['survey_version', 'code', 'label', 'type', 'required', 'section', 'group_code', 'dimension_code', 'direction', 'value', 'value_label', 'empty_meaning'],
       ];
-      for (const question of codebookQuestions) {
+      for (const question of questionsGroupedBySection(codebookQuestions)) {
         const options = await optionRows(question.id);
         if (options.length === 0) {
           rows.push([version.number, question.code, question.label, question.type, question.required, question.section, question.group_code, question.dimension_code, question.direction, '', '', includeText ? 'Tidak dijawab / kosong' : 'Tidak dijawab / kosong (teks dibatasi izin)']);
@@ -1308,7 +1330,8 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
       return;
     }
     const textQuestions = new Set(questions.filter((question) => question.type === 'short_text').map((question) => question.code));
-    const exportQuestions = includeText ? questions : questions.filter((question) => !textQuestions.has(question.code));
+    const unorderedExportQuestions = includeText ? questions : questions.filter((question) => !textQuestions.has(question.code));
+    const exportQuestions = questionsGroupedBySection(unorderedExportQuestions);
     // `surveys` dibaca sekali per ekspor; batch berikutnya hanya membaca `responses`.
     // `organisasi` = id organisasi pemilik survei atau literal `publik`, `cara_masuk` = asal kiriman.
     const organisasi = survey.organization_id ?? 'publik';

@@ -5,6 +5,7 @@ export const ROUTE_IDS = [
   'login',
   'register',
   'creator-list',
+  'creator-susun',
   'creator-edit',
   'creator-preview',
   'creator-publish',
@@ -47,6 +48,7 @@ export const ROUTES = {
   creator: '/creator',
   /** Daftar survei lingkup organisasi untuk org_admin, memakai chrome dasbor yang sama. */
   creatorOrg: '/creator/org',
+  creatorSusun: (id: string) => `/creator/surveys/${id}/susun`,
   creatorEdit: (id: string) => `/creator/surveys/${id}/edit`,
   creatorPreview: (id: string) => `/creator/surveys/${id}/preview`,
   creatorPublish: (id: string) => `/creator/surveys/${id}/publish`,
@@ -79,10 +81,10 @@ export const ROUTES = {
  * Rumah per peran; satu-satunya peta "sesudah masuk mendarat di mana". `org_admin` mengelola
  * organisasinya di `/admin/org` dan survei organisasinya di `/creator/org` (tautan sidebar).
  */
-export type HomeRole = 'admin' | 'org_admin' | 'creator';
+export type HomeRole = 'super_admin' | 'admin' | 'org_admin' | 'creator';
 
 export function homeForRole(role: HomeRole | null | undefined): string {
-  if (role === 'admin') return ROUTES.admin;
+  if (role === 'admin' || role === 'super_admin') return ROUTES.admin;
   if (role === 'org_admin') return ROUTES.adminOrg;
   return ROUTES.creator;
 }

@@ -50,9 +50,11 @@ import {
   deleteDraftSurvey,
   restoreSurvey,
 } from '../lib/store';
-import { MissingSurvey, SurveyNav, inaccessibleSurveySubtitle } from './CreatorCore';
+import { MissingSurvey, inaccessibleSurveySubtitle } from './CreatorCore';
+import { SurveyWorkspaceChrome } from './creator-workspace';
 import { absoluteRespondentUrl, readPublicLinkToken, rememberPublicLinkToken, resolvePublicLinkTokenLinkId, type StoredPublicLinkToken } from '../lib/public-link-token';
 import { publicLinkEffectiveState } from '../lib/public-links';
+import { sectionDisplayName } from '../components/survey-render';
 import {
   COLLECTION_MODE_LABEL,
   CONSENT_REQUIRED_LABEL,
@@ -321,7 +323,8 @@ export function SharePage({ id }: { id: string }) {
   }
 
   const shareBody = (
-    <Shell kind="creator" title="Bagikan survei" subtitle="Bagikan tautan umum atau kirim undangan individual kepada peserta.">
+    <Shell kind="creator" title="Ruang kerja survei">
+      <SurveyWorkspaceChrome id={id} activeTab="share" />
       <StateView
         routeId="creator-share"
         state={state}
@@ -329,9 +332,8 @@ export function SharePage({ id }: { id: string }) {
         emptyDetail="Buat tautan umum atau undangan individual untuk mulai menerima jawaban."
         permissionDetail="Hanya pemilik atau admin organisasi survei yang dapat membuat dan mencabut undangan."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
+          <p className="max-w-[70ch] text-body text-ink-muted">Bagikan tautan umum atau kirim undangan individual kepada peserta.</p>
           {state === 'success' && <SuccessBanner title="Tautan siap dibagikan">Salin tautan atau kirim kode undangan kepada peserta.</SuccessBanner>}
           {state === 'validation' && <ValidationSummary items={['Masa berlaku undangan harus diisi.', 'Kode undangan tidak boleh sama dengan kode yang sudah ada.']} />}
           {state === 'expired' && <CreatorBanner tone="warning" title="Tautan kedaluwarsa">Tautan yang kedaluwarsa tidak menerima kiriman baru.</CreatorBanner>}
@@ -607,7 +609,8 @@ export function ResultsPage({ id }: { id: string }) {
   // Draf tidak menerima kiriman; tanpa versi terbit tidak ada selector, ringkasan, atau ekspor yang bisa dipakai.
   if (selectableVersions.length === 0) {
     return (
-      <Shell kind="creator" title="Hasil per versi" subtitle="Distribusi jawaban per versi. Opsi tanpa pemilih tetap ditampilkan sebagai nol.">
+      <Shell kind="creator" title="Ruang kerja survei">
+        <SurveyWorkspaceChrome id={id} activeTab="results" />
         <StateView
           routeId="creator-results"
           state={state}
@@ -615,14 +618,14 @@ export function ResultsPage({ id }: { id: string }) {
           emptyDetail="Hasil hanya tersedia setelah versi diterbitkan."
           permissionDetail="Unduhan jawaban individual memerlukan izin ekspor terpisah."
         >
-          <div className="flex flex-col gap-5">
-            <SurveyNav id={id} />
+          <div className="mt-5 flex flex-col gap-5">
+            <p className="max-w-[70ch] text-body text-ink-muted">Distribusi jawaban per versi. Opsi tanpa pemilih tetap ditampilkan sebagai nol.</p>
             <EmptyState
               title="Belum ada versi diterbitkan"
-              action={canManage ? <CreatorActionLink to={ROUTES.creatorPublish(id)}>Lanjut ke publikasi</CreatorActionLink> : undefined}
+              action={canManage ? <CreatorActionLink to={ROUTES.creatorSusun(id)}>Lanjut ke Susun</CreatorActionLink> : undefined}
             >
               {canManage
-                ? 'Hasil dan ekspor tersedia setelah versi diterbitkan. Terbitkan draf dari halaman publikasi untuk mulai menerima jawaban.'
+                ? 'Hasil dan ekspor tersedia setelah versi diterbitkan. Terbitkan draf dari halaman Susun untuk mulai menerima jawaban.'
                 : 'Hasil dan ekspor tersedia setelah pemilik atau admin organisasi menerbitkan versi.'}
             </EmptyState>
           </div>
@@ -632,7 +635,8 @@ export function ResultsPage({ id }: { id: string }) {
   }
 
   return (
-    <Shell kind="creator" title="Hasil per versi" subtitle="Distribusi jawaban per versi. Opsi tanpa pemilih tetap ditampilkan sebagai nol.">
+    <Shell kind="creator" title="Ruang kerja survei">
+      <SurveyWorkspaceChrome id={id} activeTab="results" />
       <StateView
         routeId="creator-results"
         state={state}
@@ -640,9 +644,8 @@ export function ResultsPage({ id }: { id: string }) {
         emptyDetail="Hasil hanya tersedia setelah versi diterbitkan."
         permissionDetail="Unduhan jawaban individual memerlukan izin ekspor terpisah."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
+          <p className="max-w-[70ch] text-body text-ink-muted">Distribusi jawaban per versi. Opsi tanpa pemilih tetap ditampilkan sebagai nol.</p>
 
           {state === 'success' && <SuccessBanner title="Ringkasan diperbarui">Data dibaca dari respons final yang tersimpan.</SuccessBanner>}
           {state === 'closed' && <CreatorBanner tone="warning" title="Versi ditutup">Hasil versi yang ditutup tetap dapat dibaca sesuai retensi.</CreatorBanner>}
@@ -687,12 +690,12 @@ export function ResultsPage({ id }: { id: string }) {
             )}
           </CreatorCard>
 
-          {summary?.items.map((item) => (
+          {summary?.items.map((item, itemIndex) => (
             <CreatorCard key={item.question_id} className="flex flex-col gap-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <CreatorLabel><Code>{item.code}</Code> · {item.section}</CreatorLabel>
-                  <p className="mt-1 text-body font-bold text-ink">{item.label}</p>
+                  <CreatorLabel>{sectionDisplayName(item.section)}</CreatorLabel>
+                  <p className="mt-1 text-body font-bold text-ink">{itemIndex + 1}. {item.label}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <CreatorBadge tone="neutral">Terjawab {item.answered}</CreatorBadge>
@@ -892,9 +895,11 @@ export function ResultsPage({ id }: { id: string }) {
               <div className="flex flex-col gap-2">
                 <h3 className="text-body-sm font-bold text-foreground">Jawaban per item</h3>
                 <dl className="flex flex-col gap-2">
-                  {selectedResponse.answers.map((answer) => (
+                  {selectedResponse.answers.map((answer, answerIndex) => {
+                    const resultQuestion = questionsFor(versionId).find((question) => question.code === answer.question_code);
+                    return (
                     <div key={`${selectedResponse.id}-${answer.question_code}`} className="rounded-md border border-border p-3">
-                      <dt className="font-mono text-caption font-bold text-foreground">{answer.question_code}</dt>
+                      <dt className="text-caption font-bold text-foreground">{answerIndex + 1}. {resultQuestion?.label ?? 'Pertanyaan'}</dt>
                       <dd className="mt-1 text-body-sm text-foreground">
                         {answer.skipped
                           ? 'Dilewati'
@@ -905,7 +910,8 @@ export function ResultsPage({ id }: { id: string }) {
                               : '—'}
                       </dd>
                     </div>
-                  ))}
+                    );
+                  })}
                 </dl>
               </div>
             </div>
@@ -952,15 +958,15 @@ export function SettingsPage({ id }: { id: string }) {
   }
 
   return (
-    <Shell kind="creator" title="Pengaturan dan pemberitahuan" subtitle="Kelola pemberitahuan, retensi, dan hak akses hasil untuk survei ini.">
+    <Shell kind="creator" title="Ruang kerja survei">
+      <SurveyWorkspaceChrome id={id} />
       <StateView
         routeId="creator-settings"
         state={state}
         permissionDetail="Pengaturan hanya dapat diubah pemilik atau admin organisasi survei."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
+          <p className="max-w-[70ch] text-body text-ink-muted">Kelola pemberitahuan, retensi, dan hak akses hasil untuk survei ini.</p>
           {state === 'success' && <SuccessBanner title="Pengaturan tersimpan">Hak akses hasil dan kebutuhan bukti persetujuan diperbarui.</SuccessBanner>}
           {state === 'validation' && <ValidationSummary items={['Kontak permintaan data tidak boleh kosong.', 'Masa retensi harus ditetapkan.']} />}
 
@@ -1118,7 +1124,8 @@ export function HistoryPage({ id }: { id: string }) {
   }
 
   const historyBody = (
-    <Shell kind="creator" title="Riwayat versi" subtitle="Lihat versi yang pernah diterbitkan, tutup penerimaan, atau arsipkan survei.">
+    <Shell kind="creator" title="Ruang kerja survei">
+      <SurveyWorkspaceChrome id={id} />
       <StateView
         routeId="creator-history"
         state={state}
@@ -1126,9 +1133,8 @@ export function HistoryPage({ id }: { id: string }) {
         emptyDetail="Versi dibuat saat publikasi pertama."
         permissionDetail="Riwayat hanya dapat dibaca pemilik atau admin organisasi survei."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
+          <p className="max-w-[70ch] text-body text-ink-muted">Lihat versi yang pernah diterbitkan, tutup penerimaan, atau arsipkan survei.</p>
           {state === 'success' && <SuccessBanner title="Status versi diperbarui">Riwayat tetap tersimpan.</SuccessBanner>}
           {state === 'closed' && <CreatorBanner tone="warning" title="Versi lama ditutup">Kiriman baru ditolak; riwayat versi lama tetap dapat dibaca.</CreatorBanner>}
 

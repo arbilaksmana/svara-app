@@ -4,7 +4,8 @@ import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
-import { CreatorListPage, EditorPage, PublishPage, SurveyNav } from '../../src/screens/CreatorCore.tsx';
+import { CreatorListPage, EditorPage, PublishPage } from '../../src/screens/CreatorCore.tsx';
+import { SurveyWorkspaceTabs } from '../../src/screens/creator-workspace.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage } from '../../src/screens/CreatorData.tsx';
 import { OrgSurveysPage } from '../../src/screens/OrgSurveys.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
@@ -109,19 +110,19 @@ function row(html: string, title: string): string {
   return match[0];
 }
 
-const manageLinks = /href="\/creator\/surveys\/[^"]+\/(edit|preview|publish|share|settings|history)"/;
-const navManageLabels = /Editor|Pratinjau|Publikasi|Bagikan|Pengaturan|Riwayat/;
+const manageLinks = /href="\/creator\/surveys\/[^"]+\/(susun|share|settings|history)"/;
+const navManageLabels = /Susun|Bagikan|Pengaturan|Riwayat/;
 
 function assertManages(surveyId: string): void {
-  const html = render(createElement(SurveyNav, { id: surveyId }));
-  assert.match(html, /href="\/creator\/surveys\/[^"]+\/edit"/, 'Navigasi harus menawarkan Editor');
-  for (const label of ['Editor', 'Pratinjau', 'Publikasi', 'Bagikan', 'Pengaturan', 'Riwayat']) {
+  const html = render(createElement(SurveyWorkspaceTabs, { id: surveyId }));
+  assert.match(html, /href="\/creator\/surveys\/[^"]+\/susun"/, 'Navigasi harus menawarkan Susun');
+  for (const label of ['Susun', 'Bagikan', 'Hasil']) {
     assert.ok(html.includes(label), `Navigasi harus menawarkan ${label}`);
   }
 }
 
 function assertReadsOnly(surveyId: string): void {
-  const html = render(createElement(SurveyNav, { id: surveyId }));
+  const html = render(createElement(SurveyWorkspaceTabs, { id: surveyId }));
   assert.doesNotMatch(html, navManageLabels, 'Hanya hasil yang boleh ditawarkan');
   assert.match(html, new RegExp(`href="/creator/surveys/${surveyId}/results"`));
 }
