@@ -110,7 +110,7 @@ test('UIX-21: isian singkat wajib berlabel wajib dan kontrolnya membawa status w
   assert.match(label, /\(wajib\)/, `Label textarea harus menyebut wajib: ${label}`);
 
   const optional = renderQuestion({ required: false });
-  assert.match(optional, /Opsional\./, 'Isian opsional tetap berlabel opsional');
+  assert.doesNotMatch(optional, /Opsional\./, 'Isian opsional tidak lagi memakai label fallback');
   assert.ok(!isRequired(textarea(optional)), 'Isian opsional tidak boleh ditandai wajib');
 });
 
@@ -119,6 +119,28 @@ test('UIX-21: galat isian singkat wajib terhubung ke textarea', () => {
   const id = attr(textarea(html), 'id');
   assert.ok(id, 'Textarea harus punya id');
   assertLinkedError(html, id, 'Item wajib ini belum diisi.');
+});
+
+test('SUSUN-RESP-01: petunjuk item tampil untuk semua tipe pertanyaan dan kode tidak dirender', () => {
+  for (const type of ['likert', 'single_choice', 'short_text'] as const) {
+    const html = renderQuestion({
+      type,
+      hint: 'Jangan tuliskan data identitas.',
+    }, false);
+    assert.match(html, /Jangan tuliskan data identitas\./, `hint harus tampil untuk ${type}`);
+    assert.doesNotMatch(html, /T01/, `kode item tidak boleh tampil untuk ${type}`);
+    assert.doesNotMatch(html, /<code\b/i, `caption kode tidak boleh dirender untuk ${type}`);
+  }
+});
+
+test('SUSUN-RESP-02: isian singkat memakai label pertanyaannya sendiri dan tanpa fallback opsional', () => {
+  const html = renderQuestion({ type: 'short_text', label: 'Ceritakan kendala Anda', required: false });
+  assert.doesNotMatch(html, /Jawaban singkat/, 'label tetap Jawaban singkat tidak boleh menimpa label pertanyaan');
+  assert.doesNotMatch(html, /Opsional\./, 'status opsional cukup dari tidak adanya tanda bintang');
+  const id = attr(textarea(html), 'id');
+  assert.ok(id, 'Textarea harus punya id');
+  const label = new RegExp(`<label\\b[^>]*\\bfor="${id}"[^>]*>([\\s\\S]*?)</label>`).exec(html)?.[1] ?? '';
+  assert.match(label, /Ceritakan kendala Anda/, `label textarea harus memakai label pertanyaan: ${label}`);
 });
 
 /* Spesifier non-literal: tipe `next` (NODE_ENV readonly) tidak ikut ke typecheck server, yang menimpa NODE_ENV di test lain. */

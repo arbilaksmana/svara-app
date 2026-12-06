@@ -41,8 +41,8 @@ import { useScreenState } from '../lib/state';
 import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
 import { useToast } from '../components/Toast';
 import { GuardianEvidenceSummary } from '../components/GuardianEvidence';
-import { Radio } from '../components/ui/radio';
 import { formatBytes, formatWIB } from '../lib/summary';
+import { QuestionChoiceOptions, QuestionHint, SurveySectionHeader, groupQuestionsBySection } from '../components/survey-render';
 import { RECEIPT_STATUS_LABEL } from '../lib/labels';
 import {
   attemptGateNeeded,
@@ -866,39 +866,18 @@ export function QuestionField({
           {q.order}. {q.label} {q.required && <span className="text-danger">*</span>}
           {q.required && <span className="sr-only"> (wajib)</span>}
         </legend>
-        <p className={`mt-1 text-caption text-ink-muted ${isLikert ? 'mb-2' : 'mb-3'}`}><Code>{q.code}</Code> · {q.section}</p>
+        <QuestionHint hint={q.hint} className={isLikert ? 'mb-2' : 'mb-3'} />
         {isChoice ? (
           <div className={`flex flex-col ${isLikert ? 'gap-1' : 'gap-2'}`}>
-            <div className={isLikert ? 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))] gap-1.5' : 'contents'}>
-              {options.map((o) => (
-                <label
-                  key={o.id}
-                  htmlFor={`${token}-${q.id}-${o.id}`}
-                  className={`flex min-h-[44px] min-w-0 cursor-pointer items-center rounded-xl border text-body-sm text-ink ${
-                    isLikert ? 'flex-col gap-1 px-1.5 py-1.5 text-center has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-action' : 'gap-3 px-3 py-2'
-                  } ${
-                    value.optionId === o.id ? 'border-action bg-action-soft' : 'border-n200 bg-n50 hover:border-action-subtle hover:bg-action-soft/40'
-                  }`}
-                >
-                  <Radio
-                    id={`${token}-${q.id}-${o.id}`}
-                    name={`${token}-${q.id}`}
-                    value={o.id}
-                    checked={value.optionId === o.id}
-                    aria-required={q.required || undefined}
-                    aria-invalid={showError || undefined}
-                    className={isLikert && o.value !== null ? 'peer sr-only' : undefined}
-                    onChange={() => setOption(q.code, o.id)}
-                  />
-                  {isLikert && o.value !== null && (
-                    <span className="grid min-h-6 min-w-6 max-w-full place-items-center rounded-full bg-n0 px-1 wrap-break-word font-mono text-caption font-bold text-n700 peer-checked:bg-action peer-checked:text-white">
-                      {o.value}
-                    </span>
-                  )}
-                  <span className={`min-w-0 wrap-break-word ${isLikert ? 'w-full text-caption' : 'flex-1'}`}>{o.label}</span>
-                </label>
-              ))}
-            </div>
+            <QuestionChoiceOptions
+              type={q.type as 'likert' | 'single_choice'}
+              options={options}
+              name={`${token}-${q.id}`}
+              selectedId={value.optionId}
+              onSelect={(optionId) => setOption(q.code, optionId)}
+              ariaRequired={q.required}
+              ariaInvalid={showError}
+            />
             {hasSelection && (
               <Button
                 variant="ghost"
@@ -921,7 +900,8 @@ export function QuestionField({
           <ShortTextAnswer
             id={`${token}-${q.id}-text`}
             required={q.required}
-            hint={q.hint}
+            label={q.label}
+            hint={null}
             error={showError ? 'Item wajib ini belum diisi.' : undefined}
             value={value.text}
             onChange={(text) => setText(q.code, text)}
@@ -935,6 +915,7 @@ export function QuestionField({
 /** Isian singkat formulir responden; pratinjau creator memakai komponen yang sama agar label dan status wajibnya identik. */
 export function ShortTextAnswer({
   id,
+  label = 'Jawaban',
   required,
   hint,
   error,
@@ -942,6 +923,7 @@ export function ShortTextAnswer({
   onChange,
 }: {
   id: string;
+  label?: string;
   required: boolean;
   hint: string | null;
   error?: string;
@@ -951,9 +933,9 @@ export function ShortTextAnswer({
   return (
     <Field
       id={id}
-      label="Jawaban singkat"
+      label={label}
       required={required}
-      hint={hint ?? (required ? undefined : 'Opsional.')}
+      hint={hint ?? undefined}
       error={error}
       announceError={false}
     >
@@ -1066,17 +1048,22 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                 </Banner>
               </div>
             )}
-            {items.map((q) => (
-              <QuestionField
-                key={q.id}
-                q={q}
-                token={token}
-                value={draft[q.code] ?? { optionId: null, text: '' }}
-                setOption={setOption}
-                setText={setText}
-                highlightEmpty={checked || effectiveState === 'validation'}
-                options={ctx.options.filter((option) => option.question_id === q.id).sort((a, b) => a.order - b.order)}
-              />
+            {groupQuestionsBySection(items).map((section, sectionIndex) => (
+              <section key={section.key} aria-label={`Bagian ${sectionIndex + 1}: ${section.name}`} className="flex flex-col gap-4 sm:gap-5">
+                <SurveySectionHeader index={sectionIndex + 1} name={section.name} count={section.questions.length} />
+                {section.questions.map((q) => (
+                  <QuestionField
+                    key={q.id}
+                    q={q}
+                    token={token}
+                    value={draft[q.code] ?? { optionId: null, text: '' }}
+                    setOption={setOption}
+                    setText={setText}
+                    highlightEmpty={checked || effectiveState === 'validation'}
+                    options={ctx.options.filter((option) => option.question_id === q.id).sort((a, b) => a.order - b.order)}
+                  />
+                ))}
+              </section>
             ))}
             <section aria-labelledby="form-progress-title" className="overflow-hidden rounded-2xl border border-n200 bg-n0">
               <div className="p-5 sm:p-7">
