@@ -3,38 +3,41 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown } from 'runeicons-react/icons/ArrowDown';
 import { ArrowUp } from 'runeicons-react/icons/ArrowUp';
-import { Check } from 'runeicons-react/icons/Check';
 import { Copy } from 'runeicons-react/icons/Copy';
-import { Eye } from 'runeicons-react/icons/Eye';
 import { GripVertical } from 'runeicons-react/icons/GripVertical';
 import { Plus } from 'runeicons-react/icons/Plus';
 import { Trash2 } from 'runeicons-react/icons/Trash2';
 import { X } from 'runeicons-react/icons/X';
 import { Shell } from '../components/Shell';
 import { withIconClass } from '../components/rune-icon';
-import { CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog, CreatorFormDialog } from './creator-ui';
-import { MissingSurvey, SurveyNav } from './CreatorCore';
-import { Button } from '../components/ui/button';
-import { Checkbox } from '../components/ui/checkbox';
-import { DialogFooter } from '../components/ui/dialog';
+import { CreatorBanner, CreatorButton, CreatorConfirmDialog } from './creator-ui';
+import { MissingSurvey } from './CreatorCore';
 import { Input } from '../components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Textarea } from '../components/ui/textarea';
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip';
-import { useToast } from '../components/Toast';
-import { QuestionChoiceOptions, QuestionHint, RequiredMark, SurveySectionHeader, groupQuestionsBySection, sectionDisplayName } from '../components/survey-render';
-import { editorVersionFor, findSurvey, optionsFor, questionsFor, publishedVersionFor } from '../lib/fixtures/surveys';
-import { ROUTES } from '../lib/routes';
-import { ApiError, previewSurveyChange, type SurveyPayload } from '../lib/api';
-import { archiveSurvey, canManageAs, closeVersion, duplicateVersion, publishVersion, saveDraftWithDetail, useStore } from '../lib/store';
-import { absoluteRespondentUrl, rememberPublicLinkToken } from '../lib/public-link-token';
+import { QuestionChoiceOptions, groupQuestionsBySection, sectionDisplayName } from '../components/survey-render';
+import { findSurvey } from '../lib/fixtures/surveys';
+import { ApiError } from '../lib/api';
+import { canManageAs, saveDraftWithDetail, useStore } from '../lib/store';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../lib/editor-sync';
 import { createSerialSaver } from '../lib/serial-saver';
 import { cn } from '../lib/utils';
-import type { QuestionType, SurveyVersion } from '../lib/types';
+import {
+  QUESTION_TYPE_CONFIG,
+  SurveyWorkspaceChrome,
+  TYPE_OPTIONS,
+  loadDraft,
+  payloadFor,
+  type EditDraft,
+  type EditOption,
+  type EditQuestion,
+  type SaveState,
+} from './creator-workspace';
+import type { QuestionType } from '../lib/types';
 
-const EyeIcon = withIconClass(Eye);
+export { payloadFor, versionChipsFor } from './creator-workspace';
+
 const PlusIcon = withIconClass(Plus);
 const CopyIcon = withIconClass(Copy);
 const TrashIcon = withIconClass(Trash2);
@@ -42,128 +45,15 @@ const UpIcon = withIconClass(ArrowUp);
 const DownIcon = withIconClass(ArrowDown);
 const GripIcon = withIconClass(GripVertical);
 const XIcon = withIconClass(X);
-const CheckIcon = withIconClass(Check);
-
-const QUESTION_TYPE_CONFIG = {
-  likert: {
-    label: 'Skala',
-    choice: true,
-    optionAlign: 'center',
-    defaultOptions: ['Sangat tidak setuju', 'Tidak setuju', 'Netral', 'Setuju', 'Sangat setuju'],
-  },
-  single_choice: {
-    label: 'Pilihan',
-    choice: true,
-    optionAlign: 'left',
-    defaultOptions: ['Opsi 1', 'Opsi 2'],
-  },
-  short_text: {
-    label: 'Isian',
-    choice: false,
-    optionAlign: 'left',
-    defaultOptions: [],
-  },
-} as const satisfies Record<QuestionType, { label: string; choice: boolean; optionAlign: 'center' | 'left'; defaultOptions: readonly string[] }>;
-
-const TYPE_OPTIONS: Array<{ value: QuestionType; label: string }> = (Object.keys(QUESTION_TYPE_CONFIG) as QuestionType[])
-  .map((value) => ({ value, label: QUESTION_TYPE_CONFIG[value].label }));
-
-interface EditOption { key: string; label: string; value: number | null }
-interface EditQuestion {
-  key: string;
-  code: string;
-  type: QuestionType;
-  required: boolean;
-  section: string;
-  label: string;
-  hint: string;
-  dimension_code: string;
-  direction: string | null;
-  options: EditOption[];
-}
-interface EditDraft { title: string; purpose: string; object_label: string; instructions: string; questions: EditQuestion[] }
-type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'conflict';
 
 type PendingConfirm =
   | { kind: 'question'; key: string; label: string }
-  | { kind: 'section'; key: string; name: string; count: number }
-  | { kind: 'close' }
-  | { kind: 'archive' };
-
-type VersionChipVersion = Pick<SurveyVersion, 'id' | 'number' | 'status'>;
-
-export function versionChipsFor(published: VersionChipVersion | null | undefined, editor: VersionChipVersion | null | undefined): string[] {
-  const chips: string[] = [];
-  if (published?.status === 'published') chips.push(`Terbit v${published.number}`);
-  if (editor?.status === 'draft' && editor.id !== published?.id) chips.push(`Draf v${editor.number}`);
-  return chips;
-}
+  | { kind: 'section'; key: string; name: string; count: number };
 
 let keySequence = 0;
 function nextKey(prefix: string) {
   keySequence += 1;
   return `${prefix}-${Date.now().toString(36)}-${keySequence}`;
-}
-
-function loadDraft(surveyId: string): EditDraft {
-  const survey = findSurvey(surveyId);
-  const version = editorVersionFor(surveyId);
-  return {
-    title: survey?.title ?? '',
-    purpose: survey?.purpose ?? '',
-    object_label: survey?.object_label ?? '',
-    instructions: survey?.instructions ?? '',
-    questions: version ? questionsFor(version.id).map((question) => ({
-      key: `q-${question.id}`,
-      code: question.code,
-      type: question.type,
-      required: question.required,
-      section: question.section,
-      label: question.label,
-      hint: question.hint ?? '',
-      dimension_code: question.dimension_code ?? '',
-      direction: question.direction ?? null,
-      options: optionsFor(question.id).map((option) => ({ key: `o-${option.id}`, label: option.label, value: option.value })),
-    })) : [],
-  };
-}
-
-export function payloadFor(draft: EditDraft, baseUpdatedAt: string | null): SurveyPayload {
-  return {
-    title: draft.title,
-    purpose: draft.purpose,
-    object_label: draft.object_label,
-    instructions: draft.instructions,
-    base_updated_at: baseUpdatedAt,
-    questions: draft.questions.map((question) => ({
-      code: question.code,
-      type: question.type,
-      required: question.required,
-      section: question.section || 'Bagian 1',
-      label: question.label,
-      hint: question.hint.trim() || null,
-      group_code: null,
-      dimension_code: question.dimension_code.trim() || null,
-      direction: question.direction,
-      options: QUESTION_TYPE_CONFIG[question.type].choice ? question.options.map((option) => ({ label: option.label, value: option.value ?? 0 })) : [],
-    })),
-  };
-}
-
-function draftProblems(draft: EditDraft): string[] {
-  const problems: string[] = [];
-  if (!draft.title.trim()) problems.push('Judul survei wajib diisi.');
-  if (!draft.purpose.trim()) problems.push('Tujuan survei wajib diisi.');
-  if (draft.questions.length === 0) problems.push('Minimal satu pertanyaan diperlukan.');
-  draft.questions.forEach((question, index) => {
-    const item = `Pertanyaan ${index + 1}`;
-    if (!question.label.trim()) problems.push(`${item}: label wajib diisi.`);
-    if (QUESTION_TYPE_CONFIG[question.type].choice) {
-      if (question.options.length < 2) problems.push(`${item}: minimal dua opsi.`);
-      question.options.forEach((option) => { if (!option.label.trim()) problems.push(`${item}: semua label opsi wajib diisi.`); });
-    }
-  });
-  return problems;
 }
 
 function defaultQuestion(section: string, type: QuestionType): EditQuestion {
@@ -253,55 +143,18 @@ function IconButton({ label, icon: Icon, onClick, disabled, danger = false }: { 
   );
 }
 
-function PreviewCanvas({ draft }: { draft: EditDraft }) {
-  return (
-    <div className="mx-auto flex w-full max-w-[720px] flex-col gap-5">
-      <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
-        <h1 className="text-h1 font-bold text-ink">{draft.title || 'Tanpa judul'}</h1>
-        {draft.purpose && <p className="mt-3 text-body text-ink">{draft.purpose}</p>}
-        {draft.instructions && <p className="mt-3 text-body-sm text-ink-muted">{draft.instructions}</p>}
-      </section>
-      {groupQuestionsBySection(draft.questions).map((section, sectionIndex) => (
-        <section key={section.key} className="flex flex-col gap-4">
-          <SurveySectionHeader index={sectionIndex + 1} name={section.name} />
-          {section.questions.map((question) => {
-            const order = draft.questions.indexOf(question) + 1;
-            return (
-              <fieldset key={question.key} className="rounded-lg border border-n200 bg-n0 p-4 sm:p-5">
-                <legend className="max-w-full text-body font-bold text-ink">{order}. {question.label || 'Pertanyaan tanpa label'}{question.required && <>{'\u00a0'}<RequiredMark /></>}</legend>
-                <QuestionHint hint={question.hint} className="mb-3" />
-                {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${order}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
-                  <QuestionChoiceOptions type={question.type} name={`preview-${question.key}`} interactive={false} options={question.options.map((option, index) => ({ id: `${index}`, label: option.label, value: option.value }))} />
-                )}
-              </fieldset>
-            );
-          })}
-        </section>
-      ))}
-    </div>
-  );
-}
-
 export function SusunPage({ id }: { id: string }) {
   const { revision, session } = useStore();
   void revision;
-  const notify = useToast();
   const survey = findSurvey(id);
   const canManage = canManageAs(session, survey);
   const [draft, setDraft] = useState<EditDraft>(() => loadDraft(id));
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
-  const [previewOpen, setPreviewOpen] = useState(false);
-  const [publishOpen, setPublishOpen] = useState(false);
-  const [publishing, setPublishing] = useState(false);
-  const [acknowledged, setAcknowledged] = useState(false);
-  const [publishInfo, setPublishInfo] = useState<{ errors: string[]; affected: number; changed: boolean } | null>(null);
-  const [publishToken, setPublishToken] = useState<string | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dragSectionKey, setDragSectionKey] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
-  const [confirmBusy, setConfirmBusy] = useState(false);
   const draftRef = useRef(draft);
   const baseUpdatedAtRef = useRef<string | null>(survey?.updated_at ?? null);
   draftRef.current = draft;
@@ -371,55 +224,10 @@ export function SusunPage({ id }: { id: string }) {
     return () => window.clearTimeout(timer);
   }, [draft, saveState, canManage, persist]);
 
-  async function openPublish() {
-    setPublishOpen(true);
-    setAcknowledged(false);
-    setPublishToken(null);
-    const errors = draftProblems(draft);
-    try {
-      const preview = await previewSurveyChange(id, payloadFor(draft, baseUpdatedAtRef.current));
-      setPublishInfo({ errors, affected: preview.instrumentChange.affectedResponses, changed: preview.instrumentChange.changed });
-    } catch (error) {
-      if (error instanceof ApiError && error.status === 409) {
-        setPublishInfo({ errors: [error.message], affected: 0, changed: false });
-        return;
-      }
-      const details = error instanceof ApiError ? error.details as { errors?: unknown[] } | undefined : undefined;
-      const serverErrors = Array.isArray(details?.errors) ? details.errors.map(String) : [];
-      const fallback = error instanceof Error ? error.message : 'Pratinjau penerbitan gagal dimuat.';
-      setPublishInfo({ errors: [...errors, ...serverErrors, ...(serverErrors.length ? [] : [fallback])], affected: 0, changed: false });
-    }
-  }
+  if (!survey || !canManage) return <Shell kind="creator" title="Ruang kerja survei"><MissingSurvey /></Shell>;
 
-  async function doPublish() {
-    const saved = await persist();
-    if (!saved) {
-      notify('Simpan draf terlebih dahulu sebelum menerbitkan.', 'danger');
-      return;
-    }
-    setPublishing(true);
-    try {
-      const token = await publishVersion(id);
-      baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current;
-      if (token) rememberPublicLinkToken(id, token);
-      setPublishToken(token ?? '');
-      notify('Versi baru berhasil diterbitkan.');
-    } catch (error) {
-      notify(error instanceof Error ? error.message : 'Versi gagal diterbitkan.', 'danger');
-    } finally {
-      setPublishing(false);
-    }
-  }
-
-  if (!survey || !canManage) return <Shell kind="creator" title="Susun survei" hideHeading><MissingSurvey /></Shell>;
-
-  const problems = draftProblems(draft);
-  const published = publishedVersionFor(id);
   const sections = groupQuestionsBySection(draft.questions);
   const sectionKeys = sections.map((section) => section.key);
-  const versionChips = versionChipsFor(published, editorVersionFor(id));
-  const saveText = saveState === 'saving' ? 'Menyimpan…' : saveState === 'dirty' ? 'Belum disimpan' : saveState === 'conflict' ? 'Konflik' : saveState === 'error' ? 'Gagal menyimpan' : 'Tersimpan';
-  const saveDotClass = saveState === 'saving' || saveState === 'dirty' ? 'bg-action-subtle' : saveState === 'conflict' || saveState === 'error' ? 'bg-danger' : 'bg-success';
 
   function renameSection(oldKey: string, name: string) {
     mutate((current) => ({ ...current, questions: current.questions.map((question) => question.section === oldKey ? { ...question, section: name } : question) }));
@@ -503,49 +311,23 @@ export function SusunPage({ id }: { id: string }) {
       setPendingConfirm(null);
       return;
     }
-    setConfirmBusy(true);
-    try {
-      if (pendingConfirm.kind === 'close') {
-        await closeVersion(id);
-        notify('Survei berhasil ditutup.');
-      } else {
-        await archiveSurvey(id);
-        notify('Survei berhasil diarsipkan.');
-      }
-      setPendingConfirm(null);
-    } catch (error) {
-      notify(error instanceof Error ? error.message : 'Aksi survei gagal dijalankan.', 'danger');
-    } finally {
-      setConfirmBusy(false);
-    }
   }
 
   return (
-    <Shell kind="creator" title="Susun survei" hideHeading>
-      <div className="sticky top-14 z-20 -mx-4 border-b border-n200 bg-canvas px-4 py-2 lg:-mx-6 lg:px-6">
-        <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2">
-          <CreatorActionLink to={ROUTES.creator} variant="ghost" className="px-2">← Survei</CreatorActionLink>
-          <Input value={draft.title} aria-label="Judul survei" onChange={(event) => mutate((current) => ({ ...current, title: event.target.value }))} className="h-10 min-w-44 flex-1 border-transparent bg-transparent text-body font-bold shadow-none focus-visible:ring-[3px] focus-visible:ring-ring/50 sm:max-w-sm md:text-body" />
-          <div className="flex items-center gap-1">{versionChips.map((chip) => <span key={chip} className="rounded-full border border-n200 bg-n100 px-2 py-1 text-caption font-bold text-n700">{chip}</span>)}</div>
-          <div role="status" aria-live="polite" className="flex min-w-24 items-center gap-1.5 whitespace-nowrap text-caption text-ink-muted"><span aria-hidden="true" className={cn('size-2 rounded-full', saveDotClass)} />{saveText}</div>
-          <Tooltip><TooltipTrigger asChild><Button variant="outline" size="icon" className="size-11" aria-label="Pratinjau tampilan responden" onClick={() => setPreviewOpen(true)}><EyeIcon className="size-4" /></Button></TooltipTrigger><TooltipContent>Pratinjau responden</TooltipContent></Tooltip>
-          <CreatorButton onClick={() => void openPublish()}>{published ? 'Terbitkan perubahan' : 'Terbitkan'}</CreatorButton>
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild><Button variant="outline" aria-label="Menu survei">⋯</Button></DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onSelect={() => { window.location.href = ROUTES.creatorSettings(id); }}>Pengaturan</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => { window.location.href = ROUTES.creatorHistory(id); }}>Riwayat versi</DropdownMenuItem>
-              <DropdownMenuItem onSelect={() => void duplicateVersion(id).then((next) => { window.location.href = ROUTES.creatorSusun(next); })}>Duplikat survei</DropdownMenuItem>
-              {survey.status === 'published' && <DropdownMenuItem onSelect={() => setPendingConfirm({ kind: 'close' })}>Tutup survei</DropdownMenuItem>}
-              {survey.status !== 'archived' && <DropdownMenuItem onSelect={() => setPendingConfirm({ kind: 'archive' })}>Arsipkan</DropdownMenuItem>}
-            </DropdownMenuContent>
-          </DropdownMenu>
-        </div>
-      </div>
+    <Shell kind="creator" title="Ruang kerja survei">
+      <SurveyWorkspaceChrome
+        id={id}
+        activeTab="susun"
+        draft={draft}
+        saveState={saveState}
+        persist={persist}
+        getBaseUpdatedAt={() => baseUpdatedAtRef.current}
+        onPublished={() => { baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current; }}
+        onTitleChange={(value) => mutate((current) => ({ ...current, title: value }))}
+      />
       {saveMessage && <div className="mt-4"><CreatorBanner tone={saveState === 'conflict' ? 'warning' : 'danger'} title={saveState === 'conflict' ? 'Perubahan belum disimpan' : 'Penyimpanan gagal'}>{saveMessage} {saveState === 'conflict' && 'Muat ulang halaman untuk melihat versi terbaru.'}</CreatorBanner></div>}
-      <SurveyNav id={id} />
 
-      <main className="mx-auto flex w-full max-w-[720px] flex-col gap-5 pb-6">
+      <main className="mx-auto mt-5 flex w-full max-w-[720px] flex-col gap-5 pb-6">
         <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
           <InlineInput value={draft.title} ariaLabel="Judul survei" placeholder="Judul survei" multiline onChange={(value) => mutate((current) => ({ ...current, title: value }))} className="text-h1 font-bold text-ink md:text-h1" />
           <InlineInput value={draft.purpose} ariaLabel="Tujuan survei" placeholder="Tujuan survei" multiline onChange={(value) => mutate((current) => ({ ...current, purpose: value }))} className="mt-3 text-body text-ink md:text-body" />
@@ -645,57 +427,15 @@ export function SusunPage({ id }: { id: string }) {
 
       <CreatorConfirmDialog
         open={pendingConfirm !== null}
-        title={pendingConfirm?.kind === 'question'
-          ? `Hapus pertanyaan “${pendingConfirm.label}”?`
-          : pendingConfirm?.kind === 'section'
-            ? `Hapus bagian “${pendingConfirm.name}”?`
-            : pendingConfirm?.kind === 'close'
-              ? 'Tutup survei ini?'
-              : 'Arsipkan survei ini?'}
+        title={pendingConfirm?.kind === 'question' ? `Hapus pertanyaan “${pendingConfirm.label}”?` : `Hapus bagian “${pendingConfirm?.name ?? 'Bagian'}”?`}
         detail={pendingConfirm?.kind === 'question'
           ? 'Pertanyaan ini akan dihapus dari draf. Perubahan tersimpan otomatis.'
-          : pendingConfirm?.kind === 'section'
-            ? `${pendingConfirm.count} pertanyaan di bagian ini akan dihapus dari draf. Perubahan tersimpan otomatis.`
-            : pendingConfirm?.kind === 'close'
-              ? 'Responden tidak dapat lagi mengirim jawaban ke versi aktif. Versi yang sudah ditutup tidak dapat dibuka kembali.'
-              : 'Survei disembunyikan dari daftar bawaan dan semua tautan publiknya ditutup. Riwayat, respons, dan versi tetap tersimpan.'}
-        confirmLabel={pendingConfirm?.kind === 'question'
-          ? 'Hapus pertanyaan'
-          : pendingConfirm?.kind === 'section'
-            ? 'Hapus bagian'
-            : pendingConfirm?.kind === 'close'
-              ? 'Tutup survei'
-              : 'Arsipkan survei'}
-        busy={confirmBusy}
+          : `${pendingConfirm?.count ?? 0} pertanyaan di bagian ini akan dihapus dari draf. Perubahan tersimpan otomatis.`}
+        confirmLabel={pendingConfirm?.kind === 'question' ? 'Hapus pertanyaan' : 'Hapus bagian'}
         onClose={() => setPendingConfirm(null)}
         onConfirm={() => void confirmPendingAction()}
       />
 
-      <CreatorFormDialog open={previewOpen} title="Pratinjau responden" description="Tampilan ini memakai struktur yang sama dengan formulir responden." onClose={() => setPreviewOpen(false)} className="sm:max-w-3xl"><PreviewCanvas draft={draft} /></CreatorFormDialog>
-
-      <CreatorFormDialog open={publishOpen} title={published ? 'Terbitkan perubahan' : 'Terbitkan survei'} description="Penerbitan membuat versi baru yang dapat dibagikan kepada responden." onClose={() => setPublishOpen(false)} className="sm:max-w-xl">
-        {publishToken !== null ? (
-          <div className="flex flex-col gap-4">
-            <CreatorBanner tone="success" title="Versi baru terbit">Bagikan tautan responden berikut.</CreatorBanner>
-            {publishToken ? <Input readOnly value={absoluteRespondentUrl(publishToken)} aria-label="Tautan responden" onFocus={(event) => event.target.select()} /> : <p className="text-body-sm text-ink-muted">Token tidak ditampilkan lagi. Buka tab Bagikan untuk menerbitkan token baru.</p>}
-            <DialogFooter><CreatorActionLink to={ROUTES.creatorShare(id)}>Buka Bagikan</CreatorActionLink><CreatorButton variant="secondary" onClick={() => setPublishOpen(false)}>Selesai</CreatorButton></DialogFooter>
-          </div>
-        ) : (
-          <div className="flex flex-col gap-4">
-            <div><h3 className="text-body font-bold text-ink">Checklist kesiapan</h3>
-              <ul className="mt-2 flex flex-col gap-2 text-body-sm">
-                {(publishInfo?.errors.length ? publishInfo.errors : problems).length === 0 ? <li className="flex items-center gap-2 text-success"><CheckIcon className="size-4" /> Siap diterbitkan</li> : (publishInfo?.errors.length ? publishInfo.errors : problems).slice(0, 8).map((problem) => <li key={problem} className="flex items-start gap-2 text-danger"><XIcon className="mt-0.5 size-4" /> {problem}</li>)}
-              </ul>
-            </div>
-            {publishInfo?.changed && publishInfo.affected > 0 && <CreatorBanner tone="warning" title="Perubahan instrumen memengaruhi respons lama">{publishInfo.affected} respons pada versi sebelumnya tidak sepenuhnya sebanding dengan versi baru.</CreatorBanner>}
-            {publishInfo?.changed && publishInfo.affected > 0 && <label className="flex min-h-11 items-center gap-2 text-body-sm"><Checkbox checked={acknowledged} onCheckedChange={(value) => setAcknowledged(value === true)} />Saya memahami perubahan instrumen ini.</label>}
-            <DialogFooter>
-              <CreatorButton variant="secondary" onClick={() => setPublishOpen(false)}>Batal</CreatorButton>
-              <CreatorButton loading={publishing} disabled={(publishInfo?.errors.length ? publishInfo.errors.length : problems.length) > 0 || Boolean(publishInfo?.changed && publishInfo.affected > 0 && !acknowledged)} onClick={() => void doPublish()}>Terbitkan</CreatorButton>
-            </DialogFooter>
-          </div>
-        )}
-      </CreatorFormDialog>
     </Shell>
   );
 }

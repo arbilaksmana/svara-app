@@ -51,6 +51,7 @@ import {
   restoreSurvey,
 } from '../lib/store';
 import { MissingSurvey, SurveyNav, inaccessibleSurveySubtitle } from './CreatorCore';
+import { SurveyWorkspaceChrome } from './creator-workspace';
 import { absoluteRespondentUrl, readPublicLinkToken, rememberPublicLinkToken, resolvePublicLinkTokenLinkId, type StoredPublicLinkToken } from '../lib/public-link-token';
 import { publicLinkEffectiveState } from '../lib/public-links';
 import { sectionDisplayName } from '../components/survey-render';
@@ -322,7 +323,8 @@ export function SharePage({ id }: { id: string }) {
   }
 
   const shareBody = (
-    <Shell kind="creator" title="Bagikan survei" subtitle="Bagikan tautan umum atau kirim undangan individual kepada peserta.">
+    <Shell kind="creator" title="Ruang kerja survei">
+      <SurveyWorkspaceChrome id={id} activeTab="share" />
       <StateView
         routeId="creator-share"
         state={state}
@@ -330,9 +332,8 @@ export function SharePage({ id }: { id: string }) {
         emptyDetail="Buat tautan umum atau undangan individual untuk mulai menerima jawaban."
         permissionDetail="Hanya pemilik atau admin organisasi survei yang dapat membuat dan mencabut undangan."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
+          <p className="max-w-[70ch] text-body text-ink-muted">Bagikan tautan umum atau kirim undangan individual kepada peserta.</p>
           {state === 'success' && <SuccessBanner title="Tautan siap dibagikan">Salin tautan atau kirim kode undangan kepada peserta.</SuccessBanner>}
           {state === 'validation' && <ValidationSummary items={['Masa berlaku undangan harus diisi.', 'Kode undangan tidak boleh sama dengan kode yang sudah ada.']} />}
           {state === 'expired' && <CreatorBanner tone="warning" title="Tautan kedaluwarsa">Tautan yang kedaluwarsa tidak menerima kiriman baru.</CreatorBanner>}
@@ -608,7 +609,8 @@ export function ResultsPage({ id }: { id: string }) {
   // Draf tidak menerima kiriman; tanpa versi terbit tidak ada selector, ringkasan, atau ekspor yang bisa dipakai.
   if (selectableVersions.length === 0) {
     return (
-      <Shell kind="creator" title="Hasil per versi" subtitle="Distribusi jawaban per versi. Opsi tanpa pemilih tetap ditampilkan sebagai nol.">
+      <Shell kind="creator" title="Ruang kerja survei">
+        <SurveyWorkspaceChrome id={id} activeTab="results" />
         <StateView
           routeId="creator-results"
           state={state}
@@ -616,8 +618,8 @@ export function ResultsPage({ id }: { id: string }) {
           emptyDetail="Hasil hanya tersedia setelah versi diterbitkan."
           permissionDetail="Unduhan jawaban individual memerlukan izin ekspor terpisah."
         >
-          <div className="flex flex-col gap-5">
-            <SurveyNav id={id} />
+          <div className="mt-5 flex flex-col gap-5">
+            <p className="max-w-[70ch] text-body text-ink-muted">Distribusi jawaban per versi. Opsi tanpa pemilih tetap ditampilkan sebagai nol.</p>
             <EmptyState
               title="Belum ada versi diterbitkan"
               action={canManage ? <CreatorActionLink to={ROUTES.creatorSusun(id)}>Lanjut ke Susun</CreatorActionLink> : undefined}
@@ -633,7 +635,8 @@ export function ResultsPage({ id }: { id: string }) {
   }
 
   return (
-    <Shell kind="creator" title="Hasil per versi" subtitle="Distribusi jawaban per versi. Opsi tanpa pemilih tetap ditampilkan sebagai nol.">
+    <Shell kind="creator" title="Ruang kerja survei">
+      <SurveyWorkspaceChrome id={id} activeTab="results" />
       <StateView
         routeId="creator-results"
         state={state}
@@ -641,9 +644,8 @@ export function ResultsPage({ id }: { id: string }) {
         emptyDetail="Hasil hanya tersedia setelah versi diterbitkan."
         permissionDetail="Unduhan jawaban individual memerlukan izin ekspor terpisah."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
+          <p className="max-w-[70ch] text-body text-ink-muted">Distribusi jawaban per versi. Opsi tanpa pemilih tetap ditampilkan sebagai nol.</p>
 
           {state === 'success' && <SuccessBanner title="Ringkasan diperbarui">Data dibaca dari respons final yang tersimpan.</SuccessBanner>}
           {state === 'closed' && <CreatorBanner tone="warning" title="Versi ditutup">Hasil versi yang ditutup tetap dapat dibaca sesuai retensi.</CreatorBanner>}
