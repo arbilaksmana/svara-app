@@ -16,7 +16,7 @@ import {
   PreviewPage,
 } from '../../src/screens/CreatorCore.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
-import { payloadFor as susunPayloadFor, SusunPage, versionChipsFor, withPositionalValues } from '../../src/screens/CreatorSusun.tsx';
+import { payloadFor as susunPayloadFor, SusunPage, typeChangeDropsOptions, versionChipsFor, withPositionalValues, withQuestionType } from '../../src/screens/CreatorSusun.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
@@ -700,6 +700,19 @@ test('SUSUN-OPT-01: nilai opsi mengikuti posisi sesudah opsi dihapus lalu ditamb
   assert.deepEqual(afterDelete.map((option) => option.label), ['L2', 'L3', 'L4', 'L5']);
   const afterAdd = withPositionalValues([...afterDelete, { key: 'o6', label: 'Opsi 5', value: 0 }]);
   assert.deepEqual(afterAdd.map((option) => option.value), [1, 2, 3, 4, 5]);
+});
+
+test('SUSUN-TYPE-01: ganti ke isian meminta konfirmasi bila opsi akan terbuang; antar tipe pilihan opsi dipertahankan', () => {
+  const question = {
+    key: 'q1', code: 'Q1', type: 'likert' as const, required: true, section: 'Bagian 1', label: 'L', hint: '', dimension_code: '', direction: null,
+    options: [{ key: 'o1', label: 'Kustom A', value: 1 }, { key: 'o2', label: 'Kustom B', value: 2 }],
+  };
+  assert.equal(typeChangeDropsOptions(question, 'short_text'), true);
+  assert.equal(typeChangeDropsOptions(question, 'single_choice'), false);
+  assert.equal(typeChangeDropsOptions({ ...question, options: [] }, 'short_text'), false);
+  const asChoice = withQuestionType(question, 'single_choice');
+  assert.deepEqual(asChoice.options.map((option) => option.label), ['Kustom A', 'Kustom B']);
+  assert.deepEqual(withQuestionType(question, 'short_text').options, []);
 });
 
 test('SUSUN-CHIP-01: chip versi hanya memasangkan Terbit vN dan Draf vN+1 yang benar-benar ada', () => {

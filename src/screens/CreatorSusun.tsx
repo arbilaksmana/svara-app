@@ -48,7 +48,8 @@ const XIcon = withIconClass(X);
 
 type PendingConfirm =
   | { kind: 'question'; key: string; label: string }
-  | { kind: 'section'; key: string; name: string; count: number };
+  | { kind: 'section'; key: string; name: string; count: number }
+  | { kind: 'type'; key: string; type: QuestionType; count: number };
 
 let keySequence = 0;
 function nextKey(prefix: string) {
@@ -58,6 +59,17 @@ function nextKey(prefix: string) {
 
 export function withPositionalValues<T extends { value: number | null }>(options: T[]): T[] {
   return options.map((option, index) => ({ ...option, value: index + 1 }));
+}
+
+export function typeChangeDropsOptions(question: EditQuestion, type: QuestionType): boolean {
+  return QUESTION_TYPE_CONFIG[question.type].choice && !QUESTION_TYPE_CONFIG[type].choice && question.options.length > 0;
+}
+
+export function withQuestionType(question: EditQuestion, type: QuestionType): EditQuestion {
+  const options = QUESTION_TYPE_CONFIG[type].choice
+    ? (question.options.length ? question.options : defaultQuestion(question.section, type).options)
+    : [];
+  return { ...question, type, options };
 }
 
 function defaultQuestion(section: string, type: QuestionType): EditQuestion {
@@ -299,12 +311,27 @@ export function SusunPage({ id }: { id: string }) {
     setPendingConfirm({ kind: 'section', key, name: section?.name ?? 'Bagian', count: section?.questions.length ?? 0 });
   }
 
+  function changeQuestionType(question: EditQuestion, type: QuestionType) {
+    if (type === question.type) return;
+    if (typeChangeDropsOptions(question, type)) {
+      setPendingConfirm({ kind: 'type', key: question.key, type, count: question.options.length });
+      return;
+    }
+    updateQuestion(question.key, withQuestionType(question, type));
+  }
+
   async function confirmPendingAction() {
     if (!pendingConfirm) return;
     if (pendingConfirm.kind === 'question') {
       const { key } = pendingConfirm;
       mutate((current) => ({ ...current, questions: current.questions.filter((question) => question.key !== key) }));
       if (selectedKey === key) setSelectedKey(null);
+      setPendingConfirm(null);
+      return;
+    }
+    if (pendingConfirm.kind === 'type') {
+      const { key, type } = pendingConfirm;
+      mutate((current) => ({ ...current, questions: current.questions.map((question) => question.key === key ? withQuestionType(question, type) : question) }));
       setPendingConfirm(null);
       return;
     }
@@ -390,7 +417,7 @@ export function SusunPage({ id }: { id: string }) {
                         <div className="mt-4 border-t border-n200 pt-4" onClick={(event) => event.stopPropagation()}>
                           <div className="grid gap-3 sm:grid-cols-3">
                             <label className="flex flex-col gap-1 text-caption text-n600"><span className="font-bold">Tipe jawaban</span>
-                              <Select value={question.type} onValueChange={(value) => { const type = value as QuestionType; updateQuestion(question.key, { type, options: QUESTION_TYPE_CONFIG[type].choice ? (question.options.length ? question.options : defaultQuestion(question.section, type).options) : [] }); }}>
+                              <Select value={question.type} onValueChange={(value) => changeQuestionType(question, value as QuestionType)}>
                                 <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{TYPE_OPTIONS.map((type) => <SelectItem key={type.value} value={type.value}>{type.label}</SelectItem>)}</SelectContent>
                               </Select>
                             </label>
@@ -431,11 +458,17 @@ export function SusunPage({ id }: { id: string }) {
 
       <CreatorConfirmDialog
         open={pendingConfirm !== null}
-        title={pendingConfirm?.kind === 'question' ? `Hapus pertanyaan “${pendingConfirm.label}”?` : `Hapus bagian “${pendingConfirm?.name ?? 'Bagian'}”?`}
+        title={pendingConfirm?.kind === 'question'
+          ? `Hapus pertanyaan “${pendingConfirm.label}”?`
+          : pendingConfirm?.kind === 'type'
+            ? 'Ganti ke isian?'
+            : `Hapus bagian “${pendingConfirm?.name ?? 'Bagian'}”?`}
         detail={pendingConfirm?.kind === 'question'
           ? 'Pertanyaan ini akan dihapus dari draf. Perubahan tersimpan otomatis.'
-          : `${pendingConfirm?.count ?? 0} pertanyaan di bagian ini akan dihapus dari draf. Perubahan tersimpan otomatis.`}
-        confirmLabel={pendingConfirm?.kind === 'question' ? 'Hapus pertanyaan' : 'Hapus bagian'}
+          : pendingConfirm?.kind === 'type'
+            ? `${pendingConfirm.count} opsi jawaban akan dihapus dari draf. Perubahan tersimpan otomatis.`
+            : `${pendingConfirm?.count ?? 0} pertanyaan di bagian ini akan dihapus dari draf. Perubahan tersimpan otomatis.`}
+        confirmLabel={pendingConfirm?.kind === 'question' ? 'Hapus pertanyaan' : pendingConfirm?.kind === 'type' ? 'Ganti ke isian' : 'Hapus bagian'}
         onClose={() => setPendingConfirm(null)}
         onConfirm={() => void confirmPendingAction()}
       />
