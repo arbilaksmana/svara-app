@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import type { Response } from 'express';
 import { all, get, nowIso, run, withTx } from '../db.ts';
-import type { AuthedRequest } from '../security.ts';
+import { rateLimit, type AuthedRequest } from '../security.ts';
 import type { AuditActor } from '../http.ts';
 import {
   accessibleSurveys,
@@ -27,6 +27,7 @@ import {
   requireSurvey,
   requireVersion,
   sendError,
+  settingsFor,
   sha256Hex,
   surveyProfileFor,
   type VersionRow,
@@ -157,6 +158,13 @@ function stringOrNull(value: unknown, field: string, max = 2000): string | null 
   return asString(value, field, max);
 }
 
+function surveyTitleInput(value: unknown): string {
+  if (typeof value !== 'string') fail(422, 'validation_error', 'Judul survei wajib berupa teks.', { field: 'title' });
+  const trimmed = value.trim();
+  if (trimmed.length > 200) fail(422, 'validation_error', 'Judul survei maksimal 200 karakter.', { field: 'title', max: 200 });
+  return trimmed;
+}
+
 /** `YYYY-MM-DD`, atau tanggal-waktu ISO-8601 yang wajib berzona (`Z`/`±hh:mm`). */
 const INVITATION_EXPIRY = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(?:Z|[+-](\d{2}):(\d{2})))?$/;
 const INVITATION_EXPIRY_ERROR = 'Batas waktu undangan harus tanggal YYYY-MM-DD atau tanggal-waktu ISO-8601 dengan zona waktu.';
@@ -181,12 +189,6 @@ function invitationExpiresAt(raw: unknown): string | null {
   if (!real || Number.isNaN(at)) fail(422, 'validation_error', INVITATION_EXPIRY_ERROR, { field: 'expires_at' });
   if (at <= Date.now()) fail(422, 'validation_error', 'Batas waktu undangan harus di masa depan.', { field: 'expires_at' });
   return new Date(at).toISOString();
-}
-
-function numberOrNull(value: unknown): number | null {
-  if (value === null || value === undefined || value === '') return null;
-  const parsed = typeof value === 'number' ? value : Number(value);
-  return Number.isFinite(parsed) ? parsed : null;
 }
 
 async function versionRows(surveyId: string): Promise<VersionDbRow[]> {
@@ -232,7 +234,7 @@ async function detailFor(surveyId: string) {
   // Tautan umum hanya untuk survei ini: pemegang izin kelola dapat memulihkan tokennya satu per satu
   // (POST /surveys/:id/public-link/token), bukan dari daftar lintas survei di bootstrap.
   const publicLinks = await all<Record<string, unknown>>(
-    'SELECT id, survey_id, version_id, label, status, expires_at, created_at FROM public_links WHERE survey_id = ? ORDER BY created_at DESC',
+    'SELECT id, survey_id, version_id, label, status, closed_reason, expires_at, created_at FROM public_links WHERE survey_id = ? ORDER BY created_at DESC',
     surveyId,
   );
   return { survey, versions: versionDetails, questions, profile: await surveyProfileFor(survey), publicLinks };
@@ -240,29 +242,48 @@ async function detailFor(surveyId: string) {
 
 function parseQuestions(raw: unknown): QuestionInput[] {
   if (!Array.isArray(raw)) fail(422, 'validation_error', 'questions wajib berupa array.');
+  if (raw.length > 300) fail(422, 'validation_error', 'Instrumen maksimal 300 pertanyaan.');
   return raw.map((item, index) => {
-    if (!item || typeof item !== 'object') fail(422, 'validation_error', `Pertanyaan #${index + 1} tidak valid.`);
+    if (!item || typeof item !== 'object') fail(422, 'validation_error', `Pertanyaan ${index + 1} tidak valid.`);
     const row = item as Record<string, unknown>;
     const type = typeof row.type === 'string' ? row.type : 'likert';
     if (!['likert', 'short_text', 'single_choice'].includes(type)) {
-      fail(422, 'validation_error', `Tipe pertanyaan #${index + 1} tidak dikenal.`);
+      fail(422, 'validation_error', `Tipe pertanyaan ${index + 1} tidak dikenal.`);
     }
     const codeRaw = typeof row.code === 'string' ? row.code.trim().toUpperCase() : '';
     const code = codeRaw || `Q${String(index + 1).padStart(2, '0')}`;
+    if (code.length > 40 || !/^[\p{L}\p{N}_-]+$/u.test(code)) {
+      fail(
+        422,
+        'validation_error',
+        `Kode pertanyaan ${index + 1} maksimal 40 karakter dan hanya boleh memakai huruf, angka, garis bawah, atau tanda hubung.`,
+      );
+    }
+    const label = typeof row.label === 'string' ? row.label.trim() : '';
+    if (label.length > 1000) fail(422, 'validation_error', `Label pertanyaan ${index + 1} maksimal 1000 karakter.`);
+    const section = typeof row.section === 'string' ? row.section.trim() : 'Bagian 1';
+    if (section.length > 200) fail(422, 'validation_error', `Bagian pertanyaan ${index + 1} maksimal 200 karakter.`);
     const optionsRaw = Array.isArray(row.options) ? row.options : [];
+    if (optionsRaw.length > 50) fail(422, 'validation_error', `Pertanyaan ${code} maksimal memiliki 50 opsi.`);
     const options: OptionInput[] = optionsRaw.map((option, optionIndex) => {
-      if (!option || typeof option !== 'object') fail(422, 'validation_error', `Opsi ${code} tidak valid.`);
+      if (!option || typeof option !== 'object') fail(422, 'validation_error', `Opsi pada pertanyaan ${code} tidak valid.`);
       const opt = option as Record<string, unknown>;
-      const label = typeof opt.label === 'string' ? opt.label.trim() : '';
-      const value = numberOrNull(opt.value) ?? optionIndex + 1;
-      return { label, value };
+      const optionLabel = typeof opt.label === 'string' ? opt.label.trim() : '';
+      if (optionLabel.length > 300) fail(422, 'validation_error', `Label opsi pada pertanyaan ${code} maksimal 300 karakter.`);
+      let value = optionIndex + 1;
+      if (opt.value !== null && opt.value !== undefined && opt.value !== '') {
+        const parsed = typeof opt.value === 'number' ? opt.value : typeof opt.value === 'string' ? Number(opt.value) : Number.NaN;
+        if (!Number.isFinite(parsed)) fail(422, 'validation_error', `Nilai opsi pada pertanyaan ${code} harus berupa angka.`);
+        value = parsed;
+      }
+      return { label: optionLabel, value };
     });
     return {
       code,
       type: type as QuestionType,
       required: asBoolean(row.required, false),
-      section: typeof row.section === 'string' ? row.section.trim() : 'Bagian 1',
-      label: typeof row.label === 'string' ? row.label.trim() : '',
+      section,
+      label,
       hint: stringOrNull(row.hint, 'hint', 1000),
       group_code: stringOrNull(row.group_code, 'group_code', 120),
       dimension_code: stringOrNull(row.dimension_code, 'dimension_code', 120),
@@ -501,7 +522,11 @@ surveysRouter.post('/surveys', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
     if (req.account.role !== 'creator') fail(403, 'forbidden_role', 'Hanya pembuat survei yang dapat membuat survei.');
-    const title = typeof req.body?.title === 'string' && req.body.title.trim() ? req.body.title.trim() : 'Survei baru';
+    if (!rateLimit({ key: `survey-create:${req.account.id}`, limit: 30, windowMs: 60 * 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak survei dibuat dalam satu jam. Coba lagi nanti.');
+    }
+    const titleInput = surveyTitleInput(req.body?.title ?? '');
+    const title = titleInput || 'Survei baru';
     // owner_scope menentukan siapa pemilik lingkup survei, bukan sekadar label.
     const rawScope = req.body?.owner_scope;
     if (rawScope !== undefined && rawScope !== 'individual' && rawScope !== 'organization') {
@@ -562,7 +587,7 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
     const survey = await requireManageSurvey(req.account, req.params.id);
-    const title = asString(req.body?.title ?? '', 'title', 200);
+    const title = surveyTitleInput(req.body?.title ?? '');
     const purpose = asString(req.body?.purpose ?? '', 'purpose', 2000);
     const objectLabel = asString(req.body?.object_label ?? '', 'object_label', 200);
     const instructions = asString(req.body?.instructions ?? '', 'instructions', 2000);
@@ -600,7 +625,7 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
         target = draft ?? (await createDraft(survey.id, notice.notice_version));
         await writeDraftQuestions(target.id, questions);
       }
-      const status = survey.status === 'archived' ? 'draft' : survey.status === 'published' ? 'published' : 'draft';
+      const status = survey.status === 'published' ? 'published' : target?.status === 'draft' ? 'draft' : survey.status;
       await run(
         'UPDATE surveys SET title = ?, purpose = ?, object_label = ?, instructions = ?, status = ?, updated_at = ?, current_version_id = ? WHERE id = ?',
         title,
@@ -624,6 +649,10 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
 surveysRouter.post('/surveys/:id/duplicate', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    // Duplikat membuat survei baru, jadi dihitung dalam ember yang sama dengan POST /surveys.
+    if (!rateLimit({ key: `survey-create:${req.account.id}`, limit: 30, windowMs: 60 * 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak survei dibuat dalam satu jam. Coba lagi nanti.');
+    }
     const source = await requireManageSurvey(req.account, req.params.id);
     const sourceVersion = source.current_version_id
       ? await requireVersion(source.current_version_id)
@@ -633,12 +662,13 @@ surveysRouter.post('/surveys/:id/duplicate', async (req: AuthedRequest, res: Res
     // notice yang tersimpan pada versi sumber. Versi tanpa notice ditolak seperti publish.
     const notice = await noticeVersionFor(source.organization_id);
     await requirePublishableNotice(source, notice.notice_version);
+    const sourceSettings = await settingsFor(source.id);
     const id = newId('s');
     const now = nowIso();
     await withTx(async () => {
       await run(
-        `INSERT INTO surveys (id, owner_id, profile_id, title, purpose, object_label, instructions, status, created_at, updated_at, current_version_id, organization_id)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, NULL, ?)`,
+        `INSERT INTO surveys (id, owner_id, profile_id, title, purpose, object_label, instructions, status, created_at, updated_at, current_version_id, organization_id, consent_required)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, NULL, ?, ?)`,
         id,
         req.account!.id,
         source.profile_id,
@@ -649,8 +679,14 @@ surveysRouter.post('/surveys/:id/duplicate', async (req: AuthedRequest, res: Res
         now,
         now,
         source.organization_id,
+        source.consent_required,
       );
-      await run('INSERT INTO survey_settings (survey_id, allow_results, allow_individual) VALUES (?, 1, 0)', id);
+      await run(
+        'INSERT INTO survey_settings (survey_id, allow_results, allow_individual) VALUES (?, ?, ?)',
+        id,
+        sourceSettings?.allow_results ?? 1,
+        sourceSettings?.allow_individual ?? 0,
+      );
       const draft = await createDraft(id, notice.notice_version);
       const questions = await questionRows(sourceVersion.id);
       const copies: QuestionInput[] = [];
@@ -825,9 +861,62 @@ surveysRouter.post('/surveys/:id/archive', async (req: AuthedRequest, res: Respo
   }
 });
 
+/**
+ * Hapus draf yang belum pernah terbit. Baris turunan ikut terhapus lewat ON DELETE CASCADE;
+ * survei yang pernah punya jejak responden atau publikasi tidak boleh hilang tanpa jejak.
+ */
+surveysRouter.delete('/surveys/:id', async (req: AuthedRequest, res: Response) => {
+  try {
+    if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    const survey = await requireManageSurvey(req.account, req.params.id);
+    await withTx(async () => {
+      // Kunci baris survei agar publish yang bersamaan tidak dapat menambah versi terbit di tengah penghapusan.
+      await get('SELECT id FROM surveys WHERE id = ? FOR UPDATE', survey.id);
+      const everPublished = await get<{ id: string }>(
+        'SELECT id FROM survey_versions WHERE survey_id = ? AND published_at IS NOT NULL LIMIT 1',
+        survey.id,
+      );
+      if (everPublished) {
+        fail(409, 'survey_not_deletable', 'Survei yang pernah terbit tidak dapat dihapus. Arsipkan survei untuk menyembunyikannya dari daftar.');
+      }
+      for (const table of ['responses', 'invitations', 'assignments', 'public_links', 'consent_records']) {
+        const row = await get<{ id: string }>(`SELECT id FROM ${table} WHERE survey_id = ? LIMIT 1`, survey.id);
+        if (row) {
+          fail(409, 'survey_not_deletable', 'Survei yang sudah memiliki data responden atau tautan tidak dapat dihapus. Arsipkan survei untuk menyembunyikannya dari daftar.');
+        }
+      }
+      await run('DELETE FROM surveys WHERE id = ?', survey.id);
+    });
+    await audit(req, 'Hapus draf survei', `${survey.id} · ${survey.title}`, 'berhasil');
+    res.status(204).end();
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+/**
+ * Pulihkan survei arsip menjadi closed. Versi tetap ditutup dan tautan dengan closed_reason
+ * 'archived' tidak dihidupkan kembali; creator dapat mengubah isi lalu menerbitkan versi baru.
+ */
+surveysRouter.post('/surveys/:id/restore', async (req: AuthedRequest, res: Response) => {
+  try {
+    if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    const survey = await requireManageSurvey(req.account, req.params.id);
+    if (survey.status !== 'archived') fail(409, 'survey_not_archived', 'Hanya survei yang diarsipkan yang dapat dipulihkan.');
+    await run('UPDATE surveys SET status = ?, updated_at = ? WHERE id = ?', 'closed', nowIso(), survey.id);
+    await audit(req, 'Pulihkan survei', survey.id, 'berhasil');
+    res.json({ data: await detailFor(survey.id) });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 surveysRouter.post('/surveys/:id/invitations', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    if (!rateLimit({ key: `invitation-create:${req.account.id}`, limit: 300, windowMs: 60 * 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak undangan dibuat dalam satu jam. Coba lagi nanti.');
+    }
     const survey = await requireManageSurvey(req.account, req.params.id);
     const published = (await versionRows(survey.id)).find((version) => version.status === 'published');
     if (!published) fail(409, 'no_published_version', 'Terbitkan versi sebelum membuat undangan.');
@@ -929,8 +1018,13 @@ surveysRouter.put('/surveys/:id/settings', async (req: AuthedRequest, res: Respo
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
     const survey = await requireManageSurvey(req.account, req.params.id);
-    const allowResults = asBoolean(req.body?.allowResults, true);
-    const allowIndividual = asBoolean(req.body?.allowIndividual, false);
+    const storedSettings = await settingsFor(survey.id);
+    const allowResults = req.body?.allowResults === undefined
+      ? Boolean(storedSettings?.allow_results ?? 1)
+      : asBoolean(req.body.allowResults, true);
+    const allowIndividual = req.body?.allowIndividual === undefined
+      ? Boolean(storedSettings?.allow_individual ?? 0)
+      : asBoolean(req.body.allowIndividual, false);
     // Field yang tidak dikirim mempertahankan nilai tersimpan, sama seperti pengaturan izin hasil.
     const consentRequired =
       req.body?.consent_required === undefined
@@ -970,26 +1064,45 @@ surveysRouter.post('/surveys/:id/public-link/token', async (req: AuthedRequest, 
     if (!latest) fail(409, 'no_published_version', 'Terbitkan versi sebelum mencetak tautan umum.');
     const token = `pl_${randomBytes(12).toString('base64url')}`;
     const linkId = await withTx(async () => {
-      // Tautan umum per survei adalah satu baris: mencetak ulang mengganti token, label, dan versi
-      // acuannya. Tautan lama berhenti berlaku pada saat yang sama (token hanya ada sebagai hash, jadi
-      // hash-nya diganti) dan daftar tautan tidak menumpuk.
-      const created = await get<{ id: string }>(
+      // Setiap versi terbit memiliki baris tautannya. Cetak ulang memakai baris versi terbit terbaru
+      // bila ada sehingga baris lama tetap menjadi bukti tautan superseded dan tidak menabrak unique
+      // index (survey_id, version_id). Fallback baris tertua hanya dipakai bila versi terbaru belum
+      // punya baris; dalam keadaan itu tidak ada baris lain yang dapat bentrok untuk version_id ini.
+      const latestLink = await get<{ id: string }>(
+        'SELECT id FROM public_links WHERE survey_id = ? AND version_id = ? ORDER BY created_at ASC, id ASC LIMIT 1',
+        survey.id,
+        latest.id,
+      );
+      const created = latestLink ?? await get<{ id: string }>(
         'SELECT id FROM public_links WHERE survey_id = ? ORDER BY created_at ASC, id ASC LIMIT 1',
         survey.id,
       );
       const now = nowIso();
       if (created) {
-        await run(
-          `UPDATE public_links
-              SET version_id = ?, token_hash = ?, label = ?, status = 'active', closed_reason = NULL,
-                  expires_at = NULL, created_at = ?
-            WHERE id = ?`,
-          latest.id,
-          sha256Hex(token),
-          `Tautan umum · ${survey.title}`,
-          now,
-          created.id,
-        );
+        if (latestLink) {
+          await run(
+            `UPDATE public_links
+                SET token_hash = ?, label = ?, status = 'active', closed_reason = NULL,
+                    expires_at = NULL, created_at = ?
+              WHERE id = ?`,
+            sha256Hex(token),
+            `Tautan umum · ${survey.title}`,
+            now,
+            created.id,
+          );
+        } else {
+          await run(
+            `UPDATE public_links
+                SET version_id = ?, token_hash = ?, label = ?, status = 'active', closed_reason = NULL,
+                    expires_at = NULL, created_at = ?
+              WHERE id = ?`,
+            latest.id,
+            sha256Hex(token),
+            `Tautan umum · ${survey.title}`,
+            now,
+            created.id,
+          );
+        }
         return created.id;
       }
       const linkId = newId('pl');
@@ -1320,6 +1433,19 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
   }
 });
 
+function parseOffset(raw: unknown): number {
+  if (raw === undefined) return 0;
+  const value = typeof raw === 'string' ? raw.trim() : '';
+  if (!/^\d+$/.test(value)) {
+    fail(422, 'validation_error', 'offset harus berupa bilangan bulat nol atau lebih.', { field: 'offset' });
+  }
+  const parsed = Number(value);
+  if (!Number.isSafeInteger(parsed)) {
+    fail(422, 'validation_error', 'offset harus berupa bilangan bulat nol atau lebih.', { field: 'offset' });
+  }
+  return parsed;
+}
+
 surveysRouter.get('/surveys/:id/responses', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
@@ -1337,7 +1463,7 @@ surveysRouter.get('/surveys/:id/responses', async (req: AuthedRequest, res: Resp
       survey.id,
       version.id,
       parseLimit(req.query.limit),
-      Number.parseInt(typeof req.query.offset === 'string' ? req.query.offset : '0', 10) || 0,
+      parseOffset(req.query.offset),
     );
     const answersByResponse = await answersForResponses(rows.map((response) => response.id));
     await audit(req, 'Baca jawaban individual', `${survey.id} · v${version.number}`, 'berhasil', { count: rows.length, includeText });

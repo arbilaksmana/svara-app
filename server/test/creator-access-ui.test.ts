@@ -4,7 +4,7 @@ import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
-import { CreatorListPage, SurveyNav } from '../../src/screens/CreatorCore.tsx';
+import { CreatorListPage, EditorPage, SurveyNav } from '../../src/screens/CreatorCore.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import { refreshBootstrap } from '../../src/lib/store.ts';
 import type { BootstrapData } from '../../src/lib/api.ts';
@@ -20,10 +20,10 @@ const router = {
   prefetch: unexpectedNavigation, bfcacheId: 'test',
 };
 
-function render(node: ReactNode): string {
+function render(node: ReactNode, pathname = '/creator'): string {
   return renderToStaticMarkup(
     createElement(AppRouterContext.Provider, { value: router },
-      createElement(PathnameContext.Provider, { value: '/creator' },
+      createElement(PathnameContext.Provider, { value: pathname },
         createElement(SearchParamsContext.Provider, { value: new URLSearchParams() },
           createElement(ToastProvider, null, node)))),
   );
@@ -54,6 +54,7 @@ test('UIX-01: daftar grant tetap terlihat dan membedakan akses dari kepemilikan'
   const html = render(createElement(CreatorListPage));
   const granted = row(html, grantedSurvey.title);
   assert.match(granted, /Diberikan akses/, 'Survei ber-grant harus memiliki label akses');
+  assert.match(granted, /sticky right-0/, 'kolom aksi tetap terjangkau di layar sempit');
   assert.match(granted, /href="\/creator\/surveys\/s_granted\/results"/);
   assert.doesNotMatch(granted, ownerActions, 'Bukan pemilik tidak mendapat aksi pengelolaan');
   const owned = row(html, ownedSurvey.title);
@@ -79,4 +80,13 @@ test('UIX-01: navigasi survei ber-grant hanya menawarkan hasil, navigasi pemilik
   for (const label of ['Editor', 'Pratinjau', 'Publikasi', 'Bagikan', 'Hasil', 'Pengaturan', 'Riwayat']) {
     assert.ok(owned.includes(label), `Pemilik tetap dapat membuka ${label}`);
   }
+});
+
+test('AUDIT-12: pemegang izin baca mendapat pesan akses baca dan tautan hasil', async (t) => {
+  await hydrate([grantedSurvey], t.mock);
+  const html = render(createElement(EditorPage, { id: grantedSurvey.id }), `/creator/surveys/${grantedSurvey.id}/edit`);
+  assert.match(html, /Anda hanya memiliki akses baca ke survei ini/);
+  assert.match(html, /href="\/creator\/surveys\/s_granted\/results"/);
+  assert.doesNotMatch(html, /Survei tidak ada dalam cakupan akun Anda/);
+  assert.doesNotMatch(html, /Survei tidak ditemukan\./, 'subtitle halaman kelola tidak boleh kontradiktif');
 });

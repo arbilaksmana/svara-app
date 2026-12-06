@@ -181,18 +181,20 @@ test('Ringkasan per versi tidak memuat kiriman atau pertanyaan versi lain', asyn
     return (result.body as { data: Payload['data'] }).data;
   };
 
-  // SEC-16: ringkasan di bawah ambang k-anonim menahan total dan butir per pertanyaan, jadi pemisahan
-  // versi dibuktikan pada butir yang bertahan: versi 1 belum menyebut NEW1/NEW2, versi 2 tidak menyebut OLD1.
+  // Keputusan owner 2026-12-06: tanpa ambang — pemisahan versi dibuktikan langsung dari butir yang
+  // tampil: versi 1 tidak memuat NEW1/NEW2, versi 2 tidak memuat OLD1.
   const v1 = await emptyFor(first.version!.id!);
-  assert.equal(v1?.total, null, 'versi 1 di bawah ambang: total ditahan');
-  assert.equal(v1?.fewer_than, 5);
-  assert.deepEqual(v1?.items, []);
+  assert.equal(typeof v1?.total, 'number', 'total versi 1 diungkap');
+  assert.equal(v1?.fewer_than, null);
+  assert.ok((v1?.items ?? []).length > 0, 'butir versi 1 tampil');
   const v2 = await emptyFor(second.version!.id!);
-  assert.equal(v2?.total, null, 'versi 2 di bawah ambang: total ditahan');
-  assert.equal(v2?.fewer_than, 5);
-  assert.deepEqual(v2?.items, []);
-  const keys = JSON.stringify([v1, v2]);
-  assert.ok(!keys.includes('OLD1') && !keys.includes('NEW1'), 'butir pertanyaan tidak bocor di bawah ambang');
+  assert.equal(typeof v2?.total, 'number', 'total versi 2 diungkap');
+  assert.equal(v2?.fewer_than, null);
+  assert.ok((v2?.items ?? []).length > 0, 'butir versi 2 tampil');
+  const v1Codes = (v1?.items ?? []).map((item) => item.code);
+  const v2Codes = (v2?.items ?? []).map((item) => item.code);
+  assert.ok(!v1Codes.includes('NEW1') && !v1Codes.includes('NEW2'), 'versi 1 tidak memuat pertanyaan baru');
+  assert.ok(!v2Codes.includes('OLD1'), 'versi 2 tidak memuat pertanyaan lama');
 
   const mismatched = await call(`/surveys/${surveyId}/summary?version=v_demo1_1`, { cookie: creator });
   assert.equal(mismatched.status, 403, mismatched.text);

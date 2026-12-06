@@ -35,7 +35,7 @@ import {
   type DataRequestTracking,
   type PublicOrganization,
 } from '../lib/api';
-import { ROUTES, homeForRole } from '../lib/routes';
+import { ROUTES, homeForRole, safeLoginNext } from '../lib/routes';
 import type { PublicOrgPrivacy } from '../lib/types';
 import { DATA_REQUEST_TYPE_LABEL } from '../lib/labels';
 
@@ -44,6 +44,7 @@ import { DATA_REQUEST_TYPE_LABEL } from '../lib/labels';
 export function LoginPage() {
   const { state } = useScreenState('login');
   const router = useRouter();
+  const searchParams = useSearchParams();
   const notify = useToast();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -95,7 +96,7 @@ export function LoginPage() {
                 void signIn(email, password)
                   .then((session) => {
                     notify('Berhasil masuk. Selamat datang kembali.');
-                    router.push(homeForRole(session.role));
+                    router.push(safeLoginNext(searchParams.get('next'), session.role) ?? homeForRole(session.role));
                   })
                   .catch((error: unknown) => {
                     setAuthError(

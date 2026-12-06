@@ -93,6 +93,7 @@ interface PublicLinkRow {
   token_hash: string;
   label: string;
   status: string;
+  closed_reason: string | null;
   expires_at: string | null;
 }
 

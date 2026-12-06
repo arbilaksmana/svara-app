@@ -125,7 +125,7 @@ const RESPONDENT_STEPS = [
   { label: 'Bukti', to: ROUTES.respondentReceipt },
 ];
 
-function RespondentHeader({ pathname }: { pathname: string }) {
+function RespondentHeader({ pathname, hideProgress = false }: { pathname: string; hideProgress?: boolean }) {
   const path = navPath(pathname);
   const token = path.split('/')[2];
   const activeIndex = token ? RESPONDENT_STEPS.findIndex(({ to }) => to(token) === path) : -1;
@@ -137,7 +137,7 @@ function RespondentHeader({ pathname }: { pathname: string }) {
           <BrandMark />
           Svara
         </span>
-        {activeIndex >= 0 && (
+        {activeIndex >= 0 && !hideProgress && (
           <ol aria-label="Progres pengisian" className="flex items-center gap-4 text-body-sm">
             {RESPONDENT_STEPS.map(({ label }, index) => {
               const isActive = index === activeIndex;
@@ -417,6 +417,7 @@ export function Shell({
   subtitle,
   hideHeading = false,
   hideFooter = false,
+  hideProgress = false,
   guestOnly = false,
   chromeless = false,
   bottomInset = false,
@@ -431,6 +432,8 @@ export function Shell({
   hideHeading?: boolean;
   /** Halaman yang menyediakan tautan legal sendiri dapat menyembunyikan footer umum. */
   hideFooter?: boolean;
+  /** Halaman galat responden: penanda langkah pengisian tidak ditampilkan karena tidak ada progres yang berjalan. */
+  hideProgress?: boolean;
   /** Landing: konten memakai lebar penuh dan menyediakan footernya sendiri (hero full-bleed, footer hitam). */
   fullBleed?: boolean;
   /** Landing: navbar selalu tampil seperti pengunjung yang belum masuk. */
@@ -551,7 +554,7 @@ export function Shell({
       </a>
 
       {!chromeless && (
-        kind === 'respondent' ? <RespondentHeader pathname={pathname} /> : (
+        kind === 'respondent' ? <RespondentHeader pathname={pathname} hideProgress={hideProgress} /> : (
           <PillNavbar
             nav={topNav}
             activePath={navActivePath}

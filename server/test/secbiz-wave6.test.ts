@@ -241,9 +241,10 @@ test('SEC-16: ringkasan menyembunyikan hitungan kelompok kecil', async () => {
   const hidden = data<{ total: number | null; fewer_than: number | null; items: unknown[] }>(
     await call(`/surveys/${surveyId}/summary?version=${versionId}`, { cookie: creator }),
   );
-  assert.equal(hidden.total, null, 'total di bawah ambang tidak diungkap');
-  assert.equal(hidden.fewer_than, 5);
-  assert.deepEqual(hidden.items, [], 'pecahan per pertanyaan juga ditahan');
+  // Keputusan owner 2026-12-06: ambang 5 dihapus — dua respons pun menampilkan ringkasan penuh.
+  assert.equal(hidden.total, 2, 'total kecil tetap diungkap');
+  assert.equal(hidden.fewer_than, null);
+  assert.equal((hidden.items as Array<{ code: string; options: Array<{ count: number }> }>).find((item) => item.code === 'Q1')?.options[0]?.count, 2, 'hitungan opsi kecil tetap benar');
   // Super admin tanpa grant tetap ditolak (DOC-01: pemilik dan org_admin membaca tanpa grant, super
   // admin tidak); ambang sendiri berlaku pada jalur mana pun yang boleh membaca ringkasan.
   const adminHidden = await call(`/surveys/${surveyId}/summary?version=${versionId}`, { cookie: admin });

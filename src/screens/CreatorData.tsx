@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Copy } from 'runeicons-react/icons/Copy';
 import { Eye } from 'runeicons-react/icons/Eye';
@@ -24,6 +25,7 @@ import { Input as UiInput } from '../components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorButton, CreatorCard, CreatorConfirmDialog, CreatorDivider, CreatorLabel, CreatorPanel, CreatorSectionTitle, IconActionButton, IconActionLink, ProfileField } from './creator-ui';
 import { useScreenState } from '../lib/state';
+import { surveyNeverPublished } from './CreatorCore';
 import { ROUTES } from '../lib/routes';
 import type { ConsentRequired } from '../lib/types';
 import { findSurvey, versionsFor, questionsFor, publishedVersionFor } from '../lib/fixtures/surveys';
@@ -45,8 +47,12 @@ import {
   surveyNoticeOf,
   surveyProfileOf,
   useStore,
+  deleteDraftSurvey,
+  restoreSurvey,
 } from '../lib/store';
-import { MissingSurvey, SurveyNav } from './CreatorCore';
+import { MissingSurvey, SurveyNav, inaccessibleSurveySubtitle } from './CreatorCore';
+import { absoluteRespondentUrl, readPublicLinkToken, rememberPublicLinkToken, resolvePublicLinkTokenLinkId, type StoredPublicLinkToken } from '../lib/public-link-token';
+import { publicLinkEffectiveState } from '../lib/public-links';
 import {
   COLLECTION_MODE_LABEL,
   CONSENT_REQUIRED_LABEL,
@@ -70,6 +76,17 @@ const VERSION_STATUS_VARIANT = {
 
 /* ---------------- Bagikan ---------------- */
 
+/**
+ * Galat konteks ekspor CSV per field. Hanya kunci yang bermasalah diisi agar aria-invalid
+ * dan fokus pertama yang kosong mengikuti urutan field di formulir.
+ */
+export function exportContextErrors(recipient: string, purpose: string): { recipient?: string; purpose?: string } {
+  const errors: { recipient?: string; purpose?: string } = {};
+  if (!recipient.trim()) errors.recipient = 'Penerima data wajib diisi.';
+  if (!purpose.trim()) errors.purpose = 'Pemakaian data wajib diisi.';
+  return errors;
+}
+
 export function SharePage({ id }: { id: string }) {
   const { state, link } = useScreenState('creator-share');
   const notify = useToast();
@@ -77,7 +94,8 @@ export function SharePage({ id }: { id: string }) {
   void revision;
   const survey = findSurvey(id);
   const canManage = canManageAs(session, survey);
-  const hasPublishedVersion = Boolean(publishedVersionFor(id));
+  const latestPublishedVersion = publishedVersionFor(id);
+  const hasPublishedVersion = Boolean(latestPublishedVersion);
   const canInvite = hasPublishedVersion && survey?.status !== 'closed' && survey?.status !== 'archived' && state !== 'closed';
   const [label, setLabel] = useState('');
   const [expiresAt, setExpiresAt] = useState('2026-12-31');
@@ -90,9 +108,13 @@ export function SharePage({ id }: { id: string }) {
   const invites = allInvitations().filter((invite) => invite.survey_id === id);
   const assignments = allAssignments();
   const [copied, setCopied] = useState<string | null>(null);
-  const [printedLink, setPrintedLink] = useState<string | null>(null);
+  const [printedLink, setPrintedLink] = useState<StoredPublicLinkToken | null>(null);
   const [printBusy, setPrintBusy] = useState(false);
   const [tokenConfirm, setTokenConfirm] = useState(false);
+
+  useEffect(() => {
+    setPrintedLink(readPublicLinkToken(id));
+  }, [id]);
 
   const invitationColumns: ColumnDef<(typeof invites)[number]>[] = [
     {
@@ -110,7 +132,7 @@ export function SharePage({ id }: { id: string }) {
                 <IconActionButton
                   label={`Salin tautan undangan ${invite.code}`}
                   icon={CopyIcon}
-                  onClick={() => void copyLink(`${window.location.origin}/s/${invite.token}`, invite.token ?? '')}
+                  onClick={() => void copyLink(absoluteRespondentUrl(invite.token ?? ''), invite.token ?? '')}
                 />
                 {copied === invite.token ? <span className="text-caption text-muted-foreground">Tersalin</span> : null}
               </span>
@@ -178,7 +200,8 @@ export function SharePage({ id }: { id: string }) {
     setPrintBusy(true);
     void printPublicLinkToken(id)
       .then((issued) => {
-        setPrintedLink(issued.token);
+        setPrintedLink({ linkId: issued.id, token: issued.token });
+        rememberPublicLinkToken(id, issued.token, issued.id);
         notify('Token tautan umum baru diterbitkan; tautan lama tidak berlaku lagi.');
         return refreshAfterWrite();
       })
@@ -197,6 +220,19 @@ export function SharePage({ id }: { id: string }) {
     }
   }
 
+  const linkStateFor = (linkItem: (typeof links)[number]) => publicLinkEffectiveState({
+    link: linkItem,
+    version: versionsFor(id).find((version) => version.id === linkItem.version_id),
+    survey,
+    latestPublishedVersion,
+  });
+
+  // Token hanya milik satu baris: baris dengan id yang tersimpan, atau baris versi terbit
+  // terbaru untuk token tanpa id (publish / nilai sessionStorage lawas).
+  const printedLinkRowId = resolvePublicLinkTokenLinkId(printedLink, links, latestPublishedVersion?.id);
+  const printedTokenFor = (linkItem: (typeof links)[number]) =>
+    printedLink && printedLinkRowId === linkItem.id ? printedLink.token : null;
+
   const publicLinkColumns: ColumnDef<(typeof links)[number]>[] = [
     {
       id: 'token',
@@ -204,10 +240,12 @@ export function SharePage({ id }: { id: string }) {
       enableHiding: false,
       cell: ({ row }) => {
         const linkItem = row.original;
+        const linkState = linkStateFor(linkItem);
+        const rowToken = printedTokenFor(linkItem);
         return (
           <div className="flex min-w-56 flex-col gap-1">
-            {printedLink && linkItem.status === 'active' ? (
-              <span className="break-all font-mono text-body-sm font-bold tracking-mono text-foreground">/s/{printedLink}</span>
+            {rowToken && linkState.active ? (
+              <span className="break-all font-mono text-body-sm font-bold tracking-mono text-foreground">{absoluteRespondentUrl(rowToken)}</span>
             ) : (
               <span className="text-body-sm text-muted-foreground">Token tidak ditampilkan lagi setelah dibuat.</span>
             )}
@@ -219,23 +257,35 @@ export function SharePage({ id }: { id: string }) {
     {
       accessorKey: 'status',
       header: 'Status',
-      cell: ({ row }) => <UiBadge variant={row.original.status === 'active' ? 'success' : 'warning'}>{row.original.status === 'active' ? 'Aktif' : 'Tidak aktif'}</UiBadge>,
+      cell: ({ row }) => {
+        const linkState = linkStateFor(row.original);
+        return (
+          <div className="flex min-w-44 flex-col items-start gap-1">
+            <UiBadge variant={linkState.active ? 'success' : 'warning'}>{linkState.label}</UiBadge>
+            {linkState.detail ? <span className="text-caption text-muted-foreground">{linkState.detail}</span> : null}
+          </div>
+        );
+      },
     },
     {
       id: 'actions',
       header: 'Aksi',
       enableSorting: false,
       enableHiding: false,
+      meta: { className: 'sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0' },
       cell: ({ row }) => {
         const linkItem = row.original;
-        const inactive = linkItem.status !== 'active';
+        const linkState = linkStateFor(linkItem);
+        const inactive = !linkState.active;
+        const printUsesLatest = linkState.remapped;
+        const rowToken = printedTokenFor(linkItem);
         return (
           <div className="flex items-center justify-end gap-1">
             <IconActionButton
-              label={printedLink ? 'Terbitkan ulang token' : 'Tampilkan token'}
+              label={printUsesLatest ? 'Cetak ulang memakai tautan versi terbaru' : rowToken ? 'Terbitkan ulang token' : 'Tampilkan token'}
               icon={LinkIcon}
               loading={printBusy}
-              disabled={state === 'loading' || state === 'closed' || inactive}
+              disabled={state === 'loading' || state === 'closed' || inactive || printUsesLatest}
               onClick={() => {
                 setShareError(null);
                 setTokenConfirm(true);
@@ -244,18 +294,18 @@ export function SharePage({ id }: { id: string }) {
             <IconActionButton
               label="Salin tautan umum"
               icon={CopyIcon}
-              disabled={!printedLink || inactive}
-              onClick={() => void copyLink(`${window.location.origin}/s/${printedLink}`, printedLink ?? '')}
+              disabled={!rowToken || inactive}
+              onClick={() => void copyLink(absoluteRespondentUrl(rowToken ?? ''), rowToken ?? '')}
             />
             <IconActionLink
-              to={ROUTES.respondentIntro(printedLink ?? '')}
+              to={ROUTES.respondentIntro(rowToken ?? '')}
               label="Buka sebagai responden"
               icon={EyeIcon}
-              disabled={!printedLink || inactive}
+              disabled={!rowToken || inactive}
               disabledReason="Tampilkan token lebih dulu"
             />
-            {printedLink && copied === printedLink ? <span className="text-caption text-muted-foreground">Tersalin</span> : null}
-            {inactive ? <span className="text-caption text-muted-foreground">Tautan nonaktif tidak menerima jawaban.</span> : null}
+            {rowToken && copied === rowToken ? <span className="text-caption text-muted-foreground">Tersalin</span> : null}
+            {printUsesLatest ? <span className="max-w-56 text-caption text-muted-foreground">Cetak ulang memakai tautan versi terbaru.</span> : null}
           </div>
         );
       },
@@ -264,7 +314,7 @@ export function SharePage({ id }: { id: string }) {
 
   if (!survey || !canManage) {
     return (
-      <Shell kind="creator" title="Bagikan survei" subtitle="Survei tidak ditemukan.">
+      <Shell kind="creator" title="Bagikan survei" subtitle={inaccessibleSurveySubtitle(survey)}>
         <MissingSurvey />
       </Shell>
     );
@@ -290,11 +340,11 @@ export function SharePage({ id }: { id: string }) {
           {newInvite && (
             <CreatorBanner tone="success" title={`Undangan ${newInvite.code} dibuat`}>
               <div className="flex flex-wrap items-center gap-3">
-                <PlainLink to={ROUTES.respondentIntro(newInvite.token)} className="min-h-[44px] break-all">/s/{newInvite.token}</PlainLink>
+                <PlainLink to={ROUTES.respondentIntro(newInvite.token)} className="min-h-[44px] break-all">{absoluteRespondentUrl(newInvite.token)}</PlainLink>
                 <CreatorButton
                   type="button"
                   variant="ghost"
-                  onClick={() => void copyLink(`${window.location.origin}/s/${newInvite.token}`, newInvite.token)}
+                  onClick={() => void copyLink(absoluteRespondentUrl(newInvite.token), newInvite.token)}
                   className="px-2 text-caption font-bold text-action underline decoration-1 underline-offset-4 hover:text-action-hover"
                 >
                   {copied === newInvite.token ? 'Tersalin' : 'Salin tautan'}
@@ -448,7 +498,7 @@ export function ResultsPage({ id }: { id: string }) {
   // BF-07: ekspor CSV per-responden wajib menyebut penerima dan tujuan.
   const [exportRecipient, setExportRecipient] = useState('');
   const [exportPurpose, setExportPurpose] = useState('');
-  const exportContextReady = exportRecipient.trim().length > 0 && exportPurpose.trim().length > 0;
+  const [exportErrors, setExportErrors] = useState<{ recipient?: string; purpose?: string }>({});
   useEffect(() => { setExportRequested(false); }, [versionId]);
   const [responses, setResponses] = useState<IndividualResponse[] | null>(null);
   const [responsesError, setResponsesError] = useState<Error | null>(null);
@@ -548,7 +598,7 @@ export function ResultsPage({ id }: { id: string }) {
 
   if (!survey) {
     return (
-      <Shell kind="creator" title="Hasil per versi" subtitle="Survei tidak ditemukan.">
+      <Shell kind="creator" title="Hasil per versi" subtitle={inaccessibleSurveySubtitle(survey)}>
         <MissingSurvey />
       </Shell>
     );
@@ -622,7 +672,7 @@ export function ResultsPage({ id }: { id: string }) {
               <div className="flex flex-col justify-end gap-2">
                 <CreatorLabel>Total kiriman final</CreatorLabel>
                 <p className="text-h2 font-bold text-ink">
-                  {loading ? '…' : summary?.total ?? (summary?.fewer_than != null ? `< ${summary.fewer_than}` : 0)}
+                  {loading ? '…' : summary?.total ?? 0}
                 </p>
               </div>
             </div>
@@ -633,11 +683,6 @@ export function ResultsPage({ id }: { id: string }) {
             {denied && (
               <CreatorBanner tone="danger" title="Akses hasil ditolak">
                 Akun ini tidak memiliki izin membaca hasil pada survei ini.
-              </CreatorBanner>
-            )}
-            {!loading && summary?.fewer_than != null && (
-              <CreatorBanner tone="info" title="Hasil kelompok kecil ditahan">
-                {`Ringkasan baru ditampilkan setelah versi ini menerima sedikitnya ${summary.fewer_than} respons, agar jawaban tidak dapat menunjuk satu orang.`}
               </CreatorBanner>
             )}
           </CreatorCard>
@@ -761,20 +806,27 @@ export function ResultsPage({ id }: { id: string }) {
               </CreatorBanner>
             )}
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field id="ekspor-penerima" label="Penerima data" hint="Untuk siapa ekspor ini dibuat. Wajib sebelum mengunduh CSV per-responden." required>
-                {(aria) => <UiInput {...aria} maxLength={200} value={exportRecipient} onChange={(e) => setExportRecipient(e.target.value)} />}
+              <Field id="ekspor-penerima" label="Penerima data" hint="Untuk siapa ekspor ini dibuat. Wajib sebelum mengunduh CSV per-responden." required error={exportErrors.recipient}>
+                {(aria) => <UiInput {...aria} maxLength={200} value={exportRecipient} onChange={(e) => { setExportRecipient(e.target.value); setExportErrors((current) => ({ ...current, recipient: undefined })); }} />}
               </Field>
-              <Field id="ekspor-tujuan" label="Pemakaian data" hint="Untuk apa data dipakai. Dicatat di jejak audit." required>
-                {(aria) => <UiInput {...aria} maxLength={200} value={exportPurpose} onChange={(e) => setExportPurpose(e.target.value)} />}
+              <Field id="ekspor-tujuan" label="Pemakaian data" hint="Untuk apa data dipakai. Dicatat di jejak audit." required error={exportErrors.purpose}>
+                {(aria) => <UiInput {...aria} maxLength={200} value={exportPurpose} onChange={(e) => { setExportPurpose(e.target.value); setExportErrors((current) => ({ ...current, purpose: undefined })); }} />}
               </Field>
             </div>
             <div className="flex flex-wrap gap-3">
               <CreatorButton
                 variant="secondary"
-                disabled={!csvAllowed || denied || !summary || !summary.total || loading || busy || !exportContextReady}
+                disabled={!csvAllowed || denied || !summary || !summary.total || loading || busy}
                 aria-describedby={!denied && csvBlockedReason ? 'alasan-csv-nonaktif' : undefined}
                 loading={busy}
                 onClick={() => {
+                  const missing = exportContextErrors(exportRecipient, exportPurpose);
+                  if (missing.recipient || missing.purpose) {
+                    setExportErrors(missing);
+                    document.getElementById(missing.recipient ? 'ekspor-penerima' : 'ekspor-tujuan')?.focus();
+                    return;
+                  }
+                  setExportErrors({});
                   setBusy(true);
                   void downloadExport(id, versionId, 'csv', { recipient: exportRecipient.trim(), purpose: exportPurpose.trim() })
                     .then(({ blob, filename }) => {
@@ -893,7 +945,7 @@ export function SettingsPage({ id }: { id: string }) {
 
   if (!survey || !canManage) {
     return (
-      <Shell kind="creator" title="Pengaturan dan pemberitahuan" subtitle="Survei tidak ditemukan.">
+      <Shell kind="creator" title="Pengaturan dan pemberitahuan" subtitle={inaccessibleSurveySubtitle(survey)}>
         <MissingSurvey />
       </Shell>
     );
@@ -917,7 +969,7 @@ export function SettingsPage({ id }: { id: string }) {
             {profile ? (
               <dl className="grid gap-4 rounded-lg border border-border p-4 sm:grid-cols-2">
                 <ProfileField label="Nama organisasi">{profile.organization_name}</ProfileField>
-                <ProfileField label="Tipe organisasi">{ORGANIZATION_TYPE_LABEL[profile.organization_type]}</ProfileField>
+                <ProfileField label="Tipe organisasi">{profile.organization_type === 'platform' ? 'Platform' : ORGANIZATION_TYPE_LABEL[profile.organization_type]}</ProfileField>
                 <ProfileField label="Kebutuhan bukti persetujuan">{CONSENT_REQUIRED_LABEL[consentRequired]}</ProfileField>
                 <ProfileField label="Masa retensi">{profile.retention_days === null ? 'Mengikuti kebijakan pengendali' : `${profile.retention_days} hari`}</ProfileField>
                 <ProfileField label="Kontak permintaan data"><ContactChannel contact={profile.data_request_contact} empty="Belum ditetapkan pengendali." /></ProfileField>
@@ -991,10 +1043,10 @@ export function SettingsPage({ id }: { id: string }) {
 
           <CreatorCard className="flex flex-col gap-3">
             <CreatorSectionTitle>Akses hasil</CreatorSectionTitle>
-            <CheckboxField id="izin-agregat" label="Pembuat survei boleh melihat ringkasan agregat" checked={allowResults} onChange={setAllowResults} />
-            <CheckboxField id="izin-individual" label="Pembuat survei boleh membaca jawaban individual" checked={allowIndividual} onChange={setAllowIndividual} />
+            <CheckboxField id="izin-agregat" label="Pemegang izin akses boleh melihat ringkasan agregat" checked={allowResults} onChange={setAllowResults} />
+            <CheckboxField id="izin-individual" label="Pemegang izin akses boleh membaca jawaban individual" checked={allowIndividual} onChange={setAllowIndividual} />
             <p className="text-caption text-ink-muted">
-              Izin baca individual, izin ekspor, dan izin teks bebas adalah tiga izin terpisah.
+              Pembuat survei dan admin organisasi selalu dapat melihat hasil lengkap. Izin baca individual, izin ekspor, dan izin teks bebas adalah tiga izin terpisah untuk pemegang izin akses.
             </p>
             <div className="flex flex-wrap gap-3">
               <CreatorButton disabled={state === 'loading' || state === 'closed' || busy} loading={busy} onClick={() => {
@@ -1025,8 +1077,9 @@ export function HistoryPage({ id }: { id: string }) {
   const versionList = versionsFor(id);
   const activeVersion = versionList.find((version) => version.status === 'published');
   const archived = survey?.status === 'archived' || state === 'closed';
-  const [pending, setPending] = useState<'close' | 'archive' | null>(null);
+  const [pending, setPending] = useState<'close' | 'archive' | 'restore' | 'delete' | null>(null);
   const [busy, setBusy] = useState(false);
+  const router = useRouter();
   const versionColumns: ColumnDef<(typeof versionList)[number]>[] = [
     {
       accessorKey: 'number',
@@ -1058,7 +1111,7 @@ export function HistoryPage({ id }: { id: string }) {
 
   if (!survey || !canManage) {
     return (
-      <Shell kind="creator" title="Riwayat versi" subtitle="Survei tidak ditemukan.">
+      <Shell kind="creator" title="Riwayat versi" subtitle={inaccessibleSurveySubtitle(survey)}>
         <MissingSurvey />
       </Shell>
     );
@@ -1100,9 +1153,9 @@ export function HistoryPage({ id }: { id: string }) {
               <li>Salin survei tidak membawa respons, undangan, izin khusus, atau bukti persetujuan.</li>
             </ul>
             <CreatorPanel className="mt-2">
-              <p className="text-body-sm font-bold text-ink">Contoh versi A dan B</p>
+              <p className="text-body-sm font-bold text-ink">Versi yang sedang dibuka responden tidak berpindah otomatis</p>
               <p className="mt-1 text-body-sm text-ink-muted">
-                Versi 2 berstatus draf. Formulir yang terbuka pada versi 1 tidak dipindahkan diam-diam ke versi 2.
+                Saat versi baru diterbitkan, formulir yang sudah terbuka pada versi lama tetap mengirim ke versi tersebut selama penerimaannya masih terbuka.
               </p>
             </CreatorPanel>
           </CreatorCard>
@@ -1115,13 +1168,31 @@ export function HistoryPage({ id }: { id: string }) {
             >
               {activeVersion ? `Tutup versi ${activeVersion.number}` : 'Tidak ada versi aktif'}
             </CreatorButton>
-            <CreatorButton
-              variant="danger"
-              disabled={state === 'loading' || archived || busy}
-              onClick={() => setPending('archive')}
-            >
-              {archived ? 'Survei sudah diarsipkan' : 'Arsipkan survei'}
-            </CreatorButton>
+            {archived ? (
+              <CreatorButton
+                disabled={state === 'loading' || busy}
+                onClick={() => setPending('restore')}
+              >
+                Pulihkan survei
+              </CreatorButton>
+            ) : (
+              <CreatorButton
+                variant="danger"
+                disabled={state === 'loading' || busy}
+                onClick={() => setPending('archive')}
+              >
+                Arsipkan survei
+              </CreatorButton>
+            )}
+            {survey && surveyNeverPublished(versionList) && (
+              <CreatorButton
+                variant="danger"
+                disabled={state === 'loading' || busy}
+                onClick={() => setPending('delete')}
+              >
+                Hapus draf
+              </CreatorButton>
+            )}
             <CreatorActionLink to={link(ROUTES.creatorResults(id))} variant="secondary">Lihat hasil per versi</CreatorActionLink>
           </div>
         </div>
@@ -1136,21 +1207,50 @@ export function HistoryPage({ id }: { id: string }) {
       <CreatorConfirmDialog
         open={pending !== null}
         tone="danger"
-        title={pending === 'archive' ? 'Arsipkan survei ini?' : `Tutup versi ${activeVersion?.number ?? ''}?`}
+        title={pending === 'archive'
+          ? 'Arsipkan survei ini?'
+          : pending === 'restore'
+            ? 'Pulihkan survei ini?'
+            : pending === 'delete'
+              ? `Hapus draf “${survey?.title ?? ''}”?`
+              : `Tutup versi ${activeVersion?.number ?? ''}?`}
         detail={pending === 'archive'
-          ? 'Survei disembunyikan dari daftar aktif dan semua tautan publiknya ditutup. Riwayat, respons, dan versi tetap tersimpan.'
-          : 'Responden tidak dapat lagi mengirim jawaban ke versi ini. Versi yang sudah ditutup tidak dapat dibuka kembali.'}
-        confirmLabel={pending === 'archive' ? 'Arsipkan survei' : 'Tutup versi'}
+          ? 'Survei disembunyikan dari daftar bawaan dan semua tautan publiknya ditutup. Riwayat, respons, dan versi tetap tersimpan. Pulihkan kapan saja dari filter Arsip.'
+          : pending === 'restore'
+            ? 'Survei kembali berstatus Ditutup dan dapat diubah lalu diterbitkan ulang. Tautan lama tetap tidak aktif.'
+            : pending === 'delete'
+              ? 'Draf dan semua pertanyaannya dihapus permanen dan tidak dapat dipulihkan.'
+              : 'Responden tidak dapat lagi mengirim jawaban ke versi ini. Versi yang sudah ditutup tidak dapat dibuka kembali.'}
+        confirmLabel={pending === 'archive' ? 'Arsipkan survei' : pending === 'restore' ? 'Pulihkan survei' : pending === 'delete' ? 'Hapus draf' : 'Tutup versi'}
         busy={busy}
         onClose={() => setPending(null)}
         onConfirm={() => {
           const action = pending;
           if (!action) return;
           setBusy(true);
-          const request = action === 'archive' ? archiveSurvey(id) : closeVersion(id);
+          const request =
+            action === 'archive'
+              ? archiveSurvey(id)
+              : action === 'restore'
+                ? restoreSurvey(id)
+                : action === 'delete'
+                  ? deleteDraftSurvey(id)
+                  : closeVersion(id);
           void request
             .then(() => {
-              notify(action === 'archive' ? 'Survei diarsipkan. Riwayat tetap dapat dibaca.' : `Versi ${activeVersion?.number ?? ''} ditutup. Kiriman baru tidak diterima.`);
+              if (action === 'delete') {
+                notify('Draf dihapus.');
+                setPending(null);
+                router.push(link(ROUTES.creator));
+                return;
+              }
+              notify(
+                action === 'archive'
+                  ? 'Survei diarsipkan. Riwayat tetap dapat dibaca.'
+                  : action === 'restore'
+                    ? 'Survei dipulihkan dengan status Ditutup.'
+                    : `Versi ${activeVersion?.number ?? ''} ditutup. Kiriman baru tidak diterima.`,
+              );
               setPending(null);
             })
             .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Tindakan gagal.', 'danger'))

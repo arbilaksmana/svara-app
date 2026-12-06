@@ -281,6 +281,14 @@ export async function duplicateSurvey(id: string): Promise<SurveyDetail> {
   return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/duplicate`, { method: 'POST' });
 }
 
+export async function deleteSurvey(id: string): Promise<void> {
+  await call(`/surveys/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function restoreSurvey(id: string): Promise<SurveyDetail> {
+  return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/restore`, { method: 'POST' });
+}
+
 export async function closeSurvey(id: string): Promise<void> {
   await call(`/surveys/${encodeURIComponent(id)}/close`, { method: 'POST' });
 }
@@ -346,7 +354,7 @@ export interface VersionSummary {
   status: string;
   /** NULL bila jumlah respons di bawah ambang k-anonim (SEC-16). */
   total: number | null;
-  /** Ambang yang berlaku saat `total` NULL; menjelaskan jumlah yang ditahan. */
+  /** Dipertahankan demi kompatibilitas; selalu null sejak penghapusan ambang (keputusan owner 2026-12-06). */
   fewer_than: number | null;
   items: SummaryItem[];
 }

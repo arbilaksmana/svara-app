@@ -4,8 +4,18 @@ import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
-import { CreatorListPage, PublishPage } from '../../src/screens/CreatorCore.tsx';
-import { HistoryPage, ResultsPage, SharePage } from '../../src/screens/CreatorData.tsx';
+import {
+  CreatorListPage,
+  EditorPage,
+  PublishPage,
+  moveQuestionFocusTarget,
+  optionDeleteFocusTarget,
+  questionDeleteFocusTarget,
+  saveSuccessCopy,
+  surveyNeverPublished,
+  PreviewPage,
+} from '../../src/screens/CreatorCore.tsx';
+import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
@@ -15,8 +25,12 @@ import { ToastProvider } from '../../src/components/Toast.tsx';
 import * as store from '../../src/lib/store.ts';
 import type { BootstrapData, DataRequest } from '../../src/lib/api.ts';
 import type { AccessGrant, Account, OrgAuditRow, OrgInvitation, OrgMember, OrgProfile, PublicLink, Survey, SurveyVersion } from '../../src/lib/types.ts';
+import { safeLoginNext } from '../../src/lib/routes.ts';
 import { countDirtyGrantDrafts, mergeGrantDrafts, newGrantScopeProblem, serverGrantPermissions } from '../../src/lib/grant-drafts.ts';
 import { crossBorderTransferText, effectiveGrantAccess, isCrossOrgGrant } from '../../src/lib/access-insights.ts';
+import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../../src/lib/editor-sync.ts';
+import { absoluteRespondentUrl, parseStoredPublicLinkToken, readPublicLinkToken, rememberPublicLinkToken, resolvePublicLinkTokenLinkId } from '../../src/lib/public-link-token.ts';
+import { publicLinkEffectiveState } from '../../src/lib/public-links.ts';
 import { surveys, versions } from '../../src/lib/fixtures/surveys.ts';
 
 const unexpectedNavigation = () => { throw new Error('Render tidak boleh melakukan navigasi'); };
@@ -378,7 +392,10 @@ test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bu
   assert.doesNotMatch(list, ISO_DATE, 'Daftar survei tidak boleh menampilkan tanggal ISO');
   assert.match(list, /14 November 2026 pukul 16\.00 WIB/);
 
-  const invitation = row(render(createElement(SharePage, { id: 's_tanggal' }), '/creator/surveys/s_tanggal/share'), 'UND-TANGGAL');
+  const share = render(createElement(SharePage, { id: 's_tanggal' }), '/creator/surveys/s_tanggal/share');
+  assert.match(share, /type="date"/, 'pemilih tanggal memakai input date native browser');
+  assert.match(share, /sticky right-0/, 'kolom aksi tautan umum tetap terjangkau di layar sempit');
+  const invitation = row(share, 'UND-TANGGAL');
   assert.doesNotMatch(invitation, ISO_DATE, 'Tabel undangan tidak boleh menampilkan tanggal ISO');
   assert.match(invitation, /12 November 2026 pukul 09\.15 WIB/);
   // Batas waktu diisi tanggal saja; server menyimpannya sebagai akhir hari UTC. Tabel harus
@@ -387,10 +404,258 @@ test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bu
   assert.doesNotMatch(invitation, /1 Januari 2027/, 'Batas waktu tidak boleh bergeser sehari karena konversi WIB');
 
   const history = render(createElement(HistoryPage, { id: 's_tanggal' }), '/creator/surveys/s_tanggal/history');
+  assert.doesNotMatch(history, /Versi 2 berstatus draf|Contoh versi A dan B/, 'copy riwayat tidak mengklaim keadaan versi');
   const first = row(history, '>v1<');
   assert.doesNotMatch(first, ISO_DATE, 'Riwayat versi tidak boleh menampilkan tanggal ISO');
   assert.match(first, /3 November 2026 pukul 10\.00 WIB/);
   assert.match(first, /10 November 2026 pukul 12\.30 WIB/);
+});
+
+test('AUDIT-05: URL responden absolut dan token session tidak dirender pada SSR', async (t) => {
+  const link: PublicLink = {
+    id: 'pl_sharetoken', survey_id: 's_sharetoken', version_id: 'v_sharetoken_1', token: 'pl_hash_only',
+    url: '/s/pl_hash_only', label: 'Tautan umum', status: 'active', expires_at: null,
+  };
+  await hydrate(t.mock, {
+    surveys: [survey('s_sharetoken', { status: 'published', current_version_id: 'v_sharetoken_1' })],
+    versions: [version('v_sharetoken_1', 's_sharetoken', { status: 'published', published_at: '2026-11-03T03:00:00Z' })],
+    publicLinks: [link],
+  });
+
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const storage = new Map([['svara.public-link-token.s_sharetoken', 'tok_session']]);
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      location: { origin: 'https://creator.test' },
+      sessionStorage: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+      },
+    },
+  });
+  try {
+    assert.equal(absoluteRespondentUrl('tok_session'), 'https://creator.test/s/tok_session');
+    const html = render(createElement(SharePage, { id: 's_sharetoken' }), '/creator/surveys/s_sharetoken/share');
+    assert.doesNotMatch(html, /tok_session/, 'token sessionStorage tidak boleh dirender pada HTML SSR/awal hydration');
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+});
+
+test('AUDIT-H2-02: status efektif tautan lama menjelaskan remap dan penerbitan berikutnya', async (t) => {
+  const oldLink: PublicLink = {
+    id: 'pl_lama', survey_id: 's_linkstatus', version_id: 'v_linkstatus_1', token: '',
+    url: '', label: 'Tautan v1', status: 'closed', closed_reason: 'superseded', expires_at: null,
+  };
+  const latestLink: PublicLink = {
+    ...oldLink, id: 'pl_terbaru', version_id: 'v_linkstatus_2', label: 'Tautan v2', status: 'active', closed_reason: null,
+  };
+  await hydrate(t.mock, {
+    surveys: [survey('s_linkstatus', { status: 'published', current_version_id: 'v_linkstatus_2' })],
+    versions: [
+      version('v_linkstatus_1', 's_linkstatus', { number: 1, status: 'closed', published_at: '2026-11-01T01:00:00Z' }),
+      version('v_linkstatus_2', 's_linkstatus', { number: 2, status: 'published', published_at: '2026-11-03T01:00:00Z' }),
+    ],
+    publicLinks: [oldLink, latestLink],
+  });
+
+  const html = render(createElement(SharePage, { id: 's_linkstatus' }), '/creator/surveys/s_linkstatus/share');
+  assert.match(html, /Diarahkan ke versi terbit terbaru/);
+  assert.match(html, /Cetak ulang memakai tautan versi terbaru\./);
+
+  await hydrate(t.mock, {
+    surveys: [survey('s_linkstatus', { status: 'closed', current_version_id: 'v_linkstatus_1' })],
+    versions: [version('v_linkstatus_1', 's_linkstatus', { number: 1, status: 'closed', published_at: '2026-11-01T01:00:00Z' })],
+    publicLinks: [{ ...oldLink, closed_reason: 'closed' }],
+  });
+  const closedHtml = render(createElement(SharePage, { id: 's_linkstatus' }), '/creator/surveys/s_linkstatus/share');
+  assert.match(closedHtml, /Tautan aktif lagi saat versi baru diterbitkan\./);
+  assert.doesNotMatch(closedHtml, /Diarahkan ke versi terbit terbaru/);
+
+  for (const [status, reason] of [['closed', 'archived'], ['revoked', null], ['expired', null]] as const) {
+    const state = publicLinkEffectiveState({
+      link: { status, closed_reason: reason, expires_at: null },
+      version: { id: 'v_linkstatus_1', status: 'closed', number: 1 },
+      survey: { status: 'published', current_version_id: 'v_linkstatus_2' },
+      latestPublishedVersion: { id: 'v_linkstatus_2', status: 'published', number: 2 },
+    });
+    assert.equal(state.active, false, `${status}/${reason}`);
+    assert.equal(state.detail, 'Tautan nonaktif tidak menerima jawaban.');
+  }
+});
+
+test('AUDIT-H3-01: token tautan umum hanya dipasang pada baris pemiliknya', () => {
+  assert.equal(parseStoredPublicLinkToken(null), null);
+  assert.equal(parseStoredPublicLinkToken(''), null);
+  assert.deepEqual(
+    parseStoredPublicLinkToken('pl_lawas'),
+    { linkId: null, token: 'pl_lawas' },
+    'string polos lawas tetap terbaca sebagai token tanpa id',
+  );
+  assert.deepEqual(
+    parseStoredPublicLinkToken(JSON.stringify({ linkId: 'pl_baris_v2', token: 'pl_tokv2' })),
+    { linkId: 'pl_baris_v2', token: 'pl_tokv2' },
+  );
+  assert.deepEqual(
+    parseStoredPublicLinkToken(JSON.stringify({ linkId: null, token: 'pl_tokpublish' })),
+    { linkId: null, token: 'pl_tokpublish' },
+  );
+
+  const rows = [
+    { id: 'pl_baris_v1', version_id: 'v1' },
+    { id: 'pl_baris_v2', version_id: 'v2' },
+  ];
+  assert.equal(
+    resolvePublicLinkTokenLinkId({ linkId: 'pl_baris_v1', token: 'x' }, rows, 'v2'),
+    'pl_baris_v1',
+    'id yang cocok menang meskipun bukan baris versi terbaru',
+  );
+  assert.equal(resolvePublicLinkTokenLinkId({ linkId: 'pl_baris_v2', token: 'x' }, rows, 'v2'), 'pl_baris_v2');
+  assert.equal(
+    resolvePublicLinkTokenLinkId({ linkId: null, token: 'x' }, rows, 'v2'),
+    'pl_baris_v2',
+    'token tanpa id dipetakan ke baris versi terbit terbaru',
+  );
+  assert.equal(
+    resolvePublicLinkTokenLinkId({ linkId: 'pl_hilang', token: 'x' }, rows, 'v2'),
+    null,
+    'id yang tidak ada di daftar tidak boleh dipaksakan ke baris lain',
+  );
+  assert.equal(resolvePublicLinkTokenLinkId({ linkId: null, token: 'x' }, rows, null), null);
+  assert.equal(resolvePublicLinkTokenLinkId({ linkId: null, token: 'x' }, rows, 'v3'), null);
+  assert.equal(resolvePublicLinkTokenLinkId(null, rows, 'v2'), null);
+
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const storage = new Map<string, string>();
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      sessionStorage: {
+        getItem: (key: string) => storage.get(key) ?? null,
+        setItem: (key: string, value: string) => storage.set(key, value),
+      },
+    },
+  });
+  try {
+    rememberPublicLinkToken('s_round', 'pl_tokabc', 'pl_baris_abc');
+    assert.deepEqual(readPublicLinkToken('s_round'), { linkId: 'pl_baris_abc', token: 'pl_tokabc' }, 'cetak ulang mengingat id baris');
+    rememberPublicLinkToken('s_roundpublish', 'pl_tokpublish2');
+    assert.deepEqual(readPublicLinkToken('s_roundpublish'), { linkId: null, token: 'pl_tokpublish2' }, 'publish menyimpan token tanpa id');
+    storage.set('svara.public-link-token.s_legacy', 'pl_legacytok');
+    assert.deepEqual(readPublicLinkToken('s_legacy'), { linkId: null, token: 'pl_legacytok' }, 'nilai lawas string polos tetap terbaca');
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+});
+
+test('AUDIT-03: copy sukses simpan membedakan draf dan metadata tanpa draf', () => {
+  assert.equal(saveSuccessCopy(true).toast, 'Draf berhasil disimpan.');
+  assert.equal(saveSuccessCopy(true).title, 'Draf tersimpan');
+  assert.equal(saveSuccessCopy(false).toast, 'Perubahan tersimpan.');
+  assert.equal(saveSuccessCopy(false).title, 'Perubahan tersimpan');
+  assert.match(saveSuccessCopy(false).metadataDetail ?? '', /tidak ada draf baru untuk diterbitkan/);
+});
+
+test('AUDIT-H2-03: target fokus editor memilih kontrol pengganti yang benar', async (t) => {
+  assert.equal(moveQuestionFocusTarget('q2', 0, 2, -1), 'move-q2-down', 'di ujung atas fokus pindah ke tombol Turun');
+  assert.equal(moveQuestionFocusTarget('q2', 2, 2, 1), 'move-q2-up', 'di ujung bawah fokus pindah ke tombol Naik');
+  assert.equal(moveQuestionFocusTarget('q2', 1, 2, -1), 'move-q2-up', 'arah yang sama dipertahankan bila masih aktif');
+  assert.equal(questionDeleteFocusTarget(['q1', 'q2', 'q3'], 'q1'), 'delete-question-q2');
+  assert.equal(questionDeleteFocusTarget(['q1', 'q2', 'q3'], 'q2'), 'delete-question-q3');
+  assert.equal(questionDeleteFocusTarget(['q1', 'q2', 'q3'], 'q3'), 'delete-question-q2');
+  assert.equal(questionDeleteFocusTarget(['q1'], 'q1'), 'add-question-empty');
+  assert.equal(optionDeleteFocusTarget(['o1', 'o2'], 'o1', 'q1'), 'delete-option-o2');
+  assert.equal(optionDeleteFocusTarget(['o1', 'o2'], 'o2', 'q1'), 'delete-option-o1');
+  assert.equal(optionDeleteFocusTarget(['o1'], 'o1', 'q1'), 'add-option-q1');
+
+  await hydrate(t.mock, {
+    surveys: [survey('s_focus', { status: 'draft', current_version_id: 'v_focus' })],
+    versions: [version('v_focus', 's_focus', { number: 1, status: 'draft', question_ids: ['q_focus_1', 'q_focus_2'] })],
+    questions: [
+      {
+        id: 'q_focus_1', version_id: 'v_focus', code: 'Q01', order: 1, type: 'likert', required: true,
+        section: 'Bagian 1', label: 'Pertama', hint: null, group_code: null, dimension_code: null, direction: null,
+        option_ids: ['of_focus_1', 'of_focus_2'],
+      },
+      {
+        id: 'q_focus_2', version_id: 'v_focus', code: 'Q02', order: 2, type: 'likert', required: true,
+        section: 'Bagian 1', label: 'Kedua', hint: null, group_code: null, dimension_code: null, direction: null,
+        option_ids: ['of_focus_3', 'of_focus_4'],
+      },
+    ],
+    options: [
+      { id: 'of_focus_1', question_id: 'q_focus_1', order: 1, label: 'Satu', value: 1 },
+      { id: 'of_focus_2', question_id: 'q_focus_1', order: 2, label: 'Dua', value: 2 },
+      { id: 'of_focus_3', question_id: 'q_focus_2', order: 1, label: 'Satu', value: 1 },
+      { id: 'of_focus_4', question_id: 'q_focus_2', order: 2, label: 'Dua', value: 2 },
+    ],
+  });
+  const html = render(createElement(EditorPage, { id: 's_focus' }), '/creator/surveys/s_focus/edit');
+  for (const target of ['move-q_focus_1-down', 'move-q_focus_2-up', 'delete-question-q_focus_1', 'delete-option-of_focus_1', 'add-option-q_focus_1', 'question-label-q_focus_1', 'question-label-q_focus_2']) {
+    assert.match(html, new RegExp(`data-editor-focus="${target}"`), `${target} harus tersedia sebagai target fokus`);
+  }
+  assert.match(html, /aria-label="Hapus opsi 1 pada pertanyaan 1"/, 'nama aksesibel hapus opsi menyebut pertanyaannya');
+  assert.match(html, /aria-label="Hapus opsi 2 pada pertanyaan 2"/);
+});
+
+test('AUDIT-M-02: validasi konteks ekspor menandai field kosong dan tipe organisasi platform tampil', async (t) => {
+  assert.deepEqual(exportContextErrors('', ''), { recipient: 'Penerima data wajib diisi.', purpose: 'Pemakaian data wajib diisi.' });
+  assert.deepEqual(exportContextErrors('  ', 'Penelitian'), { recipient: 'Penerima data wajib diisi.' });
+  assert.deepEqual(exportContextErrors('DPM', ''), { purpose: 'Pemakaian data wajib diisi.' });
+  assert.deepEqual(exportContextErrors('DPM', 'Penelitian'), {});
+
+  await hydrate(t.mock, {
+    surveys: [survey('s_platformprof')],
+    versions: [version('v_platformprof_1', 's_platformprof')],
+    surveyProfiles: {
+      s_platformprof: {
+        id: 'platform', organization_name: 'Platform Svara', organization_type: 'platform',
+        policy_url: 'https://contoh.test/privasi', terms_url: 'https://contoh.test/ketentuan', retention_days: null,
+        data_request_contact: null, cross_border_transfer: null, source: 'platform',
+      },
+    },
+    settings: { s_platformprof: { allowResults: true, allowIndividual: false, consentRequired: 'tidak' } },
+  });
+  const html = render(createElement(SettingsPage, { id: 's_platformprof' }), '/creator/surveys/s_platformprof/settings');
+  assert.match(html, /Tipe organisasi<\/dt><dd[^>]*>Platform<\/dd>/, 'baris Tipe organisasi menampilkan Platform untuk lingkup platform');
+});
+
+test('AUDIT-06: sinkronisasi kode hanya mengisi kode kosong milik pertanyaan payload', () => {
+  const generated = generatedQuestionCodeMap(
+    [
+      { key: 'q-kosong', code: '' },
+      { key: 'q-terisi', code: 'KODE_KETIK' },
+    ],
+    [{ code: '' }, { code: 'KODE_KETIK' }],
+    [{ code: 'Q02' }, { code: 'Q99' }],
+  );
+  assert.deepEqual([...generated.entries()], [['q-kosong', 'Q02']], 'hanya kode yang kosong saat payload dikirim yang disinkronkan');
+  const result = applyGeneratedQuestionCodes([
+    { key: 'q-baru', code: '' },
+    { key: 'q-kosong', code: '' },
+    { key: 'q-terisi', code: 'KODE_KETIK' },
+  ], generated);
+  assert.deepEqual(result.map((question) => [question.key, question.code]), [
+    ['q-baru', ''],
+    ['q-kosong', 'Q02'],
+    ['q-terisi', 'KODE_KETIK'],
+  ], 'pertanyaan baru/berpindah tidak tertimpa dan ketikan pengguna dipertahankan');
+});
+
+test('AUDIT-01: label akses hasil menjelaskan pemegang izin, bukan pemilik survei', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [survey('s_settings')],
+    versions: [version('v_settings_1', 's_settings')],
+    settings: { s_settings: { allowResults: true, allowIndividual: false, consentRequired: 'tidak' } },
+  });
+  const html = render(createElement(SettingsPage, { id: 's_settings' }), '/creator/surveys/s_settings/settings');
+  assert.match(html, /Pemegang izin akses boleh melihat ringkasan agregat/);
+  assert.match(html, /Pemegang izin akses boleh membaca jawaban individual/);
+  assert.match(html, /Pembuat survei dan admin organisasi selalu dapat melihat hasil lengkap/);
+  assert.doesNotMatch(html, /Pembuat survei boleh melihat ringkasan agregat|Pembuat survei boleh membaca jawaban individual/);
 });
 
 test('PR30: sinkronisasi ulang grant mempertahankan draft dirty dan membersihkan baris bersih', () => {
@@ -489,4 +754,103 @@ test('PR30 tahap 3: checkbox dan label tabel izin memiliki hit-area memadai', ()
     })), '/admin/accounts');
   assert.match(html, /<button(?=[^>]*id="g_hit_area-read")(?=[^>]*class="[^"]*size-6)[^>]*>/, 'checkbox berukuran minimal 24px');
   assert.match(html, /<label(?=[^>]*for="g_hit_area-read")(?=[^>]*class="[^"]*min-h-11)[^>]*>/, 'label punya hit-area 44px');
+});
+
+test('AUDIT-M2-03: arsip tersembunyi bawaan, aksi hapus draf di daftar, dan pulihkan di riwayat', async (t) => {
+  assert.equal(surveyNeverPublished([{ published_at: null }, {}]), true, 'draf tanpa versi terbit memenuhi syarat hapus');
+  assert.equal(surveyNeverPublished([{ published_at: '2026-11-03T03:00:00Z' }]), false, 'pernah terbit tidak memenuhi syarat hapus');
+
+  await hydrate(t.mock, {
+    surveys: [
+      survey('s_aktif_m2', { status: 'published', current_version_id: 'v_aktif_m2' }),
+      survey('s_arsip_m2', { status: 'archived' }),
+      survey('s_draf_m2', { status: 'draft' }),
+    ],
+    versions: [
+      version('v_aktif_m2', 's_aktif_m2', { status: 'published', published_at: '2026-11-03T03:00:00Z' }),
+      version('v_draf_m2', 's_draf_m2', { status: 'draft', published_at: null }),
+    ],
+  });
+
+  const list = render(createElement(CreatorListPage), '/creator');
+  assert.match(list, /Survei s_aktif_m2/, 'survei aktif tampil pada filter bawaan');
+  assert.match(list, /Survei s_draf_m2/, 'draf tampil pada filter bawaan');
+  assert.doesNotMatch(list, /Survei s_arsip_m2/, 'survei arsip tersembunyi pada filter bawaan');
+  assert.match(list, /aria-label="Hapus draf Survei s_draf_m2"/, 'draf murni punya aksi hapus dengan nama aksesibel berjudul');
+  assert.doesNotMatch(list, /Hapus draf Survei s_aktif_m2/, 'survei yang pernah terbit tidak menampilkan aksi hapus');
+
+  await hydrate(t.mock, {
+    surveys: [survey('s_arsip_saja', { status: 'archived' })],
+    versions: [],
+  });
+  const empty = render(createElement(CreatorListPage), '/creator');
+  assert.match(empty, /Pilih filter Arsip untuk melihatnya/, 'empty state mengarahkan ke filter Arsip saat semua tersembunyi');
+
+  await hydrate(t.mock, {
+    surveys: [survey('s_arsip_m2', { status: 'archived' })],
+    versions: [version('v_arsip_m2', 's_arsip_m2', { status: 'closed', published_at: '2026-11-03T03:00:00Z', closed_at: '2026-11-05T03:00:00Z' })],
+  });
+  const archivedHistory = render(createElement(HistoryPage, { id: 's_arsip_m2' }), '/creator/surveys/s_arsip_m2/history');
+  assert.match(archivedHistory, /Pulihkan survei/, 'riwayat arsip menawarkan pemulihan');
+  assert.doesNotMatch(archivedHistory, />Arsipkan survei</, 'tombol arsip tidak lagi ditampilkan untuk survei terarsip');
+  assert.doesNotMatch(archivedHistory, />Hapus draf</, 'survei yang pernah terbit tidak menawarkan hapus draf di riwayat');
+
+  await hydrate(t.mock, {
+    surveys: [survey('s_draf_m2', { status: 'draft' })],
+    versions: [version('v_draf_m2', 's_draf_m2', { status: 'draft', published_at: null })],
+  });
+  const draftHistory = render(createElement(HistoryPage, { id: 's_draf_m2' }), '/creator/surveys/s_draf_m2/history');
+  assert.match(draftHistory, />Hapus draf</, 'riwayat draf murni menawarkan hapus draf');
+});
+
+test('AUDIT-M3-01: sanitasi tujuan next sesudah login mencegah open redirect', () => {
+  // Kasus aman diteruskan apa adanya, termasuk query.
+  assert.equal(safeLoginNext('/creator/surveys/s_demo1/edit', 'creator'), '/creator/surveys/s_demo1/edit');
+  assert.equal(safeLoginNext('/creator?state=success', 'creator'), '/creator?state=success');
+  assert.equal(safeLoginNext('/admin/accounts', 'super_admin'), '/admin/accounts');
+  assert.equal(safeLoginNext('/creator/org', 'org_admin'), '/creator/org');
+  // Open redirect ditolak.
+  assert.equal(safeLoginNext('//evil.com', 'creator'), null, 'double slash');
+  assert.equal(safeLoginNext('https://evil.com', 'creator'), null, 'skema absolut');
+  assert.equal(safeLoginNext('/\\evil', 'creator'), null, 'backslash');
+  assert.equal(safeLoginNext('evil.com', 'creator'), null, 'tanpa garis miring');
+  assert.equal(safeLoginNext('', 'creator'), null);
+  assert.equal(safeLoginNext(null, 'creator'), null);
+  // Rute peran lain ditolak.
+  assert.equal(safeLoginNext('/admin/accounts', 'creator'), null, 'creator tidak ke area admin');
+  assert.equal(safeLoginNext('/creator', 'super_admin'), null, 'super_admin tidak ke area creator');
+  // Prefix palsu tidak lolos.
+  assert.equal(safeLoginNext('/creatorpalsu', 'creator'), null, 'awalan tanpa batas segmen');
+  // Panjang berlebih ditolak.
+  assert.equal(safeLoginNext('/creator/' + 'x'.repeat(300), 'creator'), null, 'panjang berlebih');
+});
+
+test('AUDIT-M3-02: pratinjau memuat pengantar responden dan keterangan bukti wajib unggah', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [survey('s_prev_m3', { status: 'draft', consent_required: 'wajib_upload' })],
+    versions: [version('v_prev_m3', 's_prev_m3', { status: 'draft', published_at: null })],
+    surveyNotices: {
+      s_prev_m3: {
+        id: 'ntc_prev', version: '2.1', effective_date: '1 November 2026', purpose: 'Menilai layanan.',
+        data_categories: 'Jawaban survei', module15_usage: 'Tidak diteruskan', retention_text: 'Satu tahun',
+        recipients: 'Pengelola survei', contact: 'dpo@contoh.test', rights: 'Hak akses dan penarikan',
+        child_data_text: 'Bukti pendukung wajib', cross_border_text: 'Tidak ada transfer', source: 'organization',
+      },
+    },
+    surveyProfiles: {
+      s_prev_m3: {
+        id: 'sp_prev', organization_name: 'SMK Pratinjau', organization_type: 'school', policy_url: 'https://contoh.test/p',
+        terms_url: 'https://contoh.test/t', retention_days: 365, data_request_contact: 'dpo@contoh.test',
+        cross_border_transfer: null, source: 'organization',
+      },
+    },
+  });
+  const html = render(createElement(PreviewPage, { id: 's_prev_m3' }), '/creator/surveys/s_prev_m3/preview');
+  assert.match(html, /Langkah pengantar yang dilihat responden/, 'bagian pengantar tampil di atas formulir');
+  assert.match(html, /Penggunaan data Anda/, 'bagian pemberitahuan tampil');
+  assert.match(html, /Pemberitahuan versi 2\.1/, 'versi notice yang berlaku tampil');
+  assert.match(html, /SMK Pratinjau/, 'penyelenggara tampil');
+  assert.match(html, /Wajib diunggah/, 'keterangan bukti pendukung tampil untuk survei wajib_upload');
+  assert.match(html, /Saya sudah membaca pemberitahuan/, 'blok persetujuan tampil');
+  assert.doesNotMatch(html, /type="file"/, 'tidak ada kontrol unggah dalam mode baca saja');
 });
