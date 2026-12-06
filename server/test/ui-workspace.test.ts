@@ -7,7 +7,7 @@ import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks
 import { CreatorListPage, surveyNeverPublished } from '../../src/screens/CreatorCore.tsx';
 import { draftProblems, PreviewCanvas } from '../../src/screens/creator-workspace.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
-import { deleteFocusTarget, payloadFor as susunPayloadFor, sectionNameConflict, SusunPage, typeChangeDropsOptions, unusedSectionKey, versionChipsFor, withPositionalValues, withQuestionType } from '../../src/screens/CreatorSusun.tsx';
+import { deleteFocusTarget, nonSequentialOptionValues, OptionSequenceNotice, payloadFor as susunPayloadFor, sectionNameConflict, SusunPage, typeChangeDropsOptions, unusedSectionKey, versionChipsFor, withPositionalValues, withQuestionType } from '../../src/screens/CreatorSusun.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
@@ -621,6 +621,27 @@ test('SUSUN-OPT-01: nilai opsi mengikuti posisi sesudah opsi dihapus lalu ditamb
   assert.deepEqual(afterDelete.map((option) => option.label), ['L2', 'L3', 'L4', 'L5']);
   const afterAdd = withPositionalValues([...afterDelete, { key: 'o6', label: 'Opsi 5', value: 0 }]);
   assert.deepEqual(afterAdd.map((option) => option.value), [1, 2, 3, 4, 5]);
+});
+
+test('SUSUN-OPT-02: nilai legacy tidak dinormalisasi otomatis, tetapi catatan menawarkan urut ulang eksplisit', () => {
+  const legacy = {
+    key: 'q1', code: 'Q1', type: 'likert' as const, required: true, section: 'Bagian 1', label: 'L', hint: '', dimension_code: '', direction: null,
+    options: [
+      { key: 'o1', label: 'Rendah', value: 8 },
+      { key: 'o2', label: 'Sedang', value: 5 },
+      { key: 'o3', label: 'Tinggi', value: 6 },
+    ],
+  };
+  assert.deepEqual(nonSequentialOptionValues(legacy), [8, 5, 6], 'nilai lama terdeteksi tanpa diubah saat dimuat');
+  assert.deepEqual(legacy.options.map((option) => option.value), [8, 5, 6], 'deteksi tidak menormalisasi data');
+  assert.equal(nonSequentialOptionValues({ ...legacy, options: withPositionalValues(legacy.options) }), null, 'nilai 1..n tidak diberi peringatan');
+  assert.equal(nonSequentialOptionValues({ ...legacy, type: 'short_text' as const, options: [] }), null, 'isian tidak punya nilai opsi');
+
+  const html = render(createElement(OptionSequenceNotice, { values: [8, 5, 6], onReorder: () => {} }), '/creator/surveys/s_legacy/susun');
+  assert.match(html, /Nilai opsi tidak berurutan \(8, 5, 6\)\./);
+  const button = control(html, 'Urutkan ulang 1–3');
+  assert.equal(button.tag, 'button');
+  assert.deepEqual(withPositionalValues(legacy.options).map((option) => option.value), [1, 2, 3], 'aksi memakai penomoran posisi yang sama dengan tambah/hapus opsi');
 });
 
 test('SUSUN-TYPE-01: ganti ke isian meminta konfirmasi bila opsi akan terbuang; antar tipe pilihan opsi dipertahankan', () => {

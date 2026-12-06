@@ -62,6 +62,25 @@ export function withPositionalValues<T extends { value: number | null }>(options
   return options.map((option, index) => ({ ...option, value: index + 1 }));
 }
 
+
+/** Nilai opsi yang menyimpang dari penomoran posisi 1..n; null berarti tidak perlu peringatan. */
+export function nonSequentialOptionValues(question: EditQuestion): Array<number | null> | null {
+  if (!QUESTION_TYPE_CONFIG[question.type].choice || question.options.length === 0) return null;
+  const values = question.options.map((option) => option.value);
+  return values.every((value, index) => value === index + 1) ? null : values;
+}
+
+/** Catatan eksplisit untuk draf lama; normalisasi hanya terjadi saat creator menekan tombolnya. */
+export function OptionSequenceNotice({ values, onReorder }: { values: Array<number | null>; onReorder: () => void }) {
+  const shown = values.map((value) => value ?? '—').join(', ');
+  return (
+    <div className="mt-3 rounded-lg border border-n200 bg-warning-soft p-3">
+      <p className="text-caption text-ink">Nilai opsi tidak berurutan ({shown}).</p>
+      <CreatorButton type="button" variant="secondary" className="mt-2 min-h-10 px-3" onClick={onReorder}>Urutkan ulang 1–{values.length}</CreatorButton>
+    </div>
+  );
+}
+
 export function sectionNameConflict(name: string, ownKey: string, keys: string[]): number | null {
   const trimmed = name.trim();
   if (!trimmed) return null;
@@ -488,6 +507,15 @@ export function SusunPage({ id }: { id: string }) {
                               <span className="text-ink-muted">Tema yang diukur — dipakai saat analisis. Tidak terlihat responden.</span>
                             </label>
                           </div>
+                          {nonSequentialOptionValues(question) && (
+                            <OptionSequenceNotice
+                              values={nonSequentialOptionValues(question)!}
+                              onReorder={() => mutate((current) => ({
+                                ...current,
+                                questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues(item.options) } : item),
+                              }))}
+                            />
+                          )}
                           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-n200 pt-3">
                             <div className="flex items-center gap-0.5">
                               <IconButton label="Naikkan pertanyaan" icon={UpIcon} disabled={questionIndex === 0} onClick={() => moveQuestion(question.key, -1)} />
