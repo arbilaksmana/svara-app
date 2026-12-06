@@ -16,6 +16,7 @@ import {
   PreviewPage,
 } from '../../src/screens/CreatorCore.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
+import { payloadFor as susunPayloadFor } from '../../src/screens/CreatorSusun.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
@@ -643,6 +644,24 @@ test('AUDIT-06: sinkronisasi kode hanya mengisi kode kosong milik pertanyaan pay
     ['q-kosong', 'Q02'],
     ['q-terisi', 'KODE_KETIK'],
   ], 'pertanyaan baru/berpindah tidak tertimpa dan ketikan pengguna dipertahankan');
+});
+
+test('SUSUN-EXPORT-01: payload UI Susun tidak lagi mengisi group_code', () => {
+  const payload = susunPayloadFor({
+    title: 'Survei uji',
+    purpose: 'Menguji payload',
+    object_label: 'Layanan',
+    instructions: '',
+    questions: [{
+      key: 'q1', code: '', type: 'likert', required: true, section: 'Bagian 1 · Layanan', label: 'Pertanyaan uji', hint: '',
+      dimension_code: '', direction: null,
+      options: [
+        { key: 'o1', label: 'Tidak setuju', value: 1 },
+        { key: 'o2', label: 'Setuju', value: 2 },
+      ],
+    }],
+  }, null);
+  assert.deepEqual(payload.questions.map((question) => question.group_code), [null], 'versi yang disusun UI baru tidak boleh mengisi ulang kode grup legacy');
 });
 
 test('AUDIT-01: label akses hasil menjelaskan pemegang izin, bukan pemilik survei', async (t) => {

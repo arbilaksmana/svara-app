@@ -13,7 +13,7 @@ import { X } from 'runeicons-react/icons/X';
 import { Shell } from '../components/Shell';
 import { withIconClass } from '../components/rune-icon';
 import { CreatorActionLink, CreatorBanner, CreatorButton, CreatorFormDialog } from './creator-ui';
-import { MissingSurvey } from './CreatorCore';
+import { MissingSurvey, SurveyNav } from './CreatorCore';
 import { Button } from '../components/ui/button';
 import { Checkbox } from '../components/ui/checkbox';
 import { DialogFooter } from '../components/ui/dialog';
@@ -57,7 +57,6 @@ interface EditQuestion {
   section: string;
   label: string;
   hint: string;
-  group_code: string | null;
   dimension_code: string;
   direction: string | null;
   options: EditOption[];
@@ -87,7 +86,6 @@ function loadDraft(surveyId: string): EditDraft {
       section: question.section,
       label: question.label,
       hint: question.hint ?? '',
-      group_code: question.group_code,
       dimension_code: question.dimension_code ?? '',
       direction: question.direction ?? null,
       options: optionsFor(question.id).map((option) => ({ key: `o-${option.id}`, label: option.label, value: option.value })),
@@ -95,7 +93,7 @@ function loadDraft(surveyId: string): EditDraft {
   };
 }
 
-function payloadFor(draft: EditDraft, baseUpdatedAt: string | null): SurveyPayload {
+export function payloadFor(draft: EditDraft, baseUpdatedAt: string | null): SurveyPayload {
   return {
     title: draft.title,
     purpose: draft.purpose,
@@ -109,7 +107,7 @@ function payloadFor(draft: EditDraft, baseUpdatedAt: string | null): SurveyPaylo
       section: question.section || 'Bagian 1',
       label: question.label,
       hint: question.hint.trim() || null,
-      group_code: question.group_code,
+      group_code: null,
       dimension_code: question.dimension_code.trim() || null,
       direction: question.direction,
       options: question.type === 'short_text' ? [] : question.options.map((option) => ({ label: option.label, value: option.value ?? 0 })),
@@ -136,7 +134,7 @@ function draftProblems(draft: EditDraft): string[] {
 function defaultQuestion(section: string, type: QuestionType): EditQuestion {
   const choice = type !== 'short_text';
   return {
-    key: nextKey('q'), code: '', type, required: true, section, label: '', hint: '', group_code: null, dimension_code: '', direction: null,
+    key: nextKey('q'), code: '', type, required: true, section, label: '', hint: '', dimension_code: '', direction: null,
     options: choice ? Array.from({ length: type === 'likert' ? 5 : 2 }, (_, index) => ({
       key: nextKey('o'),
       label: type === 'likert' ? ['Sangat tidak setuju', 'Tidak setuju', 'Netral', 'Setuju', 'Sangat setuju'][index] ?? `Opsi ${index + 1}` : `Opsi ${index + 1}`,
@@ -155,10 +153,44 @@ function moveItem<T>(items: T[], from: number, to: number): T[] {
 function InlineInput({ value, onChange, placeholder, className, ariaLabel, multiline = false }: {
   value: string; onChange: (value: string) => void; placeholder: string; className?: string; ariaLabel: string; multiline?: boolean;
 }) {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    if (!multiline || !ref.current) return;
+    if (window.CSS?.supports?.('field-sizing', 'content')) {
+      ref.current.style.height = '';
+      return;
+    }
+    ref.current.style.height = '0px';
+    ref.current.style.height = `${ref.current.scrollHeight}px`;
+  }, [multiline, value]);
   const cls = cn('h-auto w-full min-w-0 border-0 bg-transparent p-0 text-inherit shadow-none outline-none placeholder:text-n400 focus-visible:ring-0', className);
   return multiline
-    ? <Textarea value={value} aria-label={ariaLabel} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cn(cls, 'min-h-0 resize-none overflow-hidden')} rows={Math.max(1, value.split('\n').length)} />
+    ? <Textarea ref={ref} value={value} aria-label={ariaLabel} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cn(cls, 'min-h-0 resize-none overflow-hidden [field-sizing:content]')} rows={1} />
     : <Input value={value} aria-label={ariaLabel} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cls} />;
+}
+
+function InlineOptionInput({ value, align, ariaLabel, onChange }: { value: string; align: 'center' | 'left'; ariaLabel: string; onChange: (value: string) => void }) {
+  const ref = useRef<HTMLTextAreaElement | null>(null);
+  useEffect(() => {
+    if (!ref.current) return;
+    if (window.CSS?.supports?.('field-sizing', 'content')) {
+      ref.current.style.height = '';
+      return;
+    }
+    ref.current.style.height = '0px';
+    ref.current.style.height = `${ref.current.scrollHeight}px`;
+  }, [value]);
+  return (
+    <textarea
+      ref={ref}
+      rows={1}
+      value={value}
+      aria-label={ariaLabel}
+      onClick={(event) => event.stopPropagation()}
+      onChange={(event) => onChange(event.target.value)}
+      className={cn('block h-auto min-h-0 w-full min-w-0 resize-none overflow-hidden border-0 bg-transparent p-0 text-inherit shadow-none outline-none [field-sizing:content] [font-size:inherit] [line-height:inherit] focus-visible:ring-0', align === 'center' ? 'text-center' : 'text-left')}
+    />
+  );
 }
 
 function IconButton({ label, icon: Icon, onClick, disabled, danger = false }: { label: string; icon: typeof PlusIcon; onClick: () => void; disabled?: boolean; danger?: boolean }) {
@@ -383,7 +415,7 @@ export function SusunPage({ id }: { id: string }) {
       <div className="sticky top-14 z-20 -mx-4 border-b border-n200 bg-canvas px-4 py-2 lg:-mx-6 lg:px-6">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center gap-2">
           <CreatorActionLink to={ROUTES.creator} variant="ghost" className="px-2">← Survei</CreatorActionLink>
-          <Input value={draft.title} aria-label="Judul survei" onChange={(event) => mutate((current) => ({ ...current, title: event.target.value }))} className="h-10 min-w-44 flex-1 border-transparent bg-transparent text-body font-bold shadow-none focus-visible:ring-1 sm:max-w-sm" />
+          <Input value={draft.title} aria-label="Judul survei" onChange={(event) => mutate((current) => ({ ...current, title: event.target.value }))} className="h-10 min-w-44 flex-1 border-transparent bg-transparent text-body font-bold shadow-none focus-visible:ring-1 sm:max-w-sm md:text-body" />
           <div className="flex items-center gap-1">{versionChips.map((chip) => <span key={chip} className="rounded-full border border-n200 bg-n100 px-2 py-1 text-caption font-bold text-n700">{chip}</span>)}</div>
           <div role="status" aria-live="polite" className="min-w-24 text-caption text-ink-muted">{saveState === 'saving' ? 'Menyimpan…' : saveState === 'saved' ? 'Tersimpan' : saveState === 'dirty' ? 'Belum disimpan' : saveState === 'conflict' ? 'Konflik' : saveState === 'error' ? 'Gagal menyimpan' : ''}</div>
           <Tooltip><TooltipTrigger asChild><Button variant="outline" size="icon" aria-label="Pratinjau tampilan responden" onClick={() => setPreviewOpen(true)}><EyeIcon className="size-4" /></Button></TooltipTrigger><TooltipContent>Pratinjau responden</TooltipContent></Tooltip>
@@ -401,12 +433,13 @@ export function SusunPage({ id }: { id: string }) {
         </div>
       </div>
       {saveMessage && <div className="mt-4"><CreatorBanner tone={saveState === 'conflict' ? 'warning' : 'danger'} title={saveState === 'conflict' ? 'Perubahan belum disimpan' : 'Penyimpanan gagal'}>{saveMessage} {saveState === 'conflict' && 'Muat ulang halaman untuk melihat versi terbaru.'}</CreatorBanner></div>}
+      <SurveyNav id={id} />
 
-      <main className="mx-auto flex w-full max-w-[720px] flex-col gap-5 py-6">
+      <main className="mx-auto flex w-full max-w-[720px] flex-col gap-5 pb-6">
         <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
-          <InlineInput value={draft.title} ariaLabel="Judul survei" placeholder="Judul survei" onChange={(value) => mutate((current) => ({ ...current, title: value }))} className="text-h1 font-bold text-ink" />
-          <InlineInput value={draft.purpose} ariaLabel="Tujuan survei" placeholder="Tujuan survei" multiline onChange={(value) => mutate((current) => ({ ...current, purpose: value }))} className="mt-3 text-body text-ink" />
-          <InlineInput value={draft.instructions} ariaLabel="Petunjuk pengisian" placeholder="Petunjuk pengisian" multiline onChange={(value) => mutate((current) => ({ ...current, instructions: value }))} className="mt-3 text-body-sm text-ink-muted" />
+          <InlineInput value={draft.title} ariaLabel="Judul survei" placeholder="Judul survei" multiline onChange={(value) => mutate((current) => ({ ...current, title: value }))} className="text-h1 font-bold text-ink md:text-h1" />
+          <InlineInput value={draft.purpose} ariaLabel="Tujuan survei" placeholder="Tujuan survei" multiline onChange={(value) => mutate((current) => ({ ...current, purpose: value }))} className="mt-3 text-body text-ink md:text-body" />
+          <InlineInput value={draft.instructions} ariaLabel="Petunjuk pengisian" placeholder="Petunjuk pengisian" multiline onChange={(value) => mutate((current) => ({ ...current, instructions: value }))} className="mt-3 text-body-sm text-ink-muted md:text-body-sm" />
         </section>
 
         {sections.map((section, sectionIndex) => (
@@ -416,7 +449,7 @@ export function SusunPage({ id }: { id: string }) {
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 border-b-2 border-ink px-1 pb-2">
                   <span className="shrink-0 text-caption font-bold uppercase tracking-wide text-action">Bagian {sectionIndex + 1}</span>
-                  <InlineInput value={sectionDisplayName(section.key)} ariaLabel={`Nama bagian ${sectionIndex + 1}`} placeholder="Nama bagian" onChange={(value) => renameSection(section.key, value)} className="min-w-0 flex-1 text-h3 font-bold text-ink" />
+                  <InlineInput value={sectionDisplayName(section.key)} ariaLabel={`Nama bagian ${sectionIndex + 1}`} placeholder="Nama bagian" multiline onChange={(value) => renameSection(section.key, value)} className="min-w-0 flex-1 text-h3 font-bold text-ink md:text-h3" />
                   <span className="hidden shrink-0 text-caption text-ink-muted sm:inline">{section.questions.length} pertanyaan</span>
                   <IconButton label="Naikkan bagian" icon={UpIcon} disabled={sectionIndex === 0} onClick={() => moveSection(section.key, -1)} />
                   <IconButton label="Turunkan bagian" icon={DownIcon} disabled={sectionIndex === sections.length - 1} onClick={() => moveSection(section.key, 1)} />
@@ -445,14 +478,14 @@ export function SusunPage({ id }: { id: string }) {
                     <span draggable aria-label={`Seret pertanyaan ${questionIndex + 1}`} onDragStart={() => setDragKey(question.key)} onDragEnd={() => setDragKey(null)} className="mt-1 hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start gap-1 text-body font-bold text-ink">
-                        <span className="pt-2">{questionIndex + 1}.</span>
-                        <InlineInput value={question.label} ariaLabel={`Label pertanyaan ${questionIndex + 1}`} placeholder="Tulis pertanyaan" multiline onChange={(value) => updateQuestion(question.key, { label: value })} className="pt-2 text-body font-bold text-ink" />
-                        {question.required && <span className="pt-2 text-danger">*</span>}
+                        <span>{questionIndex + 1}.</span>
+                        <InlineInput value={question.label} ariaLabel={`Label pertanyaan ${questionIndex + 1}`} placeholder="Tulis pertanyaan" multiline onChange={(value) => updateQuestion(question.key, { label: value })} className="w-auto min-w-0 max-w-full shrink text-body font-bold text-ink md:text-body [field-sizing:content]" />
+                        {question.required && <span className="text-danger">*</span>}
                       </div>
-                      <InlineInput value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" onChange={(value) => updateQuestion(question.key, { hint: value })} className="mb-3 mt-1 text-caption text-ink-muted" />
+                      <InlineInput value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" onChange={(value) => updateQuestion(question.key, { hint: value })} className="mb-3 mt-1 text-caption text-ink-muted md:text-caption" />
                       {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${questionIndex + 1}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
                         <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={(option) => (
-                          <Input value={option.label} aria-label={`Label opsi pertanyaan ${questionIndex + 1}`} onClick={(event) => event.stopPropagation()} onChange={(event) => updateOption(question.key, option.id, { label: event.target.value })} className="h-auto border-0 bg-transparent p-0 text-inherit shadow-none focus-visible:ring-0" />
+                          <InlineOptionInput value={option.label} align={question.type === 'likert' ? 'center' : 'left'} ariaLabel={`Label opsi pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />
                         )} renderOptionSuffix={(option) => isSelected && question.options.length > 2 ? (
                           <button type="button" aria-label="Hapus opsi" className="rounded p-1 text-n400 hover:text-danger" onClick={(event) => { event.stopPropagation(); mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: item.options.filter((candidate) => candidate.key !== option.id) } : item) })); }}><XIcon className="size-3.5" /></button>
                         ) : null} />
