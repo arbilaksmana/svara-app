@@ -33,6 +33,7 @@ import {
   type VersionRow,
 } from '../http.ts';
 import { summaryFor } from '../summary.ts';
+import { allocateQuestionCodes } from '../question-codes.ts';
 import { CONTINUABLE_CLOSE_REASONS, requirePublishableNotice } from './public.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
@@ -243,6 +244,7 @@ async function detailFor(surveyId: string) {
 function parseQuestions(raw: unknown): QuestionInput[] {
   if (!Array.isArray(raw)) fail(422, 'validation_error', 'questions wajib berupa array.');
   if (raw.length > 300) fail(422, 'validation_error', 'Instrumen maksimal 300 pertanyaan.');
+  const allocatedCodes = allocateQuestionCodes(raw);
   return raw.map((item, index) => {
     if (!item || typeof item !== 'object') fail(422, 'validation_error', `Pertanyaan ${index + 1} tidak valid.`);
     const row = item as Record<string, unknown>;
@@ -250,8 +252,7 @@ function parseQuestions(raw: unknown): QuestionInput[] {
     if (!['likert', 'short_text', 'single_choice'].includes(type)) {
       fail(422, 'validation_error', `Tipe pertanyaan ${index + 1} tidak dikenal.`);
     }
-    const codeRaw = typeof row.code === 'string' ? row.code.trim().toUpperCase() : '';
-    const code = codeRaw || `Q${String(index + 1).padStart(2, '0')}`;
+    const code = allocatedCodes[index]!;
     if (code.length > 40 || !/^[\p{L}\p{N}_-]+$/u.test(code)) {
       fail(
         422,

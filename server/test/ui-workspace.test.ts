@@ -16,7 +16,7 @@ import {
   PreviewPage,
 } from '../../src/screens/CreatorCore.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
-import { payloadFor as susunPayloadFor, SusunPage } from '../../src/screens/CreatorSusun.tsx';
+import { payloadFor as susunPayloadFor, SusunPage, versionChipsFor } from '../../src/screens/CreatorSusun.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
@@ -30,6 +30,7 @@ import { safeLoginNext } from '../../src/lib/routes.ts';
 import { countDirtyGrantDrafts, mergeGrantDrafts, newGrantScopeProblem, serverGrantPermissions } from '../../src/lib/grant-drafts.ts';
 import { crossBorderTransferText, effectiveGrantAccess, isCrossOrgGrant } from '../../src/lib/access-insights.ts';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../../src/lib/editor-sync.ts';
+import { createSerialSaver } from '../../src/lib/serial-saver.ts';
 import { absoluteRespondentUrl, parseStoredPublicLinkToken, readPublicLinkToken, rememberPublicLinkToken, resolvePublicLinkTokenLinkId } from '../../src/lib/public-link-token.ts';
 import { publicLinkEffectiveState } from '../../src/lib/public-links.ts';
 import { surveys, versions, questions as fixtureQuestions, options as fixtureOptions } from '../../src/lib/fixtures/surveys.ts';
@@ -651,6 +652,58 @@ test('AUDIT-06: sinkronisasi kode hanya mengisi kode kosong milik pertanyaan pay
     ['q-kosong', 'Q02'],
     ['q-terisi', 'KODE_KETIK'],
   ], 'pertanyaan baru/berpindah tidak tertimpa dan ketikan pengguna dipertahankan');
+});
+
+test('SUSUN-CODE-01: rekonsiliasi kode mengikuti key item meski urutan berubah saat save', () => {
+  const snapshot = [
+    { key: 'q-baru', code: '' },
+    { key: 'q-lama', code: 'Q01' },
+  ];
+  const generated = generatedQuestionCodeMap(
+    snapshot,
+    [{ code: '' }, { code: 'Q01' }],
+    [{ code: 'Q02' }, { code: 'Q01' }],
+  );
+  assert.deepEqual([...generated.entries()], [['q-baru', 'Q02']], 'server memberi kode bebas tanpa menabrak Q01 milik item lama');
+  const reorderedCurrent = [snapshot[1]!, snapshot[0]!];
+  const synced = applyGeneratedQuestionCodes(reorderedCurrent, generated);
+  assert.deepEqual(synced.map((question) => [question.key, question.code]), [
+    ['q-lama', 'Q01'],
+    ['q-baru', 'Q02'],
+  ], 'reorder selama save tidak memindahkan kode ke item lain');
+});
+
+test('SUSUN-SAVE-01: flush save serial menunggu edit yang terjadi selama save aktif', async () => {
+  let latest = 'edit-1';
+  const calls: string[] = [];
+  let releaseFirst!: () => void;
+  const firstGate = new Promise<void>((resolve) => { releaseFirst = resolve; });
+  const saver = createSerialSaver<string>(async (snapshot) => {
+    calls.push(snapshot);
+    if (calls.length === 1) await firstGate;
+  });
+  saver.markDirty();
+  const firstFlush = saver.flush(() => latest);
+  latest = 'edit-2';
+  saver.markDirty();
+  const publishFlush = saver.flush(() => latest);
+  releaseFirst();
+  await Promise.all([firstFlush, publishFlush]);
+  assert.deepEqual(calls, ['edit-1', 'edit-2'], 'edit kedua disimpan dalam antrean yang sama sebelum flush publish selesai');
+  assert.equal(saver.hasUnsaved(), false, 'save pertama tidak boleh menandai edit kedua sebagai tersimpan');
+});
+
+test('SUSUN-CHIP-01: chip versi hanya memasangkan Terbit vN dan Draf vN+1 yang benar-benar ada', () => {
+  assert.deepEqual(versionChipsFor(undefined, { id: 'v1', number: 1, status: 'draft' }), ['Draf v1']);
+  assert.deepEqual(
+    versionChipsFor({ id: 'v1', number: 1, status: 'published' }, { id: 'v2', number: 2, status: 'draft' }),
+    ['Terbit v1', 'Draf v2'],
+  );
+  assert.deepEqual(
+    versionChipsFor({ id: 'v2', number: 2, status: 'published' }, { id: 'v2', number: 2, status: 'published' }),
+    ['Terbit v2'],
+    'versi yang baru diterbitkan tidak boleh tampil ganda sebagai draf dan terbit',
+  );
 });
 
 test('SUSUN-UI-01: kanvas Susun menampilkan status simpan, ghost petunjuk, dan label wajib inline', async (t) => {

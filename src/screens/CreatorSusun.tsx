@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowDown } from 'runeicons-react/icons/ArrowDown';
 import { ArrowUp } from 'runeicons-react/icons/ArrowUp';
 import { Check } from 'runeicons-react/icons/Check';
@@ -27,10 +27,12 @@ import { QuestionChoiceOptions, QuestionHint, RequiredMark, SurveySectionHeader,
 import { editorVersionFor, findSurvey, optionsFor, questionsFor, publishedVersionFor } from '../lib/fixtures/surveys';
 import { ROUTES } from '../lib/routes';
 import { ApiError, previewSurveyChange, type SurveyPayload } from '../lib/api';
-import { archiveSurvey, canManageAs, closeVersion, duplicateVersion, publishVersion, saveDraft, useStore } from '../lib/store';
+import { archiveSurvey, canManageAs, closeVersion, duplicateVersion, publishVersion, saveDraftWithDetail, useStore } from '../lib/store';
 import { absoluteRespondentUrl, rememberPublicLinkToken } from '../lib/public-link-token';
+import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../lib/editor-sync';
+import { createSerialSaver } from '../lib/serial-saver';
 import { cn } from '../lib/utils';
-import type { QuestionType } from '../lib/types';
+import type { QuestionType, SurveyVersion } from '../lib/types';
 
 const EyeIcon = withIconClass(Eye);
 const PlusIcon = withIconClass(Plus);
@@ -63,6 +65,15 @@ interface EditQuestion {
 }
 interface EditDraft { title: string; purpose: string; object_label: string; instructions: string; questions: EditQuestion[] }
 type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'conflict';
+
+type VersionChipVersion = Pick<SurveyVersion, 'id' | 'number' | 'status'>;
+
+export function versionChipsFor(published: VersionChipVersion | null | undefined, editor: VersionChipVersion | null | undefined): string[] {
+  const chips: string[] = [];
+  if (published?.status === 'published') chips.push(`Terbit v${published.number}`);
+  if (editor?.status === 'draft' && editor.id !== published?.id) chips.push(`Draf v${editor.number}`);
+  return chips;
+}
 
 let keySequence = 0;
 function nextKey(prefix: string) {
@@ -274,13 +285,32 @@ export function SusunPage({ id }: { id: string }) {
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dragSectionKey, setDragSectionKey] = useState<string | null>(null);
   const draftRef = useRef(draft);
-  const savingRef = useRef(false);
-  const pendingRef = useRef(false);
   const baseUpdatedAtRef = useRef<string | null>(survey?.updated_at ?? null);
   draftRef.current = draft;
+  const setDraftSynced = useCallback((recipe: (current: EditDraft) => EditDraft) => {
+    const next = recipe(draftRef.current);
+    draftRef.current = next;
+    setDraft(next);
+  }, []);
+
+  const saver = useMemo(() => createSerialSaver<EditDraft>(async (snapshot) => {
+    const payload = payloadFor(snapshot, baseUpdatedAtRef.current);
+    const { detail } = await saveDraftWithDetail(id, payload);
+    baseUpdatedAtRef.current = detail.survey.updated_at ?? baseUpdatedAtRef.current;
+    const targetVersion = detail.versions.find((version) => version.status === 'draft')
+      ?? detail.versions.find((version) => version.id === detail.survey.current_version_id);
+    const serverQuestions = detail.questions
+      .filter((question) => question.version_id === targetVersion?.id)
+      .sort((a, b) => a.order - b.order);
+    const generatedCodes = generatedQuestionCodeMap(snapshot.questions, payload.questions, serverQuestions);
+    if (generatedCodes.size > 0) {
+      setDraftSynced((current) => ({ ...current, questions: applyGeneratedQuestionCodes(current.questions, generatedCodes) }));
+    }
+  }), [id, setDraftSynced]);
 
   const mutate = (recipe: (current: EditDraft) => EditDraft) => {
-    setDraft((current) => recipe(current));
+    saver.markDirty();
+    setDraftSynced(recipe);
     setSaveState('dirty');
     setSaveMessage(null);
   };
@@ -296,14 +326,15 @@ export function SusunPage({ id }: { id: string }) {
     } : question),
   }));
 
-  const persist = useCallback(async () => {
-    if (savingRef.current) { pendingRef.current = true; return; }
-    savingRef.current = true;
+  const persist = useCallback(async (): Promise<boolean> => {
     setSaveState('saving');
     try {
-      await saveDraft(id, payloadFor(draftRef.current, baseUpdatedAtRef.current));
+      await saver.flush(() => draftRef.current);
+      if (saver.hasUnsaved()) return false;
       baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current;
       setSaveState('saved');
+      setSaveMessage(null);
+      return true;
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
         setSaveState('conflict');
@@ -312,14 +343,9 @@ export function SusunPage({ id }: { id: string }) {
         setSaveState('error');
         setSaveMessage(error instanceof Error ? error.message : 'Draf gagal disimpan.');
       }
-    } finally {
-      savingRef.current = false;
-      if (pendingRef.current) {
-        pendingRef.current = false;
-        void persist();
-      }
+      return false;
     }
-  }, [id]);
+  }, [id, saver]);
 
   useEffect(() => {
     if (!canManage || saveState !== 'dirty') return;
@@ -336,17 +362,27 @@ export function SusunPage({ id }: { id: string }) {
       const preview = await previewSurveyChange(id, payloadFor(draft, baseUpdatedAtRef.current));
       setPublishInfo({ errors, affected: preview.instrumentChange.affectedResponses, changed: preview.instrumentChange.changed });
     } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        setPublishInfo({ errors: [error.message], affected: 0, changed: false });
+        return;
+      }
       const details = error instanceof ApiError ? error.details as { errors?: unknown[] } | undefined : undefined;
       const serverErrors = Array.isArray(details?.errors) ? details.errors.map(String) : [];
-      setPublishInfo({ errors: [...errors, ...serverErrors], affected: 0, changed: false });
+      const fallback = error instanceof Error ? error.message : 'Pratinjau penerbitan gagal dimuat.';
+      setPublishInfo({ errors: [...errors, ...serverErrors, ...(serverErrors.length ? [] : [fallback])], affected: 0, changed: false });
     }
   }
 
   async function doPublish() {
-    if (saveState === 'dirty') await persist();
+    const saved = await persist();
+    if (!saved) {
+      notify('Simpan draf terlebih dahulu sebelum menerbitkan.', 'danger');
+      return;
+    }
     setPublishing(true);
     try {
       const token = await publishVersion(id);
+      baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current;
       if (token) rememberPublicLinkToken(id, token);
       setPublishToken(token ?? '');
       notify('Versi baru berhasil diterbitkan.');
@@ -363,7 +399,7 @@ export function SusunPage({ id }: { id: string }) {
   const published = publishedVersionFor(id);
   const sections = groupQuestionsBySection(draft.questions);
   const sectionKeys = sections.map((section) => section.key);
-  const versionChips = [saveState !== 'idle' ? `Draf v${editorVersionFor(id)?.number ?? 1}` : null, published ? `Terbit v${published.number}` : 'Draf'].filter(Boolean) as string[];
+  const versionChips = versionChipsFor(published, editorVersionFor(id));
   const saveText = saveState === 'saving' ? 'Menyimpan…' : saveState === 'dirty' ? 'Belum disimpan' : saveState === 'conflict' ? 'Konflik' : saveState === 'error' ? 'Gagal menyimpan' : 'Tersimpan';
   const saveDotClass = saveState === 'saving' || saveState === 'dirty' ? 'bg-action-subtle' : saveState === 'conflict' || saveState === 'error' ? 'bg-danger' : 'bg-success';
 
@@ -537,7 +573,7 @@ export function SusunPage({ id }: { id: string }) {
                               <IconButton label="Duplikat pertanyaan" icon={CopyIcon} onClick={() => duplicateQuestion(question.key)} />
                               <IconButton label="Hapus pertanyaan" icon={TrashIcon} danger onClick={() => deleteQuestion(question.key)} />
                             </div>
-                            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-body-sm text-ink"><input type="checkbox" checked={question.required} onChange={(event) => updateQuestion(question.key, { required: event.target.checked })} className="peer sr-only" /><span className="relative h-6 w-11 rounded-full bg-n300 transition peer-checked:bg-action after:absolute after:left-1 after:top-1 after:size-4 after:rounded-full after:bg-white after:transition peer-checked:after:translate-x-5" />Wajib dijawab</label>
+                            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-body-sm text-ink"><input type="checkbox" checked={question.required} onChange={(event) => updateQuestion(question.key, { required: event.target.checked })} className="peer sr-only" /><span className="relative h-6 w-11 rounded-full bg-n200 transition peer-checked:bg-action peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring/50 after:absolute after:left-1 after:top-1 after:size-4 after:rounded-full after:bg-white after:transition peer-checked:after:translate-x-5" />Wajib dijawab</label>
                           </div>
                         </div>
                       )}
