@@ -219,7 +219,7 @@ export function SurveyWorkspaceChrome({
   saveState = 'saved',
   persist,
   getBaseUpdatedAt,
-  onPublished,
+  onServerChange,
 }: {
   id: string;
   activeTab?: SurveyWorkspaceTab;
@@ -228,7 +228,7 @@ export function SurveyWorkspaceChrome({
   saveState?: SaveState;
   persist?: () => Promise<boolean>;
   getBaseUpdatedAt?: () => string | null;
-  onPublished?: () => void;
+  onServerChange?: () => void;
 }) {
   const { revision, session } = useStore();
   void revision;
@@ -285,7 +285,7 @@ export function SurveyWorkspaceChrome({
       const token = await publishVersion(id);
       if (token) rememberPublicLinkToken(id, token);
       setPublishToken(token ?? '');
-      onPublished?.();
+      onServerChange?.();
       notify('Versi baru berhasil diterbitkan.');
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Versi gagal diterbitkan.', 'danger');
@@ -305,6 +305,7 @@ export function SurveyWorkspaceChrome({
         await archiveSurvey(id);
         notify('Survei berhasil diarsipkan.');
       }
+      onServerChange?.();
       setSurveyAction(null);
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Aksi survei gagal dijalankan.', 'danger');

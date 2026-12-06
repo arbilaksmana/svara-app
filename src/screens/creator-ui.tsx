@@ -30,6 +30,7 @@ export function CreatorFormDialog({
   title,
   description,
   onClose,
+  onCloseAutoFocus,
   children,
   className,
 }: {
@@ -37,12 +38,13 @@ export function CreatorFormDialog({
   title: string;
   description: ReactNode;
   onClose: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
   children: ReactNode;
   className?: string;
 }) {
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className={cn('max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain sm:max-w-lg', className)}>
+      <DialogContent onCloseAutoFocus={onCloseAutoFocus} className={cn('max-h-[calc(100dvh-2rem)] overflow-y-auto overscroll-contain sm:max-w-lg', className)}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           <DialogDescription>{description}</DialogDescription>
@@ -63,6 +65,7 @@ export function CreatorConfirmDialog({
   busy = false,
   onConfirm,
   onClose,
+  onCloseAutoFocus,
   children,
 }: {
   open: boolean;
@@ -74,10 +77,11 @@ export function CreatorConfirmDialog({
   busy?: boolean;
   onConfirm: () => void;
   onClose: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
   children?: ReactNode;
 }) {
   return (
-    <CreatorFormDialog open={open} title={title} description={detail} onClose={() => { if (!busy) onClose(); }}>
+    <CreatorFormDialog open={open} title={title} description={detail} onClose={() => { if (!busy) onClose(); }} onCloseAutoFocus={onCloseAutoFocus}>
       {children}
       <DialogFooter>
         <BusyButton type="button" variant="outline" onClick={onClose} disabled={busy}>

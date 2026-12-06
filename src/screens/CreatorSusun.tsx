@@ -10,7 +10,8 @@ import { Trash2 } from 'runeicons-react/icons/Trash2';
 import { X } from 'runeicons-react/icons/X';
 import { Shell } from '../components/Shell';
 import { withIconClass } from '../components/rune-icon';
-import { CreatorBanner, CreatorButton, CreatorConfirmDialog } from './creator-ui';
+import { CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog } from './creator-ui';
+import { ROUTES } from '../lib/routes';
 import { MissingSurvey } from './CreatorCore';
 import { Input } from '../components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
@@ -59,6 +60,12 @@ function nextKey(prefix: string) {
 
 export function withPositionalValues<T extends { value: number | null }>(options: T[]): T[] {
   return options.map((option, index) => ({ ...option, value: index + 1 }));
+}
+
+export function deleteFocusTarget(questionKeys: string[], deletedKeys: string[]): string {
+  const first = questionKeys.findIndex((key) => deletedKeys.includes(key));
+  const remaining = questionKeys.filter((key) => !deletedKeys.includes(key));
+  return (first >= 0 ? remaining[first] ?? remaining[first - 1] : undefined) ?? 'empty';
 }
 
 export function typeChangeDropsOptions(question: EditQuestion, type: QuestionType): boolean {
@@ -171,6 +178,7 @@ export function SusunPage({ id }: { id: string }) {
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dragSectionKey, setDragSectionKey] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  const focusAfterConfirmRef = useRef<string | null>(null);
   const draftRef = useRef(draft);
   const baseUpdatedAtRef = useRef<string | null>(survey?.updated_at ?? null);
   draftRef.current = draft;
@@ -325,6 +333,7 @@ export function SusunPage({ id }: { id: string }) {
     if (!pendingConfirm) return;
     if (pendingConfirm.kind === 'question') {
       const { key } = pendingConfirm;
+      focusAfterConfirmRef.current = deleteFocusTarget(draft.questions.map((question) => question.key), [key]);
       mutate((current) => ({ ...current, questions: current.questions.filter((question) => question.key !== key) }));
       if (selectedKey === key) setSelectedKey(null);
       setPendingConfirm(null);
@@ -338,6 +347,7 @@ export function SusunPage({ id }: { id: string }) {
     }
     if (pendingConfirm.kind === 'section') {
       const { key } = pendingConfirm;
+      focusAfterConfirmRef.current = deleteFocusTarget(draft.questions.map((question) => question.key), draft.questions.filter((question) => question.section === key).map((question) => question.key));
       mutate((current) => ({ ...current, questions: current.questions.filter((question) => question.section !== key) }));
       if (selectedKey && draft.questions.find((question) => question.key === selectedKey)?.section === key) setSelectedKey(null);
       setPendingConfirm(null);
@@ -354,10 +364,18 @@ export function SusunPage({ id }: { id: string }) {
         saveState={saveState}
         persist={persist}
         getBaseUpdatedAt={() => baseUpdatedAtRef.current}
-        onPublished={() => { baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current; }}
+        onServerChange={() => { baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current; }}
         onTitleChange={(value) => mutate((current) => ({ ...current, title: value }))}
       />
       {saveMessage && <div className="mt-4"><CreatorBanner tone={saveState === 'conflict' ? 'warning' : 'danger'} title={saveState === 'conflict' ? 'Perubahan belum disimpan' : 'Penyimpanan gagal'}>{saveMessage}{saveState === 'conflict' && <div className="mt-2"><CreatorButton variant="secondary" onClick={() => window.location.reload()}>Muat ulang</CreatorButton></div>}</CreatorBanner></div>}
+      {survey.status === 'archived' && (
+        <div className="mt-4">
+          <CreatorBanner tone="warning" title="Survei diarsipkan">
+            Survei tidak menerima jawaban. Mengubah pertanyaan membuat draf baru dan mengeluarkannya dari arsip.
+            <div className="mt-2"><CreatorActionLink to={ROUTES.creatorHistory(id)} variant="secondary">Pulihkan di Riwayat versi</CreatorActionLink></div>
+          </CreatorBanner>
+        </div>
+      )}
 
       <main className="mx-auto mt-5 flex w-full max-w-[720px] flex-col gap-5 pb-6">
         <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
@@ -386,7 +404,7 @@ export function SusunPage({ id }: { id: string }) {
               const questionIndex = draft.questions.findIndex((item) => item.key === question.key);
               const isSelected = selectedKey === question.key;
               return (
-                <article key={question.key} onClick={() => setSelectedKey(question.key)} onDragOver={(event) => { if (dragKey) event.preventDefault(); }} onDrop={() => {
+                <article key={question.key} data-question-key={question.key} onClick={() => setSelectedKey(question.key)} onDragOver={(event) => { if (dragKey) event.preventDefault(); }} onDrop={() => {
                   if (!dragKey || dragKey === question.key) return;
                   mutate((current) => {
                     const from = current.questions.findIndex((item) => item.key === dragKey);
@@ -455,7 +473,7 @@ export function SusunPage({ id }: { id: string }) {
           </section>
         ))}
         {draft.questions.length === 0 ? (
-          <div className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-n200 bg-n50 p-6 text-center">
+          <div data-susun-empty className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-n200 bg-n50 p-6 text-center">
             <p className="text-body font-bold text-ink">Mulai dengan pertanyaan pertama</p>
             <div className="flex flex-wrap justify-center gap-2">
               {TYPE_OPTIONS.map((type) => <CreatorButton key={type.value} variant="secondary" className="min-h-10 px-3" onClick={() => addQuestion('Bagian 1', type.value)}><PlusIcon className="size-4" /> {type.label}</CreatorButton>)}
@@ -478,6 +496,17 @@ export function SusunPage({ id }: { id: string }) {
             : `${pendingConfirm?.count ?? 0} pertanyaan di bagian ini akan dihapus dari draf. Perubahan tersimpan otomatis.`}
         confirmLabel={pendingConfirm?.kind === 'question' ? 'Hapus pertanyaan' : pendingConfirm?.kind === 'type' ? 'Ganti ke isian' : 'Hapus bagian'}
         onClose={() => setPendingConfirm(null)}
+        onCloseAutoFocus={(event) => {
+          const target = focusAfterConfirmRef.current;
+          focusAfterConfirmRef.current = null;
+          if (!target) return;
+          const element = target === 'empty'
+            ? document.querySelector<HTMLElement>('[data-susun-empty] button')
+            : document.querySelector<HTMLElement>(`[data-question-key="${target}"] textarea[aria-label^="Label pertanyaan"]`);
+          if (!element) return;
+          event.preventDefault();
+          element.focus();
+        }}
         onConfirm={() => void confirmPendingAction()}
       />
 

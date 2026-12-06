@@ -8,6 +8,7 @@ import { CreatorListPage, EditorPage, PublishPage } from '../../src/screens/Crea
 import { SurveyWorkspaceTabs } from '../../src/screens/creator-workspace.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage } from '../../src/screens/CreatorData.tsx';
 import { OrgSurveysPage } from '../../src/screens/OrgSurveys.tsx';
+import { SusunPage } from '../../src/screens/CreatorSusun.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import * as store from '../../src/lib/store.ts';
 import type { BootstrapData } from '../../src/lib/api.ts';
@@ -151,6 +152,7 @@ test('ORS-02a: org_admin organisasi X mendapat tombol kelola di survei organisas
   assert.doesNotMatch(orgRow, /Diberikan akses/);
   assertManages(IN_ORG_X.id);
   for (const screen of [
+    render(createElement(SusunPage, { id: IN_ORG_X.id })),
     render(createElement(EditorPage, { id: IN_ORG_X.id })),
     render(createElement(PublishPage, { id: IN_ORG_X.id })),
     render(createElement(SharePage, { id: IN_ORG_X.id })),

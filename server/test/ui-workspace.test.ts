@@ -16,7 +16,7 @@ import {
   PreviewPage,
 } from '../../src/screens/CreatorCore.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
-import { payloadFor as susunPayloadFor, SusunPage, typeChangeDropsOptions, versionChipsFor, withPositionalValues, withQuestionType } from '../../src/screens/CreatorSusun.tsx';
+import { deleteFocusTarget, payloadFor as susunPayloadFor, SusunPage, typeChangeDropsOptions, versionChipsFor, withPositionalValues, withQuestionType } from '../../src/screens/CreatorSusun.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
@@ -827,6 +827,27 @@ test('SUSUN-UI-05: survei tanpa pertanyaan menawarkan tipe pertanyaan pertama', 
   assert.match(html, /Mulai dengan pertanyaan pertama/);
   for (const label of ['Skala', 'Pilihan', 'Isian']) assert.match(html, new RegExp(`</svg></span> ${label}</button>`));
   assert.doesNotMatch(html, /Tambah bagian/, 'tambah bagian baru muncul setelah ada pertanyaan');
+});
+
+test('SUSUN-UI-06: fokus sesudah hapus pindah ke pertanyaan tetangga, atau ke awal survei kosong', () => {
+  const keys = ['a', 'b', 'c', 'd'];
+  assert.equal(deleteFocusTarget(keys, ['b']), 'c');
+  assert.equal(deleteFocusTarget(keys, ['d']), 'c');
+  assert.equal(deleteFocusTarget(keys, ['b', 'c']), 'd');
+  assert.equal(deleteFocusTarget(keys, ['c', 'd']), 'b');
+  assert.equal(deleteFocusTarget(['a'], ['a']), 'empty');
+});
+
+test('SUSUN-UI-07: survei arsip di Susun menjelaskan akibat mengedit dan jalan memulihkan', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [{ ...susunFixture.survey, owner_id: OWNER.id, status: 'archived' as const }],
+    versions: susunFixture.versions.map((item) => ({ ...item, question_ids: [...item.question_ids] })),
+    questions: susunFixture.questions.map((item) => ({ ...item, option_ids: [...item.option_ids] })),
+    options: susunFixture.options.map((item) => ({ ...item })),
+  });
+  const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
+  assert.match(html, /Survei diarsipkan/);
+  assert.match(html, /href="\/creator\/surveys\/s_demo1\/history"/);
 });
 
 test('SUSUN-EXPORT-01: payload UI Susun tidak lagi mengisi group_code', () => {
