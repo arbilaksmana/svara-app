@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import type { Server } from 'node:http';
 import { after, before, beforeEach, test } from 'node:test';
@@ -371,4 +372,86 @@ test('GRACE-08: consent yang tercatat sesudah versi digantikan tidak memenuhi sy
   assert.equal(submitted.status, 409, submitted.text);
   assert.equal(submitted.json.code, 'submission_closed');
   assert.equal(detailReason(submitted), 'superseded');
+});
+
+test('VIS-01: org_admin melihat survei personal miliknya dan survei grant aktif di daftar serta bootstrap', async () => {
+  const orgAdmin = await session('orgadmin@svara.local');
+  const creator = await session('creator.a@svara.local');
+  const ownCreated = await data<{ survey: { id: string } }>(creator, '/surveys', 'POST', {
+    title: 'Survei personal org admin',
+    owner_scope: 'individual',
+  });
+  const own = { survey: { id: ownCreated.survey.id } };
+  // org_admin tidak boleh membuat survei lewat API, tetapi dapat menjadi pemilik lewat riwayat
+  // promosi/perpindahan peran. Skenario itulah yang harus tetap terlihat.
+  await run('UPDATE surveys SET owner_id = ? WHERE id = ?', 'u_orgadmin', own.survey.id);
+  const granted = await data<{ survey: { id: string } }>(creator, '/surveys', 'POST', {
+    title: 'Survei personal creator untuk grant org admin',
+    owner_scope: 'individual',
+  });
+  await run(
+    `INSERT INTO access_grants (id, account_id, survey_id, can_read_individual, can_export, can_read_free_text, purpose, expires_at, granted_by)
+     VALUES (?, ?, ?, 1, 1, 1, ?, NULL, ?)`,
+    `g_vis_${Date.now()}`,
+    'u_orgadmin',
+    granted.survey.id,
+    'uji visibilitas org admin',
+    'u_admin',
+  );
+
+  const listed = await data<Array<{ id: string }>>(orgAdmin, '/surveys');
+  assert.ok(listed.some((survey) => survey.id === own.survey.id), 'survei personal org_admin tidak hilang dari GET /surveys');
+  assert.ok(listed.some((survey) => survey.id === granted.survey.id), 'survei grant aktif org_admin tidak hilang dari GET /surveys');
+  const bootstrap = await data<{ surveys: Array<{ id: string }> }>(orgAdmin, '/bootstrap');
+  assert.ok(bootstrap.surveys.some((survey) => survey.id === own.survey.id), 'survei personal org_admin tidak hilang dari bootstrap');
+  assert.ok(bootstrap.surveys.some((survey) => survey.id === granted.survey.id), 'survei grant aktif org_admin tidak hilang dari bootstrap');
+});
+
+test('VIS-02: pemilik yang keluar organisasi tidak lagi melihat survei organisasi lama tanpa grant', async () => {
+  const creator = await session('creator.a@svara.local');
+  const survey = await createPublished(creator, 'Survei organisasi alumni', [choice('Q1', 'Pertanyaan alumni.')]);
+  await run('UPDATE accounts SET organization_id = NULL WHERE id = ?', 'u_creator_a');
+  try {
+    const listed = await data<Array<{ id: string }>>(creator, '/surveys');
+    assert.equal(listed.some((item) => item.id === survey.id), false, 'survei organisasi lama tidak boleh tampil hanya karena owner_id');
+    const bootstrap = await data<{ surveys: Array<{ id: string }> }>(creator, '/bootstrap');
+    assert.equal(bootstrap.surveys.some((item) => item.id === survey.id), false, 'bootstrap mengikuti batas BR-11');
+
+    await run(
+      `INSERT INTO access_grants (id, account_id, survey_id, can_read_individual, can_export, can_read_free_text, purpose, expires_at, granted_by)
+       VALUES (?, ?, ?, 1, 0, 0, ?, NULL, ?)`,
+      `g_alumni_${Date.now()}`,
+      'u_creator_a',
+      survey.id,
+      'akses baca alumni yang disetujui',
+      'u_admin',
+    );
+    const withGrant = await data<Array<{ id: string }>>(creator, '/surveys');
+    assert.ok(withGrant.some((item) => item.id === survey.id), 'grant aktif tetap memberi visibilitas meski bukan pengelola');
+  } finally {
+    await run('UPDATE accounts SET organization_id = ? WHERE id = ?', 'org_smk', 'u_creator_a');
+  }
+});
+
+test('RACE-01: dua cetak ulang token paralel menyisakan token aktif yang sama dengan respons terakhir', async () => {
+  const creator = await session('creator.a@svara.local');
+  const survey = await createPublished(creator, 'Survei balapan rotasi token', [choice('Q1', 'Pertanyaan rotasi paralel.')]);
+  const completed: Result[] = [];
+  const [first, second] = await Promise.all([
+    request(`/surveys/${survey.id}/public-link/token`, 'POST', undefined, { Cookie: creator }).then((result) => (completed.push(result), result)),
+    request(`/surveys/${survey.id}/public-link/token`, 'POST', undefined, { Cookie: creator }).then((result) => (completed.push(result), result)),
+  ]);
+  assert.equal(first.status, 201, first.text);
+  assert.equal(second.status, 201, second.text);
+  assert.equal(completed.length, 2);
+  const tokens = completed.map((result) => (result.json.data as { token: string }).token);
+  assert.notEqual(tokens[0], tokens[1], 'dua rotasi tidak boleh mengembalikan token yang sama');
+  const active = await get<{ token_hash: string }>(
+    `SELECT token_hash FROM public_links WHERE survey_id = ? AND status = 'active' ORDER BY created_at DESC, id DESC LIMIT 1`,
+    survey.id,
+  );
+  assert.ok(active);
+  const activeHashes = tokens.map((token) => createHash('sha256').update(token).digest('hex'));
+  assert.ok(activeHashes.includes(active!.token_hash), 'token aktif harus menjadi salah satu token yang dikembalikan');
+  assert.equal(active!.token_hash, activeHashes[1], 'token dari permintaan yang menang terakhir adalah satu-satunya token aktif');
 });

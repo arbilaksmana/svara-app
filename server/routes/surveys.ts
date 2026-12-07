@@ -1116,6 +1116,9 @@ surveysRouter.post('/surveys/:id/public-link/token', async (req: AuthedRequest, 
     const latestVersionId = latest.id;
     const token = `pl_${randomBytes(12).toString('base64url')}`;
     const linkId = await withTx(async () => {
+      // Serialkan semua cetak ulang untuk survei ini. Tanpa kunci baris survei, dua transaksi dapat
+      // membaca baris target yang sama lalu menimpa token dalam urutan yang tidak sama dengan respons.
+      await get('SELECT id FROM surveys WHERE id = ? FOR NO KEY UPDATE', survey.id);
       const rotatedId = await rotateLatestPublicLink();
       // Cetak ulang mematikan semua tautan umum lain survei ini, termasuk tautan versi lama yang
       // masih dilayani ulang ke versi terbaru: cetak ulang dipakai bila tautan bocor.
