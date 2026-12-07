@@ -155,7 +155,7 @@ test('AUDIT-H2-01: ganti tautan memakai baris kanonik versi terbaru tanpa bentro
   assert.equal(afterRows[0]!.version_id, second.version.id);
   assert.equal(afterRows[0]!.closed_reason, null);
   const detailAfter = await detail(creator, survey.id);
-  assert.equal(detailAfter.publicLinks.filter((link) => link.survey_id === survey.id).length, 1, 'detail hanya mengirim tautan kanonik');
+  assert.equal(detailAfter.publicLinks.length, 1, 'detail hanya mengirim tautan kanonik');
   assert.equal(
     detailAfter.publicLinks.find((link) => link.version_id === second.version.id)?.closed_reason,
     null,
