@@ -13,7 +13,8 @@ process.env.SURVEY_IMAGES_DIR = 'server/test/.tmp-survey-images';
 const { app } = await import('../app.ts');
 const { seedDemoIfEmpty } = await import('../seed-data.ts');
 const { sanitizeRichTextInput, stripRichText } = await import('../rich-text.ts');
-const { inspectSurveyImage } = await import('../survey-images.ts');
+const { inspectSurveyImage, validateImageUpload } = await import('../survey-images.ts');
+const { respondentQuestionSignature } = await import('../routes/public.ts');
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/Q842iQAAAABJRU5ErkJggg==','base64');
 let server: Server | undefined;
@@ -44,9 +45,27 @@ test('sanitasi allowlist menolak XSS dan strip ekspor menghasilkan teks polos',(
   assert.equal(stripRichText('<p>Satu</p><ul><li>dua</li></ul>'),'Satu\n\ndua');
 });
 
-test('magic bytes dan dimensi PNG diverifikasi dari isi, bukan nama/MIME klaim',()=>{
+test('magic bytes dan dimensi keempat jenis diverifikasi dari isi, bukan nama/MIME klaim',()=>{
   assert.deepEqual(inspectSurveyImage(PNG),{mimeType:'image/png',width:1,height:1});
+  const gif=Buffer.concat([Buffer.from('GIF89a','ascii'),Buffer.from([1,0,1,0,0,0,0])]);
+  assert.deepEqual(inspectSurveyImage(gif),{mimeType:'image/gif',width:1,height:1});
+  const jpeg=Buffer.from([0xff,0xd8,0xff,0xc0,0x00,0x11,0x08,0x00,0x01,0x00,0x01,0x01,0x01,0x11,0x00,0,0,0,0,0,0,0xff,0xd9]);
+  assert.deepEqual(inspectSurveyImage(jpeg),{mimeType:'image/jpeg',width:1,height:1});
+  const webp=Buffer.alloc(30); webp.write('RIFF',0,'ascii'); webp.write('WEBPVP8X',8,'ascii'); webp[24]=0;webp[27]=0;
+  assert.deepEqual(inspectSurveyImage(webp),{mimeType:'image/webp',width:1,height:1});
   assert.equal(inspectSurveyImage(Buffer.from('not an image')),null);
+  assert.throws(()=>validateImageUpload(Buffer.alloc(5*1024*1024+1,1)),(error)=>typeof error==='object'&&error!==null&&(error as {status?:number}).status===422);
+});
+
+
+
+test('signature responden berubah untuk format hint dan metadata gambar tanpa mengubah kode',()=>{
+  const question={id:'q1',version_id:'v1',code:'Q01',ord:1,type:'short_text',required:1,section:'Bagian 1',section_key:'sec',label:'Label',hint:'<p>Petunjuk</p>',group_code:null,dimension_code:null,direction:null};
+  const image={id:'img1',survey_id:'s1',version_id:'v1',owner_type:'question',owner_key:'Q01',storage_key:'survey-images/img1.png',mime_type:'image/png',size_bytes:1,width:1,height:1,alt_text:null,sha256:'a',created_at:'',updated_at:''};
+  const base=respondentQuestionSignature(question as never,[],[image as never]);
+  assert.notEqual(respondentQuestionSignature({...question,hint:'<p>Petunjuk <strong>tebal</strong></p>'} as never,[],[image as never]),base);
+  assert.notEqual(respondentQuestionSignature(question as never,[],[{...image,alt_text:'Alt'} as never]),base);
+  assert.notEqual(respondentQuestionSignature(question as never,[],[]),base);
 });
 
 test('unggah, otorisasi, salin duplikat/pulihkan, dan penguncian versi gambar',async()=>{

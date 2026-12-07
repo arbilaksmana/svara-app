@@ -245,7 +245,7 @@ async function publicQuestions(versionId: string): Promise<{ questions: PublicQu
   return { questions, options, images: imageRows.map(publicImageShape) };
 }
 
-function respondentQuestionSignature(question: QuestionRow, options: OptionRow[], images: SurveyImageRow[]): string {
+export function respondentQuestionSignature(question: QuestionRow, options: OptionRow[], images: SurveyImageRow[]): string {
   return JSON.stringify([
     question.type,
     question.label,

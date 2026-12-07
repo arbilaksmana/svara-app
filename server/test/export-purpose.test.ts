@@ -43,7 +43,7 @@ before(async () => {
   );
   await run("UPDATE surveys SET current_version_id = 'v_kp03_1' WHERE id = 's_kp03'");
   await run(
-    "INSERT INTO questions (id, version_id, code, ord, type, required, section, label) VALUES ('q_kp03', 'v_kp03_1', 'AD01', 1, 'likert', 1, 'Bagian 1', 'Saya puas')",
+    "INSERT INTO questions (id, version_id, code, ord, type, required, section, section_key, label) VALUES ('q_kp03', 'v_kp03_1', 'AD01', 1, 'likert', 1, 'Bagian 1', 'sec_kp03', 'Saya puas')",
   );
   server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
     env: { ...process.env, PORT, DATABASE_URL: databaseUrl, NODE_ENV: 'test' },
