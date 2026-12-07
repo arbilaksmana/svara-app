@@ -77,7 +77,8 @@ interface OptionDbRow {
 
 interface OptionInput {
   label: string;
-  value: number;
+  /** Null hanya untuk data instrumen lama; input API baru tetap memakai fallback posisional. */
+  value: number | null;
 }
 
 interface QuestionInput {
@@ -345,11 +346,12 @@ function validateForPublish(title: string, purpose: string, questions: QuestionI
     const values = new Set<number>();
     const labels = new Set<string>();
     let duplicateOptionLabel = false;
-    for (const option of question.options) {
+    for (const [optionIndex, option] of question.options.entries()) {
       if (!option.label.trim()) errors.push(`Label opsi pada ${question.code} wajib diisi.`);
-      if (!Number.isFinite(option.value)) errors.push(`Nilai opsi pada ${question.code} tidak valid.`);
-      if (values.has(option.value)) errors.push(`Nilai opsi ${option.value} duplikat pada ${question.code}.`);
-      values.add(option.value);
+      const effectiveValue = option.value ?? optionIndex + 1;
+      if (!Number.isFinite(effectiveValue)) errors.push(`Nilai opsi pada ${question.code} tidak valid.`);
+      if (values.has(effectiveValue)) errors.push(`Nilai opsi ${effectiveValue} duplikat pada ${question.code}.`);
+      values.add(effectiveValue);
       const normalizedLabel = option.label.trim().toLowerCase();
       if (normalizedLabel) {
         if (labels.has(normalizedLabel)) duplicateOptionLabel = true;
@@ -733,7 +735,7 @@ surveysRouter.post('/surveys/:id/duplicate', async (req: AuthedRequest, res: Res
           group_code: question.group_code,
           dimension_code: question.dimension_code,
           direction: question.direction,
-          options: (await optionRows(question.id)).map((option) => ({ label: option.label, value: option.value ?? 0 })),
+          options: (await optionRows(question.id)).map((option) => ({ label: option.label, value: option.value })),
         });
       }
       await writeDraftQuestions(draft.id, copies);
@@ -795,7 +797,7 @@ surveysRouter.post('/surveys/:id/publish', async (req: AuthedRequest, res: Respo
           group_code: question.group_code,
           dimension_code: question.dimension_code,
           direction: question.direction,
-          options: (await optionRows(question.id)).map((option) => ({ label: option.label, value: option.value ?? 0 })),
+          options: (await optionRows(question.id)).map((option) => ({ label: option.label, value: option.value })),
         });
       }
       const errors = validateForPublish(survey.title, survey.purpose, questions);

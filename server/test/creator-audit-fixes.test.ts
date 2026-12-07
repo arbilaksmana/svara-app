@@ -5,7 +5,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import type { QuestionPayload, SurveyPayload } from '../../src/lib/api.ts';
 import { app } from '../app.ts';
 import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
-import { all } from '../db.ts';
+import { all, run } from '../db.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
 import { resetRateLimits } from '../security.ts';
 
@@ -24,7 +24,7 @@ interface SurveyDetailData {
   survey: { id: string; status: string; consent_required: string; current_version_id: string | null };
   versions: Array<{ id: string; number: number; status: string }>;
   publicLinks: Array<{ id: string; version_id: string; closed_reason: string | null }>;
-  questions: Array<{ code: string; label: string; version_id: string; order: number }>;
+  questions: Array<{ id: string; code: string; label: string; version_id: string; order: number; options?: Array<{ label: string; value: number | null }> }>;
 }
 
 let server: Server;
@@ -203,6 +203,26 @@ test('SUSUN-CODE-01: kode item tetap melekat pada item yang sama lintas insert d
   assert.equal(finalCodes.get('Label lama.'), 'Q01');
   assert.equal(finalCodes.get('Pertanyaan baru disisipkan.'), 'Q02');
   assert.equal(new Set(finalCodes.values()).size, 3, 'insert/reorder tidak boleh menimbulkan tabrakan Qnn');
+});
+
+test('GAP-5: duplikat mempertahankan nilai opsi NULL dan salinannya tetap dapat terbit', async () => {
+  const creator = await session('creator.a@svara.local');
+  const source = await createPublished(creator, 'Survei nilai opsi null');
+  const question = (await all<{ id: string }>('SELECT id FROM questions WHERE version_id = ? ORDER BY ord LIMIT 1', source.published.version.id))[0];
+  assert.ok(question, 'pertanyaan sumber harus ada');
+  await run('UPDATE question_options SET value = NULL WHERE question_id = ?', question.id);
+
+  const duplicated = await request(`/surveys/${source.id}/duplicate`, 'POST', undefined, { Cookie: creator });
+  assert.equal(duplicated.status, 201, duplicated.text);
+  const copiedSurvey = (duplicated.json.data as { survey: { id: string } }).survey;
+  const copied = await detail(creator, copiedSurvey.id);
+  const copiedDraft = copied.versions.find((version) => version.status === 'draft');
+  assert.ok(copiedDraft, 'salinan harus punya draf');
+  const copiedQuestion = copied.questions.find((item) => item.version_id === copiedDraft.id && item.order === 1);
+  assert.deepEqual(copiedQuestion?.options?.map((option) => option.value), [null, null, null, null, null]);
+
+  const published = await request(`/surveys/${copiedSurvey.id}/publish`, 'POST', undefined, { Cookie: creator });
+  assert.equal(published.status, 200, published.text);
 });
 
 test('AUDIT-02: salin survei membawa kebutuhan bukti dan pengaturan hasil sumber', async () => {
