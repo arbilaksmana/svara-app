@@ -1075,7 +1075,7 @@ test('Kebutuhan bukti persetujuan milik survei: organisasi boleh, personal ditol
   const settings = data<{ allowResults: boolean; allowIndividual: boolean; consentRequired: string }>(
     await call(`/surveys/${organization.survey.id}/settings`, { cookie: owner }),
   );
-  assert.deepEqual(settings, { allowResults: true, allowIndividual: false, consentRequired: 'wajib_upload' });
+  assert.deepEqual(settings, { allowResults: true, allowIndividual: false, consentRequired: 'wajib_upload', responseNotifications: true });
   const personalContext = data<{ guardianRequired: boolean; consent_version: string }>(
     await call(`/public/surveys/${(await publicTokenFor(personal.survey.id, owner))}`),
   );

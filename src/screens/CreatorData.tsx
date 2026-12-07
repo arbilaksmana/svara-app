@@ -60,6 +60,8 @@ import { sectionDisplayName } from '../components/survey-render';
 import {
   COLLECTION_MODE_LABEL,
   CONSENT_REQUIRED_LABEL,
+  EMAIL_SEND_STATUS_LABEL,
+  EMAIL_SEND_STATUS_TONE,
   INVITATION_STATUS_LABEL,
   INVITATION_STATUS_TONE,
   ORGANIZATION_TYPE_LABEL,
@@ -199,6 +201,7 @@ export function SharePage({ id }: { id: string }) {
   const [labelError, setLabelError] = useState<string | null>(null);
   const labelInputRef = useRef<HTMLInputElement | null>(null);
   const [expiresAt, setExpiresAt] = useState(() => localDateInputValue(30));
+  const [recipientEmail, setRecipientEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
   const [newInvite, setNewInvite] = useState<{ code: string; token: string } | null>(null);
@@ -251,6 +254,22 @@ export function SharePage({ id }: { id: string }) {
           <div className="flex min-w-40 flex-col gap-1">
             <span>{assignment?.label ?? 'Tanpa label'}</span>
             <span className="font-mono text-caption text-muted-foreground">{assignment?.participant_ref ?? '—'}</span>
+          </div>
+        );
+      },
+    },
+    {
+      id: 'email',
+      header: 'Email',
+      cell: ({ row }) => {
+        const invite = row.original;
+        if (!invite.recipient_email) return <span className="text-muted-foreground">—</span>;
+        return (
+          <div className="flex min-w-44 flex-col gap-1">
+            <span className="break-all text-body-sm">{invite.recipient_email}</span>
+            {invite.email_status ? (
+              <UiBadge variant={EMAIL_SEND_STATUS_TONE[invite.email_status]}>{EMAIL_SEND_STATUS_LABEL[invite.email_status]}</UiBadge>
+            ) : null}
           </div>
         );
       },
@@ -433,7 +452,7 @@ export function SharePage({ id }: { id: string }) {
             {hasPublishedVersion && !canInvite && (
               <p className="text-caption text-ink-muted">Survei sudah ditutup atau diarsipkan, sehingga undangan baru tidak dapat dibuat.</p>
             )}
-            <div className="grid gap-3 @2xl/main:grid-cols-[minmax(0,1fr)_minmax(10rem,14rem)_auto]">
+            <div className="grid gap-3 @2xl/main:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(10rem,14rem)_auto]">
               <Field id="penugasan-baru" label="Label penugasan" error={labelError ?? undefined}>
                 {(aria) => (
                   <UiInput
@@ -445,6 +464,18 @@ export function SharePage({ id }: { id: string }) {
                       if (labelError) setLabelError(null);
                     }}
                     placeholder="Nama kelas atau kelompok"
+                  />
+                )}
+              </Field>
+              <Field id="email-penerima-baru" label="Email penerima" hint="Opsional. Bila diisi, undangan dikirim ke alamat ini.">
+                {(aria) => (
+                  <UiInput
+                    {...aria}
+                    type="email"
+                    value={recipientEmail}
+                    onChange={(e) => setRecipientEmail(e.target.value)}
+                    placeholder="nama@contoh.org"
+                    autoComplete="off"
                   />
                 )}
               </Field>
@@ -462,9 +493,10 @@ export function SharePage({ id }: { id: string }) {
                   setBusy(true);
                   setShareError(null);
                   setNewInvite(null);
-                  void createInvitation(id, label.trim(), expiresAt)
+                  void createInvitation(id, label.trim(), expiresAt, recipientEmail.trim() || undefined)
                     .then((created) => {
                       setLabel('');
+                      setRecipientEmail('');
                       setNewInvite(created);
                       notify(`Undangan ${created.code} dibuat.`);
                     })
@@ -501,7 +533,7 @@ export function SharePage({ id }: { id: string }) {
                     filterPlaceholder="Cari undangan…"
                     filterText={(invite) => {
                       const assignment = assignments.find((a) => a.id === invite.assignment_id);
-                      return `${invite.code} ${assignment?.label ?? ''} ${assignment?.participant_ref ?? ''}`;
+                      return `${invite.code} ${assignment?.label ?? ''} ${assignment?.participant_ref ?? ''} ${invite.recipient_email ?? ''}`;
                     }}
                   />
                 </TooltipProvider>
@@ -1027,6 +1059,7 @@ export function SettingsPage({ id }: { id: string }) {
   const [allowResults, setAllowResults] = useState(settings[id]?.allowResults ?? true);
   const [allowIndividual, setAllowIndividual] = useState(settings[id]?.allowIndividual ?? false);
   const [consentRequired, setConsentRequired] = useState<ConsentRequired>(settings[id]?.consentRequired ?? 'tidak');
+  const [responseNotifications, setResponseNotifications] = useState(settings[id]?.responseNotifications ?? true);
   const [busy, setBusy] = useState(false);
   // Bukti pendukung hanya untuk survei organisasi; survei personal selalu persetujuan diri.
   const organizationSurvey = Boolean(survey?.organization_id);
@@ -1036,6 +1069,7 @@ export function SettingsPage({ id }: { id: string }) {
     setAllowResults(settings[id]?.allowResults ?? true);
     setAllowIndividual(settings[id]?.allowIndividual ?? false);
     setConsentRequired(settings[id]?.consentRequired ?? 'tidak');
+    setResponseNotifications(settings[id]?.responseNotifications ?? true);
   }, [id, settings]);
 
   if (!survey || !canManage) {
@@ -1137,6 +1171,19 @@ export function SettingsPage({ id }: { id: string }) {
           </CreatorCard>
 
           <CreatorCard className="flex flex-col gap-3">
+            <CreatorSectionTitle>Email respons baru</CreatorSectionTitle>
+            <CheckboxField
+              id="email-respons-baru"
+              label="Kirim notifikasi respons baru"
+              checked={responseNotifications}
+              onChange={setResponseNotifications}
+            />
+            <p className="text-caption text-ink-muted">
+              Bila aktif, pemilik survei menerima satu email ringkas untuk setiap respons baru. Email tidak memuat isi jawaban.
+            </p>
+          </CreatorCard>
+
+          <CreatorCard className="flex flex-col gap-3">
             <CreatorSectionTitle>Akses hasil</CreatorSectionTitle>
             <CheckboxField id="izin-agregat" label="Pemegang izin akses boleh melihat ringkasan agregat" checked={allowResults} onChange={setAllowResults} />
             <CheckboxField id="izin-individual" label="Pemegang izin akses boleh membaca jawaban individual" checked={allowIndividual} onChange={setAllowIndividual} />
@@ -1146,7 +1193,7 @@ export function SettingsPage({ id }: { id: string }) {
             <div className="flex flex-wrap gap-3">
               <CreatorButton disabled={state === 'loading' || state === 'closed' || busy} loading={busy} onClick={() => {
                 setBusy(true);
-                void saveSettings(id, allowResults, allowIndividual, organizationSurvey ? consentRequired : 'tidak')
+                void saveSettings(id, allowResults, allowIndividual, organizationSurvey ? consentRequired : 'tidak', responseNotifications)
                   .then(() => notify('Pengaturan berhasil disimpan.'))
                   .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Pengaturan gagal disimpan.', 'danger'))
                   .finally(() => setBusy(false));

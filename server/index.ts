@@ -7,6 +7,7 @@ import { demoSeedEnabled } from './seed-policy.ts';
 import { placeholderSecretsProblem } from './placeholder-secrets.ts';
 import { abortRunningExports } from './routes/surveys.ts';
 import { shutdownForceExitMs } from './shutdown-policy.ts';
+import { startEmailWorker, stopEmailWorker } from './email-queue.ts';
 
 const placeholderSecrets = placeholderSecretsProblem(process.env);
 if (placeholderSecrets) throw new Error(placeholderSecrets);
@@ -39,6 +40,8 @@ const host = process.env.HOST ?? '127.0.0.1';
 const databaseUrl = new URL(process.env.DATABASE_URL ?? '');
 const databaseLabel = `${databaseUrl.host}${databaseUrl.pathname}`;
 
+startEmailWorker();
+
 const server = app.listen(port, host, () => {
   console.log(`[api] Svara berjalan di http://${host}:${port}`);
   console.log(`[db] postgres ${databaseLabel}`);
@@ -48,7 +51,9 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
   process.once(signal, () => {
     // PERF-12: `server.close` menunggu respons yang masih mengalir; ekspor CSV yang dipotong harus
     // dibatalkan dan dicatat 'gagal' lebih dulu agar shutdown selesai di bawah batas paksa (OPS-08).
-    void abortRunningExports()
+    void stopEmailWorker()
+      .catch((error) => console.error('[email] gagal menghentikan worker', error))
+      .then(() => abortRunningExports())
       .catch((error) => console.error('[api] gagal mencatat ekspor yang terpotong', error))
       .then(() => {
         server.close(() => {

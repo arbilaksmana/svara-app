@@ -123,7 +123,7 @@ export interface BootstrapData {
   /** SEC-10: `token`/`url` kosong dan `token_hash` tidak dikirim; token hanya dari respons penerbitan. */
   publicLinks: Array<PublicLink & { token?: string | null; url?: string | null; token_hash?: string }>;
   assignments: Array<{ id: string; survey_id: string; version_id: string; label: string; participant_ref: string }>;
-  settings: Record<string, { allowResults: boolean; allowIndividual: boolean; consentRequired: ConsentRequired }>;
+  settings: Record<string, { allowResults: boolean; allowIndividual: boolean; consentRequired: ConsentRequired; responseNotifications?: boolean }>;
   grants: AccessGrant[];
   accounts: Account[];
   organizations: OrganizationSummary[];
@@ -315,10 +315,11 @@ export async function createInvitation(
   id: string,
   label: string,
   expiresAt: string,
+  recipientEmail?: string,
 ): Promise<{ invitation: Invitation; token: string; url: string }> {
   return call<{ invitation: Invitation; token: string; url: string }>(
     `/surveys/${encodeURIComponent(id)}/invitations`,
-    { method: 'POST', body: { label, expires_at: expiresAt } },
+    { method: 'POST', body: { label, expires_at: expiresAt, recipient_email: recipientEmail?.trim() || undefined } },
   );
 }
 
@@ -333,10 +334,16 @@ export async function revokeInvitation(id: string): Promise<void> {
   await call(`/invitations/${encodeURIComponent(id)}/revoke`, { method: 'POST' });
 }
 
-export async function saveSettings(id: string, allowResults: boolean, allowIndividual: boolean, consentRequired: ConsentRequired): Promise<void> {
+export async function saveSettings(
+  id: string,
+  allowResults: boolean,
+  allowIndividual: boolean,
+  consentRequired: ConsentRequired,
+  responseNotifications = true,
+): Promise<void> {
   await call(`/surveys/${encodeURIComponent(id)}/settings`, {
     method: 'PUT',
-    body: { allowResults, allowIndividual, consent_required: consentRequired },
+    body: { allowResults, allowIndividual, consent_required: consentRequired, responseNotifications },
   });
 }
 

@@ -327,6 +327,12 @@ Semua konfigurasi dibaca dari environment. Contoh ada di `.env.example`; jangan 
 | `INTEGRATION_TOKEN` | diabaikan | Variabel warisan pra-SEC-12; tidak lagi memberi akses dan tidak lagi disalin ke `integration_token_scopes` saat startup. Kredensial baru diterbitkan per konsumen dengan `pnpm integration:issue` (lihat [Token integrasi per konsumen](#token-integrasi-per-konsumen)). Baris hash lama yang sudah ada di tabel tetap berlaku sampai kedaluwarsa/dihapus |
 | `INTEGRATION_ORGANIZATION_ID` | diabaikan | Variabel warisan cakupan `INTEGRATION_TOKEN`; cakupan token baru dipilih saat penerbitan dengan `--organization` atau `--survey` |
 | `INTEGRATION_TOKEN_EXPIRES_AT` | diabaikan | Variabel warisan kedaluwarsa `INTEGRATION_TOKEN`; kedaluwarsa token baru dipilih saat penerbitan dengan `--expires` |
+| `SMTP_HOST` | kosong | Host SMTP produksi. Untuk Resend gunakan `smtp.resend.com` |
+| `SMTP_PORT` | `587` | Port SMTP. Resend mendukung `465` (TLS langsung) dan `587` (STARTTLS; aplikasi mewajibkan TLS) |
+| `SMTP_USER` | kosong | User SMTP. Untuk Resend biasanya `resend` |
+| `SMTP_PASS` | kosong | Kata sandi/API key SMTP. Jangan commit nilainya |
+| `SMTP_FROM` | kosong | Alamat pengirim terverifikasi, mis. `Svara <survei@domain.example>` |
+| `EMAIL_DAILY_LIMIT` | `100` | Batas percobaan kirim email per hari UTC. Kelebihan antrean ditunda ke hari UTC berikutnya |
 | `ORG_PRIVACY_DIR` | `./var/org-privacy` | Direktori PDF kebijakan privasi organisasi berversi. Gunakan volume persisten; unduhan publik/admin membaca metadata aktif dan memverifikasi hash |
 | `GUARDIAN_EVIDENCE_DIR` | `./var/guardian-evidence` | Direktori penyimpanan berkas bukti wali. Gunakan volume persisten di deployment; berkas tidak disimpan di basis data dan tidak disajikan lewat URL publik |
 | `DATA_REQUEST_RETENTION_DAYS` | `365` | Masa simpan permintaan data dalam hari (bilangan bulat >= 1) untuk `pnpm retention:data-requests`; nilai tidak valid menghentikan skrip dengan exit code 1 |
@@ -427,6 +433,13 @@ TEST_DATABASE_URL='postgres://svara:svara_dev_password@127.0.0.1:5432/svara_test
 `pnpm test` menjalankan `typecheck`, uji migrasi, suite HTTP, dan gate seed/policy. CI (`.github/workflows/ci.yml`) menjalankan migrasi, lint, `pnpm test`, `pnpm build`, lalu build image Docker dan smoke test terhadap API produksi.
 
 Jika Docker Desktop tidak berjalan, semua login mengembalikan `500` karena API kehilangan koneksi PostgreSQL; itu kegagalan lingkungan, bukan bug UI.
+
+
+## Email transaksional
+
+API mengirim email lewat antrean persisten `email_outbox` dan kuota `email_daily_usage`. Worker berjalan di proses API, mengklaim baris dalam transaksi, mencoba ulang dengan backoff hingga lima kali, dan mengambil kembali klaim kedaluwarsa setelah restart. Kuota dihitung per percobaan pada hari UTC; saat `EMAIL_DAILY_LIMIT` tercapai, antrean dijadwalkan ulang ke 00:00 UTC berikutnya. Tanpa konfigurasi SMTP di luar production driver log/no-op dipakai dan email tidak dikirim; di production konfigurasi yang belum lengkap membuat worker menahan antrean. Log tidak memuat isi email, token, atau kredensial SMTP.
+
+Email dipakai untuk notifikasi respons baru ke pemilik survei (bawaan aktif, dapat dimatikan per survei di Pengaturan, tanpa isi jawaban teks bebas) dan undangan khusus bila creator mengisi email penerima. Tautan undangan email memakai ID undangan; token mentah tetap hanya keluar pada respons pembuatan undangan dan tidak disimpan di antrean. `enqueueEmail` di `server/email-queue.ts` adalah fungsi generik untuk migrasi Better Auth berikutnya. Origin valid pertama dari `APP_ORIGIN` dipakai untuk tautan absolut.
 
 ## Deployment
 

@@ -43,6 +43,12 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-svara}:${POSTGRES_PASSWORD:-svara_dev_password}@db:5432/${POSTGRES_DB:-svara}
       PG_POOL_MAX: ${PG_POOL_MAX:-10}
       APP_ORIGIN: ${APP_ORIGIN:-http://127.0.0.1:3000,http://localhost:3000}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      EMAIL_DAILY_LIMIT: ${EMAIL_DAILY_LIMIT:-100}
       COOKIE_SECURE: ${COOKIE_SECURE:-}
       ENABLE_HSTS: ${ENABLE_HSTS:-}
       SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-8}
