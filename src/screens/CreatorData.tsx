@@ -89,6 +89,13 @@ export function exportContextErrors(recipient: string, purpose: string): { recip
   return errors;
 }
 
+/** Tanggal kalender lokal dalam format input date, tanpa pergeseran zona UTC. */
+function localDateInputValue(offsetDays = 0): string {
+  const date = new Date();
+  date.setDate(date.getDate() + offsetDays);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
 export function SharePage({ id }: { id: string }) {
   const { state, link } = useScreenState('creator-share');
   const notify = useToast();
@@ -100,7 +107,7 @@ export function SharePage({ id }: { id: string }) {
   const hasPublishedVersion = Boolean(latestPublishedVersion);
   const canInvite = hasPublishedVersion && survey?.status !== 'closed' && survey?.status !== 'archived' && state !== 'closed';
   const [label, setLabel] = useState('');
-  const [expiresAt, setExpiresAt] = useState('2026-12-31');
+  const [expiresAt, setExpiresAt] = useState(() => localDateInputValue(30));
   const [busy, setBusy] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
   const [newInvite, setNewInvite] = useState<{ code: string; token: string } | null>(null);
@@ -412,7 +419,7 @@ export function SharePage({ id }: { id: string }) {
                 {(aria) => <UiInput {...aria} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Nama kelas atau kelompok" />}
               </Field>
               <Field id="kedaluwarsa-baru" label="Berlaku sampai" hint="Kode tidak berlaku setelah tanggal ini.">
-                {(aria) => <UiInput {...aria} type="date" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />}
+                {(aria) => <UiInput {...aria} type="date" min={localDateInputValue()} value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />}
               </Field>
             </div>
             <div className="flex flex-wrap gap-3">

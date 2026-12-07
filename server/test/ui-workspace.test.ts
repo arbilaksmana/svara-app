@@ -416,6 +416,14 @@ test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bu
 
   const share = render(createElement(SharePage, { id: 's_tanggal' }), '/creator/surveys/s_tanggal/share');
   assert.match(share, /type="date"/, 'pemilih tanggal memakai input date native browser');
+  const localInputDate = (offsetDays: number) => {
+    const date = new Date();
+    date.setDate(date.getDate() + offsetDays);
+    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+  };
+  assert.ok(share.includes(`value="${localInputDate(30)}"`), 'default kedaluwarsa adalah tanggal lokal 30 hari ke depan');
+  assert.ok(share.includes(`min="${localInputDate(0)}"`), 'input kedaluwarsa menolak tanggal lampau');
+  assert.ok(!share.includes('value="2026-12-31"'), 'default tidak boleh literal tetap');
   assert.match(share, /sticky right-0/, 'kolom aksi tautan umum tetap terjangkau di layar sempit');
   const invitation = row(share, 'UND-TANGGAL');
   assert.doesNotMatch(invitation, ISO_DATE, 'Tabel undangan tidak boleh menampilkan tanggal ISO');
