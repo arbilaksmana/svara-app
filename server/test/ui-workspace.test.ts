@@ -715,6 +715,18 @@ test('SUSUN-PUBLISH-01: pemeriksaan sebelum terbit menolak metadata kosong, item
   );
 });
 
+test('GAP-3B: pemeriksaan draf menolak label opsi kembar dan menyebut pertanyaannya', () => {
+  const base = { title: 'Judul', purpose: 'Tujuan', object_label: 'Siswa', instructions: '', questions: [{
+    key: 'q1', code: 'Q1', type: 'likert' as const, required: true, section: 'Bagian 1', label: 'Label', hint: '', dimension_code: '', direction: null,
+    options: [
+      { key: 'o1', label: '  Setuju  ', value: 1 },
+      { key: 'o2', label: 'setuju', value: 2 },
+      { key: 'o3', label: 'Tidak setuju', value: 3 },
+    ],
+  }] };
+  assert.ok(draftProblems(base).includes('Pertanyaan 1: label opsi kembar tidak boleh diulang.'));
+});
+
 test('GAP-2A: isian Susun dan judul chrome memakai maxLength sesuai batas server', async (t) => {
   await hydrate(t.mock, {
     surveys: [{ ...susunFixture.survey, owner_id: OWNER.id }],

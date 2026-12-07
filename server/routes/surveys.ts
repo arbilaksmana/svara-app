@@ -343,12 +343,20 @@ function validateForPublish(title: string, purpose: string, questions: QuestionI
       errors.push(`Pertanyaan ${question.code} memerlukan minimal dua opsi.`);
     }
     const values = new Set<number>();
+    const labels = new Set<string>();
+    let duplicateOptionLabel = false;
     for (const option of question.options) {
       if (!option.label.trim()) errors.push(`Label opsi pada ${question.code} wajib diisi.`);
       if (!Number.isFinite(option.value)) errors.push(`Nilai opsi pada ${question.code} tidak valid.`);
       if (values.has(option.value)) errors.push(`Nilai opsi ${option.value} duplikat pada ${question.code}.`);
       values.add(option.value);
+      const normalizedLabel = option.label.trim().toLowerCase();
+      if (normalizedLabel) {
+        if (labels.has(normalizedLabel)) duplicateOptionLabel = true;
+        labels.add(normalizedLabel);
+      }
     }
+    if (duplicateOptionLabel) errors.push(`Label opsi kembar pada ${question.code} tidak boleh diulang.`);
   }
   return errors;
 }

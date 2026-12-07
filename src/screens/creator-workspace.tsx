@@ -139,6 +139,15 @@ export function draftProblems(draft: EditDraft): string[] {
     if (QUESTION_TYPE_CONFIG[question.type].choice) {
       if (question.options.length < 2) problems.push(`${item}: minimal dua opsi.`);
       question.options.forEach((option) => { if (!option.label.trim()) problems.push(`${item}: semua label opsi wajib diisi.`); });
+      const labels = new Set<string>();
+      const duplicate = question.options.some((option) => {
+        const normalized = option.label.trim().toLowerCase();
+        if (!normalized) return false;
+        if (labels.has(normalized)) return true;
+        labels.add(normalized);
+        return false;
+      });
+      if (duplicate) problems.push(`${item}: label opsi kembar tidak boleh diulang.`);
     }
   });
   return problems;

@@ -331,6 +331,29 @@ test('AUDIT-07: batas instrumen dan nilai opsi nonnumerik ditolak dengan pesan y
   }
 });
 
+test('GAP-3A: publish menolak label opsi kembar dalam satu pertanyaan', async () => {
+  const creator = await session('creator.a@svara.local');
+  const created = await data<{ survey: { id: string } }>(creator, '/surveys', 'POST', {
+    title: 'Survei label opsi kembar',
+    owner_scope: 'organization',
+  });
+  const basePayload = surveyPayload('Survei label opsi kembar', 'Label dasar.');
+  const first = basePayload.questions[0]!;
+  first.options = [
+    { label: '  Setuju  ', value: 1 },
+    { label: 'setuju', value: 2 },
+    { label: 'Tidak setuju', value: 3 },
+  ];
+  const saved = await request(`/surveys/${created.survey.id}`, 'PUT', basePayload, { Cookie: creator });
+  assert.equal(saved.status, 200, 'draf boleh disimpan sebelum publikasi');
+
+  const published = await request(`/surveys/${created.survey.id}/publish`, 'POST', undefined, { Cookie: creator });
+  assert.equal(published.status, 422, published.text);
+  assert.equal(published.json.code, 'publish_blocked');
+  const details = published.json.details as { errors?: string[] } | undefined;
+  assert.ok(details?.errors?.some((message) => message.includes('Label opsi kembar') && message.includes('KP01')), published.text);
+});
+
 test('AUDIT-10: offset respons negatif atau non-integer ditolak 422', async () => {
   const creator = await session('creator.a@svara.local');
   for (const offset of ['-5', '1.5', 'abc']) {
