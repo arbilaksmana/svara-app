@@ -24,7 +24,8 @@ const MIGRATION_029 = '029_data_request_tracking.sql';
 const MIGRATION_030 = '030_integration_token_consumer.sql';
 const MIGRATION_031 = '031_integration_token_revocation.sql';
 const MIGRATION_032 = '032_public_link_token_ciphertext.sql';
-const MIGRATION_033 = '033_version_superseded_grace.sql';
+const MIGRATION_033 = '033_single_public_link_per_survey.sql';
+const MIGRATION_034 = '034_consent_required_context.sql';
 
 let server: Server;
 let origin: string;
@@ -464,7 +465,7 @@ test('upgrade main → 019: tautan v1 survei yang terbit dua kali menyajikan v2 
 test('019 mengikuti aturan publish untuk survei lain: tiga versi terbit, tautan kedaluwarsa, survei ditutup main, survei tunggal', async () => {
   assert.deepEqual(await versionStatuses(MANDIRI), ['v1:closed', 'v2:closed', 'v3:published', 'v4:draft']);
   // Publish tidak menyentuh tautan yang sudah lewat expires_at; responden tetap melihat 'expired'.
-  assert.deepEqual(await linkState(MANDIRI, 1), { status: 'active', closed_reason: null });
+  assert.deepEqual(await linkState(MANDIRI, 1), { status: 'closed', closed_reason: 'superseded' }, 'migrasi satu tautan mematikan baris aktif lama sebagai alias superseded');
   assert.equal((await intro(TOKENS.mandiriV1)).state, 'expired');
   assert.deepEqual(await linkState(MANDIRI, 2), { status: 'closed', closed_reason: 'superseded' });
   const mandiriV2 = await intro(TOKENS.mandiriV2);
@@ -542,8 +543,9 @@ test('B1: 019 tidak gagal karena expires_at tak terurai pada tautan aktif', asyn
       MIGRATION_031,
       MIGRATION_032,
       MIGRATION_033,
+      MIGRATION_034,
     ],
-    'migrasi 019-033 tetap berjalan',
+    'migrasi 019-034 tetap berjalan',
   );
   assert.deepEqual(await linkState(TUNGGAL, 1), { status: 'active', closed_reason: null }, 'tautan survei tunggal tidak tersentuh');
   // Tanggal tak terurai diperlakukan seperti resolver publik: belum kedaluwarsa, jadi ikut ditutup sebagai superseded.
