@@ -4,6 +4,7 @@ import { newId } from '../http.ts';
 import { migrate } from '../migrate.ts';
 import { noticeVersionForNewOrganization, provisionPlatformDefaults } from '../notice-provisioning.ts';
 import { hashPassword, passwordPolicyError } from '../security.ts';
+import { insertCredentialAccount } from '../account-store.ts';
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
@@ -80,16 +81,13 @@ async function ensureOrganizationAdmin(organizationId: string): Promise<void> {
   const password = process.env[ORGANIZATION_ADMIN.passwordEnv]?.trim() || randomBytes(24).toString('base64url');
   const passwordError = passwordPolicyError(password);
   if (passwordError) throw new Error(`${ORGANIZATION_ADMIN.passwordEnv} tidak valid: ${passwordError}`);
-  await run(
-    `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id)
-     VALUES (?, ?, ?, 'org_admin', 'active', ?, ?, ?)`,
-    newId('u'),
+  await insertCredentialAccount({
     email,
-    ORGANIZATION_ADMIN.displayName,
-    await hashPassword(password),
-    nowIso(),
+    displayName: ORGANIZATION_ADMIN.displayName,
+    role: 'org_admin',
     organizationId,
-  );
+    passwordHash: await hashPassword(password),
+  });
   if (!process.env[ORGANIZATION_ADMIN.passwordEnv]?.trim()) {
     console.log(
       `[admin] org_admin ${email} dibuat dengan kata sandi acak; buka tautan atur ulang kata sandi atau atur lewat super_admin.`,
@@ -130,16 +128,12 @@ async function main(): Promise<void> {
         adminCreated = true;
       }
     } else {
-      await run(
-        'INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        newId('u'),
+      await insertCredentialAccount({
         email,
         displayName,
-        'super_admin',
-        'active',
-        await hashPassword(password),
-        nowIso(),
-      );
+        role: 'super_admin',
+        passwordHash: await hashPassword(password),
+      });
       await systemAudit('Bootstrap admin', email, null);
       if (organizationId) {
         await ensureOrganizationAdmin(organizationId);

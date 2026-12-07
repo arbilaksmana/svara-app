@@ -1,0 +1,311 @@
+import { betterAuth } from 'better-auth';
+import { APIError } from 'better-auth/api';
+import { randomBytes } from 'node:crypto';
+import { pool, get } from './db.ts';
+import { enqueueEmail } from './email-queue.ts';
+import { escapeHtml } from './mailer.ts';
+import { hashPassword, verifyPassword, PASSWORD_MAX_LENGTH } from './password.ts';
+import { sessionCookieName } from './session-cookie-name.ts';
+
+const DEV_SECRET = 'svara-development-only-better-auth-secret-32bytes';
+const SESSION_HOURS = (() => {
+  const value = Number(process.env.SESSION_TTL_HOURS ?? 8);
+  return Number.isFinite(value) && value >= 1 && value <= 168 ? value : 8;
+})();
+
+function firstAppOrigin(env: NodeJS.ProcessEnv = process.env): string {
+  return (env.APP_ORIGIN ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean)[0] ?? '';
+}
+
+function trustedOrigins(env: NodeJS.ProcessEnv = process.env): string[] {
+  const configured = (env.APP_ORIGIN ?? '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean);
+  if (configured.length > 0) return configured;
+  return env.NODE_ENV === 'production' ? [] : ['http://127.0.0.1:3000', 'http://localhost:3000'];
+}
+
+function baseUrl(env: NodeJS.ProcessEnv = process.env): string {
+  return (env.BETTER_AUTH_URL?.trim() || firstAppOrigin(env) || 'http://127.0.0.1:3000').replace(/\/+$/, '');
+}
+
+function secureCookies(env: NodeJS.ProcessEnv = process.env): boolean {
+  const forced = env.COOKIE_SECURE?.trim();
+  if (forced === '0') return false;
+  if (forced === '1') return true;
+  if (baseUrl(env).startsWith('https://')) return true;
+  const origins = trustedOrigins(env);
+  return env.NODE_ENV === 'production' && origins.length > 0 && origins.every((origin) => origin.startsWith('https://'));
+}
+
+/** Validasi start produksi; pesan sengaja hanya memuat nama variabel, tidak pernah nilainya. */
+export function betterAuthConfigurationProblem(env: NodeJS.ProcessEnv = process.env): string | null {
+  if (env.NODE_ENV !== 'production') return null;
+  const missing: string[] = [];
+  if (!env.BETTER_AUTH_SECRET?.trim()) missing.push('BETTER_AUTH_SECRET');
+  if (!env.BETTER_AUTH_URL?.trim() && !firstAppOrigin(env)) missing.push('BETTER_AUTH_URL atau APP_ORIGIN');
+  if (!env.GOOGLE_CLIENT_ID?.trim()) missing.push('GOOGLE_CLIENT_ID');
+  if (!env.GOOGLE_CLIENT_SECRET?.trim()) missing.push('GOOGLE_CLIENT_SECRET');
+  if (missing.length > 0) return `Konfigurasi Better Auth produksi belum lengkap: ${missing.join(', ')}.`;
+  if ((env.BETTER_AUTH_SECRET ?? '').length < 32) return 'BETTER_AUTH_SECRET produksi wajib minimal 32 karakter.';
+  return null;
+}
+
+function authSecret(): string {
+  const configured = process.env.BETTER_AUTH_SECRET?.trim();
+  if (configured) return configured;
+  if (process.env.NODE_ENV === 'production') throw new Error('BETTER_AUTH_SECRET wajib diisi di produksi.');
+  return DEV_SECRET;
+}
+
+function queueAuthEmail(input: { to: string; subject: string; text: string; html: string }): void {
+  void enqueueEmail({
+    kind: 'generic',
+    recipientEmail: input.to,
+    subject: input.subject,
+    text: input.text,
+    html: input.html,
+  }).catch((error) => {
+    console.error('[auth] gagal mengantrekan email autentikasi', error instanceof Error ? error.message : error);
+  });
+}
+
+function verificationEmail(url: string): { subject: string; text: string; html: string } {
+  const safe = escapeHtml(url);
+  return {
+    subject: 'Verifikasi email akun Svara',
+    text: `Verifikasi alamat email akun Svara Anda dengan membuka tautan ini:\n\n${url}\n\nTautan ini memiliki batas waktu. Bila Anda tidak membuat akun Svara, abaikan email ini.`,
+    html: `<p>Verifikasi alamat email akun Svara Anda.</p><p><a href="${safe}">Verifikasi email</a></p><p>Tautan ini memiliki batas waktu. Bila Anda tidak membuat akun Svara, abaikan email ini.</p>`,
+  };
+}
+
+function resetPasswordEmail(url: string): { subject: string; text: string; html: string } {
+  const safe = escapeHtml(url);
+  return {
+    subject: 'Atur ulang kata sandi Svara',
+    text: `Atur ulang kata sandi akun Svara Anda dengan membuka tautan ini:\n\n${url}\n\nTautan ini memiliki batas waktu. Bila Anda tidak meminta atur ulang, abaikan email ini; kata sandi Anda tidak berubah.`,
+    html: `<p>Atur ulang kata sandi akun Svara Anda.</p><p><a href="${safe}">Atur ulang kata sandi</a></p><p>Tautan ini memiliki batas waktu. Bila Anda tidak meminta atur ulang, abaikan email ini; kata sandi Anda tidak berubah.</p>`,
+  };
+}
+
+function generatedId(model: string): string {
+  const suffix = randomBytes(12).toString('hex');
+  if (model === 'user') return `u_${suffix.slice(0, 16)}`;
+  if (model === 'account') return `ba_acc_${suffix}`;
+  if (model === 'session') return `ba_ses_${suffix}`;
+  return `ba_ver_${suffix}`;
+}
+
+const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim() || 'development-google-client-id';
+const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || 'development-google-client-secret';
+
+export const auth = betterAuth({
+  appName: 'Svara',
+  baseURL: baseUrl(),
+  secret: authSecret(),
+  database: pool,
+  trustedOrigins: trustedOrigins(),
+  emailAndPassword: {
+    enabled: true,
+    requireEmailVerification: true,
+    autoSignIn: false,
+    minPasswordLength: 12,
+    maxPasswordLength: PASSWORD_MAX_LENGTH,
+    resetPasswordTokenExpiresIn: 60 * 60,
+    password: {
+      hash: hashPassword,
+      verify: ({ hash, password }) => verifyPassword(password, hash),
+    },
+    sendResetPassword: async ({ user, url }) => {
+      const content = resetPasswordEmail(url);
+      queueAuthEmail({ to: user.email, ...content });
+    },
+  },
+  emailVerification: {
+    sendOnSignUp: true,
+    sendOnSignIn: true,
+    autoSignInAfterVerification: false,
+    expiresIn: 60 * 60,
+    sendVerificationEmail: async ({ user, url }) => {
+      const content = verificationEmail(url);
+      queueAuthEmail({ to: user.email, ...content });
+    },
+  },
+  socialProviders: {
+    google: {
+      clientId: googleClientId,
+      clientSecret: googleClientSecret,
+      requireEmailVerification: true,
+    },
+  },
+  account: {
+    fields: {
+      accountId: 'account_id',
+      providerId: 'provider_id',
+      userId: 'user_id',
+      accessToken: 'access_token',
+      refreshToken: 'refresh_token',
+      idToken: 'id_token',
+      accessTokenExpiresAt: 'access_token_expires_at',
+      refreshTokenExpiresAt: 'refresh_token_expires_at',
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
+    },
+    accountLinking: {
+      enabled: true,
+      trustedProviders: ['google'],
+      allowDifferentEmails: false,
+    },
+  },
+  user: {
+    modelName: 'accounts',
+    fields: {
+      name: 'display_name',
+      emailVerified: 'email_verified',
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
+    },
+    additionalFields: {
+      role: {
+        type: ['super_admin', 'org_admin', 'creator'],
+        required: true,
+        defaultValue: 'creator',
+      },
+      status: {
+        type: ['active', 'suspended'],
+        required: true,
+        defaultValue: 'active',
+      },
+      organization_id: {
+        type: 'string',
+        required: false,
+      },
+      consent_version: {
+        type: 'string',
+        required: false,
+      },
+      consent_accepted_at: {
+        type: 'string',
+        required: false,
+      },
+    },
+  },
+  session: {
+    modelName: 'session',
+    fields: {
+      expiresAt: 'expires_at',
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
+      ipAddress: 'ip_address',
+      userAgent: 'user_agent',
+      userId: 'user_id',
+    },
+    expiresIn: SESSION_HOURS * 60 * 60,
+    updateAge: 60 * 60,
+  },
+  verification: {
+    modelName: 'verification',
+    fields: {
+      expiresAt: 'expires_at',
+      createdAt: 'created_at',
+      updatedAt: 'updated_at',
+    },
+  },
+  rateLimit: {
+    enabled: true,
+    storage: 'database',
+    modelName: 'rate_limit',
+    fields: {
+      lastRequest: 'last_request',
+    },
+    window: 10,
+    max: 100,
+    customRules: {
+      '/sign-in/email': { window: 15 * 60, max: 8 },
+      '/sign-up/email': { window: 15 * 60, max: process.env.NODE_ENV === 'test' ? 50 : 5 },
+      '/change-password': { window: 15 * 60, max: 8 },
+      '/request-password-reset': { window: 15 * 60, max: 5 },
+      '/send-verification-email': { window: 15 * 60, max: 5 },
+    },
+  },
+  advanced: {
+    cookiePrefix: 'svara',
+    useSecureCookies: secureCookies(),
+    trustedProxyHeaders: false,
+    ipAddress: {
+      ipAddressHeaders: ['x-forwarded-for'],
+    },
+    database: {
+      generateId: ({ model }) => generatedId(model),
+    },
+    cookies: {
+      session_token: {
+        name: sessionCookieName(),
+        attributes: {
+          httpOnly: true,
+          sameSite: 'lax',
+          path: '/',
+        },
+      },
+    },
+    defaultCookieAttributes: {
+      httpOnly: true,
+      sameSite: 'lax',
+      path: '/',
+    },
+  },
+  databaseHooks: {
+    user: {
+      create: {
+        before: async (user) => {
+          return {
+            data: {
+              ...user,
+              role: 'creator',
+              status: 'active',
+              organization_id: null,
+            },
+          };
+        },
+      },
+    },
+    session: {
+      create: {
+        before: async (session) => {
+          const account = await get<{ status: string }>('SELECT status FROM accounts WHERE id = ?', session.userId);
+          if (!account || account.status !== 'active') return false;
+          return true;
+        },
+      },
+    },
+  },
+  hooks: {
+    before: async (input) => {
+      const ctx = input as typeof input & {
+        path?: string;
+        body?: { email?: unknown };
+        headers?: HeadersInit;
+      };
+      if (ctx.path === '/sign-in/email') {
+        const body = ctx.body as { email?: unknown } | undefined;
+        const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
+        const forwarded = ctx.headers ? new Headers(ctx.headers).get('x-forwarded-for') ?? 'unknown' : 'unknown';
+        const ip = forwarded.split(',')[0]?.trim() || 'unknown';
+        if (!email) return;
+        const { rateLimit } = await import('./security.ts');
+        if (!rateLimit({ key: `login:${ip}:${email}`, limit: 8, windowMs: 15 * 60 * 1000 })) {
+          throw APIError.from('TOO_MANY_REQUESTS', {
+            code: 'rate_limited',
+            message: 'Terlalu banyak percobaan masuk. Coba lagi beberapa menit lagi.',
+          });
+        }
+      }
+    },
+  },
+});
+
+export type BetterAuthInstance = typeof auth;

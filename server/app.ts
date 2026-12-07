@@ -1,6 +1,8 @@
 import express from 'express';
+import { toNodeHandler } from 'better-auth/node';
 import type { NextFunction, Request, Response } from 'express';
-import { attachSession, csrfGuard, requireAuth, trustProxySetting } from './security.ts';
+import { attachSession, clientIp, csrfGuard, requireAuth, trustProxySetting } from './security.ts';
+import { auth } from './auth.ts';
 import type { AuthedRequest } from './security.ts';
 import { authRouter } from './routes/auth.ts';
 import { publicRouter } from './routes/public.ts';
@@ -44,6 +46,22 @@ app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
   res.setHeader('Cache-Control', 'no-store');
   next();
 });
+// Endpoint Better Auth harus dipasang sebelum express.json: body stream milik fetch handler tidak boleh
+// lebih dulu dikonsumsi Express. Nilai x-forwarded-for dinormalisasi dari Express req.ip agar kebijakan
+// TRUST_PROXY Svara juga berlaku pada rate limit/session Better Auth.
+function betterAuthCsrf(req: Request, res: Response, next: NextFunction): void {
+  const readOnly = req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS';
+  if (!readOnly && req.headers['x-svara-client'] !== 'web') {
+    res.status(403).json({ error: 'Permintaan autentikasi ditolak oleh pemeriksaan CSRF.', code: 'csrf_rejected' });
+    return;
+  }
+  next();
+}
+app.use('/api/auth', (req: Request, _res: Response, next: NextFunction) => {
+  req.headers['x-forwarded-for'] = clientIp(req as AuthedRequest);
+  next();
+}, betterAuthCsrf);
+app.all('/api/auth/*splat', toNodeHandler(auth));
 // SEC-04: unggahan bukti wali (base64, maksimal 5 MB) hanya pada rute konsen publik; rute lain tetap 512 KB.
 app.post('/api/v1/public/surveys/:token/consent', express.json({ limit: '8mb' }));
 app.use(express.json({ limit: '512kb' }));
