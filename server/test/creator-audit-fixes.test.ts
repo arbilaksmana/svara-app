@@ -254,7 +254,7 @@ test('AUDIT-03: simpan tanpa perubahan pertanyaan tidak membangkitkan status dra
   const changed = { ...unchanged, questions: [likert('KP01', 'Label berubah setelah penutupan.'), unchanged.questions[1]!] };
   await data(creator, `/surveys/${survey.id}`, 'PUT', changed);
   const afterChanged = await detail(creator, survey.id);
-  assert.equal(afterChanged.survey.status, 'draft');
+  assert.equal(afterChanged.survey.status, 'closed', 'status closed tidak berubah meskipun instrumen membuat versi draf');
   assert.equal(afterChanged.versions.some((version) => version.status === 'draft'), true, 'perubahan instrumen membuat draf');
   const republished = await request(`/surveys/${survey.id}/publish`, 'POST', undefined, { Cookie: creator });
   assert.equal(republished.status, 200, republished.text);
