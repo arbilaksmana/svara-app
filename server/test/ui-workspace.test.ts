@@ -764,7 +764,7 @@ test('GAP-2A: isian Susun dan judul chrome memakai maxLength sesuai batas server
   await hydrate(t.mock, {
     surveys: [{ ...susunFixture.survey, owner_id: OWNER.id }],
     versions: susunFixture.versions.map((item) => ({ ...item, question_ids: [...item.question_ids] })),
-    questions: susunFixture.questions.map((item) => ({ ...item, option_ids: [...item.option_ids] })),
+    questions: susunFixture.questions.map((item) => ({ ...item, type: item.version_id === 'v_demo1_2' ? 'single_choice' as const : item.type, option_ids: [...item.option_ids] })),
     options: susunFixture.options.map((item) => ({ ...item })),
   });
   const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
@@ -885,7 +885,7 @@ test('SUSUN-UI-04: kontrol opsi dan bagian punya nama aksesibel bernomor', async
   await hydrate(t.mock, {
     surveys: [{ ...susunFixture.survey, owner_id: OWNER.id }],
     versions: susunFixture.versions.map((item) => ({ ...item, question_ids: [...item.question_ids] })),
-    questions: susunFixture.questions.map((item) => ({ ...item, option_ids: [...item.option_ids] })),
+    questions: susunFixture.questions.map((item) => ({ ...item, type: item.version_id === 'v_demo1_2' ? 'single_choice' as const : item.type, option_ids: [...item.option_ids] })),
     options: susunFixture.options.map((item) => ({ ...item })),
   });
   const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');

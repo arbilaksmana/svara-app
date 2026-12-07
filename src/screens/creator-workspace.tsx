@@ -36,7 +36,7 @@ export const QUESTION_TYPE_CONFIG = {
     label: 'Skala',
     choice: true,
     optionAlign: 'center',
-    defaultOptions: ['Sangat tidak setuju', 'Tidak setuju', 'Netral', 'Setuju', 'Sangat setuju'],
+    defaultOptions: ['', '', '', '', ''],
   },
   single_choice: {
     label: 'Pilihan',
@@ -140,7 +140,7 @@ export function draftProblems(draft: EditDraft): string[] {
     if (!question.label.trim()) problems.push(`${item}: label wajib diisi.`);
     if (QUESTION_TYPE_CONFIG[question.type].choice) {
       if (question.options.length < 2) problems.push(`${item}: minimal dua opsi.`);
-      question.options.forEach((option) => { if (!option.label.trim()) problems.push(`${item}: semua label opsi wajib diisi.`); });
+      if (question.type !== 'likert') question.options.forEach((option) => { if (!option.label.trim()) problems.push(`${item}: semua label opsi wajib diisi.`); });
       const labels = new Set<string>();
       const duplicate = question.options.some((option) => {
         const normalized = option.label.trim().toLowerCase();

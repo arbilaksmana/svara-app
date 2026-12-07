@@ -126,12 +126,16 @@ export function QuestionChoiceOptions({
           selected ? 'border-action bg-action-soft' : 'border-n200 bg-n50',
           interactive && !selected && 'hover:border-action-subtle hover:bg-action-soft/40',
         );
+        const scaleName = isLikert
+          ? `${option.value ?? index + 1}${option.label.trim() ? `, ${option.label.trim()}` : ''}`
+          : undefined;
         const control = interactive ? (
           <Radio
             id={inputId}
             name={name}
             value={option.id}
             checked={selected}
+            aria-label={scaleName}
             aria-required={ariaRequired || undefined}
             aria-invalid={ariaInvalid || undefined}
             className={isLikert && option.value !== null ? 'peer sr-only' : undefined}
@@ -151,9 +155,11 @@ export function QuestionChoiceOptions({
                 {option.value}
               </span>
             )}
-            <span className={cn('min-w-0 wrap-break-word', isLikert ? 'w-full text-caption' : 'flex-1')}>
-              {renderOptionLabel ? renderOptionLabel(option, index) : option.label}
-            </span>
+            {(!isLikert || renderOptionLabel || option.label.trim()) && (
+              <span className={cn('min-w-0 wrap-break-word', isLikert ? 'w-full text-caption' : 'flex-1')}>
+                {renderOptionLabel ? renderOptionLabel(option, index) : option.label}
+              </span>
+            )}
             {renderOptionSuffix?.(option, index)}
           </>
         );

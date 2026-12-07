@@ -14,6 +14,7 @@ import * as CreatorDataModule from '../../src/screens/CreatorData.tsx';
 import { SusunPage } from '../../src/screens/CreatorSusun.tsx';
 import * as SusunModule from '../../src/screens/CreatorSusun.tsx';
 import { SurveyWorkspaceChrome } from '../../src/screens/creator-workspace.tsx';
+import { QuestionChoiceOptions } from '../../src/components/survey-render.tsx';
 import * as WorkspaceModule from '../../src/screens/creator-workspace.tsx';
 import { getResponses } from '../../src/lib/api.ts';
 import type { BootstrapData } from '../../src/lib/api.ts';
@@ -410,6 +411,99 @@ test('CTF-16A: drag handle dekoratif dan pertanyaan tetap punya alternatif tombo
   const susun = source('src/screens/CreatorSusun.tsx');
   assert.match(susun, /Naikkan bagian \$\{sectionIndex \+ 1\}/);
   assert.match(susun, /label="Naikkan pertanyaan"/);
+});
+
+test('CTF-23: rentang skala dibangun ulang tanpa kehilangan label ujung dan label tengah lama', () => {
+  const rangeFor = member<(options: Array<{ value: number | null }>) => { kind: 'standard'; start: number; end: number } | { kind: 'nonstandard' }>(SusunModule, 'scaleRangeForOptions');
+  const rebuild = member<(options: Array<{ key: string; label: string; value: number | null }>, start: number, end: number) => Array<{ key: string; label: string; value: number | null }>>(SusunModule, 'scaleOptionsForRange');
+  const normalize = member<(options: Array<{ key: string; label: string; value: number | null }>) => { options: Array<{ label: string; value: number | null }>; dropped: number }>(SusunModule, 'normalizedScaleOptions');
+  assert.equal(typeof rangeFor, 'function', 'deteksi rentang skala harus tersedia');
+  assert.equal(typeof rebuild, 'function', 'pembangun ulang rentang skala harus tersedia');
+  if (typeof rangeFor !== 'function' || typeof rebuild !== 'function' || typeof normalize !== 'function') return;
+  const standard = [1, 2, 3, 4, 5].map((value, index) => ({ key: `o${value}`, value, label: ['Tidak setuju', '', 'Kadang', '', 'Sangat setuju'][index]! }));
+  assert.deepEqual(rangeFor(standard), { kind: 'standard', start: 1, end: 5 });
+  const rebuilt = rebuild(standard, 0, 4);
+  assert.deepEqual(rebuilt.map((option) => option.value), [0, 1, 2, 3, 4]);
+  assert.equal(rebuilt[0]?.label, 'Tidak setuju', 'label ujung awal pindah ke titik awal baru');
+  assert.equal(rebuilt[4]?.label, 'Sangat setuju', 'label ujung akhir pindah ke titik akhir baru');
+  assert.equal(rebuilt[3]?.label, 'Kadang', 'label tengah lama dipertahankan per nilai');
+  assert.equal(rebuilt[1]?.label, '', 'titik tengah tanpa label lama tetap kosong');
+  assert.equal(rangeFor([{ value: 1 }, { value: 3 }]).kind, 'nonstandard');
+  assert.equal(rangeFor([{ value: 5 }, { value: 6 }]).kind, 'nonstandard');
+  assert.equal(rangeFor(Array.from({ length: 12 }, (_, index) => ({ value: index + 1 }))).kind, 'nonstandard');
+  const normalized = normalize([{ key: 'a', label: 'Rendah', value: 3 }, { key: 'b', label: '', value: 7 }, { key: 'c', label: 'Tinggi', value: 9 }]);
+  assert.deepEqual(normalized.options.map((option) => [option.label, option.value]), [['Rendah', 1], ['', 2], ['Tinggi', 3]]);
+  assert.equal(normalized.dropped, 0);
+  const tooLong = normalize(Array.from({ length: 12 }, (_, index) => ({ key: `x${index}`, label: `L${index}`, value: index })));
+  assert.equal(tooLong.options.length, 11, 'rentang 0 sampai 10 memuat maksimal 11 titik');
+  assert.deepEqual([tooLong.options[0]?.value, tooLong.options.at(-1)?.value], [0, 10]);
+  assert.equal(tooLong.dropped, 1);
+});
+
+test('CTF-24: panel rentang skala memakai select, label ujung, dan tidak menawarkan edit per titik', () => {
+  const Panel = member<(props: { question: { key: string; options: Array<{ key: string; label: string; value: number | null }> }; questionIndex: number; onRangeChange: (start: number, end: number) => void; onEndpointLabelChange: (end: 'start' | 'end', value: string) => void; onNormalize: () => void }) => ReactNode>(SusunModule, 'ScaleRangeEditor');
+  assert.equal(typeof Panel, 'function', 'panel rentang skala harus tersedia');
+  if (typeof Panel !== 'function') return;
+  const question = { key: 'q1', options: [1, 2, 3, 4, 5].map((value, index) => ({ key: `o${value}`, value, label: ['Tidak setuju', '', 'Netral', '', 'Sangat setuju'][index]! })) };
+  const html = render(createElement(Panel, { question, questionIndex: 0, onRangeChange: () => undefined, onEndpointLabelChange: () => undefined, onNormalize: () => undefined }), '/creator/surveys/s_demo1/susun');
+  assert.match(html, /aria-label="Nilai awal skala"/);
+  assert.match(html, /aria-label="Nilai akhir skala"/);
+  assert.match(html, /sampai/);
+  assert.match(html, /Label \(opsional\)/);
+  assert.equal([...html.matchAll(/maxLength="300"/g)].length, 2, 'kedua label ujung memakai batas label opsi');
+  assert.match(html, /Label titik tengah dari versi sebelumnya tetap tampil ke responden\./);
+  assert.doesNotMatch(html, /Sesuaikan ke rentang/, 'rentang standar tidak memerlukan tindakan normalisasi');
+  const odd = render(createElement(Panel, { question: { key: 'q2', options: [{ key: 'a', value: 3, label: 'Rendah' }, { key: 'b', value: 7, label: 'Tinggi' }] }, questionIndex: 0, onRangeChange: () => undefined, onEndpointLabelChange: () => undefined, onNormalize: () => undefined }), '/creator/surveys/s_demo1/susun');
+  assert.match(odd, /Rentang tidak standar/);
+  assert.match(odd, /Sesuaikan ke rentang/);
+  const susun = source('src/screens/CreatorSusun.tsx');
+  assert.match(susun, /renderOptionLabel=\{question\.type === 'single_choice'/, 'isian per titik hanya untuk Pilihan');
+  assert.match(susun, /question\.type === 'single_choice' && <div className="mt-2">[\s\S]{0,500}Tambah opsi/, 'Tambah opsi hanya untuk Pilihan');
+});
+
+test('CTF-25: radio skala berlabel kosong memakai angka sebagai nama aksesibel dan tidak menampilkan Opsi n', () => {
+  const html = render(createElement(QuestionChoiceOptions, {
+    type: 'likert',
+    name: 'q-skala',
+    interactive: true,
+    options: [
+      { id: 'a', label: 'Tidak setuju', value: 0 },
+      { id: 'b', label: '', value: 1 },
+      { id: 'c', label: 'Sangat setuju', value: 2 },
+    ],
+  }), '/p/token');
+  assert.match(html, /aria-label="0, Tidak setuju"/);
+  assert.match(html, /aria-label="1"/);
+  assert.match(html, /aria-label="2, Sangat setuju"/);
+  assert.doesNotMatch(html, /Opsi 1/, 'label kosong tidak diganti teks Opsi n');
+  assert.match(html, /Tidak setuju/);
+  assert.match(html, /Sangat setuju/);
+});
+
+test('CTF-27: transisi Pilihan dan Skala mengikuti model rentang', () => {
+  const convert = member<(question: { key: string; code: string; type: 'likert' | 'single_choice'; required: boolean; section: string; label: string; hint: string; dimension_code: string; direction: null; options: Array<{ key: string; label: string; value: number }> }, type: 'likert' | 'single_choice') => { options: Array<{ label: string; value: number }> }>(SusunModule, 'withQuestionType');
+  const drops = member<(question: { type: 'likert' | 'single_choice'; options: Array<{ label: string; value: number }> }, type: 'likert' | 'single_choice' | 'short_text') => boolean>(SusunModule, 'typeChangeDropsOptions');
+  assert.equal(typeof convert, 'function');
+  if (typeof convert !== 'function' || typeof drops !== 'function') return;
+  const question = { key: 'q', code: 'Q1', type: 'single_choice' as const, required: true, section: 'Bagian 1', label: 'Pertanyaan', hint: '', dimension_code: '', direction: null, options: [{ key: 'a', label: 'Kurang', value: 1 }, { key: 'b', label: 'Cukup', value: 2 }] };
+  const asScale = convert(question, 'likert');
+  assert.deepEqual(asScale.options.map((option) => [option.value, option.label]), [[1, 'Kurang'], [2, ''], [3, ''], [4, ''], [5, 'Cukup']]);
+  const back = convert({ ...question, type: 'likert' as const, options: asScale.options.map((option, index) => ({ key: `s${index}`, ...option })) }, 'single_choice');
+  assert.deepEqual(back.options.map((option) => option.label), ['Kurang', '2', '3', '4', 'Cukup']);
+  const six = { type: 'single_choice' as const, options: Array.from({ length: 6 }, (_, index) => ({ label: `L${index}`, value: index + 1 })) };
+  assert.equal(drops(six, 'likert'), true, 'lebih dari lima opsi akan dibuang saat menjadi skala 1-5');
+  assert.equal(drops({ ...six, options: six.options.slice(0, 5) }, 'likert'), false);
+});
+
+test('CTF-26: validasi draf mengizinkan label kosong hanya pada Skala', () => {
+  const problems = member<(draft: { title: string; purpose: string; object_label: string; instructions: string; questions: Array<{ key: string; code: string; type: 'likert' | 'single_choice' | 'short_text'; required: boolean; section: string; label: string; hint: string; dimension_code: string; direction: null; options: Array<{ key: string; label: string; value: number }> }> }) => string[]>(WorkspaceModule, 'draftProblems');
+  const base = { title: 'Judul', purpose: 'Tujuan', object_label: '', instructions: '', questions: [] as Array<{ key: string; code: string; type: 'likert' | 'single_choice' | 'short_text'; required: boolean; section: string; label: string; hint: string; dimension_code: string; direction: null; options: Array<{ key: string; label: string; value: number }> }> };
+  const question = (type: 'likert' | 'single_choice', labels: string[]) => ({ key: 'q', code: 'Q1', type, required: true, section: 'Bagian 1', label: 'Pertanyaan', hint: '', dimension_code: '', direction: null, options: labels.map((label, index) => ({ key: `o${index}`, label, value: index + 1 })) });
+  assert.equal(typeof problems, 'function');
+  if (typeof problems !== 'function') return;
+  assert.equal(problems({ ...base, questions: [question('likert', ['', '', ''])] }).some((item) => item.includes('label opsi wajib')), false, 'Skala boleh memakai angka saja');
+  assert.equal(problems({ ...base, questions: [question('likert', ['Setuju', 'setuju', ''])] }).some((item) => item.includes('kembar')), true, 'label kembar tidak kosong tetap ditolak');
+  assert.equal(problems({ ...base, questions: [question('single_choice', ['', 'Setuju'])] }).some((item) => item.includes('label opsi wajib')), true, 'Pilihan tetap wajib berlabel');
 });
 
 test('CTF-16B: kontrol edit opsi berupa satu tombol menu nyata 44px', () => {

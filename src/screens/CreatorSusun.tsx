@@ -54,7 +54,8 @@ const MoreIcon = withIconClass(MoreHorizontalLocal);
 type PendingConfirm =
   | { kind: 'question'; key: string; label: string }
   | { kind: 'section'; key: string; name: string; count: number }
-  | { kind: 'type'; key: string; type: QuestionType; count: number };
+  | { kind: 'type'; key: string; type: QuestionType; count: number }
+  | { kind: 'scale'; key: string; count: number };
 
 let keySequence = 0;
 function nextKey(prefix: string) {
@@ -135,6 +136,61 @@ export function nonSequentialOptionValues(question: EditQuestion): Array<number 
   return values.every((value, index) => value === index + 1) ? null : values;
 }
 
+/** Rentang skala standar editor: nilai bulat berurutan, awal 0/1, akhir 2..10, maksimal 11 titik. */
+export function scaleRangeForOptions(options: Array<{ value: number | null }>): { kind: 'standard'; start: number; end: number } | { kind: 'nonstandard' } {
+  if (options.length < 2 || options.length > 11) return { kind: 'nonstandard' };
+  const first = options[0]?.value;
+  if (first !== 0 && first !== 1) return { kind: 'nonstandard' };
+  const end = first + options.length - 1;
+  if (end < 2 || end > 10) return { kind: 'nonstandard' };
+  const sequential = options.every((option, index) => option.value === first + index);
+  return sequential ? { kind: 'standard', start: first, end } : { kind: 'nonstandard' };
+}
+
+/** Membangun ulang titik skala. Label ujung mengikuti posisi ujung baru; label tengah lama mengikuti nilainya. */
+export function scaleOptionsForRange(options: EditOption[], start: number, end: number, preserveMiddle = true): EditOption[] {
+  const firstLabel = options[0]?.label ?? '';
+  const lastLabel = options.at(-1)?.label ?? '';
+  const middleByValue = new Map<number, EditOption>();
+  options.slice(1, -1).forEach((option) => {
+    if (option.value !== null) middleByValue.set(option.value, option);
+  });
+  const byValue = new Map<number, EditOption>();
+  options.forEach((option) => {
+    if (option.value !== null && !byValue.has(option.value)) byValue.set(option.value, option);
+  });
+  const result: EditOption[] = [];
+  for (let value = start; value <= end; value += 1) {
+    const existing = byValue.get(value);
+    const label = value === start
+      ? firstLabel
+      : value === end
+        ? lastLabel
+        : preserveMiddle ? middleByValue.get(value)?.label ?? '' : '';
+    result.push({ key: existing?.key ?? nextKey('o'), label, value });
+  }
+  return result;
+}
+
+/** Normalisasi eksplisit skala lama tanpa mengubah urutan/label; titik di luar kapasitas rentang dibuang. */
+export function normalizedScaleOptions(options: EditOption[]): { options: EditOption[]; dropped: number; start: number; end: number } {
+  let start = options[0]?.value === 0 && options.length >= 3 ? 0 : 1;
+  const capacity = start === 0 ? 11 : 10;
+  if (start === 0 && Math.min(options.length, capacity) < 3) start = 1;
+  const kept = options.slice(0, start === 0 ? 11 : 10);
+  const end = start + kept.length - 1;
+  return {
+    options: kept.map((option, index) => ({ ...option, value: start + index })),
+    dropped: options.length - kept.length,
+    start,
+    end,
+  };
+}
+
+export function scaleHasLegacyMiddleLabels(options: EditOption[]): boolean {
+  return options.slice(1, -1).some((option) => option.label.trim() !== '');
+}
+
 /** Catatan eksplisit untuk draf lama; normalisasi hanya terjadi saat creator menekan tombolnya. */
 export function OptionSequenceNotice({ values, onReorder }: { values: Array<number | null>; onReorder: () => void }) {
   const shown = values.map((value) => value ?? '—').join(', ');
@@ -166,13 +222,23 @@ export function deleteFocusTarget(questionKeys: string[], deletedKeys: string[])
   return (first >= 0 ? remaining[first] ?? remaining[first - 1] : undefined) ?? 'empty';
 }
 
+export function typeChangeDroppedOptionCount(question: EditQuestion, type: QuestionType): number {
+  if (QUESTION_TYPE_CONFIG[question.type].choice && !QUESTION_TYPE_CONFIG[type].choice) return question.options.length;
+  if (question.type === 'single_choice' && type === 'likert') return Math.max(0, question.options.length - 5);
+  return 0;
+}
+
 export function typeChangeDropsOptions(question: EditQuestion, type: QuestionType): boolean {
-  return QUESTION_TYPE_CONFIG[question.type].choice && !QUESTION_TYPE_CONFIG[type].choice && question.options.length > 0;
+  return typeChangeDroppedOptionCount(question, type) > 0;
 }
 
 export function withQuestionType(question: EditQuestion, type: QuestionType): EditQuestion {
   const options = QUESTION_TYPE_CONFIG[type].choice
-    ? (question.options.length ? question.options : defaultQuestion(question.section, type).options)
+    ? type === 'likert' && question.type === 'single_choice'
+      ? scaleOptionsForRange(question.options, 1, 5, false)
+      : type === 'single_choice' && question.type === 'likert'
+        ? question.options.map((option, index) => ({ ...option, label: option.label.trim() || String(option.value ?? index + 1), value: index + 1 }))
+        : (question.options.length ? question.options : defaultQuestion(question.section, type).options)
     : [];
   return { ...question, type, options };
 }
@@ -360,6 +426,66 @@ export function OptionEditControls({ questionIndex, optionIndex, optionKey, dire
         </DropdownMenuContent>
       </DropdownMenu>
     </span>
+  );
+}
+
+export function ScaleRangeEditor({ question, questionIndex, onRangeChange, onEndpointLabelChange, onNormalize }: {
+  question: Pick<EditQuestion, 'key' | 'options'>;
+  questionIndex: number;
+  onRangeChange: (start: number, end: number) => void;
+  onEndpointLabelChange: (end: 'start' | 'end', value: string) => void;
+  onNormalize: () => void;
+}) {
+  const range = scaleRangeForOptions(question.options);
+  const legacyMiddle = scaleHasLegacyMiddleLabels(question.options);
+  if (range.kind === 'nonstandard') {
+    return (
+      <div className="mt-3 rounded-lg border border-n200 bg-warning-soft p-3" onClick={(event) => event.stopPropagation()}>
+        <p className="text-body-sm font-bold text-ink">Rentang tidak standar</p>
+        <p className="mt-1 text-caption text-ink">Skala lama ini tidak diubah. Nilai dan labelnya tetap apa adanya sampai kamu menyesuaikannya ke rentang.</p>
+        {legacyMiddle && <p className="mt-2 text-caption text-ink-muted">Label titik tengah dari versi sebelumnya tetap tampil ke responden.</p>}
+        <CreatorButton type="button" variant="secondary" className="mt-3 min-h-10 px-3" onClick={onNormalize}>Sesuaikan ke rentang</CreatorButton>
+      </div>
+    );
+  }
+  const startLabel = question.options[0]?.label ?? '';
+  const endLabel = question.options.at(-1)?.label ?? '';
+  return (
+    <div className="mt-3 rounded-lg border border-n200 bg-n50 p-3" onClick={(event) => event.stopPropagation()}>
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="flex min-w-24 flex-col gap-1">
+          <span className="text-caption font-bold text-n600">Dari</span>
+          <Select value={String(range.start)} onValueChange={(value) => onRangeChange(Number(value), range.end)}>
+            <SelectTrigger aria-label="Nilai awal skala" className="w-24"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {[0, 1].map((value) => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+        <span className="pb-3 text-body-sm text-ink-muted">sampai</span>
+        <div className="flex min-w-24 flex-col gap-1">
+          <span className="text-caption font-bold text-n600">Hingga</span>
+          <Select value={String(range.end)} onValueChange={(value) => onRangeChange(range.start, Number(value))}>
+            <SelectTrigger aria-label="Nilai akhir skala" className="w-24"><SelectValue /></SelectTrigger>
+            <SelectContent>
+              {Array.from({ length: 9 }, (_, index) => index + 2).map((value) => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
+            </SelectContent>
+          </Select>
+        </div>
+      </div>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        <label className="flex flex-col gap-1 text-caption text-n600">
+          <span className="font-bold">{range.start} Label (opsional)</span>
+          <Input value={startLabel} maxLength={SURVEY_FIELD_LIMIT.optionLabel} onChange={(event) => onEndpointLabelChange('start', event.target.value)} />
+        </label>
+        <label className="flex flex-col gap-1 text-caption text-n600">
+          <span className="font-bold">{range.end} Label (opsional)</span>
+          <Input value={endLabel} maxLength={SURVEY_FIELD_LIMIT.optionLabel} onChange={(event) => onEndpointLabelChange('end', event.target.value)} />
+        </label>
+      </div>
+      {legacyMiddle && <p className="mt-3 text-caption text-ink-muted">Label titik tengah dari versi sebelumnya tetap tampil ke responden.</p>}
+      <p className="sr-only">Pengaturan rentang untuk pertanyaan {questionIndex + 1}</p>
+    </div>
   );
 }
 
@@ -610,10 +736,30 @@ export function SusunPage({ id }: { id: string }) {
   function changeQuestionType(question: EditQuestion, type: QuestionType) {
     if (type === question.type) return;
     if (typeChangeDropsOptions(question, type)) {
-      setPendingConfirm({ kind: 'type', key: question.key, type, count: question.options.length });
+      setPendingConfirm({ kind: 'type', key: question.key, type, count: typeChangeDroppedOptionCount(question, type) });
       return;
     }
     updateQuestion(question.key, withQuestionType(question, type));
+  }
+
+  function changeScaleRange(question: EditQuestion, start: number, end: number) {
+    updateQuestion(question.key, { options: scaleOptionsForRange(question.options, start, end) });
+  }
+
+  function changeScaleEndpointLabel(question: EditQuestion, end: 'start' | 'end', value: string) {
+    const targetIndex = end === 'start' ? 0 : question.options.length - 1;
+    updateQuestion(question.key, {
+      options: question.options.map((option, index) => index === targetIndex ? { ...option, label: value } : option),
+    });
+  }
+
+  function normalizeScale(question: EditQuestion) {
+    const normalized = normalizedScaleOptions(question.options);
+    if (normalized.dropped > 0) {
+      setPendingConfirm({ kind: 'scale', key: question.key, count: normalized.dropped });
+      return;
+    }
+    updateQuestion(question.key, { options: normalized.options });
   }
 
   async function confirmPendingAction() {
@@ -629,6 +775,17 @@ export function SusunPage({ id }: { id: string }) {
     if (pendingConfirm.kind === 'type') {
       const { key, type } = pendingConfirm;
       mutate((current) => ({ ...current, questions: current.questions.map((question) => question.key === key ? withQuestionType(question, type) : question) }));
+      setPendingConfirm(null);
+      return;
+    }
+    if (pendingConfirm.kind === 'scale') {
+      const { key } = pendingConfirm;
+      mutate((current) => ({
+        ...current,
+        questions: current.questions.map((question) => question.key === key
+          ? { ...question, options: normalizedScaleOptions(question.options).options }
+          : question),
+      }));
       setPendingConfirm(null);
       return;
     }
@@ -744,14 +901,14 @@ export function SusunPage({ id }: { id: string }) {
                       </div>
                       <InlineInput value={question.hint} maxLength={SURVEY_FIELD_LIMIT.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" multiline onChange={(value) => updateQuestion(question.key, { hint: value })} className="mb-3 mt-1 text-caption text-ink-muted md:text-caption" />
                       {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${questionIndex + 1}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
-                        <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={(option, optionIndex) => (
+                        <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={question.type === 'single_choice' ? (option, optionIndex) => (
                           <InlineOptionInput value={option.label} align={QUESTION_TYPE_CONFIG[question.type].optionAlign} ariaLabel={`Label opsi ${optionIndex + 1} pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />
-                        )} renderOptionSuffix={(option, optionIndex) => isSelected ? (
+                        ) : undefined} renderOptionSuffix={question.type === 'single_choice' ? ((option, optionIndex) => isSelected ? (
                           <OptionEditControls
                             questionIndex={questionIndex}
                             optionIndex={optionIndex}
                             optionKey={option.id}
-                            direction={question.type === 'likert' ? 'horizontal' : 'vertical'}
+                            direction="vertical"
                             canDelete={question.options.length > 2}
                             canMoveUp={optionIndex > 0}
                             canMoveDown={optionIndex < question.options.length - 1}
@@ -759,9 +916,18 @@ export function SusunPage({ id }: { id: string }) {
                             onMoveDown={() => moveOption(question.key, optionIndex, 1)}
                             onDelete={() => deleteOption(question.key, option.id)}
                           />
-                        ) : null} />
+                        ) : null) : undefined} />
                       )}
-                      {isSelected && question.type !== 'short_text' && <div className="mt-2"><CreatorButton variant="ghost" className="min-h-10 px-3" data-add-option={question.key} onClick={() => mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues([...item.options, { key: nextKey('o'), label: `Opsi ${item.options.length + 1}`, value: 0 }]) } : item) }))}><PlusIcon className="size-4" /> Tambah opsi</CreatorButton></div>}
+                      {isSelected && question.type === 'likert' && (
+                        <ScaleRangeEditor
+                          question={question}
+                          questionIndex={questionIndex}
+                          onRangeChange={(start, end) => changeScaleRange(question, start, end)}
+                          onEndpointLabelChange={(end, value) => changeScaleEndpointLabel(question, end, value)}
+                          onNormalize={() => normalizeScale(question)}
+                        />
+                      )}
+                      {isSelected && question.type === 'single_choice' && <div className="mt-2"><CreatorButton variant="ghost" className="min-h-10 px-3" data-add-option={question.key} onClick={() => mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues([...item.options, { key: nextKey('o'), label: `Opsi ${item.options.length + 1}`, value: 0 }]) } : item) }))}><PlusIcon className="size-4" /> Tambah opsi</CreatorButton></div>}
                       {isSelected && (
                         <div className="mt-4 border-t border-n200 pt-4" onClick={(event) => event.stopPropagation()}>
                           <div className="grid gap-3 sm:grid-cols-3">
@@ -780,7 +946,7 @@ export function SusunPage({ id }: { id: string }) {
                               <span className="text-ink-muted">Tema yang diukur — dipakai saat analisis. Tidak terlihat responden.</span>
                             </label>
                           </div>
-                          {nonSequentialOptionValues(question) && (
+                          {question.type !== 'likert' && nonSequentialOptionValues(question) && (
                             <OptionSequenceNotice
                               values={nonSequentialOptionValues(question)!}
                               onReorder={() => mutate((current) => ({
@@ -826,14 +992,18 @@ export function SusunPage({ id }: { id: string }) {
         title={pendingConfirm?.kind === 'question'
           ? `Hapus pertanyaan “${pendingConfirm.label}”?`
           : pendingConfirm?.kind === 'type'
-            ? 'Ganti ke isian?'
-            : `Hapus bagian “${pendingConfirm?.name ?? 'Bagian'}”?`}
+            ? `Ganti ke ${QUESTION_TYPE_CONFIG[pendingConfirm.type].label.toLowerCase()}?`
+            : pendingConfirm?.kind === 'scale'
+              ? 'Sesuaikan skala ke rentang?'
+              : `Hapus bagian “${pendingConfirm?.name ?? 'Bagian'}”?`}
         detail={pendingConfirm?.kind === 'question'
           ? 'Pertanyaan ini akan dihapus dari draf. Perubahan tersimpan otomatis.'
           : pendingConfirm?.kind === 'type'
             ? `${pendingConfirm.count} opsi jawaban akan dihapus dari draf. Perubahan tersimpan otomatis.`
-            : `${pendingConfirm?.count ?? 0} pertanyaan di bagian ini akan dihapus dari draf. Perubahan tersimpan otomatis.`}
-        confirmLabel={pendingConfirm?.kind === 'question' ? 'Hapus pertanyaan' : pendingConfirm?.kind === 'type' ? 'Ganti ke isian' : 'Hapus bagian'}
+            : pendingConfirm?.kind === 'scale'
+              ? `${pendingConfirm.count} titik skala akan dihapus agar rentang valid. Perubahan tersimpan otomatis.`
+              : `${pendingConfirm?.count ?? 0} pertanyaan di bagian ini akan dihapus dari draf. Perubahan tersimpan otomatis.`}
+        confirmLabel={pendingConfirm?.kind === 'question' ? 'Hapus pertanyaan' : pendingConfirm?.kind === 'type' ? `Ganti ke ${QUESTION_TYPE_CONFIG[pendingConfirm.type].label.toLowerCase()}` : pendingConfirm?.kind === 'scale' ? 'Sesuaikan ke rentang' : 'Hapus bagian'}
         onClose={() => setPendingConfirm(null)}
         onCloseAutoFocus={(event) => {
           const target = focusAfterConfirmRef.current;
