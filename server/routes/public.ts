@@ -24,6 +24,8 @@ import {
 } from '../guardian-evidence.ts';
 import { orgPrivacyFileExists, orgPrivacyHash, readOrgPrivacyFile } from '../org-privacy.ts';
 import { createDataRequest, normalizeTrackingCode, trackingCodeHash, validTrackingCodeShape } from '../data-requests.ts';
+import { imagesForVersion, publicImageShape, type SurveyImageRow } from '../survey-images.ts';
+import { objectStorage, streamToBuffer } from '../storage.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
@@ -65,6 +67,7 @@ interface QuestionRow {
   type: QuestionType;
   required: number;
   section: string;
+  section_key: string;
   label: string;
   hint: string | null;
   group_code: string | null;
@@ -103,6 +106,7 @@ interface PublicQuestion {
   type: QuestionType;
   required: boolean;
   section: string;
+  section_key: string;
   label: string;
   hint: string | null;
   group_code: string | null;
@@ -126,6 +130,7 @@ interface PublicContext {
   notice: NoticeRow;
   questions: PublicQuestion[];
   options: PublicOption[];
+  images: ReturnType<typeof publicImageShape>[];
   state: 'active' | 'closed' | 'expired' | 'revoked' | 'used';
   canSubmit: boolean;
   /** `surveys.consent_required = 'wajib_upload'`: persetujuan harus disertai bukti pendukung. */
@@ -193,7 +198,7 @@ async function instrumentRows(versionId: string): Promise<{ questions: QuestionR
   return { questions, optionsByQuestion };
 }
 
-async function publicQuestions(versionId: string): Promise<{ questions: PublicQuestion[]; options: PublicOption[] }> {
+async function publicQuestions(versionId: string): Promise<{ questions: PublicQuestion[]; options: PublicOption[]; images: ReturnType<typeof publicImageShape>[] }> {
   const questions: PublicQuestion[] = [];
   const options: PublicOption[] = [];
   const { questions: rows, optionsByQuestion } = await instrumentRows(versionId);
@@ -206,6 +211,7 @@ async function publicQuestions(versionId: string): Promise<{ questions: PublicQu
       type: question.type,
       required: question.required === 1,
       section: question.section,
+      section_key: question.section_key,
       label: question.label,
       hint: question.hint,
       group_code: question.group_code,
@@ -215,16 +221,17 @@ async function publicQuestions(versionId: string): Promise<{ questions: PublicQu
     });
     for (const option of questionOptions) options.push({ ...option, order: option.ord });
   }
-  return { questions, options };
+  return { questions, options, images: (await imagesForVersion(versionId)).map(publicImageShape) };
 }
 
-function respondentQuestionSignature(question: QuestionRow, options: OptionRow[]): string {
+function respondentQuestionSignature(question: QuestionRow, options: OptionRow[], images: SurveyImageRow[]): string {
   return JSON.stringify([
     question.type,
     question.label,
     question.required === 1,
     question.hint,
     question.section,
+    images.filter((image) => image.owner_type === 'question' && image.owner_key === question.code || image.owner_type === 'section' && image.owner_key === question.section_key).map((image) => [image.owner_type, image.owner_key, image.sha256, image.alt_text, image.width, image.height]),
     question.group_code,
     question.dimension_code,
     question.direction,
@@ -246,8 +253,10 @@ async function respondentInstrumentDiff(previousVersionId: string, latestVersion
       added.push(question.code);
       continue;
     }
-    const beforeSignature = respondentQuestionSignature(before, previous.optionsByQuestion.get(before.id) ?? []);
-    const latestSignature = respondentQuestionSignature(question, latest.optionsByQuestion.get(question.id) ?? []);
+    const beforeImages = await imagesForVersion(previousVersionId);
+  const latestImages = await imagesForVersion(latestVersionId);
+    const beforeSignature = respondentQuestionSignature(before, previous.optionsByQuestion.get(before.id) ?? [], beforeImages);
+    const latestSignature = respondentQuestionSignature(question, latest.optionsByQuestion.get(question.id) ?? [], latestImages);
     if (beforeSignature !== latestSignature) changed.push(question.code);
   }
   return { changed, added };
@@ -405,7 +414,7 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
     }
     const profile = await noticeSourceFor(survey);
     const notice = await noticeForVersion(profile, version.notice_version);
-    const { questions, options } = await publicQuestions(version.id);
+    const { questions, options, images } = await publicQuestions(version.id);
     return {
       kind: 'invitation',
       invitation,
@@ -416,6 +425,7 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
       notice,
       questions,
       options,
+      images,
       state,
       canSubmit: state === 'active',
       guardianRequired: survey.consent_required === 'wajib_upload',
@@ -467,7 +477,7 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
   }
   const profile = await noticeSourceFor(survey);
   const notice = await noticeForVersion(profile, version.notice_version);
-  const { questions, options } = await publicQuestions(version.id);
+  const { questions, options, images } = await publicQuestions(version.id);
   return {
     kind: 'public',
     link,
@@ -477,6 +487,7 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
     notice,
     questions,
     options,
+    images,
     state,
     canSubmit: state === 'active',
     guardianRequired: survey.consent_required === 'wajib_upload',
@@ -533,8 +544,8 @@ async function contextForVersion(context: PublicContext, versionId: string): Pro
   const version = await get<VersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', versionId, context.survey.id);
   if (!version) fail(409, 'submission_closed', 'Versi respons ini tidak tersedia lagi.');
   const notice = await noticeForVersion(context.profile, version.notice_version);
-  const { questions, options } = await publicQuestions(version.id);
-  return { ...context, version, notice, questions, options };
+  const { questions, options, images } = await publicQuestions(version.id);
+  return { ...context, version, notice, questions, options, images };
 }
 
 /**
@@ -1444,6 +1455,27 @@ publicRouter.post('/data-requests', async (req: AuthedRequest, res: Response) =>
         message: 'Permintaan diterima dan akan diverifikasi pengelola. Simpan kode pelacakan ini; kode hanya ditampilkan sekali.',
       },
     });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+
+publicRouter.get('/public/surveys/:token/images/:imageId', async (req: AuthedRequest, res: Response) => {
+  try {
+    const token = pathParam(req, 'token');
+    const context = await resolvePublicContext(token);
+    if (!accessPathOpen(context)) fail(404, 'image_not_found', 'Gambar tidak ditemukan.');
+    const row = (await imagesForVersion(context.version.id)).find((image) => image.id === pathParam(req, 'imageId'));
+    if (!row) fail(404, 'image_not_found', 'Gambar tidak ditemukan.');
+    const object = await objectStorage().get(row.storage_key);
+    if (!object) fail(404, 'image_not_found', 'Berkas gambar tidak ditemukan.');
+    const bytes = await streamToBuffer(object.body);
+    if (bytes.length !== row.size_bytes) fail(409, 'image_mismatch', 'Ukuran berkas gambar tidak cocok dengan metadata.');
+    res.setHeader('Content-Type', row.mime_type);
+    res.setHeader('Content-Length', String(bytes.length));
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    res.end(bytes);
   } catch (error) {
     sendError(res, error);
   }
