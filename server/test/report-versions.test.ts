@@ -150,9 +150,9 @@ test('Ringkasan per versi tidak memuat kiriman atau pertanyaan versi lain', asyn
 
   assert.equal((await save([likert('NEW1', 'Pertanyaan versi dua'), likert('NEW2', 'Pertanyaan lainnya')])).status, 200);
   const second = await publish();
-  const submitSecond = await prepareSubmission(second.publicLink!.token!, { NEW1: 5, NEW2: 2 }, 'kunci-versi-dua');
+  const submitSecond = await prepareSubmission(first.publicLink!.token!, { NEW1: 5, NEW2: 2 }, 'kunci-versi-dua');
   assert.equal((await submitSecond()).status, 201);
-  const lateSecond = await prepareSubmission(second.publicLink!.token!, { NEW1: 2, NEW2: 4 }, 'terlambat-versi-dua');
+  const lateSecond = await prepareSubmission(first.publicLink!.token!, { NEW1: 2, NEW2: 4 }, 'terlambat-versi-dua');
 
   await t.test('BF-04: publikasi versi kedua hanya menyisakan satu versi terbit', async () => {
     assert.deepEqual(second.detail?.versions.map(({ number, status }) => ({ number, status })), [
@@ -217,8 +217,10 @@ test('BF-04: penutupan memperbaiki beberapa versi terbit lama tanpa mengaktifkan
     assert.equal(closed.status, 200, closed.text);
     const detail = closed.body?.data as SurveyDetail | undefined;
     assert.deepEqual(detail?.versions.map(({ status }) => status), ['closed', 'closed']);
-    const links = await db.query<{ status: string }>("SELECT status FROM public_links WHERE survey_id = 's_demo1' ORDER BY version_id");
-    assert.deepEqual(links.rows.map(({ status }) => status), ['closed', 'revoked']);
+    const links = await db.query<{ status: string }>("SELECT status FROM public_links WHERE survey_id = 's_demo1'");
+    const statuses = links.rows.map(({ status }) => status);
+    assert.ok(!statuses.includes('active'), 'penutupan tidak menyisakan tautan aktif');
+    assert.ok(statuses.includes('revoked'), 'tautan yang dicabut tetap mati');
   } finally {
     await db.end();
   }

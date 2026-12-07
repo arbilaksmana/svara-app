@@ -986,10 +986,10 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
       if (!session) fail(409, 'consent_context_mismatch', 'Buka kembali pengantar dan catat persetujuan untuk sesi ini.');
       const consent = await sessionConsent(context, consentId, session);
       if (!consent) fail(409, 'consent_context_mismatch', 'Buka kembali pengantar dan catat persetujuan untuk sesi ini.');
+      const initialWindow = submissionWindow(context, consent, context.version);
+      if (!initialWindow.open) failSubmissionClosed(context, initialWindow.reason);
       validateCrossVersionConsent(context, consent);
-      if (!intendedVersionMatches(context, req.body?.version_id) && consent.version_id !== context.version.id) {
-        failSurveyUpdated(context);
-      }
+      const staleIntendedVersion = !intendedVersionMatches(context, req.body?.version_id) && consent.version_id !== context.version.id;
       const answers = await parseAnswers(context, req.body?.answers);
       const hash = payloadHash({
         consent_id: consent.id,
@@ -1000,9 +1000,6 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
           skipped: answer.skipped,
         })),
       });
-      if (!accessPathOpen(context)) {
-        failSubmissionClosed(context, rotatedPublicLink(context) ? 'rotated' : 'closed');
-      }
       if (context.kind === 'invitation') {
         const lockedInvitation = await get<{ status: string; used_at: string | null; expires_at: string | null }>(
           'SELECT status, used_at, expires_at FROM invitations WHERE id = ? FOR UPDATE',
@@ -1055,6 +1052,7 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
       const now = nowIso();
       const window = submissionWindow(context, lockedConsent, context.version);
       if (!window.open) failSubmissionClosed(context, window.reason);
+      if (staleIntendedVersion) failSurveyUpdated(context);
       await run(
         'INSERT INTO respondents (id, source, external_ref, created_at) VALUES (?, ?, NULL, ?)',
         respondentId,
