@@ -10,6 +10,8 @@ import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts'
 import { anonymizeExpiredDataRequests, retentionDays } from '../data-request-retention.ts';
 import { provisionOrganizationNotice } from '../notice-provisioning.ts';
 import { hashPassword } from '../security.ts';
+import { insertCredentialAccount } from '../account-store.ts';
+import { verificationTokenFromEmail, waitForAuthEmail } from './auth-email.ts';
 
 const PORT = 3191;
 const BASE = `http://127.0.0.1:${PORT}/api/v1`;
@@ -91,6 +93,16 @@ function session(email: string): Promise<string> {
     sessions.set(email, cached);
   }
   return cached;
+}
+
+async function verifyRegisteredEmail(email: string): Promise<void> {
+  const mail = await waitForAuthEmail(databaseUrl, email, 'Verifikasi email');
+  const token = verificationTokenFromEmail(mail.text_body);
+  const authBase = BASE.replace(/\/api\/v1$/u, '/api/auth');
+  const verified = await fetch(`${authBase}/verify-email?token=${encodeURIComponent(token)}&callbackURL=${encodeURIComponent('/auth/login?verified=1')}`, {
+    redirect: 'manual',
+  });
+  assert.equal(verified.status, 302, `verifikasi email harus redirect: ${verified.status}`);
 }
 
 function consentCookie(result: Result): string {
@@ -1646,11 +1658,14 @@ test('Super admin membuat organisasi baru sekaligus admin pertamanya', async () 
     // End-to-end: creator milik organisasi baru menerbitkan survei, lalu pengantar publiknya harus 200
     // dengan notice yang baru diprovision (bukan notice_version_unavailable).
     const creatorEmail = 'creator.baru@svara.local';
-    await stored.query(
-      `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id)
-       VALUES ('u_orgbaru_creator', $1, 'Kreator Baru', 'creator', 'active', $2, $3, $4)`,
-      [creatorEmail, await hashPassword('SvaraDemo123!'), new Date().toISOString(), result.organization.id],
-    );
+    await insertCredentialAccount({
+      id: 'u_orgbaru_creator',
+      email: creatorEmail,
+      displayName: 'Kreator Baru',
+      role: 'creator',
+      organizationId: result.organization.id,
+      passwordHash: await hashPassword('SvaraDemo123!'),
+    });
     const creatorCookie = await login(creatorEmail);
     const ownSurvey = data<{ survey: { id: string } }>(await call('/surveys', {
       method: 'POST', cookie: creatorCookie, body: { title: 'Survei organisasi baru', owner_scope: 'organization' },
@@ -2026,7 +2041,7 @@ test('NEW-01: job retensi menganonimkan permintaan data >365 hari dan idempoten'
   }
 });
 
-test('Registrasi publik membuat creator baru dan langsung memberi sesi', async () => {
+test('Registrasi publik mewajibkan verifikasi email sebelum sesi pertama', async () => {
   const email = 'creator.baru@contoh.test';
   const password = 'SandiBaru123!';
 
@@ -2049,25 +2064,29 @@ test('Registrasi publik membuat creator baru dan langsung memberi sesi', async (
     body: { name: 'Creator Baru', email, password, acceptTerms: true },
   });
   assert.equal(created.status, 201, created.text);
-  const rawCookie = created.headers.get('set-cookie') ?? '';
-  assert.ok(rawCookie.startsWith('svara_session='), 'registrasi harus memasang cookie sesi');
-  const cookie = rawCookie.split(';')[0]!;
+  assert.equal(created.headers.get('set-cookie'), null, 'registrasi tidak boleh memasang sesi sebelum email diverifikasi');
   const account = (created.json as {
-    data: { account: { id: string; email: string; role: string; status: string } };
+    data: { account: { id: string; email: string; role: string; status: string }; verificationRequired?: boolean };
   }).data.account;
   assert.equal(account.email, email);
   assert.equal(account.role, 'creator');
   assert.equal(account.status, 'active');
+  assert.equal((created.json as { data: { verificationRequired?: boolean } }).data.verificationRequired, true);
+
+  const beforeVerify = await call('/auth/login', { method: 'POST', body: { email, password } });
+  assert.equal(beforeVerify.status, 403, 'akun email+sandi baru ditolak sebelum verifikasi');
+  assert.equal((beforeVerify.json as { code?: string }).code, 'email_not_verified');
 
   const stored = new Client({ connectionString: databaseUrl });
   await stored.connect();
   try {
-    const row = await stored.query<{ consent_version: string | null; consent_accepted_at: string | null }>(
-      'SELECT consent_version, consent_accepted_at FROM accounts WHERE id = $1',
+    const row = await stored.query<{ consent_version: string | null; consent_accepted_at: string | null; email_verified: boolean }>(
+      'SELECT consent_version, consent_accepted_at, email_verified FROM accounts WHERE id = $1',
       [account.id],
     );
     assert.equal(row.rows[0]?.consent_version, '2026-11-19');
     assert.ok(row.rows[0]?.consent_accepted_at, 'timestamp persetujuan harus tersimpan');
+    assert.equal(row.rows[0]?.email_verified, false, 'akun baru mulai sebagai belum terverifikasi');
     const audit = await stored.query<{ metadata: string | null }>(
       "SELECT metadata FROM audit_logs WHERE actor = $1 AND action = 'Registrasi'",
       [account.id],
@@ -2082,6 +2101,12 @@ test('Registrasi publik membuat creator baru dan langsung memberi sesi', async (
     await stored.end();
   }
 
+  await verifyRegisteredEmail(email);
+  const login = await call('/auth/login', { method: 'POST', body: { email, password } });
+  assert.equal(login.status, 200, login.text);
+  const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
+  assert.ok(cookie.startsWith('svara_session='), 'login setelah verifikasi memasang cookie sesi');
+
   const bootstrap = data<{ account: { email: string }; surveys: unknown[]; accounts: unknown[] }>(
     await call('/bootstrap', { cookie }),
   );
@@ -2093,11 +2118,15 @@ test('Registrasi publik membuat creator baru dan langsung memberi sesi', async (
     method: 'POST',
     body: { name: 'Creator Lain', email, password, acceptTerms: true },
   });
-  assert.equal(duplicate.status, 409);
-  assert.equal((duplicate.json as { code?: string }).code, 'email_taken');
-
-  const login = await call('/auth/login', { method: 'POST', body: { email, password } });
-  assert.equal(login.status, 200, login.text);
+  assert.notEqual(duplicate.status, 500, duplicate.text);
+  const count = new Client({ connectionString: databaseUrl });
+  await count.connect();
+  try {
+    const rows = await count.query<{ count: number }>('SELECT COUNT(*)::int AS count FROM accounts WHERE email = $1', [email]);
+    assert.equal(rows.rows[0]?.count, 1, 'respons duplikat boleh dibuat generik demi anti-enumerasi, tetapi akun tidak boleh berganda');
+  } finally {
+    await count.end();
+  }
 });
 
 test('Bootstrap super admin memuat seluruh grant non-super-admin beserta purpose dan expires_at', async () => {
@@ -2439,7 +2468,11 @@ test('Lingkup organisasi: pemilik, org_admin, dan isolasi antar organisasi', asy
     body: { name: 'Creator Luar Org', email: outsiderEmail, password: 'SandiOrg123!', acceptTerms: true },
   });
   assert.equal(registered.status, 201, registered.text);
-  const outsiderCookie = (registered.headers.get('set-cookie') ?? '').split(';')[0]!;
+  assert.equal(registered.headers.get('set-cookie'), null, 'akun luar org juga wajib verifikasi sebelum sesi');
+  await verifyRegisteredEmail(outsiderEmail);
+  const outsiderLogin = await call('/auth/login', { method: 'POST', body: { email: outsiderEmail, password: 'SandiOrg123!' } });
+  assert.equal(outsiderLogin.status, 200, outsiderLogin.text);
+  const outsiderCookie = (outsiderLogin.headers.get('set-cookie') ?? '').split(';')[0]!;
   const outsider = new Client({ connectionString: databaseUrl });
   await outsider.connect();
   try {
