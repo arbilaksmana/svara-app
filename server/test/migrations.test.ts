@@ -598,3 +598,46 @@ test('NEW-PO-02: versi tanpa jalur reparasi tetap menolak checksum yang berubah'
   }
   assert.deepEqual(await migrate(), [], 'pemulihan manual mengembalikan start normal');
 });
+
+test('033: accept_until mengisi masa tenggang superseded historis dan menutup penutupan manual', async () => {
+  const { migrate, resetSchema } = await import('../migrate.ts');
+  await resetSchema();
+  await migrate({ to: '032' });
+
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    await client.query(`
+      INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at)
+      VALUES ('u_m33', 'm33@example.org', 'M33', 'creator', 'active', 'scrypt$x$y', '2026-11-01T00:00:00Z');
+      INSERT INTO profiles (id, organization_name, organization_type, policy_url, terms_url, notice_version, synthetic_placeholder)
+      VALUES ('p_m33', 'Org M33', 'organization', '/p', '/t', '1.0', 1);
+      INSERT INTO surveys (id, owner_id, profile_id, title, purpose, object_label, instructions, status, created_at, updated_at)
+      VALUES ('s_m33', 'u_m33', 'p_m33', 'Survei M33', '', '', '', 'published', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z'),
+             ('s_m33_manual', 'u_m33', 'p_m33', 'Survei manual M33', '', '', '', 'closed', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z');
+      INSERT INTO survey_versions (id, survey_id, number, status, notice_version, published_at, closed_at)
+      VALUES
+        ('v_m33_1', 's_m33', 1, 'closed', '1.0', '2026-10-31T00:00:00Z', '2026-11-01T00:00:00.000Z'),
+        ('v_m33_2', 's_m33', 2, 'published', '1.0', '2026-11-01T00:00:00.000Z', NULL),
+        ('v_m33_manual', 's_m33_manual', 1, 'closed', '1.0', '2026-10-31T00:00:00Z', '2026-11-01T00:00:00.000Z');
+    `);
+  } finally {
+    await client.end();
+  }
+
+  assert.deepEqual(await migrate(), ['033_version_superseded_grace.sql']);
+  const verify = new Client({ connectionString: databaseUrl });
+  await verify.connect();
+  try {
+    const rows = await verify.query<{ id: string; accept_until: string }>(
+      "SELECT id, accept_until FROM survey_versions WHERE id IN ('v_m33_1', 'v_m33_2', 'v_m33_manual') ORDER BY id",
+    );
+    assert.deepEqual(rows.rows, [
+      { id: 'v_m33_1', accept_until: '2026-11-02T00:00:00.000Z' },
+      { id: 'v_m33_2', accept_until: null },
+      { id: 'v_m33_manual', accept_until: '2026-11-01T00:00:00.000Z' },
+    ]);
+  } finally {
+    await verify.end();
+  }
+});
