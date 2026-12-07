@@ -34,6 +34,7 @@ import {
   type DataRequestSubmission,
   type DataRequestTracking,
   type PublicOrganization,
+  beginGoogleSignIn,
 } from '../lib/api';
 import { ROUTES, homeForRole, safeLoginNext } from '../lib/routes';
 import type { PublicOrgPrivacy } from '../lib/types';
@@ -144,7 +145,15 @@ export function LoginPage() {
               )}
 
               <Button type="submit" block disabled={busy || state === 'loading'} loading={busy || state === 'loading'}>Masuk</Button>
+              <Button type="button" variant="secondary" block disabled={busy || state === 'loading'} onClick={() => void beginGoogleSignIn()}>
+                Masuk dengan Google
+              </Button>
             </form>
+
+            <div className="flex flex-col items-center gap-2 text-center text-body-sm text-ink-muted">
+              <PlainLink to={ROUTES.forgotPassword} className="min-h-[44px]">Lupa kata sandi?</PlainLink>
+              <PlainLink to={ROUTES.resendVerification} className="min-h-[44px]">Kirim ulang verifikasi email</PlainLink>
+            </div>
 
             <p className="text-center text-body-sm text-ink-muted">
               Belum punya akun? <PlainLink to={ROUTES.register} className="min-h-[44px]">Daftar</PlainLink>

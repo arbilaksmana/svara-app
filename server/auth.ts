@@ -290,6 +290,18 @@ export const auth = betterAuth({
         body?: { email?: unknown };
         headers?: HeadersInit;
       };
+      if (ctx.path === '/sign-up/email' || ctx.path === '/reset-password') {
+        const body = ctx.body as { password?: unknown; newPassword?: unknown } | undefined;
+        const candidate = typeof body?.password === 'string' ? body.password : typeof body?.newPassword === 'string' ? body.newPassword : '';
+        const { passwordPolicyError } = await import('./password.ts');
+        const passwordError = passwordPolicyError(candidate);
+        if (passwordError) {
+          throw APIError.from('UNPROCESSABLE_ENTITY', {
+            code: 'weak_password',
+            message: passwordError,
+          });
+        }
+      }
       if (ctx.path === '/sign-in/email') {
         const body = ctx.body as { email?: unknown } | undefined;
         const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase() : '';
