@@ -345,8 +345,8 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
     ];
     for (const [id, version, code, ord, type, required, section, label, hint, group, dimension] of questions) {
       await run(
-        `INSERT INTO questions (id, version_id, code, ord, type, required, section, label, hint, group_code, dimension_code, direction)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+        `INSERT INTO questions (id, version_id, code, ord, type, required, section, section_key, label, hint, group_code, dimension_code, direction)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
         id,
         version,
         code,
@@ -354,10 +354,25 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
         type,
         bool(required),
         section,
+        section.startsWith('Bagian 2') ? `sec_${version}_2` : `sec_${version}_1`,
         label,
         hint,
         group,
         dimension,
+      );
+    }
+
+    const sectionRows = new Map<string, { version: string; key: string; name: string }>();
+    for (const [, version, , , , , section] of questions) {
+      const key = section.startsWith('Bagian 2') ? `sec_${version}_2` : `sec_${version}_1`;
+      if (!sectionRows.has(`${version}:${key}`)) sectionRows.set(`${version}:${key}`, { version, key, name: section });
+    }
+    let sectionId = 0;
+    for (const row of sectionRows.values()) {
+      sectionId += 1;
+      await run(
+        'INSERT INTO survey_sections (id, version_id, section_key, ord, name) VALUES (?, ?, ?, ?, ?)',
+        `sec_seed_${sectionId}`, row.version, row.key, sectionId, row.name,
       );
     }
 

@@ -1,0 +1,100 @@
+/* eslint-disable @typescript-eslint/no-explicit-any -- respons uji sengaja dinamis mengikuti amplop API. */
+import assert from 'node:assert/strict';
+import { once } from 'node:events';
+import type { Server } from 'node:http';
+import { after, before, test } from 'node:test';
+import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
+
+process.env.NODE_ENV = 'test';
+process.env.SEED_DEMO = '1';
+process.env.SEED_PASSWORD = 'SvaraDemo123!';
+process.env.SURVEY_IMAGES_DIR = 'server/test/.tmp-survey-images';
+
+const { app } = await import('../app.ts');
+const { seedDemoIfEmpty } = await import('../seed-data.ts');
+const { sanitizeRichTextInput, stripRichText } = await import('../rich-text.ts');
+const { inspectSurveyImage } = await import('../survey-images.ts');
+
+const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/Q842iQAAAABJRU5ErkJggg==','base64');
+let server: Server | undefined;
+let base = '';
+let cookie = '';
+
+interface Result { status:number; json:any; text:string; headers:Headers; bytes:Buffer }
+async function req(path:string, options:{method?:string;body?:unknown;cookie?:string}={}):Promise<Result> {
+  const hasBody=options.body!==undefined;
+  const response=await fetch(`${base}${path}`,{method:options.method??(hasBody?'POST':'GET'),headers:{Accept:'application/json','X-Svara-Client':'web',...(hasBody?{'Content-Type':'application/json'}:{}),...(options.cookie?{Cookie:options.cookie}:{})},body:hasBody?JSON.stringify(options.body):undefined});
+  const bytes=Buffer.from(await response.arrayBuffer()); const text=bytes.toString('utf8'); let json:any=null; try{json=JSON.parse(text)}catch{json=null}
+  return {status:response.status,json,text,headers:response.headers,bytes};
+}
+function data<T>(r:Result):T{assert.ok(r.status<400,r.text);return r.json.data as T}
+
+before(async()=>{
+  await resetTestDatabase(); await seedDemoIfEmpty();
+  server=app.listen(0,'127.0.0.1'); await once(server,'listening'); const address=server.address(); assert.ok(address&&typeof address==='object'); base=`http://127.0.0.1:${address.port}/api/v1`;
+  const login=await req('/auth/login',{body:{email:'creator.a@svara.local',password:'SvaraDemo123!'}}); assert.equal(login.status,200,login.text); cookie=(login.headers.get('set-cookie')??'').split(';')[0]!;
+});
+after(async()=>{if(server){const closed=Promise.withResolvers<void>();server.close(e=>e?closed.reject(e):closed.resolve());server.closeAllConnections();await closed.promise} await closeTestDatabase()});
+
+test('sanitasi allowlist menolak XSS dan strip ekspor menghasilkan teks polos',()=>{
+  const dirty='<p onclick="x()">A <strong>tebal</strong> <script>alert(1)</script><a href="javascript:alert(1)">jahat</a><a href="data:text/html,x">data</a><a href="https://contoh.test">aman</a></p><ul><li>satu</li></ul>';
+  const clean=sanitizeRichTextInput(dirty,'hint',1000);
+  assert.equal(clean.includes('<script'),false);assert.equal(clean.includes('onclick'),false);assert.equal(clean.includes('javascript:'),false);assert.equal(clean.includes('data:'),false);
+  assert.match(clean,/<strong>tebal<\/strong>/);assert.match(clean,/href="https:\/\/contoh\.test"/);assert.match(clean,/rel="noopener noreferrer"/);assert.match(clean,/target="_blank"/);
+  assert.equal(stripRichText('<p>Satu</p><ul><li>dua</li></ul>'),'Satu\n\ndua');
+});
+
+test('magic bytes dan dimensi PNG diverifikasi dari isi, bukan nama/MIME klaim',()=>{
+  assert.deepEqual(inspectSurveyImage(PNG),{mimeType:'image/png',width:1,height:1});
+  assert.equal(inspectSurveyImage(Buffer.from('not an image')),null);
+});
+
+test('unggah, otorisasi, salin duplikat/pulihkan, dan penguncian versi gambar',async()=>{
+  const created=await req('/surveys',{cookie,body:{title:'Uji gambar',owner_scope:'individual'}}); const survey=data<any>(created).survey;
+  const payload={title:'Uji gambar',purpose:'<p>Tujuan <strong>aman</strong><script>x</script></p>',object_label:'Objek',instructions:'<p>Isi <em>jujur</em></p>',questions:[{code:'Q01',type:'short_text',required:true,section:'Bagian 1',section_key:'sec_main',label:'Tanggapan',hint:'<p>Petunjuk <u>ini</u><img src=x onerror=alert(1)></p>',group_code:null,dimension_code:null,direction:null,options:[]}]};
+  const saved=await req(`/surveys/${survey.id}`,{cookie,method:'PUT',body:payload}); assert.equal(saved.status,200,saved.text);
+  assert.equal((saved.json.data.survey.purpose as string).includes('<script'),false); assert.match(saved.json.data.questions[0].hint,/<u>ini<\/u>/); assert.equal((saved.json.data.questions[0].hint as string).includes('<img'),false);
+
+  const bad=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'question',owner_key:'Q01',file_base64:Buffer.from('fake').toString('base64')}}); assert.equal(bad.status,422); assert.equal(bad.json.code,'invalid_image');
+  const up=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'question',owner_key:'Q01',alt_text:'Ilustrasi pertanyaan',file_base64:PNG.toString('base64')}}); assert.equal(up.status,201,up.text);
+  const image=data<any>(up).detail.images.find((row:any)=>row.owner_type==='question'&&row.owner_key==='Q01'); assert.equal(image.width,1);assert.equal(image.height,1);assert.equal(image.alt_text,'Ilustrasi pertanyaan');
+  const sectionUp=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'section',owner_key:'sec_main',file_base64:PNG.toString('base64')}}); assert.equal(sectionUp.status,201,sectionUp.text);
+
+  const anon=await req(`/surveys/${survey.id}/images/${image.id}/file`); assert.equal(anon.status,401);
+  const own=await req(`/surveys/${survey.id}/images/${image.id}/file`,{cookie}); assert.equal(own.status,200);assert.equal(Buffer.compare(own.bytes,PNG),0);assert.equal(own.headers.get('content-type'),'image/png');
+
+  const pub=await req(`/surveys/${survey.id}/publish`,{cookie,method:'POST'}); assert.equal(pub.status,200,pub.text); const token=pub.json.data.publicLink.token; assert.ok(token);
+  const pubImg=await req(`/public/surveys/${token}/images/${image.id}`); assert.equal(pubImg.status,200,pubImg.text);assert.equal(Buffer.compare(pubImg.bytes,PNG),0);
+  const wrong=await req(`/public/surveys/token-salah/images/${image.id}`); assert.equal(wrong.status,404);
+  const patchPublished=await req(`/surveys/${survey.id}/images/${image.id}`,{cookie,method:'PATCH',body:{alt_text:'baru'}}); assert.equal(patchPublished.status,404);
+
+  // Simpan perubahan instrumen: draf baru menyalin metadata versi terbit, dengan id metadata baru.
+  const revised={...payload,questions:[{...payload.questions[0],label:'Tanggapan revisi'}]};
+  const next=await req(`/surveys/${survey.id}`,{cookie,method:'PUT',body:revised}); assert.equal(next.status,200,next.text);
+  const copied=(next.json.data.images as any[]).filter((row)=>row.owner_key==='Q01'); assert.equal(copied.length>=2,true);
+  const dup=await req(`/surveys/${survey.id}/duplicate`,{cookie,method:'POST'}); assert.equal(dup.status,201,dup.text); assert.equal((dup.json.data.images as any[]).some((row)=>row.owner_key==='Q01'),true);
+  const restore=await req(`/surveys/${survey.id}/versions/${pub.json.data.version.id}/restore`,{cookie,method:'POST',body:{}}); assert.equal(restore.status,200,restore.text); assert.equal((restore.json.data.images as any[]).some((row)=>row.owner_key==='Q01'),true);
+});
+
+test('diff survey_updated menandai kode pertanyaan saat gambar/format tampilan berubah',async()=>{
+  const created=await req('/surveys',{cookie,body:{title:'Uji diff gambar',owner_scope:'individual'}}); const survey=data<any>(created).survey;
+  const payload={title:'Uji diff gambar',purpose:'Tujuan',object_label:'Objek',instructions:'Instruksi',questions:[{code:'Q01',type:'short_text',required:true,section:'Bagian 1',section_key:'sec_main',label:'Tanggapan',hint:'<p>Petunjuk</p>',group_code:null,dimension_code:null,direction:null,options:[]}]};
+  await req(`/surveys/${survey.id}`,{cookie,method:'PUT',body:payload});
+  const upload=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'question',owner_key:'Q01',file_base64:PNG.toString('base64')}}); assert.equal(upload.status,201,upload.text);
+  const firstPub=await req(`/surveys/${survey.id}/publish`,{cookie,method:'POST'}); const token=firstPub.json.data.publicLink.token;
+  const intro=await req(`/public/surveys/${token}`); const consentVersion=intro.json.data.consent_version;
+  const consent=await req(`/public/surveys/${token}/consent`,{body:{version_id:consentVersion,respondent_click:true,eligibility:true}}); assert.equal(consent.status,201,consent.text);
+  const respondentCookie=(consent.headers.get('set-cookie')??'').split(';')[0]!; const consentId=consent.json.data.consent_id;
+
+  const restoreDraft=await req(`/surveys/${survey.id}/versions/${firstPub.json.data.version.id}/restore`,{cookie,method:'POST',body:{}}); assert.equal(restoreDraft.status,200,restoreDraft.text);
+  const detail=data<any>(await req(`/surveys/${survey.id}`,{cookie}));
+  const draftVersion=detail.versions.find((row:any)=>row.status==='draft');
+  const draftImage=detail.images.find((row:any)=>row.version_id===draftVersion.id&&row.owner_key==='Q01');
+  const alt=await req(`/surveys/${survey.id}/images/${draftImage.id}`,{cookie,method:'PATCH',body:{alt_text:'Alt berubah'}}); assert.equal(alt.status,200,alt.text);
+  const secondPub=await req(`/surveys/${survey.id}/publish`,{cookie,method:'POST'}); assert.equal(secondPub.status,200,secondPub.text);
+
+  const stale=await req(`/public/surveys/${token}/review?consent_id=${encodeURIComponent(consentId)}`,{cookie:respondentCookie});
+  assert.equal(stale.status,409,stale.text); assert.equal(stale.json.code,'survey_updated');
+  assert.deepEqual(stale.json.details.changed_question_codes,['Q01']); assert.deepEqual(stale.json.details.new_question_codes,[]);
+});
+
