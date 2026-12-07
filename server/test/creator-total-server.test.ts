@@ -287,6 +287,25 @@ test('UPD-02: perubahan kewajiban bukti persetujuan memaksa consent_renewal_requ
   assert.equal(opened.json.code, 'consent_renewal_required');
 });
 
+test('RESTORE-01: kembalikan versi menimpa draf dengan kode pertanyaan tetap dan konflik optimistic lock', async () => {
+  const creator = await session('creator.a@svara.local');
+  const survey = await createPublished(creator, 'Survei pemulihan versi', [choice('QOLD', 'Pertanyaan versi satu.')]);
+  await publishNext(creator, survey, [choice('QNEW', 'Pertanyaan versi dua.')]);
+  const detail = await data<{ survey: { updated_at: string } }>(creator, `/surveys/${survey.id}`);
+
+  const conflict = await request(`/surveys/${survey.id}/versions/${survey.published.version.id}/restore`, 'POST', { base_updated_at: '2000-01-01T00:00:00Z' }, { Cookie: creator });
+  assert.equal(conflict.status, 409, conflict.text);
+  assert.equal(conflict.json.code, 'survey_conflict');
+
+  const restored = await request(`/surveys/${survey.id}/versions/${survey.published.version.id}/restore`, 'POST', { base_updated_at: detail.survey.updated_at }, { Cookie: creator });
+  assert.equal(restored.status, 200, restored.text);
+  const after = (restored.json.data as { versions: Array<{ status: string; id: string }>; questions: Array<{ version_id: string; code: string; label: string }> });
+  const draft = after.versions.find((version) => version.status === 'draft');
+  assert.ok(draft, 'restore membuat/menimpa draf, tidak langsung menerbitkan');
+  const draftCodes = after.questions.filter((question) => question.version_id === draft?.id).map((question) => question.code);
+  assert.deepEqual(draftCodes, ['QOLD']);
+});
+
 test('VIS-01: org_admin melihat survei personal miliknya dan survei grant aktif di daftar serta bootstrap', async () => {
   const orgAdmin = await session('orgadmin@svara.local');
   const creator = await session('creator.a@svara.local');
@@ -463,7 +482,7 @@ async function createTwoVersionSurvey() {
     firstConsent,
     [
       { question_code: 'QKEEP', text: '1' },
-      { question_code: 'QCHG', text: '1' },
+      { question_code: 'QCHG', text: '2' },
       { question_code: 'QOLD', text: 'jawaban lama' },
     ],
     'all-versions-v1-submit',
@@ -471,7 +490,13 @@ async function createTwoVersionSurvey() {
   assert.equal(firstSubmit.status, 201, firstSubmit.text);
   const v2Questions = [
     choice('QKEEP', 'Pertanyaan tetap.'),
-    choice('QCHG', 'Pertanyaan berubah v2.'),
+    {
+      ...choice('QCHG', 'Pertanyaan berubah v2.'),
+      options: [
+        { label: 'Tidak setuju', value: 1 },
+        { label: 'Sangat setuju', value: 2 },
+      ],
+    },
     choice('QNEW', 'Pertanyaan baru.'),
   ];
   const second = await publishNext(creator, survey, v2Questions);
@@ -500,17 +525,19 @@ test('ALL-01: responses version=all membawa semua versi dengan pagination yang b
   const all = await request(`/surveys/${survey.id}/responses?version=all`, 'GET', undefined, { Cookie: creator });
   const rows = (all.json as unknown as { data: Array<{ version_number: number }> }).data;
   assert.deepEqual(rows.map((row) => row.version_number).sort(), [1, 2]);
+  const defaultRows = await request(`/surveys/${survey.id}/responses`, 'GET', undefined, { Cookie: creator });
+  assert.equal((defaultRows.json as unknown as { pagination: { total: number } }).pagination.total, 2, 'responses tanpa parameter memakai gabungan semua versi');
 });
 
-test('ALL-02: summary version=all menggabungkan kode tetap, memisahkan kode berubah, dan menjaga urutan', async () => {
+test('ALL-02: summary bawaan menggabungkan kode berubah per label/nilai dan memberi tanda legacy', async () => {
   const { creator, survey } = await createTwoVersionSurvey();
-  const response = await request(`/surveys/${survey.id}/summary?version=all`, 'GET', undefined, { Cookie: creator });
+  const response = await request(`/surveys/${survey.id}/summary`, 'GET', undefined, { Cookie: creator });
   assert.equal(response.status, 200, response.text);
   const body = (response.json as { data: unknown }).data as {
     scope: string;
     total: number;
     versions: Array<{ number: number; total: number }>;
-    items: Array<Record<string, unknown> & { code: string; present_in: number[]; changed: boolean }>;
+    items: Array<Record<string, unknown> & { code: string; present_in: number[]; changed: boolean; changed_at?: string }>;
   };
   assert.equal(body.scope, 'all');
   assert.equal(body.total, 2);
@@ -522,8 +549,14 @@ test('ALL-02: summary version=all menggabungkan kode tetap, memisahkan kode beru
   assert.equal((byCode.get('QKEEP')?.options as Array<{ count: number }>)[0]?.count, 1);
   assert.equal((byCode.get('QKEEP')?.options as Array<{ count: number }>)[1]?.count, 1);
   assert.equal(byCode.get('QCHG')?.changed, true);
-  assert.deepEqual(byCode.get('QCHG')?.options, []);
-  assert.equal((byCode.get('QCHG')?.by_version as unknown[]).length, 2);
+  const changedOptions = byCode.get('QCHG')?.options as Array<{ label: string; count: number; legacy?: boolean }>;
+  assert.deepEqual(changedOptions.map((option) => [option.label, option.count, option.legacy === true]), [
+    ['Tidak setuju', 0, false],
+    ['Sangat setuju', 1, false],
+    ['Setuju', 1, true],
+  ]);
+  assert.equal(typeof byCode.get('QCHG')?.changed_at, 'string');
+  assert.equal(byCode.get('QCHG')?.by_version, undefined);
   assert.deepEqual(byCode.get('QOLD')?.present_in, [1]);
   assert.deepEqual(body.items.map((item) => item.code), ['QKEEP', 'QCHG', 'QNEW', 'QOLD']);
 });
@@ -546,6 +579,9 @@ test('ALL-03: export version=all memakai kolom versi, sel kosong lintas versi, d
   assert.equal(firstRow?.[qnewIndex], '');
   assert.equal(secondRow?.[qoldIndex], '');
   assert.equal(firstRow?.[qoldIndex], 'jawaban lama');
+  const defaultCsv = await request(`/surveys/${survey.id}/export?recipient=uji&purpose=uji`, 'GET', undefined, { Cookie: creator });
+  assert.equal(defaultCsv.status, 200, defaultCsv.text);
+  assert.equal(defaultCsv.text.includes('versi'), true, 'CSV bawaan memakai gabungan dan tetap membawa kolom versi');
 
   const codebook = await request(`/surveys/${survey.id}/export?version=all&format=codebook`, 'GET', undefined, { Cookie: creator });
   assert.equal(codebook.status, 200, codebook.text);
@@ -615,7 +651,8 @@ test('SCALE-SERVER-01: publish Skala berlabel kosong diizinkan dan summary/codeb
   assert.deepEqual(item?.options.map((option) => [option.value, option.label]), [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']]);
   assert.equal(item?.options[2]?.count, 1);
 
-  const codebook = await request(`/surveys/${id}/export?format=codebook`, 'GET', undefined, { Cookie: creator });
+  const publishedVersionId = (published.json.data as { version: { id: string } }).version.id;
+  const codebook = await request(`/surveys/${id}/export?format=codebook&version=${publishedVersionId}`, 'GET', undefined, { Cookie: creator });
   assert.equal(codebook.status, 200, codebook.text);
   const rows = codebook.text.replace(/^\uFEFF/, '').trim().split(/\r?\n/).map((line) => line.split(','));
   const scaleRows = rows.filter((row) => row[1] === 'QSCALE');

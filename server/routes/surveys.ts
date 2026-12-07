@@ -881,6 +881,38 @@ surveysRouter.post('/surveys/:id/publish', async (req: AuthedRequest, res: Respo
   }
 });
 
+surveysRouter.post('/surveys/:id/versions/:versionId/restore', async (req: AuthedRequest, res: Response) => {
+  try {
+    if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    const survey = await requireManageSurvey(req.account, req.params.id);
+    const versionId = typeof req.params.versionId === 'string' ? req.params.versionId : '';
+    const source = await get<VersionDbRow>(
+      'SELECT * FROM survey_versions WHERE id = ? AND survey_id = ? AND published_at IS NOT NULL',
+      versionId,
+      survey.id,
+    );
+    if (!source) fail(404, 'version_not_found', 'Versi terbit tidak ditemukan untuk survei ini.');
+    const baseUpdatedAt = typeof req.body?.base_updated_at === 'string' ? req.body.base_updated_at : null;
+    const draft = await withTx(async () => {
+      const locked = await get<{ updated_at: string }>('SELECT updated_at FROM surveys WHERE id = ? FOR UPDATE', survey.id);
+      if (baseUpdatedAt && locked?.updated_at !== baseUpdatedAt) {
+        fail(409, 'survey_conflict', 'Survei sudah berubah di sesi lain. Muat ulang sebelum melanjutkan.');
+      }
+      const questions = await questionInputsFor(source.id);
+      const { draft: existingDraft } = await currentOrDraft(survey.id);
+      const target = existingDraft ?? await createDraft(survey.id, source.notice_version);
+      await writeDraftQuestions(target.id, questions);
+      const now = nowIso();
+      await run('UPDATE surveys SET updated_at = ?, current_version_id = ? WHERE id = ?', now, target.id, survey.id);
+      return target;
+    });
+    await audit(req, 'Kembalikan versi ke draf', `${survey.id} · v${source.number}`, 'berhasil', { draft_version_id: draft.id });
+    res.json({ data: await detailFor(survey.id) });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 surveysRouter.post('/surveys/:id/close', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
@@ -1265,7 +1297,7 @@ surveysRouter.get('/surveys/:id/summary', async (req: AuthedRequest, res: Respon
       fail(403, 'forbidden_summary', 'Ringkasan tidak tersedia untuk akun ini.');
     }
     const requested = typeof req.query.version === 'string' ? req.query.version : '';
-    if (requested === 'all') {
+    if (!requested || requested === 'all') {
       res.json({ data: await summaryForAllVersions(survey.id) });
       return;
     }
@@ -1451,7 +1483,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
     const context =
       format === 'csv' ? { recipient: exportContext(req, 'recipient'), purpose: exportContext(req, 'purpose') } : undefined;
     const requested = typeof req.query.version === 'string' ? req.query.version : '';
-    const allVersions = requested === 'all' ? await everPublishedVersions(survey.id) : null;
+    const allVersions = !requested || requested === 'all' ? await everPublishedVersions(survey.id) : null;
     if (allVersions && allVersions.length === 0) fail(409, 'no_published_version', 'Belum ada versi terbit untuk survei ini.');
     const version = allVersions ? allVersions[allVersions.length - 1]! : await resultVersion(survey.id, requested);
     const exportVersions = allVersions ?? [version];
@@ -1717,7 +1749,7 @@ surveysRouter.get('/surveys/:id/responses', async (req: AuthedRequest, res: Resp
     const includeText = await canReadFreeText(req.account, survey);
     const limit = parseLimit(req.query.limit);
     const offset = parseOffset(req.query.offset);
-    if (requested === 'all') {
+    if (!requested || requested === 'all') {
       const versions = await everPublishedVersions(survey.id);
       if (versions.length === 0) fail(409, 'no_published_version', 'Belum ada versi terbit untuk survei ini.');
       const ids = versions.map((version) => version.id);

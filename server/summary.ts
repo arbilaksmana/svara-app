@@ -5,6 +5,8 @@ export interface SummaryOption {
   label: string;
   value: number | null;
   count: number;
+  /** true untuk opsi yang hanya ada pada versi lama. */
+  legacy?: boolean;
 }
 
 export interface SummaryItem {
@@ -145,7 +147,8 @@ export async function summaryFor(versionId: string): Promise<VersionSummary> {
 export interface CombinedSummaryItem extends SummaryItem {
   present_in: number[];
   changed: boolean;
-  by_version?: Array<SummaryItem & { number: number }>;
+  /** Waktu terbit versi pertama yang mengubah instrumen untuk kode ini. */
+  changed_at: string | null;
 }
 
 export interface AllVersionsSummary {
@@ -161,6 +164,7 @@ interface VersionRowLite {
   survey_id: string;
   number: number;
   status: string;
+  published_at: string | null;
 }
 
 function optionSignature(options: SummaryOption[]): string {
@@ -170,16 +174,16 @@ function optionSignature(options: SummaryOption[]): string {
 /** Ringkasan gabungan seluruh versi yang pernah terbit, dengan metadata dari versi terbaru pemilik kode. */
 export async function summaryForAllVersions(surveyId: string): Promise<AllVersionsSummary> {
   const versions = await all<VersionRowLite>(
-    `SELECT id, survey_id, number, status FROM survey_versions
+    `SELECT id, survey_id, number, status, published_at FROM survey_versions
       WHERE survey_id = ? AND published_at IS NOT NULL ORDER BY number`,
     surveyId,
   );
   const summaries = await Promise.all(versions.map((version) => summaryFor(version.id)));
-  const entries = new Map<string, Array<{ summary: VersionSummary; item: SummaryItem }>>();
-  for (const summary of summaries) {
+  const entries = new Map<string, Array<{ summary: VersionSummary; item: SummaryItem; published_at: string | null }>>();
+  for (const [index, summary] of summaries.entries()) {
     for (const item of summary.items) {
       const list = entries.get(item.code) ?? [];
-      list.push({ summary, item });
+      list.push({ summary, item, published_at: versions[index]?.published_at ?? null });
       entries.set(item.code, list);
     }
   }
@@ -189,22 +193,43 @@ export async function summaryForAllVersions(surveyId: string): Promise<AllVersio
       if (!orderedCodes.includes(item.code)) orderedCodes.push(item.code);
     }
   }
+  const signatureOf = (item: SummaryItem) => JSON.stringify([item.label, item.type, optionSignature(item.options)]);
+  const optionKey = (item: SummaryItem, option: SummaryOption, index: number) =>
+    item.type === 'likert' ? `value:${option.value ?? index + 1}` : `label:${option.label.trim().toLowerCase()}`;
   const items = orderedCodes.map((code): CombinedSummaryItem => {
     const occurrences = entries.get(code) ?? [];
     const latest = occurrences[occurrences.length - 1]!.item;
-    const signatures = new Set(
-      occurrences.map(({ item }) => JSON.stringify([item.label, item.type, optionSignature(item.options)])),
-    );
-    const changed = signatures.size > 1;
+    const signatures = occurrences.map(({ item }) => signatureOf(item));
+    const changed = new Set(signatures).size > 1;
+    let changedAt: string | null = null;
+    for (let index = 1; index < occurrences.length; index += 1) {
+      if (signatures[index] !== signatures[index - 1]) {
+        changedAt = occurrences[index]!.published_at;
+        break;
+      }
+    }
     const answered = occurrences.reduce((sum, occurrence) => sum + occurrence.item.answered, 0);
     const skipped = occurrences.reduce((sum, occurrence) => sum + occurrence.item.skipped, 0);
     const total = occurrences.reduce((sum, occurrence) => sum + occurrence.item.total, 0);
-    const options = changed
-      ? []
-      : latest.options.map((option, index) => ({
-          ...option,
-          count: occurrences.reduce((sum, occurrence) => sum + (occurrence.item.options[index]?.count ?? 0), 0),
-        }));
+    const counts = new Map<string, number>();
+    const historical = new Map<string, SummaryOption>();
+    for (const occurrence of occurrences) {
+      occurrence.item.options.forEach((option, index) => {
+        const key = optionKey(occurrence.item, option, index);
+        counts.set(key, (counts.get(key) ?? 0) + option.count);
+        if (!historical.has(key)) historical.set(key, option);
+      });
+    }
+    const latestKeys = new Set(latest.options.map((option, index) => optionKey(latest, option, index)));
+    const options: SummaryOption[] = latest.options.map((option, index) => ({
+      ...option,
+      count: counts.get(optionKey(latest, option, index)) ?? 0,
+    }));
+    for (const [key, option] of historical.entries()) {
+      if (!latestKeys.has(key)) {
+        options.push({ ...option, count: counts.get(key) ?? 0, legacy: true });
+      }
+    }
     return {
       ...latest,
       answered,
@@ -214,9 +239,7 @@ export async function summaryForAllVersions(surveyId: string): Promise<AllVersio
       free_text_count: occurrences.reduce((sum, occurrence) => sum + occurrence.item.free_text_count, 0),
       present_in: occurrences.map((occurrence) => occurrence.summary.number),
       changed,
-      ...(changed
-        ? { by_version: occurrences.map((occurrence) => ({ ...occurrence.item, number: occurrence.summary.number })) }
-        : {}),
+      changed_at: changed ? changedAt : null,
     };
   });
   return {
