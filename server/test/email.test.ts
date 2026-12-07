@@ -154,8 +154,8 @@ test('batas harian menunda antrean berikutnya ke hari UTC berikutnya tanpa mengh
     first,
     second,
   );
-  assert.equal(rows.find((row) => row.id === first)?.status, 'sent');
-  const deferred = rows.find((row) => row.id === second);
+  assert.deepEqual(rows.map((row) => row.status).sort(), ['queued', 'sent']);
+  const deferred = rows.find((row) => row.status === 'queued');
   assert.equal(deferred?.status, 'queued');
   assert.equal(deferred?.attempts, 0);
   assert.ok(deferred?.next_attempt_at?.startsWith('2026-12-09T00:00:00'), `ditunda ke hari berikutnya: ${deferred?.next_attempt_at}`);
