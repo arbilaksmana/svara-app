@@ -794,3 +794,14 @@ test('ONE-LINK-02: Riwayat menjadi log versi dengan aksi kembalikan ke draf', as
   assert.match(dataSource, /restoreSurveyVersion\(id, target\.id\)/);
   assert.match(dataSource, /ROUTES\.creatorSusun\(id\)/);
 });
+
+test('CFB-01: tombol kembali chrome berupa ikon 44px dengan nama dan tooltip yang sama', async (t) => {
+  await hydrateSusun(t.mock);
+  const html = render(createElement(SurveyWorkspaceChrome, { id: 's_demo1', activeTab: 'susun' }), '/creator/surveys/s_demo1/susun');
+  assert.match(html, /aria-label="Kembali ke daftar survei"/);
+  const labelAt = html.indexOf('aria-label="Kembali ke daftar survei"');
+  const around = html.slice(Math.max(0, labelAt - 500), labelAt + 900);
+  assert.match(around, /size-11/);
+  assert.doesNotMatch(html, />← Survei</, 'teks kembali lama tidak lagi menjadi label visual');
+  assert.match(source('src/screens/creator-workspace.tsx'), /TooltipContent>\{label\}<\/TooltipContent>|Kembali ke daftar survei/, 'tooltip ikon memakai nama aksi yang sama');
+});
