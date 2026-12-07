@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowDown } from 'runeicons-react/icons/ArrowDown';
 import { ArrowUp } from 'runeicons-react/icons/ArrowUp';
@@ -8,7 +8,6 @@ import { Copy } from 'runeicons-react/icons/Copy';
 import { GripVertical } from 'runeicons-react/icons/GripVertical';
 import { Plus } from 'runeicons-react/icons/Plus';
 import { Trash2 } from 'runeicons-react/icons/Trash2';
-import { X } from 'runeicons-react/icons/X';
 import { Shell } from '../components/Shell';
 import { withIconClass } from '../components/rune-icon';
 import { CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog } from './creator-ui';
@@ -18,6 +17,8 @@ import { Input } from '../components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
 import { Textarea } from '../components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
+import { MoreHorizontalLocal } from '../components/icons-local';
 import { QuestionChoiceOptions, groupQuestionsBySection, sectionDisplayName } from '../components/survey-render';
 import { findSurvey } from '../lib/fixtures/surveys';
 import { ApiError } from '../lib/api';
@@ -48,7 +49,7 @@ const TrashIcon = withIconClass(Trash2);
 const UpIcon = withIconClass(ArrowUp);
 const DownIcon = withIconClass(ArrowDown);
 const GripIcon = withIconClass(GripVertical);
-const XIcon = withIconClass(X);
+const MoreIcon = withIconClass(MoreHorizontalLocal);
 
 type PendingConfirm =
   | { kind: 'question'; key: string; label: string }
@@ -115,12 +116,15 @@ export function pruneSectionNameDrafts(drafts: Record<string, string>, keys: str
 
 export type PendingFocusTarget =
   | { kind: 'question'; key: string }
-  | { kind: 'section'; index: number };
+  | { kind: 'section'; index: number }
+  | { kind: 'option-menu'; questionKey: string; optionKey: string }
+  | { kind: 'add-option'; questionKey: string };
 
 export function focusTargetSelector(target: PendingFocusTarget): string {
-  return target.kind === 'question'
-    ? `[data-question-key="${target.key}"] textarea[aria-label^="Label pertanyaan"]`
-    : `textarea[aria-label="Nama bagian ${target.index + 1}"]`;
+  if (target.kind === 'question') return `[data-question-key="${target.key}"] textarea[aria-label^="Label pertanyaan"]`;
+  if (target.kind === 'section') return `textarea[aria-label="Nama bagian ${target.index + 1}"]`;
+  if (target.kind === 'option-menu') return `[data-question-key="${target.questionKey}"] [data-option-menu-key="${target.optionKey}"]`;
+  return `[data-question-key="${target.questionKey}"] [data-add-option="${target.questionKey}"]`;
 }
 
 
@@ -285,9 +289,33 @@ function IconButton({ label, icon: Icon, onClick, disabled, danger = false }: { 
   );
 }
 
-export function OptionEditControls({ questionIndex, optionIndex, canDelete, canMoveUp, canMoveDown, onMoveUp, onMoveDown, onDelete }: {
+export function optionMenuItems(direction: 'horizontal' | 'vertical', state: { canDelete: boolean; canMoveUp: boolean; canMoveDown: boolean }): Array<{ id: 'move-back' | 'move-forward' | 'delete'; label: string; destructive?: boolean; disabledReason?: string | null }> {
+  const horizontal = direction === 'horizontal';
+  return [
+    {
+      id: 'move-back',
+      label: horizontal ? 'Geser ke kiri' : 'Naikkan',
+      disabledReason: state.canMoveUp ? null : horizontal ? 'Opsi paling kiri' : 'Opsi paling atas',
+    },
+    {
+      id: 'move-forward',
+      label: horizontal ? 'Geser ke kanan' : 'Turunkan',
+      disabledReason: state.canMoveDown ? null : horizontal ? 'Opsi paling kanan' : 'Opsi paling bawah',
+    },
+    {
+      id: 'delete',
+      label: 'Hapus opsi',
+      destructive: true,
+      disabledReason: state.canDelete ? null : 'Minimal 2 opsi',
+    },
+  ];
+}
+
+export function OptionEditControls({ questionIndex, optionIndex, optionKey, direction, canDelete, canMoveUp, canMoveDown, onMoveUp, onMoveDown, onDelete }: {
   questionIndex: number;
   optionIndex: number;
+  optionKey: string;
+  direction: 'horizontal' | 'vertical';
   canDelete: boolean;
   canMoveUp: boolean;
   canMoveDown: boolean;
@@ -297,11 +325,40 @@ export function OptionEditControls({ questionIndex, optionIndex, canDelete, canM
 }) {
   const number = optionIndex + 1;
   const questionNumber = questionIndex + 1;
+  const items = optionMenuItems(direction, { canDelete, canMoveUp, canMoveDown });
+  const actions = [onMoveUp, onMoveDown, onDelete];
   return (
-    <span className="flex items-center gap-0.5" onClick={(event) => event.stopPropagation()}>
-      <IconButton label={`Naikkan opsi ${number} pertanyaan ${questionNumber}`} icon={UpIcon} disabled={!canMoveUp} onClick={onMoveUp} />
-      <IconButton label={`Turunkan opsi ${number} pertanyaan ${questionNumber}`} icon={DownIcon} disabled={!canMoveDown} onClick={onMoveDown} />
-      <IconButton label={`Hapus opsi ${number} pertanyaan ${questionNumber}`} icon={XIcon} disabled={!canDelete} danger onClick={onDelete} />
+    <span className={cn('flex items-center', direction === 'horizontal' ? 'justify-center' : 'shrink-0')} onClick={(event) => event.stopPropagation()}>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <button
+            type="button"
+            aria-label={`Atur opsi ${number} pertanyaan ${questionNumber}`}
+            title={`Atur opsi ${number} pertanyaan ${questionNumber}`}
+            data-option-menu-key={optionKey}
+            className="grid size-11 max-w-full shrink-0 place-items-center rounded-md text-n600 hover:bg-n100"
+          >
+            <MoreIcon className="size-4" />
+          </button>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align={direction === 'horizontal' ? 'center' : 'end'} className="w-56 overscroll-contain">
+          {items.map((item, itemIndex) => (
+            <Fragment key={item.id}>
+              {item.id === 'delete' && <DropdownMenuSeparator />}
+              <DropdownMenuItem
+                disabled={Boolean(item.disabledReason)}
+                variant={item.destructive ? 'destructive' : 'default'}
+                onSelect={() => actions[itemIndex]?.()}
+              >
+                <span className="flex min-w-0 flex-col gap-0.5">
+                  <span>{item.label}</span>
+                  {item.disabledReason && <span className="text-caption text-muted-foreground">{item.disabledReason}</span>}
+                </span>
+              </DropdownMenuItem>
+            </Fragment>
+          ))}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </span>
   );
 }
@@ -421,7 +478,12 @@ export function SusunPage({ id }: { id: string }) {
   useEffect(() => {
     const target = pendingFocusRef.current;
     if (!target) return;
-    if (target.kind === 'question' && selectedKey !== target.key) return;
+    const questionKey = target.kind === 'question'
+      ? target.key
+      : target.kind === 'option-menu' || target.kind === 'add-option'
+        ? target.questionKey
+        : null;
+    if (questionKey && selectedKey !== questionKey) return;
     const element = document.querySelector<HTMLElement>(focusTargetSelector(target));
     if (!element) return;
     element.focus();
@@ -467,6 +529,8 @@ export function SusunPage({ id }: { id: string }) {
     });
   }
   function moveOption(questionKey: string, optionIndex: number, delta: -1 | 1) {
+    const optionKey = draft.questions.find((question) => question.key === questionKey)?.options[optionIndex]?.key;
+    if (optionKey) pendingFocusRef.current = { kind: 'option-menu', questionKey, optionKey };
     mutate((current) => ({
       ...current,
       questions: current.questions.map((question) => question.key === questionKey
@@ -475,11 +539,17 @@ export function SusunPage({ id }: { id: string }) {
     }));
   }
   function deleteOption(questionKey: string, optionKey: string) {
+    const question = draft.questions.find((item) => item.key === questionKey);
+    const optionIndex = question?.options.findIndex((option) => option.key === optionKey) ?? -1;
+    const neighbor = optionIndex >= 0 ? question?.options[optionIndex + 1] ?? question?.options[optionIndex - 1] : undefined;
+    pendingFocusRef.current = neighbor
+      ? { kind: 'option-menu', questionKey, optionKey: neighbor.key }
+      : { kind: 'add-option', questionKey };
     mutate((current) => ({
       ...current,
-      questions: current.questions.map((question) => question.key === questionKey
-        ? { ...question, options: withPositionalValues(question.options.filter((option) => option.key !== optionKey)) }
-        : question),
+      questions: current.questions.map((item) => item.key === questionKey
+        ? { ...item, options: withPositionalValues(item.options.filter((option) => option.key !== optionKey)) }
+        : item),
     }));
   }
   function moveSection(key: string, delta: -1 | 1) {
@@ -680,6 +750,8 @@ export function SusunPage({ id }: { id: string }) {
                           <OptionEditControls
                             questionIndex={questionIndex}
                             optionIndex={optionIndex}
+                            optionKey={option.id}
+                            direction={question.type === 'likert' ? 'horizontal' : 'vertical'}
                             canDelete={question.options.length > 2}
                             canMoveUp={optionIndex > 0}
                             canMoveDown={optionIndex < question.options.length - 1}
@@ -689,7 +761,7 @@ export function SusunPage({ id }: { id: string }) {
                           />
                         ) : null} />
                       )}
-                      {isSelected && question.type !== 'short_text' && <div className="mt-2"><CreatorButton variant="ghost" className="min-h-10 px-3" onClick={() => mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues([...item.options, { key: nextKey('o'), label: `Opsi ${item.options.length + 1}`, value: 0 }]) } : item) }))}><PlusIcon className="size-4" /> Tambah opsi</CreatorButton></div>}
+                      {isSelected && question.type !== 'short_text' && <div className="mt-2"><CreatorButton variant="ghost" className="min-h-10 px-3" data-add-option={question.key} onClick={() => mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues([...item.options, { key: nextKey('o'), label: `Opsi ${item.options.length + 1}`, value: 0 }]) } : item) }))}><PlusIcon className="size-4" /> Tambah opsi</CreatorButton></div>}
                       {isSelected && (
                         <div className="mt-4 border-t border-n200 pt-4" onClick={(event) => event.stopPropagation()}>
                           <div className="grid gap-3 sm:grid-cols-3">

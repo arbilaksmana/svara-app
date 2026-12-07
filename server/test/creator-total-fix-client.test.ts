@@ -221,15 +221,24 @@ test('CTF-06: pindah opsi mempertahankan nilai posisional 1..N, tetapi nilai leg
 
 /* 7 — fokus pertanyaan/bagian baru */
 test('CTF-07: pertanyaan atau bagian baru memindahkan fokus ke isian labelnya', () => {
-  const selector = member<(target: { kind: 'question'; key: string } | { kind: 'section'; index: number }) => string>(SusunModule, 'focusTargetSelector');
+  const selector = member<(target:
+    | { kind: 'question'; key: string }
+    | { kind: 'section'; index: number }
+    | { kind: 'option-menu'; questionKey: string; optionKey: string }
+    | { kind: 'add-option'; questionKey: string }
+  ) => string>(SusunModule, 'focusTargetSelector');
   assert.equal(typeof selector, 'function', 'helper target fokus harus tersedia');
   if (typeof selector === 'function') {
     assert.equal(selector({ kind: 'question', key: 'q-baru' }), '[data-question-key="q-baru"] textarea[aria-label^="Label pertanyaan"]');
     assert.equal(selector({ kind: 'section', index: 1 }), 'textarea[aria-label="Nama bagian 2"]', 'bagian baru fokus ke nama bagian, bukan label pertanyaan pertama');
+    assert.equal(selector({ kind: 'option-menu', questionKey: 'q-1', optionKey: 'o-2' }), '[data-question-key="q-1"] [data-option-menu-key="o-2"]', 'pindah opsi mengembalikan fokus ke menu opsi yang sama');
+    assert.equal(selector({ kind: 'add-option', questionKey: 'q-1' }), '[data-question-key="q-1"] [data-add-option="q-1"]', 'hapus opsi terakhir jatuh ke Tambah opsi');
   }
   const susun = source('src/screens/CreatorSusun.tsx');
   assert.match(susun, /pendingFocusRef\.current = \{ kind: 'question', key: question\.key \}/);
   assert.match(susun, /pendingFocusRef\.current = \{ kind: 'section', index: sections\.length \}/);
+  assert.match(susun, /pendingFocusRef\.current = \{ kind: 'option-menu', questionKey, optionKey \}/, 'pindah opsi menjadwalkan fokus ke tombol menu yang berpindah');
+  assert.match(susun, /\{ kind: 'add-option', questionKey \}/, 'hapus tanpa tetangga menjadwalkan fokus ke Tambah opsi');
 });
 
 /* 8 — nama bagian bentrok */
@@ -403,20 +412,41 @@ test('CTF-16A: drag handle dekoratif dan pertanyaan tetap punya alternatif tombo
   assert.match(susun, /label="Naikkan pertanyaan"/);
 });
 
-test('CTF-16B: kontrol edit opsi berupa tombol nyata 44px termasuk hapus', () => {
-  const Controls = member<(props: { questionIndex: number; optionIndex: number; canDelete: boolean; canMoveUp: boolean; canMoveDown: boolean; onMoveUp: () => void; onMoveDown: () => void; onDelete: () => void }) => ReactNode>(SusunModule, 'OptionEditControls');
+test('CTF-16B: kontrol edit opsi berupa satu tombol menu nyata 44px', () => {
+  const Controls = member<(props: { questionIndex: number; optionIndex: number; optionKey: string; direction: 'horizontal' | 'vertical'; canDelete: boolean; canMoveUp: boolean; canMoveDown: boolean; onMoveUp: () => void; onMoveDown: () => void; onDelete: () => void }) => ReactNode>(SusunModule, 'OptionEditControls');
   assert.equal(typeof Controls, 'function', 'kontrol edit opsi harus tersedia');
   if (typeof Controls === 'function') {
     const html = render(createElement(Controls, {
-      questionIndex: 0, optionIndex: 1, canDelete: true, canMoveUp: true, canMoveDown: true,
+      questionIndex: 0, optionIndex: 1, optionKey: 'o-2', direction: 'horizontal', canDelete: true, canMoveUp: true, canMoveDown: true,
       onMoveUp: () => undefined, onMoveDown: () => undefined, onDelete: () => undefined,
     }), '/creator/surveys/s_demo1/susun');
+    assert.match(html, /aria-label="Atur opsi 2 pertanyaan 1"/);
+    assert.equal([...html.matchAll(/<button\b/g)].length, 1, 'tiap opsi hanya punya satu tombol kontrol editor');
     for (const label of ['Naikkan opsi 2 pertanyaan 1', 'Turunkan opsi 2 pertanyaan 1', 'Hapus opsi 2 pertanyaan 1']) {
-      assert.match(html, new RegExp(`aria-label="${label}"`));
+      assert.doesNotMatch(html, new RegExp(`aria-label="${label}"`));
     }
     assert.match(html, /size-11/);
-    assert.doesNotMatch(html, /rounded p-1 text-n400/);
   }
+});
+
+test('CTF-22: item menu opsi mengikuti arah tata letak, batas, dan minimum dua opsi', () => {
+  const menuItems = member<(direction: 'horizontal' | 'vertical', state: { canDelete: boolean; canMoveUp: boolean; canMoveDown: boolean }) => Array<{ id: string; label: string; destructive?: boolean; disabledReason?: string | null }>>(SusunModule, 'optionMenuItems');
+  assert.equal(typeof menuItems, 'function', 'helper item menu opsi harus tersedia');
+  if (typeof menuItems !== 'function') return;
+  const horizontal = menuItems('horizontal', { canDelete: false, canMoveUp: false, canMoveDown: true });
+  assert.deepEqual(horizontal.map((item) => item.id), ['move-back', 'move-forward', 'delete']);
+  assert.equal(horizontal[0]?.label, 'Geser ke kiri');
+  assert.equal(horizontal[1]?.label, 'Geser ke kanan');
+  assert.equal(horizontal[0]?.disabledReason, 'Opsi paling kiri');
+  assert.equal(horizontal[2]?.disabledReason, 'Minimal 2 opsi');
+  assert.equal(horizontal[2]?.destructive, true);
+  const vertical = menuItems('vertical', { canDelete: true, canMoveUp: true, canMoveDown: false });
+  assert.equal(vertical[0]?.label, 'Naikkan');
+  assert.equal(vertical[1]?.label, 'Turunkan');
+  assert.equal(vertical[1]?.disabledReason, 'Opsi paling bawah');
+  assert.equal(vertical[2]?.disabledReason, null);
+  assert.match(source('src/screens/Respondent.tsx'), /QuestionChoiceOptions/);
+  assert.doesNotMatch(source('src/screens/Respondent.tsx'), /renderOptionSuffix/, 'kontrol edit opsi tidak boleh masuk render responden');
 });
 
 test('CTF-16C: kontrol disabled dalam tooltip memakai aria-disabled pada tombol nyata', async (t) => {
