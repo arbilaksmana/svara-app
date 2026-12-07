@@ -131,10 +131,24 @@ export function combinedPresenceLabel(presentIn: number[], latestNumber = Math.m
   return `Ada di ${present.map((number) => `v${number}`).join(', ')}`;
 }
 
-export function changedVersionsLabel(item: { changed?: boolean; by_version?: Array<{ number: number }> }): string | null {
+export function changedVersionsLabel(item: {
+  changed?: boolean;
+  by_version?: Array<{
+    number: number;
+    label?: string;
+    type?: CombinedSummaryItem['type'];
+    options?: Array<Pick<CombinedSummaryItem['options'][number], 'label' | 'value'>>;
+  }>;
+}): string | null {
   if (!item.changed) return null;
-  const numbers = item.by_version?.map((version) => version.number).filter((number) => Number.isFinite(number)) ?? [];
-  return numbers.length > 0 ? `Berubah di ${numbers.map((number) => `v${number}`).join(', ')}` : 'Berubah antarversi';
+  const rows = [...(item.by_version ?? [])].sort((a, b) => a.number - b.number);
+  const signature = (version: (typeof rows)[number]) => JSON.stringify({
+    label: version.label,
+    type: version.type,
+    options: (version.options ?? []).map((option) => [option.label, option.value]),
+  });
+  const changedNumbers = rows.slice(1).filter((version, index) => signature(version) !== signature(rows[index]!)).map((version) => version.number);
+  return changedNumbers.length > 0 ? `Berubah di ${changedNumbers.map((number) => `v${number}`).join(', ')}` : 'Berubah antarversi';
 }
 
 export function exportScopeLabel(versionId: string, versionNumber?: number): string {
@@ -168,9 +182,9 @@ export function CombinedSummaryItemCard({ item, index, latestNumber }: { item: C
             <section key={`${item.question_id}-v${version.number}`} className="rounded-lg border border-border p-3" aria-label={`v${version.number}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-body-sm font-bold text-ink">v{version.number}: {version.answered} terjawab · {version.total} total</p>
-              {version.label !== item.label && <p className="mt-1 text-body-sm text-ink-muted">{version.label}</p>}
                 <CreatorBadge tone="neutral">Dilewati {version.skipped}</CreatorBadge>
               </div>
+              <p className="mt-2 text-left text-body-sm text-ink">Pertanyaan di v{version.number}: {version.label}</p>
               {version.type !== 'short_text' && (
                 <ul className="mt-2 flex flex-col">
                   {version.options.map((option) => (
@@ -184,7 +198,7 @@ export function CombinedSummaryItemCard({ item, index, latestNumber }: { item: C
               )}
             </section>
           ))}
-          <p className="text-caption text-ink-muted">Opsi pertanyaan ini berubah antarversi, jadi jumlah pilihannya tidak digabung.</p>
+          <p className="text-caption text-ink-muted">Pertanyaan ini berubah antarversi, jadi jawabannya ditampilkan per versi dan tidak digabung.</p>
         </div>
       ) : item.type === 'short_text' ? (
         <p className="text-body-sm text-ink">{item.free_text_count > 0 ? `${item.free_text_count} isian teks dalam dataset gabungan.` : 'Belum ada jawaban'}</p>

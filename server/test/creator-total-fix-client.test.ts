@@ -492,7 +492,15 @@ test('CTF-19: mode Semua versi dipilih bawaan dan ringkasan gabungan menjelaskan
   assert.equal(typeof defaultSelection, 'function', 'helper bawaan versi hasil harus tersedia');
   const presence = member<(presentIn: number[]) => string>(CreatorDataModule, 'combinedPresenceLabel');
   assert.equal(typeof presence, 'function', 'helper kehadiran lintas versi harus tersedia');
-  const changed = member<(item: { changed?: boolean; by_version?: Array<{ number: number }> }) => string | null>(CreatorDataModule, 'changedVersionsLabel');
+  const changed = member<(item: {
+    changed?: boolean;
+    by_version?: Array<{
+      number: number;
+      label?: string;
+      type?: 'single_choice' | 'likert' | 'short_text';
+      options?: Array<{ label: string; value: number | null }>;
+    }>;
+  }) => string | null>(CreatorDataModule, 'changedVersionsLabel');
   assert.equal(typeof changed, 'function', 'helper penanda perubahan lintas versi harus tersedia');
   const exportScope = member<(versionId: string, versionNumber?: number) => string>(CreatorDataModule, 'exportScopeLabel');
   assert.equal(typeof exportScope, 'function', 'helper cakupan ekspor harus tersedia');
@@ -509,7 +517,13 @@ test('CTF-19: mode Semua versi dipilih bawaan dan ringkasan gabungan menjelaskan
     assert.equal(presence([1, 3]), 'Ada di v1, v3');
   }
   if (typeof changed === 'function') {
-    assert.equal(changed({ changed: true, by_version: [{ number: 2 }] }), 'Berubah di v2');
+    assert.equal(changed({
+      changed: true,
+      by_version: [
+        { number: 1, label: 'Label lama', type: 'single_choice' as const, options: [] },
+        { number: 2, label: 'Label baru', type: 'single_choice' as const, options: [] },
+      ],
+    }), 'Berubah di v2');
     assert.equal(changed({ changed: false }), null);
   }
   if (typeof exportScope === 'function') {
@@ -542,6 +556,77 @@ test('CTF-19: kartu ringkasan gabungan tidak menggabungkan opsi pertanyaan chang
   assert.match(html, /v2: 8 terjawab/);
   assert.match(html, /Lama/);
   assert.match(html, /Baru/);
+});
+
+test('CTF-19-followup: penanda perubahan hanya menyebut versi yang berbeda dari pendahulunya', () => {
+  const changed = member<(item: {
+    changed?: boolean;
+    by_version?: Array<{
+      number: number;
+      label: string;
+      type: 'single_choice' | 'likert' | 'short_text';
+      options: Array<{ option_id: string; label: string; value: number | null; count: number }>;
+    }>;
+  }) => string | null>(CreatorDataModule, 'changedVersionsLabel');
+  assert.equal(typeof changed, 'function');
+  if (typeof changed !== 'function') return;
+  const options = [
+    { option_id: 'o_ya', label: 'Ya', value: 1, count: 1 },
+    { option_id: 'o_tidak', label: 'Tidak', value: 2, count: 0 },
+  ];
+  const variant = (number: number, label: string, type: 'single_choice' | 'likert' | 'short_text' = 'single_choice', optionRows = options) => ({
+    number, label, type, options: optionRows,
+  });
+  assert.equal(changed({
+    changed: true,
+    by_version: [
+      variant(1, 'Apakah materi jelas?'),
+      variant(2, 'Apakah materi mudah dipahami?'),
+    ],
+  }), 'Berubah di v2', 'versi pertama tidak pernah disebut sebagai tempat perubahan');
+  assert.equal(changed({
+    changed: true,
+    by_version: [
+      variant(1, 'Pertanyaan awal'),
+      variant(2, 'Pertanyaan awal'),
+      variant(3, 'Pertanyaan awal', 'likert'),
+    ],
+  }), 'Berubah di v3', 'perubahan type terdeteksi pada versi yang berbeda');
+  assert.equal(changed({
+    changed: true,
+    by_version: [
+      variant(1, 'Pertanyaan awal'),
+      variant(2, 'Pertanyaan awal', 'single_choice', [...options, { option_id: 'o_ragu', label: 'Ragu', value: 3, count: 0 }]),
+    ],
+  }), 'Berubah di v2', 'perubahan definisi opsi terdeteksi; count statistik tidak ikut dibandingkan');
+});
+
+test('CTF-19-followup: label versi berada di baris sendiri dan catatan perubahan tidak menyebut opsi secara khusus', () => {
+  const Card = member<(props: { item: unknown; index: number }) => ReactNode>(CreatorDataModule, 'CombinedSummaryItemCard');
+  assert.equal(typeof Card, 'function');
+  if (typeof Card !== 'function') return;
+  const options = [
+    { option_id: 'o_ya', label: 'Ya', value: 1, count: 1 },
+    { option_id: 'o_tidak', label: 'Tidak', value: 2, count: 0 },
+  ];
+  const versionRow = (number: number, label: string) => ({
+    number, label, type: 'single_choice', required: true, section: 'Umum', code: 'Q01',
+    answered: 1, skipped: 0, total: 1, free_text_count: 0, options,
+  });
+  const html = render(createElement(Card, {
+    index: 0,
+    item: {
+      question_id: 'q1', code: 'Q01', section: 'Umum', label: 'Apakah materi mudah dipahami?', type: 'single_choice', required: true,
+      answered: 2, skipped: 0, total: 2, options: [], free_text_count: 0,
+      present_in: [1, 2], changed: true,
+      by_version: [versionRow(1, 'Apakah materi jelas?'), versionRow(2, 'Apakah materi mudah dipahami?')],
+    },
+  }), '/creator/surveys/s/results');
+  const text = html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(text, /Pertanyaan di v1:\s+Apakah materi jelas\?/);
+  assert.match(text, /Pertanyaan di v2:\s+Apakah materi mudah dipahami\?/);
+  assert.match(text, /Pertanyaan ini berubah antarversi, jadi jawabannya ditampilkan per versi dan tidak digabung\./);
+  assert.doesNotMatch(text, /Opsi pertanyaan ini berubah antarversi/);
 });
 
 /* 20 — teks siklus versi */
