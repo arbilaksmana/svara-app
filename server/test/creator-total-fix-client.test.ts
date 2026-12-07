@@ -889,3 +889,11 @@ test('CFB-04: drag kartu dan bagian mengangkat item serta menggeser kartu lain d
   assert.match(susun, /transition-\[transform,box-shadow,border-color\]/);
   assert.match(susun, /Naikkan pertanyaan/);
 });
+
+test('CFB-05: chrome sticky memakai lebar dan padding yang sama dengan konten workspace', async (t) => {
+  await hydrateSusun(t.mock);
+  const html = render(createElement(SurveyWorkspaceChrome, { id: 's_demo1', activeTab: 'share' }), '/creator/surveys/s_demo1/share');
+  assert.match(html, /data-survey-workspace="chrome" class="sticky top-0 z-20 bg-canvas"/);
+  assert.doesNotMatch(html, /data-survey-workspace="chrome"[^>]*-mx-4/);
+  assert.doesNotMatch(html, /<div class="mx-auto max-w-6xl">/, 'tidak ada kanvas chrome kedua yang berbeda dari konten');
+});
