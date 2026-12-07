@@ -121,6 +121,14 @@ function endpointPath(context: unknown): string | null {
   return typeof path === 'string' ? path : null;
 }
 
+// Better Auth melaporkan pola rute (`/callback/:id`), bukan path nyata, ke database hooks.
+function isGoogleCallback(context: unknown): boolean {
+  const path = endpointPath(context);
+  if (path === '/callback/google') return true;
+  const id = (context as { params?: { id?: unknown } } | null)?.params?.id;
+  return path === '/callback/:id' && (id === undefined || id === 'google');
+}
+
 function generatedId(model: string): string {
   const suffix = randomBytes(12).toString('hex');
   if (model === 'user') return `u_${suffix.slice(0, 16)}`;
@@ -289,7 +297,8 @@ export const auth = betterAuth({
   databaseHooks: {
     user: {
       create: {
-        before: async (user) => {
+        before: async (user, context) => {
+          if (isGoogleCallback(context) && !user.emailVerified) return false;
           return {
             data: {
               ...user,
@@ -309,7 +318,7 @@ export const auth = betterAuth({
           return true;
         },
         after: async (session, context) => {
-          if (!['/sign-in/email', '/callback/google'].includes(endpointPath(context) ?? '')) return;
+          if (endpointPath(context) !== '/sign-in/email' && !isGoogleCallback(context)) return;
           await auditAuthEvent(session.userId, 'Masuk', 'berhasil', session.userId);
         },
       },

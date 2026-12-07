@@ -340,6 +340,11 @@ test('Google callback mock: akun baru menjadi creator personal terverifikasi tan
   assert.deepEqual(providers.map((row) => row.provider_id), ['google']);
   const cookie = sessionCookie(callback);
   assert.equal((await request('/api/v1/auth/me', { cookie })).status, 200);
+  const audit = await get<{ action: string; outcome: string }>(
+    "SELECT action, outcome FROM audit_logs WHERE account_id = (SELECT id FROM accounts WHERE email = ?) AND action = 'Masuk'",
+    'google.baru@example.test',
+  );
+  assert.deepEqual(audit, { action: 'Masuk', outcome: 'berhasil' }, 'login Google tercatat di audit');
 });
 
 test('Google dengan email tidak terverifikasi ditolak dan tidak membuat akun/sesi', async () => {
