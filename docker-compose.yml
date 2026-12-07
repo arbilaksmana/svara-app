@@ -43,6 +43,10 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-svara}:${POSTGRES_PASSWORD:-svara_dev_password}@db:5432/${POSTGRES_DB:-svara}
       PG_POOL_MAX: ${PG_POOL_MAX:-10}
       APP_ORIGIN: ${APP_ORIGIN:-http://127.0.0.1:3000,http://localhost:3000}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
       SMTP_USER: ${SMTP_USER:-}
