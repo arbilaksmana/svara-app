@@ -65,9 +65,9 @@ interface CallOptions {
   headers?: Record<string, string>;
 }
 
-async function call<T>(path: string, options: CallOptions = {}): Promise<T> {
+async function request(path: string, options: CallOptions = {}): Promise<unknown> {
   const mocked = mockResponse(path, options.method ?? 'GET');
-  if (mocked !== null) return mocked as T;
+  if (mocked !== null) return mocked;
   const headers = new Headers(options.headers);
   headers.set('Accept', 'application/json');
   headers.set('X-Svara-Client', 'web');
@@ -93,8 +93,13 @@ async function call<T>(path: string, options: CallOptions = {}): Promise<T> {
     const body = payload && typeof payload === 'object' ? (payload as ApiErrorBody) : {};
     throw new ApiError(response.status, body);
   }
+  return payload;
+}
+
+async function call<T>(path: string, options: CallOptions = {}): Promise<T> {
+  const payload = await request(path, options);
   if (payload && typeof payload === 'object' && 'data' in payload) {
-    return payload.data as T;
+    return (payload as { data: T }).data;
   }
   return payload as T;
 }
@@ -383,10 +388,30 @@ export interface IndividualResponse {
   answers: ResponseAnswer[];
 }
 
-export async function getResponses(id: string, versionId: string): Promise<IndividualResponse[]> {
-  return call<IndividualResponse[]>(
-    `/surveys/${encodeURIComponent(id)}/responses?version=${encodeURIComponent(versionId)}`,
-  );
+export interface ResponsesPage {
+  data: IndividualResponse[];
+  pagination: { total: number; limit: number; offset: number };
+}
+
+export async function getResponses(
+  id: string,
+  versionId: string,
+  options: { limit?: number; offset?: number } = {},
+): Promise<ResponsesPage> {
+  const params = new URLSearchParams({ version: versionId });
+  if (options.limit !== undefined) params.set('limit', String(options.limit));
+  if (options.offset !== undefined) params.set('offset', String(options.offset));
+  const payload = await request(`/surveys/${encodeURIComponent(id)}/responses?${params.toString()}`);
+  if (payload && typeof payload === 'object' && 'data' in payload) {
+    const envelope = payload as { data: IndividualResponse[]; pagination?: { total: number; limit: number; offset: number } };
+    const rows = Array.isArray(envelope.data) ? envelope.data : [];
+    return {
+      data: rows,
+      pagination: envelope.pagination ?? { total: rows.length, limit: rows.length, offset: 0 },
+    };
+  }
+  const rows = Array.isArray(payload) ? payload as IndividualResponse[] : [];
+  return { data: rows, pagination: { total: rows.length, limit: rows.length, offset: 0 } };
 }
 
 /**

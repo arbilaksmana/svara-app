@@ -27,7 +27,7 @@ import { CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorB
 import { useScreenState } from '../lib/state';
 import { surveyNeverPublished } from './CreatorCore';
 import { ROUTES } from '../lib/routes';
-import type { ConsentRequired } from '../lib/types';
+import type { ConsentRequired, Invitation } from '../lib/types';
 import { findSurvey, versionsFor, questionsFor, publishedVersionFor } from '../lib/fixtures/surveys';
 import { formatInvitationExpiry, formatWIB } from '../lib/summary';
 import { getSummary, getResponses, downloadExport, printPublicLinkToken, ApiError, type VersionSummary, type IndividualResponse } from '../lib/api';
@@ -41,6 +41,7 @@ import {
   closeVersion,
   createInvitation,
   localGrantsFor,
+  expiredGrantsFor,
   refreshAfterWrite,
   revokeInvitation,
   saveSettings,
@@ -96,6 +97,34 @@ function localDateInputValue(offsetDays = 0): string {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 }
 
+export function shouldReplaceStoredPublicLinkToken(storedToken: string | null, bootstrapToken: string | null, bootstrapActive: boolean): boolean {
+  return Boolean(bootstrapActive && bootstrapToken && storedToken !== bootstrapToken);
+}
+
+export function invitationEffectiveStatus(invitation: Pick<Invitation, 'status' | 'expires_at'>, now = Date.now()): Invitation['status'] {
+  if (invitation.status !== 'active') return invitation.status;
+  if (invitation.expires_at === null) return 'active';
+  const at = Date.parse(invitation.expires_at);
+  return Number.isNaN(at) || at < now ? 'expired' : 'active';
+}
+
+export function answerQuestionLabel(questionLabel: string | undefined, code: string): string {
+  return questionLabel ?? code;
+}
+
+export function historyActionTone(action: 'close' | 'archive' | 'restore' | 'delete' | null): 'danger' | 'primary' {
+  return action === 'restore' ? 'primary' : 'danger';
+}
+
+export function ResponsesPaginationControl({ shown, total, busy, onLoadMore }: { shown: number; total: number; busy: boolean; onLoadMore: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+      <p className="text-body-sm text-ink-muted" role="status">Menampilkan {shown} dari {total}</p>
+      {shown < total ? <CreatorButton variant="secondary" loading={busy} disabled={busy} onClick={onLoadMore}>Muat lebih banyak</CreatorButton> : null}
+    </div>
+  );
+}
+
 export function SharePage({ id }: { id: string }) {
   const { state, link } = useScreenState('creator-share');
   const notify = useToast();
@@ -121,21 +150,17 @@ export function SharePage({ id }: { id: string }) {
   const [printBusy, setPrintBusy] = useState(false);
   const [tokenConfirm, setTokenConfirm] = useState(false);
 
-  useEffect(() => {
-    setPrintedLink(readPublicLinkToken(id));
-  }, [id]);
-
   const invitationColumns: ColumnDef<(typeof invites)[number]>[] = [
     {
       accessorKey: 'code',
-      header: 'Kode tampilan',
+      header: 'Kode undangan',
       enableHiding: false,
       cell: ({ row }) => {
         const invite = row.original;
         return (
           <div className="flex min-w-36 flex-col gap-1">
             <Code>{invite.code}</Code>
-            {invite.token && invite.status === 'active' ? (
+            {invite.token && invitationEffectiveStatus(invite) === 'active' ? (
               <span className="flex items-center gap-1">
                 <IconActionLink to={ROUTES.respondentIntro(invite.token)} label={`Buka undangan ${invite.code}`} icon={EyeIcon} />
                 <IconActionButton
@@ -166,12 +191,15 @@ export function SharePage({ id }: { id: string }) {
     {
       accessorKey: 'status',
       header: 'Status',
-      cell: ({ row }) => <UiBadge variant={INVITATION_STATUS_TONE[row.original.status]}>{INVITATION_STATUS_LABEL[row.original.status]}</UiBadge>,
+      cell: ({ row }) => {
+        const effectiveStatus = invitationEffectiveStatus(row.original);
+        return <UiBadge variant={INVITATION_STATUS_TONE[effectiveStatus]}>{INVITATION_STATUS_LABEL[effectiveStatus]}</UiBadge>;
+      },
     },
     {
       accessorKey: 'expires_at',
       header: 'Berlaku sampai',
-      cell: ({ row }) => (row.original.expires_at ? formatInvitationExpiry(row.original.expires_at) : 'Belum ada'),
+      cell: ({ row }) => (row.original.expires_at ? formatInvitationExpiry(row.original.expires_at) : 'Tanpa batas'),
     },
     {
       accessorKey: 'used_at',
@@ -188,7 +216,7 @@ export function SharePage({ id }: { id: string }) {
       header: 'Aksi',
       enableSorting: false,
       enableHiding: false,
-      cell: ({ row }) => row.original.status === 'active' ? (
+      cell: ({ row }) => invitationEffectiveStatus(row.original) === 'active' ? (
         <div className="flex justify-end">
           <IconActionButton
             label={`Cabut undangan ${row.original.code}`}
@@ -236,11 +264,26 @@ export function SharePage({ id }: { id: string }) {
     latestPublishedVersion,
   });
 
+  const bootstrapActiveLink = links.find((linkItem) => Boolean(linkItem.token) && linkStateFor(linkItem).active) ?? null;
+  const bootstrapActiveLinkId = bootstrapActiveLink?.id ?? null;
+  const bootstrapActiveToken = bootstrapActiveLink?.token ?? null;
+  useEffect(() => {
+    const stored = readPublicLinkToken(id);
+    if (bootstrapActiveLinkId && bootstrapActiveToken && shouldReplaceStoredPublicLinkToken(stored?.token ?? null, bootstrapActiveToken, true)) {
+      rememberPublicLinkToken(id, bootstrapActiveToken, bootstrapActiveLinkId);
+      setPrintedLink({ linkId: bootstrapActiveLinkId, token: bootstrapActiveToken });
+      return;
+    }
+    setPrintedLink(stored);
+  }, [id, bootstrapActiveLinkId, bootstrapActiveToken]);
+
   // Token hanya milik satu baris: baris dengan id yang tersimpan, atau baris versi terbit
   // terbaru untuk token tanpa id (publish / nilai sessionStorage lawas).
   const printedLinkRowId = resolvePublicLinkTokenLinkId(printedLink, links, latestPublishedVersion?.id);
-  const printedTokenFor = (linkItem: (typeof links)[number]) =>
-    (printedLink && printedLinkRowId === linkItem.id ? printedLink.token : null) ?? (linkItem.token || null);
+  const printedTokenFor = (linkItem: (typeof links)[number]) => {
+    const bootstrapToken = linkStateFor(linkItem).active ? linkItem.token || null : null;
+    return bootstrapToken ?? (printedLink && printedLinkRowId === linkItem.id ? printedLink.token : null);
+  };
 
   const publicLinkColumns: ColumnDef<(typeof links)[number]>[] = [
     {
@@ -291,10 +334,11 @@ export function SharePage({ id }: { id: string }) {
         return (
           <div className="flex items-center justify-end gap-1">
             <IconActionButton
-              label={printUsesLatest ? 'Cetak ulang memakai tautan versi terbaru' : rowToken ? 'Terbitkan ulang token' : 'Tampilkan token'}
+              label={printUsesLatest ? 'Terbitkan token baru untuk versi terbaru dan hentikan tautan lama' : 'Terbitkan token baru dan hentikan tautan lama'}
               icon={LinkIcon}
               loading={printBusy}
               disabled={state === 'loading' || state === 'closed' || inactive || printUsesLatest}
+              disabledReason={state === 'loading' ? 'Data tautan masih dimuat.' : state === 'closed' ? 'Survei sudah ditutup.' : printUsesLatest ? 'Tautan ini sudah diarahkan ke versi terbaru.' : 'Tautan ini tidak aktif.'}
               onClick={() => {
                 setShareError(null);
                 setTokenConfirm(true);
@@ -304,6 +348,7 @@ export function SharePage({ id }: { id: string }) {
               label="Salin tautan umum"
               icon={CopyIcon}
               disabled={!rowToken || inactive}
+              disabledReason={!rowToken ? 'Token belum tampil. Terbitkan token baru lebih dulu.' : 'Tautan ini tidak aktif.'}
               onClick={() => void copyLink(absoluteRespondentUrl(rowToken ?? ''), rowToken ?? '')}
             />
             <IconActionLink
@@ -311,10 +356,10 @@ export function SharePage({ id }: { id: string }) {
               label="Buka sebagai responden"
               icon={EyeIcon}
               disabled={!rowToken || inactive}
-              disabledReason="Tampilkan token lebih dulu"
+              disabledReason={!rowToken ? 'Token belum tampil. Terbitkan token baru lebih dulu.' : 'Tautan ini tidak aktif.'}
             />
             {rowToken && copied === rowToken ? <span className="text-caption text-muted-foreground">Tersalin</span> : null}
-            {printUsesLatest ? <span className="max-w-56 text-caption text-muted-foreground">Cetak ulang memakai tautan versi terbaru.</span> : null}
+            {printUsesLatest ? <span className="max-w-56 text-caption text-muted-foreground">Token baru memakai tautan versi terbaru; tautan lama berhenti.</span> : null}
           </div>
         );
       },
@@ -352,9 +397,8 @@ export function SharePage({ id }: { id: string }) {
                 <PlainLink to={ROUTES.respondentIntro(newInvite.token)} className="min-h-[44px] break-all">{absoluteRespondentUrl(newInvite.token)}</PlainLink>
                 <CreatorButton
                   type="button"
-                  variant="ghost"
+                  variant="secondary"
                   onClick={() => void copyLink(absoluteRespondentUrl(newInvite.token), newInvite.token)}
-                  className="px-2 text-caption font-bold text-action underline decoration-1 underline-offset-4 hover:text-action-hover"
                 >
                   {copied === newInvite.token ? 'Tersalin' : 'Salin tautan'}
                 </CreatorButton>
@@ -402,7 +446,7 @@ export function SharePage({ id }: { id: string }) {
               />
             </TooltipProvider>
             <p className="text-caption text-ink-muted">
-              Kode yang dipakai untuk mengisi berbeda dari ID pseudonim yang diekspor. Hash token tidak ditampilkan.
+              Kode undangan yang dipakai untuk mengisi berbeda dari ID pseudonim yang diekspor. Hash token tidak ditampilkan.
             </p>
           </CreatorCard>
 
@@ -453,7 +497,7 @@ export function SharePage({ id }: { id: string }) {
         open={tokenConfirm}
         title="Terbitkan token tautan umum baru?"
         detail="Tautan umum yang lama langsung berhenti berlaku dan tidak bisa dipulihkan. Salin dan simpan tautan baru setelah token ditampilkan."
-        confirmLabel="Tampilkan token"
+        confirmLabel="Terbitkan token baru dan hentikan tautan lama"
         tone="primary"
         onClose={() => setTokenConfirm(false)}
         onConfirm={() => {
@@ -510,8 +554,14 @@ export function ResultsPage({ id }: { id: string }) {
   const [exportErrors, setExportErrors] = useState<{ recipient?: string; purpose?: string }>({});
   useEffect(() => { setExportRequested(false); }, [versionId]);
   const [responses, setResponses] = useState<IndividualResponse[] | null>(null);
+  const [responsesTotal, setResponsesTotal] = useState<number | null>(null);
   const [responsesError, setResponsesError] = useState<Error | null>(null);
   const [responsesBusy, setResponsesBusy] = useState(false);
+  useEffect(() => {
+    setResponses(null);
+    setResponsesTotal(null);
+    setResponsesError(null);
+  }, [versionId]);
   const [selectedResponse, setSelectedResponse] = useState<IndividualResponse | null>(null);
   const responseColumns: ColumnDef<IndividualResponse>[] = [
     {
@@ -580,6 +630,8 @@ export function ResultsPage({ id }: { id: string }) {
   // Grant dibaca dari bootstrap server lewat store, bukan fixture (NEW-UX-A), tetapi tetap per akun+survei.
   const myGrants = localGrantsFor(session?.id ?? '').filter((grant) => grant.survey_id === id);
   const canManage = canManageAs(session, survey);
+  const expiredGrants = expiredGrantsFor(session?.id ?? '').filter((grant) => grant.survey_id === id);
+  const accessExpired = !canManage && myGrants.length === 0 && expiredGrants.length > 0;
   // Server: canExport/canReadIndividual/canExportIndividual mengembalikan true untuk pengelola (pemilik atau org_admin lingkup).
   const exportAllowed = canManage || myGrants.some((grant) => grants[grant.id]?.export);
   const individualAllowed = canManage || (myGrants.some((grant) => grants[grant.id]?.read) && Boolean(settings[id]?.allowIndividual));
@@ -596,12 +648,32 @@ export function ResultsPage({ id }: { id: string }) {
   const loadResponses = () => {
     setResponsesBusy(true);
     setResponsesError(null);
-    void getResponses(id, versionId)
-      .then((data) => setResponses(data))
+    void getResponses(id, versionId, { limit: 100, offset: 0 })
+      .then((page) => {
+        setResponses(page.data);
+        setResponsesTotal(page.pagination.total);
+      })
       .catch((error: unknown) => {
         setResponses(null);
+        setResponsesTotal(null);
         setResponsesError(error instanceof Error ? error : new Error('Jawaban individual gagal dimuat.'));
       })
+      .finally(() => setResponsesBusy(false));
+  };
+
+  const loadMoreResponses = () => {
+    if (!responses) {
+      loadResponses();
+      return;
+    }
+    setResponsesBusy(true);
+    setResponsesError(null);
+    void getResponses(id, versionId, { limit: 100, offset: responses.length })
+      .then((page) => {
+        setResponses([...responses, ...page.data]);
+        setResponsesTotal(page.pagination.total);
+      })
+      .catch((error: unknown) => setResponsesError(error instanceof Error ? error : new Error('Jawaban individual gagal dimuat.')))
       .finally(() => setResponsesBusy(false));
   };
 
@@ -656,6 +728,11 @@ export function ResultsPage({ id }: { id: string }) {
 
           {state === 'success' && <SuccessBanner title="Ringkasan diperbarui">Data dibaca dari respons final yang tersimpan.</SuccessBanner>}
           {state === 'closed' && <CreatorBanner tone="warning" title="Versi ditutup">Hasil versi yang ditutup tetap dapat dibaca sesuai retensi.</CreatorBanner>}
+          {accessExpired && (
+            <CreatorBanner tone="warning" title="Akses kamu sudah berakhir">
+              Izin khusus untuk survei ini sudah melewati masa berlaku, jadi hasil dan jawaban individual tidak lagi dibuka untuk akun ini. Minta administrator memperbarui izin bila masih diperlukan.
+            </CreatorBanner>
+          )}
 
           <CreatorCard className="flex flex-col gap-4">
             <div className="grid gap-3 sm:grid-cols-2">
@@ -744,7 +821,7 @@ export function ResultsPage({ id }: { id: string }) {
                 </ul>
               )}
               {item.answered === 0 && item.type !== 'short_text' && (
-                <CreatorBanner tone="neutral" title="Belum ada jawaban">Penyebut nol tidak dibagi; opsi tetap ditampilkan sebagai nol.</CreatorBanner>
+                <CreatorBanner tone="neutral" title="Belum ada jawaban">Belum ada jawaban untuk pertanyaan ini. Semua pilihan tetap ditampilkan dengan jumlah nol.</CreatorBanner>
               )}
             </CreatorCard>
           ))}
@@ -782,17 +859,20 @@ export function ResultsPage({ id }: { id: string }) {
               <CreatorBanner tone="neutral" title="Belum ada jawaban">Versi ini belum memiliki respons final.</CreatorBanner>
             )}
             {responses && responses.length > 0 && (
-              <TooltipProvider>
-                <DataTable
-                  columns={responseColumns}
-                  data={responses}
-                  caption="Daftar jawaban individual versi ini"
-                  emptyMessage="Belum ada jawaban individual."
-                  compact
-                  filterPlaceholder="Cari respons…"
-                  filterText={(response) => `${response.id} ${response.collection_mode} ${response.answers.map((answer) => answer.question_code).join(' ')}`}
-                />
-              </TooltipProvider>
+              <>
+                <TooltipProvider>
+                  <DataTable
+                    columns={responseColumns}
+                    data={responses}
+                    caption="Daftar jawaban individual versi ini"
+                    emptyMessage="Belum ada jawaban individual."
+                    compact
+                    filterPlaceholder="Cari respons…"
+                    filterText={(response) => `${response.id} ${response.collection_mode} ${response.answers.map((answer) => answer.question_code).join(' ')}`}
+                  />
+                </TooltipProvider>
+                <ResponsesPaginationControl shown={responses.length} total={responsesTotal ?? responses.length} busy={responsesBusy} onLoadMore={loadMoreResponses} />
+              </>
             )}
           </CreatorCard>
 
@@ -906,7 +986,7 @@ export function ResultsPage({ id }: { id: string }) {
                     const resultQuestion = questionsFor(versionId).find((question) => question.code === answer.question_code);
                     return (
                     <div key={`${selectedResponse.id}-${answer.question_code}`} className="rounded-md border border-border p-3">
-                      <dt className="text-caption font-bold text-foreground">{answerIndex + 1}. {resultQuestion?.label ?? 'Pertanyaan'}</dt>
+                      <dt className="text-caption font-bold text-foreground">{answerIndex + 1}. {answerQuestionLabel(resultQuestion?.label, answer.question_code)}</dt>
                       <dd className="mt-1 text-body-sm text-foreground">
                         {answer.skipped
                           ? 'Dilewati'
@@ -1089,7 +1169,7 @@ export function HistoryPage({ id }: { id: string }) {
   const canManage = canManageAs(session, survey);
   const versionList = versionsFor(id);
   const activeVersion = versionList.find((version) => version.status === 'published');
-  const archived = survey?.status === 'archived' || state === 'closed';
+  const archived = survey?.status === 'archived';
   const [pending, setPending] = useState<'close' | 'archive' | 'restore' | 'delete' | null>(null);
   const [busy, setBusy] = useState(false);
   const router = useRouter();
@@ -1219,7 +1299,7 @@ export function HistoryPage({ id }: { id: string }) {
       {historyBody}
       <CreatorConfirmDialog
         open={pending !== null}
-        tone="danger"
+        tone={historyActionTone(pending)}
         title={pending === 'archive'
           ? 'Arsipkan survei ini?'
           : pending === 'restore'
