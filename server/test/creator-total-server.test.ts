@@ -661,6 +661,40 @@ test('ALL-03: export version=all memakai kolom versi, sel kosong lintas versi, d
   assert.match(codebook.text, /true/);
 });
 
+test('ALL-04: izin free text berlaku sama pada responses dan export version=all', async () => {
+  const { survey } = await createTwoVersionSurvey();
+  const officer = await session('officer@svara.local');
+  await run(
+    `INSERT INTO access_grants (id, account_id, survey_id, can_read_individual, can_export, can_read_free_text, purpose, expires_at, granted_by)
+     VALUES (?, ?, ?, 1, 1, 0, ?, NULL, ?)`,
+    `g_all_text_${Date.now()}`,
+    'u_petugas',
+    survey.id,
+    'uji izin free text semua versi',
+    'u_admin',
+  );
+  await run('UPDATE survey_settings SET allow_individual = 1 WHERE survey_id = ?', survey.id);
+  const restrictedResponses = await request(`/surveys/${survey.id}/responses?version=all`, 'GET', undefined, { Cookie: officer });
+  assert.equal(restrictedResponses.status, 200, restrictedResponses.text);
+  const restrictedAnswers = (restrictedResponses.json as unknown as { data: Array<{ answers: Array<{ question_code: string; text: string | null }> }> }).data
+    .flatMap((row) => row.answers)
+    .filter((answer) => answer.question_code === 'QOLD');
+  assert.ok(restrictedAnswers.length > 0);
+  assert.ok(restrictedAnswers.every((answer) => answer.text === null), 'teks bebas disembunyikan pada responses version=all');
+  const restrictedCsv = await request(`/surveys/${survey.id}/export?version=all&recipient=uji&purpose=uji`, 'GET', undefined, { Cookie: officer });
+  assert.equal(restrictedCsv.status, 200, restrictedCsv.text);
+  assert.equal(restrictedCsv.text.split('\r\n')[0]?.includes('QOLD'), false, 'kolom teks bebas dihilangkan pada export version=all');
+
+  await run('UPDATE access_grants SET can_read_free_text = 1 WHERE account_id = ? AND survey_id = ?', 'u_petugas', survey.id);
+  const allowedResponses = await request(`/surveys/${survey.id}/responses?version=all`, 'GET', undefined, { Cookie: officer });
+  const allowedAnswers = (allowedResponses.json as unknown as { data: Array<{ answers: Array<{ question_code: string; text: string | null }> }> }).data
+    .flatMap((row) => row.answers)
+    .filter((answer) => answer.question_code === 'QOLD');
+  assert.ok(allowedAnswers.some((answer) => answer.text === 'jawaban lama'), 'teks bebas tampil setelah grant free text');
+  const allowedCsv = await request(`/surveys/${survey.id}/export?version=all&recipient=uji&purpose=uji`, 'GET', undefined, { Cookie: officer });
+  assert.equal(allowedCsv.text.split('\r\n')[0]?.includes('QOLD'), true, 'kolom teks bebas kembali setelah grant free text');
+});
+
 test('RATE-01: summary, responses, dan export memakai batas per akun dengan 429 konsisten', async () => {
   const creator = await session('creator.a@svara.local');
   const survey = await createPublished(creator, 'Survei rate limit hasil', [choice('Q1', 'Pertanyaan rate limit.')]);
