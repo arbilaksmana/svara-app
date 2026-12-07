@@ -257,28 +257,29 @@ test('M3: tautan yang ditutup arsip tidak hidup lagi setelah simpan dan terbit u
   assert.equal(fresh.response?.status, 201, JSON.stringify(fresh.response?.json ?? fresh.consent.json));
 });
 
-test('M3: tautan lama yang sudah superseded ikut mati saat arsip, lalu tidak hidup lagi setelah terbit ulang', async () => {
+test('M3: tautan lama yang dimatikan arsip tetap mati; terbit ulang memakai tautan baru', async () => {
   const survey = await publishedSurvey(creatorA, 'Survei sarana laboratorium');
-  const second = await survey.revise('Alat laboratorium lengkap.');
+  await survey.revise('Alat laboratorium lengkap.');
   await call(creatorA, `/surveys/${survey.id}/archive`, 'POST');
   const third = await survey.revise('Alat laboratorium terawat.');
   assert.equal(third.version.number, 3);
+  assert.ok(third.publicLink.token, 'arsip memutus tautan lama sehingga terbit ulang membuat token baru');
 
-  for (const [index, token] of [survey.first.publicLink.token, second.publicLink.token].entries()) {
-    const context = await publicContext(token);
-    assert.equal(context.data.state, 'closed', `tautan v${index + 1} survei yang diarsipkan tidak menyajikan v3`);
-    assert.equal(context.data.canSubmit, false);
-    const attempt = await consentAndSubmit(token, `lifecycle-m3-v3-000${index}`);
-    assert.equal(attempt.consent.status, 409, `consent lewat tautan v${index + 1}: ${JSON.stringify(attempt.consent.json)}`);
-    assert.equal(attempt.response, undefined);
-  }
-  assert.deepEqual(await all('SELECT id FROM responses WHERE survey_id = ?', survey.id), [], 'tidak ada kiriman lewat tautan lama');
+  const oldContext = await publicContext(survey.first.publicLink.token);
+  assert.equal(oldContext.data.state, 'closed', 'tautan lama survei yang diarsipkan tidak menyajikan v3');
+  assert.equal(oldContext.data.canSubmit, false);
+  const oldAttempt = await consentAndSubmit(survey.first.publicLink.token, 'lifecycle-m3-v3-old');
+  assert.equal(oldAttempt.consent.status, 409, JSON.stringify(oldAttempt.consent.json));
+  assert.equal(oldAttempt.response, undefined);
+
+  const fresh = await consentAndSubmit(third.publicLink.token, 'lifecycle-m3-v3-new');
+  assert.equal(fresh.response?.status, 201, JSON.stringify(fresh.response?.json ?? fresh.consent.json));
   const reasons = await all<{ closed_reason: string | null }>(
     'SELECT closed_reason FROM public_links WHERE survey_id = ? AND version_id <> ? ORDER BY created_at',
     survey.id,
     third.version.id,
   );
-  assert.deepEqual(reasons.map((row) => row.closed_reason), ['archived', 'archived']);
+  assert.deepEqual(reasons.map((row) => row.closed_reason), ['archived']);
 });
 
 test('M3: close menulis alasan sendiri; close → terbit ulang tetap menyajikan versi terbaru', async () => {

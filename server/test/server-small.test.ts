@@ -306,32 +306,32 @@ test('NR-07: survei tertutup tanpa ?version memakai versi terakhir yang pernah t
   await respond(survey.first.publicLink.token, 'nr07-perpus-v1-0001', ['4', '5']);
   const second = await survey.revise('Jam buka perpustakaan sesuai jadwal belajar.');
   assert.equal(second.version.number, 2);
-  await respond(second.publicLink.token, 'nr07-perpus-v2-0001', ['3', '4']);
-  await respond(second.publicLink.token, 'nr07-perpus-v2-0002', ['5', '5']);
+  await respond(survey.first.publicLink.token, 'nr07-perpus-v2-0001', ['3', '4']);
+  await respond(survey.first.publicLink.token, 'nr07-perpus-v2-0002', ['5', '5']);
   await data(creatorA, `/surveys/${survey.id}/close`, 'POST');
 
   const summary = await request(`/surveys/${survey.id}/summary`, { cookie: creatorA });
   assert.equal(summary.status, 200, summary.text);
   // Keputusan owner 2026-12-06: tanpa ambang — dua respons menampilkan total 2 dan fewer_than null.
-  const summaryData = summary.json.data as { version_id: string; number: number; total: number | null; fewer_than: number | null };
-  assert.deepEqual(
-    [summaryData.version_id, summaryData.number, summaryData.total, summaryData.fewer_than],
-    [second.version.id, 2, 2, null],
-  );
+  const summaryData = summary.json.data as { scope: string; total: number | null; fewer_than: number | null; versions: Array<{ number: number; total: number }> };
+  assert.equal(summaryData.scope, 'all', 'tanpa parameter versi, ringkasan memakai gabungan semua versi');
+  assert.equal(summaryData.total, 3);
+  assert.deepEqual(summaryData.versions.map((row) => [row.number, row.total]), [[1, 1], [2, 2]]);
 
   const responses = await request(`/surveys/${survey.id}/responses`, { cookie: creatorA });
   assert.equal(responses.status, 200, responses.text);
   const rows = responses.json.data as Array<{ version_id: string }>;
-  assert.deepEqual(rows.map((row) => row.version_id), [second.version.id, second.version.id]);
+  assert.equal(rows.filter((row) => row.version_id === survey.first.version.id).length, 1, 'satu respons v1 ikut dalam gabungan');
+  assert.equal(rows.filter((row) => row.version_id === second.version.id).length, 2, 'dua respons v2 ikut dalam gabungan');
 
   const csv = await fetch(`${base}/surveys/${survey.id}/export?format=csv&recipient=Uji%20NR-07&purpose=Uji%20ekspor`, { headers: { Cookie: creatorA } });
   const csvText = await csv.text();
   assert.equal(csv.status, 200, csvText.slice(0, 300));
-  assert.match(csv.headers.get('content-disposition') ?? '', new RegExp(`hasil-${survey.id}-v2\\.csv`));
-  assert.equal(csvText.trim().split('\r\n').length, 3, 'header + 2 respons v2');
+  assert.match(csv.headers.get('content-disposition') ?? '', new RegExp(`hasil-${survey.id}-semua-versi\\.csv`));
+  assert.equal(csvText.trim().split('\r\n').length, 4, 'header + 3 respons gabungan');
   const codebook = await fetch(`${base}/surveys/${survey.id}/export?format=codebook`, { headers: { Cookie: creatorA } });
   assert.equal(codebook.status, 200);
-  assert.match(codebook.headers.get('content-disposition') ?? '', new RegExp(`kodebook-${survey.id}-v2\\.csv`));
+  assert.match(codebook.headers.get('content-disposition') ?? '', new RegExp(`kodebook-${survey.id}-semua-versi\.csv`));
   await codebook.arrayBuffer();
 
   const v1 = await request(`/surveys/${survey.id}/summary?version=${survey.first.version.id}`, { cookie: creatorA });
@@ -369,9 +369,11 @@ test('NR-07: survei diarsipkan memakai versi terbit terakhir, bukan draf yang ik
   const summary = await request(`/surveys/${survey.id}/summary`, { cookie: creatorA });
   assert.equal(summary.status, 200, summary.text);
   // Keputusan owner 2026-12-06: versi default tetap dibuktikan lewat nomor; total kini selalu angka.
+  const archivedSummary = summary.json.data as { scope: string; total: number | null; versions: Array<{ number: number }> };
+  assert.equal(archivedSummary.scope, 'all');
   assert.deepEqual(
-    [(summary.json.data as { number: number }).number, typeof (summary.json.data as { total: number | null }).total],
-    [1, 'number'],
+    [archivedSummary.versions.map((row) => row.number), typeof archivedSummary.total],
+    [[1], 'number'],
   );
 
   const draft = await data<{ survey: { id: string } }>(creatorA, '/surveys', 'POST', { title: 'Draf angket ekstrakurikuler', owner_scope: 'organization' });
@@ -622,9 +624,11 @@ test('Upgrade main → kini: survei yang ditutup/diarsipkan main dan permintaan 
     const summary = await request(`/surveys/${survey.id}/summary`, { cookie });
     assert.equal(summary.status, 200, `${survey.title}: ${summary.text}`);
     // Keputusan owner 2026-12-06: tanpa ambang — satu respons menampilkan total 1.
+    const upgradedSummary = summary.json.data as { scope: string; total: number | null; versions: Array<{ number: number }> };
+    assert.equal(upgradedSummary.scope, 'all');
     assert.deepEqual(
-      [(summary.json.data as { number: number }).number, (summary.json.data as { total: number | null }).total],
-      [versionNumber, 1],
+      [upgradedSummary.versions.map((row) => row.number), upgradedSummary.total],
+      [[versionNumber], 1],
       survey.title,
     );
     const responses = await request(`/surveys/${survey.id}/responses`, { cookie });
@@ -633,7 +637,7 @@ test('Upgrade main → kini: survei yang ditutup/diarsipkan main dan permintaan 
     // BF-07: ekspor individual wajib menyebut penerima dan tujuan.
     const csv = await fetch(`${base}/surveys/${survey.id}/export?format=csv&recipient=Uji%20NR-07&purpose=Uji%20retensi`, { headers: { Cookie: cookie } });
     assert.equal(csv.status, 200, await csv.clone().text());
-    assert.match(csv.headers.get('content-disposition') ?? '', new RegExp(`hasil-${survey.id}-v1\\.csv`));
+    assert.match(csv.headers.get('content-disposition') ?? '', new RegExp(`hasil-${survey.id}-semua-versi\\.csv`));
     await csv.arrayBuffer();
   }
 

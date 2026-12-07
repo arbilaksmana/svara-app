@@ -1298,6 +1298,9 @@ surveysRouter.get('/surveys/:id/summary', async (req: AuthedRequest, res: Respon
     }
     const requested = typeof req.query.version === 'string' ? req.query.version : '';
     if (!requested || requested === 'all') {
+      if ((await everPublishedVersions(survey.id)).length === 0) {
+        fail(409, 'no_published_version', 'Belum ada versi terbit untuk survei ini.');
+      }
       res.json({ data: await summaryForAllVersions(survey.id) });
       return;
     }
