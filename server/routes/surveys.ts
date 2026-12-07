@@ -50,6 +50,7 @@ interface VersionDbRow {
   notice_version: string;
   published_at: string | null;
   closed_at: string | null;
+  accept_until: string | null;
 }
 
 interface QuestionDbRow {
@@ -74,6 +75,8 @@ interface OptionDbRow {
   label: string;
   value: number | null;
 }
+
+export const SUPERSEDED_GRACE_HOURS = 24;
 
 interface OptionInput {
   label: string;
@@ -421,6 +424,7 @@ async function createDraft(surveyId: string, noticeVersion: string): Promise<Ver
     notice_version: noticeVersion,
     published_at: null,
     closed_at: null,
+    accept_until: null,
   };
 }
 
@@ -753,9 +757,13 @@ async function closePublishedVersions(
   now: string,
   reason: (typeof CONTINUABLE_CLOSE_REASONS)[number],
 ): Promise<Array<{ number: number }>> {
+  // Superseded menyisakan masa tenggang 24 jam; penutupan manual berlaku seketika.
+  const acceptUntil = reason === 'superseded'
+    ? new Date(Date.parse(now) + SUPERSEDED_GRACE_HOURS * 60 * 60 * 1000).toISOString()
+    : now;
   return all<{ number: number }>(
     `WITH closed_versions AS (
-       UPDATE survey_versions SET status = 'closed', closed_at = ?
+       UPDATE survey_versions SET status = 'closed', closed_at = ?, accept_until = ?
        WHERE survey_id = ? AND status = 'published'
        RETURNING id, number
      ), closed_links AS (
@@ -769,6 +777,7 @@ async function closePublishedVersions(
      )
      SELECT number FROM closed_versions ORDER BY number`,
     now,
+    acceptUntil,
     surveyId,
     reason,
     now,
@@ -857,6 +866,8 @@ surveysRouter.post('/surveys/:id/close', async (req: AuthedRequest, res: Respons
       const now = nowIso();
       const closedVersions = await closePublishedVersions(survey.id, now, 'closed');
       if (closedVersions.length === 0) fail(409, 'no_published_version', 'Tidak ada versi terbit untuk ditutup.');
+      // Versi yang sebelumnya superseded bisa masih berada dalam masa tenggang; tutup manual memutus semuanya.
+      await run('UPDATE survey_versions SET accept_until = ? WHERE survey_id = ? AND closed_at IS NOT NULL', now, survey.id);
       await run('UPDATE surveys SET status = ?, updated_at = ? WHERE id = ?', 'closed', now, survey.id);
       return closedVersions;
     });
@@ -879,6 +890,8 @@ surveysRouter.post('/surveys/:id/archive', async (req: AuthedRequest, res: Respo
         now,
         survey.id,
       );
+      // Arsip juga menghentikan masa tenggang versi yang sudah superseded sebelumnya.
+      await run('UPDATE survey_versions SET accept_until = ? WHERE survey_id = ? AND closed_at IS NOT NULL', now, survey.id);
       // Tautan terbuka, dan tautan tertutup yang masih boleh di-remap (superseded/closed), ditandai
       // 'archived' agar terbit ulang tidak menghidupkannya. revoked/expired/used adalah keputusan
       // eksplisit pengelola atau hasil kedaluwarsa dan tidak boleh ditimpa.
