@@ -145,11 +145,22 @@ authRouter.post('/auth/login', async (req: AuthedRequest, res: Response) => {
     if (!rateLimit({ key: broadKey, limit: 200, windowMs: 15 * 60 * 1000 })) {
       throw new ApiError(429, 'rate_limited', LOGIN_RATE_LIMITED);
     }
-    const result = await auth.api.signInEmail({
-      body: { email, password },
-      headers: headersForAuth(req),
-      returnHeaders: true,
-    });
+    const result = await (async () => {
+      try {
+        return await auth.api.signInEmail({
+          body: { email, password },
+          headers: headersForAuth(req),
+          returnHeaders: true,
+        });
+      } catch (error) {
+        const failure = error as BetterAuthFailure;
+        const rawCode = failure.body?.code ?? failure.code;
+        if (!['INVALID_EMAIL_OR_PASSWORD', 'FAILED_TO_CREATE_SESSION', 'EMAIL_NOT_VERIFIED'].includes(rawCode ?? '')) {
+          rateLimitRefund(broadKey);
+        }
+        throw error;
+      }
+    })();
     rateLimitRefund(broadKey);
     copySetCookies(req, res, result.headers);
     const user = result.response.user;

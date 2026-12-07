@@ -129,6 +129,13 @@ function isGoogleCallback(context: unknown): boolean {
   return path === '/callback/:id' && (id === undefined || id === 'google');
 }
 
+function isGoogleSignIn(context: unknown): boolean {
+  if (isGoogleCallback(context)) return true;
+  if (endpointPath(context) !== '/sign-in/social') return false;
+  const provider = (context as { body?: { provider?: unknown } } | null)?.body?.provider;
+  return provider === 'google';
+}
+
 function generatedId(model: string): string {
   const suffix = randomBytes(12).toString('hex');
   if (model === 'user') return `u_${suffix.slice(0, 16)}`;
@@ -298,7 +305,7 @@ export const auth = betterAuth({
     user: {
       create: {
         before: async (user, context) => {
-          if (isGoogleCallback(context) && !user.emailVerified) return false;
+          if (isGoogleSignIn(context) && !user.emailVerified) return false;
           return {
             data: {
               ...user,
@@ -318,7 +325,7 @@ export const auth = betterAuth({
           return true;
         },
         after: async (session, context) => {
-          if (endpointPath(context) !== '/sign-in/email' && !isGoogleCallback(context)) return;
+          if (endpointPath(context) !== '/sign-in/email' && !isGoogleSignIn(context)) return;
           await auditAuthEvent(session.userId, 'Masuk', 'berhasil', session.userId);
         },
       },

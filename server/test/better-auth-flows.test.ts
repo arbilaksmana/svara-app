@@ -354,6 +354,28 @@ test('Google dengan email tidak terverifikasi ditolak dan tidak membuat akun/ses
   assert.equal(await get('SELECT id FROM accounts WHERE email = ?', 'google.unverified@example.test'), undefined);
 });
 
+test('Google idToken mengikuti penolakan email belum terverifikasi dan audit login Google', async () => {
+  const unverifiedEmail = 'google-id-unverified@example.test';
+  const unverified = await withMockedGoogle(unverifiedEmail, async () => request('/api/auth/sign-in/social', {
+    body: { provider: 'google', idToken: { token: googleIdToken(unverifiedEmail, false, 'Pengguna Google') } },
+  }), false);
+  assert.notEqual(unverified.status, 200, `idToken belum terverifikasi tidak boleh masuk: ${unverified.text}`);
+  assert.equal(unverified.cookies.some((cookie) => cookie.startsWith('svara_session=')), false);
+  assert.equal(await get('SELECT id FROM accounts WHERE email = ?', unverifiedEmail), undefined);
+
+  const verifiedEmail = 'google-id-verified@example.test';
+  const verified = await withMockedGoogle(verifiedEmail, async () => request('/api/auth/sign-in/social', {
+    body: { provider: 'google', idToken: { token: googleIdToken(verifiedEmail, true, 'Pengguna Google') } },
+  }), true);
+  assert.equal(verified.status, 200, verified.text);
+  assert.equal((await request('/api/v1/auth/me', { cookie: sessionCookie(verified) })).status, 200);
+  const audit = await get<{ action: string; outcome: string }>(
+    "SELECT action, outcome FROM audit_logs WHERE account_id = (SELECT id FROM accounts WHERE email = ?) AND action = 'Masuk'",
+    verifiedEmail,
+  );
+  assert.deepEqual(audit, { action: 'Masuk', outcome: 'berhasil' }, 'login Google idToken tercatat di audit');
+});
+
 test('Google dengan email sama ditautkan ke akun lama, bukan membuat akun kedua', async () => {
   await insertCredentialAccount({
     id: 'u_linked',

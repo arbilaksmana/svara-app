@@ -14,7 +14,7 @@ process.env.SEED_PASSWORD = 'SvaraDemo123!';
 const { app } = await import('../app.ts');
 const { all, get, run } = await import('../db.ts');
 const { seedDemoIfEmpty } = await import('../seed-data.ts');
-const { rateLimit, rateLimitBucketCount, trustProxySetting } = await import('../security.ts');
+const { hashPassword, rateLimit, rateLimitBucketCount, resetRateLimits, trustProxySetting } = await import('../security.ts');
 const { anonymizeExpiredDataRequests } = await import('../data-request-retention.ts');
 
 const DEMO_PASSWORD = 'SvaraDemo123!';
@@ -526,6 +526,7 @@ test('NEW-PO-01: kunci panjang dengan awalan sama tetap bucket terpisah', () => 
 
 test('Upgrade main → kini: survei yang ditutup/diarsipkan main dan permintaan data main mengikuti versi default dan retensi baru', async () => {
   const { migrate, resetSchema } = await import('../migrate.ts');
+  resetRateLimits();
   await resetSchema();
   await migrate({ to: '009' });
   // Bentuk data yang ditulis kode main; nama dan teks sengaja tidak sama dengan seed demo.
@@ -537,10 +538,12 @@ test('Upgrade main → kini: survei yang ditutup/diarsipkan main dan permintaan 
              '2026-08-01T01:00:00.000Z')`,
     org,
   );
+  const legacyPassword = 'SandiMain123!';
   await run(
     `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id)
-     VALUES ('u_wakasek', 'wakasek@lembahhijau.example.org', 'Wakasek Kurikulum', 'creator', 'active', 'scrypt$x$y',
+     VALUES ('u_wakasek', 'wakasek@lembahhijau.example.org', 'Wakasek Kurikulum', 'creator', 'active', ?,
              '2026-08-02T01:00:00.000Z', ?)`,
+    await hashPassword(legacyPassword),
     org,
   );
   await run(
@@ -619,7 +622,12 @@ test('Upgrade main → kini: survei yang ditutup/diarsipkan main dan permintaan 
   );
   await migrate();
 
-  const cookie = `svara_session=${token}`;
+  const legacyCookie = `svara_session=${token}`;
+  const rejectedLegacySession = await request(`/surveys/${surveys[0]!.id}/summary`, { cookie: legacyCookie });
+  assert.equal(rejectedLegacySession.status, 401, 'sesi legacy hangus saat migrasi 040');
+  const upgradedLogin = await login('wakasek@lembahhijau.example.org', legacyPassword);
+  assert.equal(upgradedLogin.status, 200, `login sandi lama setelah migrasi: ${upgradedLogin.text}`);
+  const cookie = upgradedLogin.headers.get('set-cookie')!.split(';')[0]!;
   for (const [survey, versionNumber] of [[surveys[0]!, 1], [surveys[1]!, 1]] as const) {
     const summary = await request(`/surveys/${survey.id}/summary`, { cookie });
     assert.equal(summary.status, 200, `${survey.title}: ${summary.text}`);
