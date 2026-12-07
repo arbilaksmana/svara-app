@@ -342,6 +342,13 @@ test('Google callback mock: akun baru menjadi creator personal terverifikasi tan
   assert.equal((await request('/api/v1/auth/me', { cookie })).status, 200);
 });
 
+test('Google dengan email tidak terverifikasi ditolak dan tidak membuat akun/sesi', async () => {
+  const callback = await googleCallback('google.unverified@example.test', false);
+  assert.notEqual(callback.location, '/creator', `callback tidak boleh masuk: ${callback.status} ${callback.location}`);
+  assert.equal(callback.cookies.some((cookie) => cookie.startsWith('svara_session=')), false, 'tidak ada sesi untuk email Google yang belum terverifikasi');
+  assert.equal(await get('SELECT id FROM accounts WHERE email = ?', 'google.unverified@example.test'), undefined);
+});
+
 test('Google dengan email sama ditautkan ke akun lama, bukan membuat akun kedua', async () => {
   await insertCredentialAccount({
     id: 'u_linked',
