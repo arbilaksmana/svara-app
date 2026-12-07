@@ -159,8 +159,8 @@ test('Ekspor CSV dan codebook hanya memuat isi versi yang diminta', async () => 
   assert.deepEqual(latestRows.map((row) => row[0]), ['response_id']);
 
   const foreign = await call(`/surveys/${surveyId}/export?version=v_demo1_1&recipient=Uji%20KP-03&purpose=Uji%20ekspor`, { cookie: creator });
-  assert.equal(foreign.status, 403, foreign.text);
-  assert.equal(foreign.body?.code, 'forbidden_version');
+  assert.equal(foreign.status, 404, foreign.text);
+  assert.equal(foreign.body?.code, 'version_not_found', 'versi lintas survei disamakan dengan versi yang tidak ada');
 });
 
 test('Ekspor mengelompokkan kolom menurut Bagian tanpa memakai group_code', async () => {

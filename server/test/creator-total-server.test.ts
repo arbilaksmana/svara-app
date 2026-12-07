@@ -113,6 +113,21 @@ function choice(code: string, label: string, section = 'Bagian 1'): QuestionInpu
   };
 }
 
+function shortText(code: string, label: string, section = 'Bagian 1'): QuestionInput {
+  return {
+    code,
+    type: 'short_text',
+    required: false,
+    section,
+    label,
+    hint: null,
+    group_code: null,
+    dimension_code: null,
+    direction: null,
+    options: [],
+  };
+}
+
 function payloadFor(title: string, questions: QuestionInput[]) {
   return {
     title,
@@ -536,4 +551,110 @@ test('LOW-05: payload publik menampilkan status undangan expired efektif', async
   const payload = await request(`/public/surveys/${invitation.token}`);
   assert.equal(payload.status, 200, payload.text);
   assert.equal((payload.json.data as { invitation: { status: string } }).invitation.status, 'expired');
+});
+
+async function createTwoVersionSurvey() {
+  const creator = await session('creator.a@svara.local');
+  const v1Questions = [
+    choice('QKEEP', 'Pertanyaan tetap.'),
+    choice('QCHG', 'Pertanyaan berubah v1.'),
+    shortText('QOLD', 'Pertanyaan lama.'),
+  ];
+  const survey = await createPublished(creator, 'Survei semua versi', v1Questions);
+  const token = survey.published.publicLink.token!;
+  const firstConsent = await consent(token);
+  const firstSubmit = await submit(
+    token,
+    firstConsent,
+    [
+      { question_code: 'QKEEP', text: '1' },
+      { question_code: 'QCHG', text: '1' },
+      { question_code: 'QOLD', text: 'jawaban lama' },
+    ],
+    'all-versions-v1-submit',
+  );
+  assert.equal(firstSubmit.status, 201, firstSubmit.text);
+  const v2Questions = [
+    choice('QKEEP', 'Pertanyaan tetap.'),
+    choice('QCHG', 'Pertanyaan berubah v2.'),
+    choice('QNEW', 'Pertanyaan baru.'),
+  ];
+  const second = await publishNext(creator, survey, v2Questions);
+  const secondConsent = await consent(token);
+  const secondSubmit = await submit(
+    token,
+    secondConsent,
+    [
+      { question_code: 'QKEEP', text: '2' },
+      { question_code: 'QCHG', text: '2' },
+      { question_code: 'QNEW', text: '1' },
+    ],
+    'all-versions-v2-submit',
+  );
+  assert.equal(secondSubmit.status, 201, secondSubmit.text);
+  return { creator, survey, second, firstSubmit, secondSubmit };
+}
+
+test('ALL-01: responses version=all membawa semua versi dengan pagination yang benar', async () => {
+  const { creator, survey } = await createTwoVersionSurvey();
+  const response = await request(`/surveys/${survey.id}/responses?version=all&limit=1&offset=1`, 'GET', undefined, { Cookie: creator });
+  assert.equal(response.status, 200, response.text);
+  const body = response.json as unknown as { data: Array<{ version_id: string; version_number: number }>; pagination: { total: number; limit: number; offset: number } };
+  assert.equal(body.data.length, 1);
+  assert.deepEqual(body.pagination, { total: 2, limit: 1, offset: 1 });
+  const all = await request(`/surveys/${survey.id}/responses?version=all`, 'GET', undefined, { Cookie: creator });
+  const rows = (all.json as unknown as { data: Array<{ version_number: number }> }).data;
+  assert.deepEqual(rows.map((row) => row.version_number).sort(), [1, 2]);
+});
+
+test('ALL-02: summary version=all menggabungkan kode tetap, memisahkan kode berubah, dan menjaga urutan', async () => {
+  const { creator, survey } = await createTwoVersionSurvey();
+  const response = await request(`/surveys/${survey.id}/summary?version=all`, 'GET', undefined, { Cookie: creator });
+  assert.equal(response.status, 200, response.text);
+  const body = (response.json as { data: unknown }).data as {
+    scope: string;
+    total: number;
+    versions: Array<{ number: number; total: number }>;
+    items: Array<Record<string, unknown> & { code: string; present_in: number[]; changed: boolean }>;
+  };
+  assert.equal(body.scope, 'all');
+  assert.equal(body.total, 2);
+  assert.deepEqual(body.versions.map((version) => [version.number, version.total]), [[1, 1], [2, 1]]);
+  const byCode = new Map(body.items.map((item) => [item.code, item]));
+  assert.deepEqual(byCode.get('QKEEP')?.present_in, [1, 2]);
+  assert.equal(byCode.get('QKEEP')?.changed, false);
+  assert.equal(byCode.get('QKEEP')?.answered, 2);
+  assert.equal((byCode.get('QKEEP')?.options as Array<{ count: number }>)[0]?.count, 1);
+  assert.equal((byCode.get('QKEEP')?.options as Array<{ count: number }>)[1]?.count, 1);
+  assert.equal(byCode.get('QCHG')?.changed, true);
+  assert.deepEqual(byCode.get('QCHG')?.options, []);
+  assert.equal((byCode.get('QCHG')?.by_version as unknown[]).length, 2);
+  assert.deepEqual(byCode.get('QOLD')?.present_in, [1]);
+  assert.deepEqual(body.items.map((item) => item.code), ['QKEEP', 'QCHG', 'QNEW', 'QOLD']);
+});
+
+test('ALL-03: export version=all memakai kolom versi, sel kosong lintas versi, dan kodebook gabungan', async () => {
+  const { creator, survey, firstSubmit, secondSubmit } = await createTwoVersionSurvey();
+  const csv = await request(`/surveys/${survey.id}/export?version=all&recipient=uji&purpose=uji`, 'GET', undefined, { Cookie: creator });
+  assert.equal(csv.status, 200, csv.text);
+  const lines = csv.text.replace(/^\uFEFF/, '').trim().split('\r\n').map((line) => line.split(','));
+  const header = lines[0]!;
+  assert.ok(header.includes('versi'));
+  const versionIndex = header.indexOf('versi');
+  const qoldIndex = header.indexOf('QOLD');
+  const qnewIndex = header.indexOf('QNEW');
+  assert.ok(qoldIndex > 0 && qnewIndex > 0, `header: ${header.join('|')}`);
+  const firstRow = lines.find((line) => line[0] === (firstSubmit.json.data as { response_id: string }).response_id);
+  const secondRow = lines.find((line) => line[0] === (secondSubmit.json.data as { response_id: string }).response_id);
+  assert.equal(firstRow?.[versionIndex], '1');
+  assert.equal(secondRow?.[versionIndex], '2');
+  assert.equal(firstRow?.[qnewIndex], '');
+  assert.equal(secondRow?.[qoldIndex], '');
+  assert.equal(firstRow?.[qoldIndex], 'jawaban lama');
+
+  const codebook = await request(`/surveys/${survey.id}/export?version=all&format=codebook`, 'GET', undefined, { Cookie: creator });
+  assert.equal(codebook.status, 200, codebook.text);
+  assert.match(codebook.text, /versions/);
+  assert.match(codebook.text, /QCHG/);
+  assert.match(codebook.text, /true/);
 });
