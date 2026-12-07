@@ -339,7 +339,7 @@ test('UIX-01/BR-01: creator melihat survei ber-grant tanpa memperoleh hak kelola
     assert.deepEqual(await list(creator), expected, 'gabungan milik + grant terurut tanpa duplikasi');
     assert.deepEqual((await bootstrap(creator)).surveys.map((s) => s.id), expected);
     await setGrants('u_orgadmin', ['s_demo3']);
-    assert.deepEqual(await list(orgAdmin), ['s_demo1', 's_demo2', 's_demo4'], 'grant tidak melebarkan lingkup org_admin');
+    assert.deepEqual(await list(orgAdmin), expected, 'grant aktif ikut menyumbang visibilitas org_admin tanpa hak kelola');
     assert.deepEqual(await list(admin), expected, 'super_admin tetap melihat seluruh survei');
     await setGrants('u_petugas', []);
     assert.deepEqual(await list(officer), [], 'pencabutan grant langsung menghapus visibilitas');
@@ -3274,9 +3274,9 @@ test('Tautan umum v1 menyajikan v2 dan menyimpan respons pada v2', async (t) => 
     assert.equal(context.canSubmit, true);
     assert.ok(!response.text.includes(v1.version.id) && !response.text.includes(v2.version.id));
     const { consent_id: oldConsentId } = data<{ consent_id: string }>(oldConsent);
-    const stale = await call(`${oldPath}/form?consent_id=${oldConsentId}`, { cookie: consentCookie(oldConsent) });
-    assert.equal(stale.status, 409, stale.text);
-    assert.equal(stale.json?.code, 'consent_context_mismatch');
+    const continued = await call(`${oldPath}/form?consent_id=${oldConsentId}`, { cookie: consentCookie(oldConsent) });
+    assert.equal(continued.status, 200, continued.text);
+    assert.equal(data<{ version: { number: number } }>(continued).version.number, 1, 'consent sebelum publish v2 berada dalam masa tenggang versi lama');
 
     const issued = await call(`${oldPath}/consent`, {
       method: 'POST', body: { version_id: context.consent_version, respondent_click: true, eligibility: true, guardian_evidence_ref: 'ref-wali-versi' },

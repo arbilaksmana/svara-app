@@ -1006,6 +1006,15 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
       }
       const lockedConsent = await requireConsent(context, req, consent.id, true);
       requireUnusedConsent(context, lockedConsent);
+      // Urutan kunci mengikuti publish/close (versi lalu tautan) agar submit serentak tidak deadlock.
+      // Kunci versi sampai transaksi selesai: submit yang menang balapan dianggap sebelum close;
+      // submit yang menunggu melihat status/accept_until final. Ini juga mengikat close/archive manual.
+      const freshVersion = await get<{ status: string; closed_at: string | null; accept_until: string | null }>(
+        'SELECT status, closed_at, accept_until FROM survey_versions WHERE id = ? FOR NO KEY UPDATE',
+        context.version.id,
+      );
+      if (!freshVersion) failSubmissionClosed(context, 'closed');
+      context = { ...context, version: { ...context.version, ...freshVersion } };
       if (context.kind === 'public') {
         const freshLink = await get<{ status: string; closed_reason: string | null; expires_at: string | null }>(
           'SELECT status, closed_reason, expires_at FROM public_links WHERE id = ? FOR UPDATE',
@@ -1024,14 +1033,6 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
       const responseId = newId('r');
       const respondentId = newId('p');
       const now = nowIso();
-      // Kunci versi sampai transaksi selesai: submit yang menang balapan dianggap sebelum close;
-      // submit yang menunggu melihat status/accept_until final. Ini juga mengikat close/archive manual.
-      const freshVersion = await get<{ status: string; closed_at: string | null; accept_until: string | null }>(
-        'SELECT status, closed_at, accept_until FROM survey_versions WHERE id = ? FOR NO KEY UPDATE',
-        context.version.id,
-      );
-      if (!freshVersion) failSubmissionClosed(context, 'closed');
-      context = { ...context, version: { ...context.version, ...freshVersion } };
       const window = submissionWindow(context, lockedConsent, context.version);
       if (!window.open) failSubmissionClosed(context, window.reason);
       await run(
