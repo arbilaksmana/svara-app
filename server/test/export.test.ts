@@ -151,11 +151,11 @@ test('Ekspor CSV dan codebook hanya memuat isi versi yang diminta', async () => 
   const v2Codebook = await call(`/surveys/${surveyId}/export?format=codebook&version=${secondVersion}`, { cookie: creator });
   assert.deepEqual([...new Set(csvRows(v2Codebook.text).slice(1).map((row) => row[1]))].sort(), ['V2A', 'V2B']);
 
-  // Tanpa filter versi, ekspor memakai versi terbit terbaru dan tidak mencampur versi lama.
+  // Tanpa filter versi, ekspor memakai gabungan semua versi dan tetap membawa kolom versi.
   const latest = await call(`/surveys/${surveyId}/export?recipient=Uji%20KP-03&purpose=Uji%20ekspor`, { cookie: creator });
   assert.equal(latest.status, 200, latest.text);
   const latestRows = csvRows(latest.text);
-  assert.ok(latestRows[0]!.includes('V2A') && !latestRows[0]!.includes('V1A'), `default harus versi terbaru: ${latestRows[0]!.join(',')}`);
+  assert.ok(latestRows[0]!.includes('V2A') && latestRows[0]!.includes('V1A') && latestRows[0]!.includes('versi'), `default harus gabungan semua versi: ${latestRows[0]!.join(',')}`);
   assert.deepEqual(latestRows.map((row) => row[0]), ['response_id']);
 
   const foreign = await call(`/surveys/${surveyId}/export?version=v_demo1_1&recipient=Uji%20KP-03&purpose=Uji%20ekspor`, { cookie: creator });
@@ -261,15 +261,15 @@ test('SEC-03: izin ekspor grant tidak melewati allow_individual', async () => {
   const rejection = logs.find((log) => log.action === 'Ekspor hasil' && log.outcome === 'ditolak' && log.object.startsWith('s_demo1'));
   assert.ok(rejection, 'penolakan ekspor harus tercatat di audit');
   assert.equal(JSON.parse(rejection.metadata ?? '{}').reason, 'forbidden_export_individual');
-  const success = logs.find((log) => log.action === 'Ekspor CSV' && log.outcome === 'berhasil' && log.object.startsWith('s_demo1 · v1'));
+  const success = logs.find((log) => log.action === 'Ekspor CSV' && log.outcome === 'berhasil' && log.object.startsWith('s_demo1 · semua versi'));
   assert.ok(success, 'ekspor berhasil harus tercatat di audit');
   const meta = JSON.parse(success.metadata ?? '{}');
   assert.deepEqual(
     [meta.format, meta.filename, typeof meta.rows, meta.individual, 'columns' in meta, 'destination' in meta, 'accepts' in meta],
-    ['csv', 'hasil-s_demo1-v1.csv', 'number', true, false, false, false],
+    ['csv', 'hasil-s_demo1-semua-versi.csv', 'number', true, false, false, false],
   );
   // Kolom dan Accept dicatat sekali, di baris mulai yang ditulis sebelum byte pertama; baris itu tidak mengklaim selesai.
-  const started = logs.find((log) => log.action === 'Mulai ekspor CSV' && log.object.startsWith('s_demo1 · v1'));
+  const started = logs.find((log) => log.action === 'Mulai ekspor CSV' && log.object.startsWith('s_demo1 · semua versi'));
   assert.equal(started?.outcome, 'dimulai');
   const startedMeta = JSON.parse(started?.metadata ?? '{}');
   assert.deepEqual([startedMeta.columns.includes('respondent_id'), startedMeta.request_accept], [true, 'application/json']);
