@@ -85,6 +85,7 @@ interface InvitationRow {
   used_at: string | null;
   revoked_at: string | null;
   token_hash: string;
+  token_ciphertext?: string | null;
 }
 
 interface PublicLinkRow {
@@ -290,21 +291,20 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
           `SELECT * FROM invitations WHERE survey_id IN (${placeholders(manageableSurveyIds)}) ORDER BY created_at DESC`,
           ...manageableSurveyIds,
         )
-      ).map((row) => ({
-        ...row,
-        // SEC-10/BR-10: token undangan adalah kredensial satu kali; salinan tersimpannya milik form
-        // penerbitan, bukan payload bootstrap.
-        token: null,
-        status:
+      ).map((row) => {
+        const status =
           row.status !== 'active'
             ? row.status
             : row.expires_at && new Date(row.expires_at).getTime() < Date.now()
               ? 'expired'
               : versionStatus.get(row.version_id) !== 'published'
                 ? 'closed'
-                : row.status,
-        token_hash: '',
-      }))
+                : row.status;
+        const { token_ciphertext: ciphertext, ...rest } = row;
+        // Bootstrap ini hanya memuat survei yang dapat dikelola akun. Token dibuka hanya untuk
+        // undangan aktif; hash dan ciphertext tidak pernah keluar ke klien.
+        return { ...rest, token: status === 'active' ? decryptLinkToken(ciphertext) : null, status, token_hash: '' };
+      })
     : [];
   const publicLinks = manageableSurveyIds.length
     ? (

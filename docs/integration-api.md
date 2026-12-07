@@ -370,7 +370,7 @@ Teks bebas **disertakan** sebagai string pada `value`; tidak ada field `text` te
 
 ### Satu tautan dan pembaruan versi
 
-Satu survei memiliki satu tautan umum aktif. Tautan itu tidak berubah saat versi baru diterbitkan dan selalu membuka versi terbit terbaru. Rotasi "Ganti tautan" tetap tersedia sebagai tindakan keamanan: token lama yang dirotasi berhenti berlaku dan token penggantinya menjadi satu-satunya tautan umum aktif. Undangan khusus tetap dibuat per peserta, disimpan hash-only, bersifat sekali pakai untuk respons final, dan juga membuka versi terbit terbaru saat diisi.
+Satu survei memiliki satu tautan umum aktif. Tautan itu tidak berubah saat versi baru diterbitkan dan selalu membuka versi terbit terbaru. Rotasi "Ganti tautan" tetap tersedia sebagai tindakan keamanan: token lama yang dirotasi berhenti berlaku dan token penggantinya menjadi satu-satunya tautan umum aktif. Undangan khusus tetap dibuat per peserta, bersifat sekali pakai untuk respons final, dan juga membuka versi terbit terbaru saat diisi. Hash tetap dipakai untuk pencocokan; di server token juga disimpan sebagai ciphertext AES-256-GCM agar pengelola survei dapat melihat tautan aktif, sedangkan respons integrasi tidak berubah dan reissue tetap menjadi cara mendapatkan tautan pengganti.
 
 Tidak ada masa tenggang untuk mengirim ke versi yang sudah digantikan. Submit atau review yang masih menyatakan versi lama ditolak `409 survey_updated` dengan `details.latest_version_id` dan `details.latest_version_number`; klien harus memuat versi terbaru, membawa jawaban yang masih cocok menurut kode pertanyaan, lalu meminta responden memeriksa ulang. Tutup survei manual dan arsip tetap menghasilkan `409 submission_closed` seperti biasa.
 

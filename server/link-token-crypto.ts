@@ -3,7 +3,7 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 /**
  * Token tautan umum disimpan terenkripsi (AES-256-GCM) agar pengelola survei bisa melihat tautannya
  * lagi tanpa menerbitkan ulang. Pencocokan `/s/:token` tetap memakai `token_hash`; ciphertext hanya
- * dibuka untuk payload pengelola. Undangan individual tidak memakai jalur ini.
+ * dibuka untuk payload pengelola. Undangan individual memakai jalur yang sama atas keputusan owner.
  *
  * Kunci: `PUBLIC_LINK_TOKEN_KEY` (32 byte, base64). Tanpa kunci di produksi, ciphertext tidak ditulis
  * dan tautan kembali hanya tampil sekali saat diterbitkan. Di luar produksi dipakai kunci pengembangan.
@@ -21,7 +21,7 @@ function linkTokenKey(): Buffer | null {
   if (process.env.NODE_ENV === 'production') {
     if (!warned) {
       warned = true;
-      console.warn('[config] PUBLIC_LINK_TOKEN_KEY tidak diset; tautan umum hanya ditampilkan sekali saat diterbitkan.');
+      console.warn('[config] PUBLIC_LINK_TOKEN_KEY tidak diset; tautan hanya ditampilkan sekali saat diterbitkan.');
     }
     return null;
   }
