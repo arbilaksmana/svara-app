@@ -396,19 +396,20 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
       ['inv_04', 'a_demo04', 's_demo1', 'v_demo1_1', 'undanganDemo04DDDDDDDDDD', 'UND-04-KEDALUWARSA', 'expired', '2026-11-08T00:00:00Z', null, null],
       ['inv_p01', 'a_perpus01', 's_demo2', 'v_demo2_1', 'undanganPerpus01AAAAAAAA', 'UND-P01-AKTIF', 'active', '2026-12-31T00:00:00Z', null, null],
     ];
-    // SEC-10: hanya hash token yang disimpan. Token seed berbentuk sama dengan token yang diterbitkan
+    // SEC-10: hash dipakai untuk pencocokan; ciphertext hanya untuk undangan aktif. Token seed berbentuk sama dengan token yang diterbitkan
     // aplikasi (base64url 24 karakter untuk undangan, `pl_` + 16 untuk tautan umum) agar `/s/:token`
     // menerimanya; nilainya konstanta demo yang ditulis di kode seed, bukan salinan dari basis data.
     for (const [id, assignment, survey, version, token, code, status, expires, used, revoked] of invitations) {
       await run(
-        `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, status, expires_at, used_at, revoked_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, token_ciphertext, status, expires_at, used_at, revoked_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         assignment,
         survey,
         version,
         code,
         sha256(token),
+        status === 'active' ? encryptLinkToken(token) : null,
         status,
         expires,
         used,

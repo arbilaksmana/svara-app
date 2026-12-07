@@ -321,7 +321,7 @@ export function IconActionLink({
     <Tooltip>
       <TooltipTrigger asChild>
         <Button asChild variant="ghost" size="icon" aria-label={label} className={cn(actionTone(danger), className)}>
-          <StateLink to={to}>
+          <StateLink to={to} ariaLabel={label}>
             <Icon className="size-4" />
             <span className="sr-only">{label}</span>
           </StateLink>

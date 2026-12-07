@@ -333,6 +333,10 @@ export async function revokeInvitation(id: string): Promise<void> {
   await call(`/invitations/${encodeURIComponent(id)}/revoke`, { method: 'POST' });
 }
 
+export async function reissueInvitation(id: string): Promise<{ invitation: Invitation; token: string; url: string }> {
+  return call<{ invitation: Invitation; token: string; url: string }>(`/invitations/${encodeURIComponent(id)}/reissue`, { method: 'POST' });
+}
+
 export async function saveSettings(id: string, allowResults: boolean, allowIndividual: boolean, consentRequired: ConsentRequired): Promise<void> {
   await call(`/surveys/${encodeURIComponent(id)}/settings`, {
     method: 'PUT',

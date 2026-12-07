@@ -371,15 +371,19 @@ test('CTF-13: undangan aktif yang lewat expires_at berbadge Kedaluwarsa; expires
   await hydrate(t.mock, {
     surveys: [survey('s_invitation_status', { status: 'published', current_version_id: 'v_invitation_status' })],
     versions: [version('v_invitation_status', 's_invitation_status', { status: 'published', published_at: '2026-11-03T03:00:00Z' })],
+    assignments: [
+      { id: 'asg_expired', survey_id: 's_invitation_status', version_id: 'v_invitation_status', label: 'Kelas kedaluwarsa', participant_ref: 'P-EXP' },
+      { id: 'asg_open', survey_id: 's_invitation_status', version_id: 'v_invitation_status', label: 'Kelas aktif', participant_ref: 'P-OPEN' },
+    ],
     invitations: [
-      { ...inviteBase, id: 'inv_expired', code: 'EXP-1', expires_at: '2020-01-01T00:00:00Z' },
-      { ...inviteBase, id: 'inv_open', code: 'OPEN-1', expires_at: null },
+      { ...inviteBase, id: 'inv_expired', assignment_id: 'asg_expired', code: 'EXP-1', expires_at: '2020-01-01T00:00:00Z' },
+      { ...inviteBase, id: 'inv_open', assignment_id: 'asg_open', code: 'OPEN-1', expires_at: null },
     ],
   });
   const html = render(createElement(SharePage, { id: 's_invitation_status' }), '/creator/surveys/s_invitation_status/share');
-  assert.match(row(html, 'EXP-1'), /Kedaluwarsa/);
-  assert.doesNotMatch(row(html, 'EXP-1'), />Aktif</);
-  assert.match(row(html, 'OPEN-1'), /Tanpa batas/);
+  assert.match(row(html, 'Kelas kedaluwarsa'), /Kedaluwarsa/);
+  assert.doesNotMatch(row(html, 'Kelas kedaluwarsa'), />Aktif</);
+  assert.match(row(html, 'Kelas aktif'), /Tanpa batas/);
 });
 
 /* 14 dan 15 — detail jawaban dan status arsip */
@@ -434,9 +438,9 @@ test('CTF-23: rentang skala dibangun ulang tanpa kehilangan label ujung dan labe
   assert.deepEqual(normalized.options.map((option) => [option.label, option.value]), [['Rendah', 1], ['', 2], ['Tinggi', 3]]);
   assert.equal(normalized.dropped, 0);
   const tooLong = normalize(Array.from({ length: 12 }, (_, index) => ({ key: `x${index}`, label: `L${index}`, value: index })));
-  assert.equal(tooLong.options.length, 11, 'rentang 0 sampai 10 memuat maksimal 11 titik');
-  assert.deepEqual([tooLong.options[0]?.value, tooLong.options.at(-1)?.value], [0, 10]);
-  assert.equal(tooLong.dropped, 1);
+  assert.equal(tooLong.options.length, 10, 'rentang 0 sampai 9 memuat maksimal 10 titik');
+  assert.deepEqual([tooLong.options[0]?.value, tooLong.options.at(-1)?.value], [0, 9]);
+  assert.equal(tooLong.dropped, 2);
 });
 
 test('CTF-24: panel rentang skala memakai select, label ujung, dan tidak menawarkan edit per titik', () => {
@@ -452,7 +456,7 @@ test('CTF-24: panel rentang skala memakai select, label ujung, dan tidak menawar
   assert.equal([...html.matchAll(/maxLength="300"/g)].length, 2, 'kedua label ujung memakai batas label opsi');
   assert.match(html, /Label titik tengah dari versi sebelumnya tetap tampil ke responden\./);
   assert.doesNotMatch(html, /Sesuaikan ke rentang/, 'rentang standar tidak memerlukan tindakan normalisasi');
-  const zeroQuestion = { key: 'q0', options: Array.from({ length: 11 }, (_, index) => ({ key: `z${index}`, value: index, label: '' })) };
+  const zeroQuestion = { key: 'q0', options: Array.from({ length: 10 }, (_, index) => ({ key: `z${index}`, value: index, label: '' })) };
   const zero = render(createElement(Panel, { question: zeroQuestion, questionIndex: 0, onRangeChange: () => undefined, onEndpointLabelChange: () => undefined, onNormalize: () => undefined }), '/creator/surveys/s_demo1/susun');
   assert.notEqual(zero.indexOf('>0<'), -1, 'nilai awal 0 harus tampil di Select, tidak boleh diperlakukan falsy');
   const one = render(createElement(Panel, { question, questionIndex: 0, onRangeChange: () => undefined, onEndpointLabelChange: () => undefined, onNormalize: () => undefined }), '/creator/surveys/s_demo1/susun');
@@ -770,9 +774,8 @@ test('SHARE-SIMPLE-02: undangan khusus berisi menampilkan tabel di bawah formuli
   assert.doesNotMatch(html, /Buat undangan baru|Lihat riwayat versi/);
   const createAt = html.indexOf('Buat kode undangan');
   const tableAt = html.indexOf('Daftar undangan khusus survei');
-  const noteAt = html.indexOf('Kode untuk mengisi tidak sama dengan ID peserta dalam berkas ekspor.');
   assert.ok(createAt >= 0 && tableAt > createAt, 'tabel undangan berada di bawah formulir');
-  assert.ok(noteAt > tableAt, 'catatan singkat berada di bawah tabel');
+  assert.equal(html.indexOf('Kode untuk mengisi tidak sama dengan ID peserta dalam berkas ekspor.'), -1, 'catatan teknis lama dihapus');
   assert.match(html, /Cari undangan…/);
   assert.match(html, /Baris per halaman/);
   assert.match(html, /UND-XI/);
@@ -793,4 +796,167 @@ test('ONE-LINK-02: Riwayat menjadi log versi dengan aksi kembalikan ke draf', as
   const dataSource = source('src/screens/CreatorData.tsx');
   assert.match(dataSource, /restoreSurveyVersion\(id, target\.id\)/);
   assert.match(dataSource, /ROUTES\.creatorSusun\(id\)/);
+});
+
+test('CFB-01: tombol kembali chrome berupa ikon 44px dengan nama dan tooltip yang sama', async (t) => {
+  await hydrateSusun(t.mock);
+  const html = render(createElement(SurveyWorkspaceChrome, { id: 's_demo1', activeTab: 'susun' }), '/creator/surveys/s_demo1/susun');
+  assert.match(html, /aria-label="Kembali ke daftar survei"/);
+  const labelAt = html.indexOf('aria-label="Kembali ke daftar survei"');
+  const around = html.slice(Math.max(0, labelAt - 500), labelAt + 900);
+  assert.match(around, /size-11/);
+  assert.doesNotMatch(html, />← Survei</, 'teks kembali lama tidak lagi menjadi label visual');
+  assert.match(source('src/screens/creator-workspace.tsx'), /TooltipContent>\{label\}<\/TooltipContent>|Kembali ke daftar survei/, 'tooltip ikon memakai nama aksi yang sama');
+});
+
+test('CFB-02: skala tampil sebagai satu deret titik bergaris dengan angka dan label ujung di luar deret', () => {
+  const html = render(createElement(QuestionChoiceOptions, {
+    type: 'likert',
+    name: 'q-skala-dots',
+    interactive: true,
+    selectedId: 'b',
+    options: [
+      { id: 'a', label: 'Tidak setuju', value: 1 },
+      { id: 'b', label: '', value: 2 },
+      { id: 'c', label: '', value: 3 },
+      { id: 'd', label: '', value: 4 },
+      { id: 'e', label: 'Sangat setuju', value: 5 },
+    ],
+  }), '/p/token');
+  assert.match(html, /grid-template-columns:repeat\(5,minmax\(0,1fr\)\)/, 'jumlah kolom mengikuti titik dan boleh menyusut di lebar 320px');
+  assert.match(html, /data-likert-connector="true"/, 'titik dihubungkan satu garis horizontal');
+  assert.equal((html.match(/data-likert-dot="true"/g) ?? []).length, 5, 'setiap titik dirender sebagai dot');
+  assert.ok(html.indexOf('data-likert-dot="true"') < html.indexOf('>1</span>'), 'angka berada setelah/dot di atas angka');
+  assert.match(html, /aria-label="1, Tidak setuju"/);
+  assert.match(html, /aria-label="2"/);
+  assert.match(html, /aria-label="5, Sangat setuju"/);
+  assert.match(html, /min-h-\[44px\]/, 'area klik titik memenuhi minimum 24px dan target sentuh proyek');
+  assert.match(html, /bg-action/, 'titik terpilih terisi');
+  assert.match(html, /ring-2/, 'titik terpilih punya ring, bukan hanya warna');
+  assert.match(html, /has-\[:focus-visible\]:ring/, 'fokus keyboard terlihat');
+  const connectorAt = html.indexOf('data-likert-connector="true"');
+  const startLabelAt = html.indexOf('Tidak setuju');
+  assert.ok(connectorAt >= 0 && startLabelAt > connectorAt, 'label ujung berada di luar deret titik');
+});
+
+test('CFB-02: editor skala membatasi rentang standar maksimal sepuluh titik', () => {
+  const rangeFor = member<(options: Array<{ value: number | null }>) => { kind: 'standard'; start: number; end: number } | { kind: 'nonstandard' }>(SusunModule, 'scaleRangeForOptions');
+  const normalize = member<(options: Array<{ key: string; label: string; value: number | null }>) => { options: Array<{ value: number | null }>; dropped: number }>(SusunModule, 'normalizedScaleOptions');
+  assert.equal(typeof rangeFor, 'function');
+  assert.equal(typeof normalize, 'function');
+  if (typeof rangeFor !== 'function' || typeof normalize !== 'function') return;
+  assert.deepEqual(rangeFor(Array.from({ length: 10 }, (_, index) => ({ value: index + 1 }))), { kind: 'standard', start: 1, end: 10 });
+  assert.deepEqual(rangeFor(Array.from({ length: 10 }, (_, index) => ({ value: index }))), { kind: 'standard', start: 0, end: 9 });
+  assert.equal(rangeFor(Array.from({ length: 11 }, (_, index) => ({ value: index }))).kind, 'nonstandard', '0 sampai 10 adalah skala lama tidak standar');
+  const normalized = normalize(Array.from({ length: 12 }, (_, index) => ({ key: `x${index}`, label: '', value: index })));
+  assert.equal(normalized.options.length, 10, 'normalisasi maksimal sepuluh titik');
+  assert.deepEqual([normalized.options[0]?.value, normalized.options.at(-1)?.value], [0, 9]);
+  assert.equal(normalized.dropped, 2);
+  const Panel = member<(props: { question: { key: string; options: Array<{ key: string; label: string; value: number | null }> }; questionIndex: number; onRangeChange: (start: number, end: number) => void; onEndpointLabelChange: (end: 'start' | 'end', value: string) => void; onNormalize: () => void }) => ReactNode>(SusunModule, 'ScaleRangeEditor');
+  const panel = render(createElement(Panel, {
+    question: { key: 'q', options: Array.from({ length: 10 }, (_, index) => ({ key: `o${index}`, label: '', value: index })) },
+    questionIndex: 0,
+    onRangeChange: () => undefined,
+    onEndpointLabelChange: () => undefined,
+    onNormalize: () => undefined,
+  }), '/creator/surveys/s_demo1/susun');
+  assert.match(panel, />9</, 'rentang 0 berakhir maksimal di 9');
+  assert.doesNotMatch(panel, />10</, 'rentang 0 tidak menawarkan titik kesebelas');
+});
+
+test('CFB-03: tombol tambah Skala, Pilihan, dan Isian memakai varian primer yang konsisten', async (t) => {
+  await hydrateSusun(t.mock);
+  const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
+  const addAt = html.indexOf('Tambah pertanyaan:');
+  assert.ok(addAt >= 0);
+  const row = html.slice(addAt, html.indexOf('</div>', addAt));
+  assert.equal((row.match(/data-variant="default"/g) ?? []).length, 3, 'ketiga tipe memakai tombol primer proyek');
+  assert.doesNotMatch(row, /data-variant="ghost"|data-variant="outline"/);
+  const susun = source('src/screens/CreatorSusun.tsx');
+  assert.match(susun, /Tambah pertanyaan:[\s\S]{0,500}variant="primary"/);
+});
+
+test('CFB-04: drag kartu dan bagian mengangkat item serta menggeser kartu lain dengan gerak yang bisa dikurangi', () => {
+  const shift = member<(keys: string[], dragKey: string, overKey: string, key: string) => 'up' | 'down' | null>(SusunModule, 'dragShiftDirection');
+  assert.equal(typeof shift, 'function', 'helper arah geser drag harus tersedia');
+  if (typeof shift === 'function') {
+    const keys = ['a', 'b', 'c', 'd'];
+    assert.equal(shift(keys, 'b', 'd', 'c'), 'up');
+    assert.equal(shift(keys, 'd', 'a', 'b'), 'down');
+    assert.equal(shift(keys, 'b', 'd', 'b'), null);
+  }
+  const susun = source('src/screens/CreatorSusun.tsx');
+  assert.match(susun, /motion-safe:scale-\[1\.01\]/);
+  assert.match(susun, /shadow-overlay/);
+  assert.match(susun, /motion-safe:-translate-y-4|motion-safe:translate-y-4/);
+  assert.match(susun, /transition-\[transform,box-shadow,border-color\]/);
+  assert.match(susun, /Naikkan pertanyaan/);
+});
+
+test('CFB-06-11: Bagikan memakai ikon di kotak tautan dan menghapus aksi serta catatan lama', async (t) => {
+  const linkRow: PublicLink = { id: 'pl_cfb', survey_id: 's_cfb_share', version_id: 'v_cfb_share', token: '', url: '', label: 'Tautan umum', status: 'active', expires_at: null };
+  await hydrate(t.mock, {
+    surveys: [survey('s_cfb_share', { status: 'published', current_version_id: 'v_cfb_share' })],
+    versions: [version('v_cfb_share', 's_cfb_share', { status: 'published', published_at: '2026-11-03T03:00:00Z' })],
+    publicLinks: [linkRow],
+  });
+  const html = render(createElement(SharePage, { id: 's_cfb_share' }), '/creator/surveys/s_cfb_share/share');
+  assert.match(html, /aria-label="Salin tautan"/);
+  assert.match(html, /aria-label="Ganti tautan"/);
+  assert.equal((html.match(/size-11/g) ?? []).length >= 2, true, 'kedua aksi memakai target ikon 44px');
+  assert.doesNotMatch(html, /Buka sebagai responden/);
+  assert.doesNotMatch(html, /Ganti tautan hanya bila tautan lama bocor/);
+  assert.doesNotMatch(html, /Kode untuk mengisi tidak sama dengan ID peserta/);
+  const dataSource = source('src/screens/CreatorData.tsx');
+  assert.match(dataSource, /TooltipContent>\{label\}<\/TooltipContent>/, 'ikon memakai tooltip dengan nama yang sama');
+  assert.match(dataSource, /title="Ganti tautan umum\?"/, 'dialog konfirmasi ganti tautan tetap ada');
+});
+
+test('CFB-12-17: Hasil memakai ikon ekspor, kartu individual ringkas, banner awam, dan chip versi bertone', async (t) => {
+  await hydrateSusun(t.mock);
+  const chrome = render(createElement(SurveyWorkspaceChrome, { id: 's_demo1', activeTab: 'results' }), '/creator/surveys/s_demo1/results');
+  assert.match(chrome, /bg-success-soft text-success-text/);
+  assert.match(chrome, /bg-warning-soft text-analytic-text/);
+  assert.match(chrome, /bg-success-fill/);
+  assert.match(chrome, /bg-analytic-icon/);
+  const dataSource = source('src/screens/CreatorData.tsx');
+  assert.match(dataSource, /label=\{exportRequested \? 'CSV sudah diunduh' : 'Unduh CSV'\}/);
+  assert.match(dataSource, /label="Unduh kodebook"/);
+  assert.match(dataSource, /size="icon"/);
+  assert.match(dataSource, /Muat jawaban untuk melihat isian setiap responden satu per satu\./);
+  assert.match(dataSource, /Satu file untuk semua versi\. Nama responden tidak ikut diekspor\./);
+  assert.doesNotMatch(dataSource, /Teks bebas dan jawaban individual memerlukan izin terpisah; aktivitas ekspor tercatat/);
+  assert.doesNotMatch(dataSource, /Akses ini memerlukan izin membaca jawaban individual/);
+  assert.match(dataSource, /Izin baca individual diperlukan/, 'penjelasan izin tetap tampil saat akses tidak dimiliki');
+});
+
+test('CFB-09: tabel undangan menampilkan tautan aktif dan fallback reissue untuk undangan lama', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [survey('s_inv_link', { status: 'published', current_version_id: 'v_inv_link' })],
+    versions: [version('v_inv_link', 's_inv_link', { status: 'published', published_at: '2026-11-03T03:00:00Z' })],
+    assignments: [
+      { id: 'asg_inv_new', survey_id: 's_inv_link', version_id: 'v_inv_link', label: 'Kelas A', participant_ref: 'P-01' },
+      { id: 'asg_inv_old', survey_id: 's_inv_link', version_id: 'v_inv_link', label: 'Kelas B', participant_ref: 'P-02' },
+    ],
+    invitations: [
+      { id: 'inv_new', assignment_id: 'asg_inv_new', survey_id: 's_inv_link', version_id: 'v_inv_link', code: 'UND-NEW', status: 'active', expires_at: null, used_at: null, revoked_at: null, token_hash: '', token: 'tok_inv_new' },
+      { id: 'inv_old', assignment_id: 'asg_inv_old', survey_id: 's_inv_link', version_id: 'v_inv_link', code: 'UND-OLD', status: 'active', expires_at: null, used_at: null, revoked_at: null, token_hash: '' },
+    ],
+  });
+  const html = render(createElement(SharePage, { id: 's_inv_link' }), '/creator/surveys/s_inv_link/share');
+  assert.match(html, /Tautan undangan/);
+  assert.doesNotMatch(html, /Kode undangan/);
+  assert.match(html, /\/s\/tok_inv_new/, 'tautan undangan aktif tampil di kolom pertama');
+  assert.match(html, /aria-label="Salin tautan undangan UND-NEW"/);
+  assert.match(html, /Tautan tidak tersedia/);
+  assert.match(html, /aria-label="Buat ulang tautan undangan UND-OLD"/);
+  assert.match(source('src/screens/CreatorData.tsx'), /reissueInvitation/);
+});
+
+test('CFB-05: chrome sticky memakai lebar dan padding yang sama dengan konten workspace', async (t) => {
+  await hydrateSusun(t.mock);
+  const html = render(createElement(SurveyWorkspaceChrome, { id: 's_demo1', activeTab: 'share' }), '/creator/surveys/s_demo1/share');
+  assert.match(html, /data-survey-workspace="chrome" class="sticky top-0 z-20 bg-canvas"/);
+  assert.doesNotMatch(html, /data-survey-workspace="chrome"[^>]*-mx-4/);
+  assert.doesNotMatch(html, /<div class="mx-auto max-w-6xl">/, 'tidak ada kanvas chrome kedua yang berbeda dari konten');
 });

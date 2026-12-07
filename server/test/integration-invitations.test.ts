@@ -717,3 +717,52 @@ test('GET status assignment di luar cakupan atau bukan milik survei mengembalika
   assert.equal(otherSurvey.status, 404, JSON.stringify(otherSurvey.json));
   assert.equal(otherSurvey.json.code, 'not_found');
 });
+
+test('undangan layanan menyimpan ciphertext dan reissue mengosongkan ciphertext lama', async () => {
+  const created = await createInvitation('s_demo2', { participant_ref: 'cipher-service-001', label: 'Cipher layanan' });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  const first = invitationData(created.json.data);
+  const firstRow = await get<{ token_ciphertext: string | null }>('SELECT token_ciphertext FROM invitations WHERE id = ?', first.invitation_id);
+  assert.ok(firstRow?.token_ciphertext && !firstRow.token_ciphertext.includes(first.token), 'ciphertext layanan bukan token mentah');
+
+  const reissued = await reissueInvitation(first.assignment_id);
+  assert.equal(reissued.status, 201, JSON.stringify(reissued.json));
+  const second = invitationData(reissued.json.data);
+  const oldRow = await get<{ token_ciphertext: string | null; status: string }>('SELECT token_ciphertext, status FROM invitations WHERE id = ?', first.invitation_id);
+  assert.equal(oldRow?.status, 'revoked');
+  assert.equal(oldRow?.token_ciphertext, null, 'reissue mengosongkan ciphertext undangan lama');
+  const newRow = await get<{ token_ciphertext: string | null }>('SELECT token_ciphertext FROM invitations WHERE id = ?', second.invitation_id);
+  assert.ok(newRow?.token_ciphertext && !newRow.token_ciphertext.includes(second.token), 'ciphertext undangan baru tersimpan');
+});
+
+test('reissue pengelola menangani undangan lama tanpa ciphertext tanpa mengarang token lama', async () => {
+  const sessionToken = 'sesi-reissue-manager-m13';
+  const now = new Date();
+  await run(
+    'INSERT INTO sessions (token_hash, account_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
+    tokenHash(sessionToken),
+    'u_creator_a',
+    now.toISOString(),
+    new Date(now.getTime() + 3_600_000).toISOString(),
+  );
+  const cookie = `svara_session=${sessionToken}`;
+  const created = await request('/surveys/s_demo1/invitations', {
+    method: 'POST',
+    auth: null,
+    cookie,
+    body: { label: 'Undangan lama', expires_at: '2027-01-01' },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  const createdData = created.json.data as { invitation: { id: string }; token: string };
+  await run('UPDATE invitations SET token_ciphertext = NULL WHERE id = ?', createdData.invitation.id);
+
+  const reissued = await request(`/invitations/${createdData.invitation.id}/reissue`, { method: 'POST', auth: null, cookie, body: {} });
+  assert.equal(reissued.status, 201, JSON.stringify(reissued.json));
+  const next = reissued.json.data as { invitation: { id: string; assignment_id: string }; token: string };
+  assert.notEqual(next.token, createdData.token, 'reissue membuat token baru, bukan menebak token lama');
+  const oldRow = await get<{ status: string; token_ciphertext: string | null }>('SELECT status, token_ciphertext FROM invitations WHERE id = ?', createdData.invitation.id);
+  assert.equal(oldRow?.status, 'revoked');
+  assert.equal(oldRow?.token_ciphertext, null);
+  const newRow = await get<{ token_ciphertext: string | null }>('SELECT token_ciphertext FROM invitations WHERE id = ?', next.invitation.id);
+  assert.ok(newRow?.token_ciphertext && !newRow.token_ciphertext.includes(next.token), 'token reissue pengelola tersimpan terenkripsi');
+});

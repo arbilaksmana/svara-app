@@ -3,9 +3,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ColumnDef } from '@tanstack/react-table';
+import { CloudDownload } from 'runeicons-react/icons/CloudDownload';
 import { Copy } from 'runeicons-react/icons/Copy';
+import { FileDown } from 'runeicons-react/icons/FileDown';
 import { Eye } from 'runeicons-react/icons/Eye';
-import { Link } from 'runeicons-react/icons/Link';
+import { RotateCw } from 'runeicons-react/icons/RotateCw';
 import { X } from 'runeicons-react/icons/X';
 import { Shell } from '../components/Shell';
 import {
@@ -19,11 +21,12 @@ import { Field } from '../components/ui/field';
 import { DataTable } from '../components/data-table';
 import { Badge as UiBadge } from '../components/ui/badge';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../components/ui/sheet';
-import { TooltipProvider } from '../components/ui/tooltip';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
+import { Button as UiButton } from '../components/ui/button';
 import { withIconClass } from '../components/rune-icon';
 import { Input as UiInput } from '../components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
-import { CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorButton, CreatorCard, CreatorConfirmDialog, CreatorDivider, CreatorLabel, CreatorPanel, CreatorSectionTitle, IconActionButton, IconActionLink, ProfileField } from './creator-ui';
+import { CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorButton, CreatorCard, CreatorConfirmDialog, CreatorDivider, CreatorLabel, CreatorPanel, CreatorSectionTitle, IconActionButton, ProfileField } from './creator-ui';
 import { useScreenState } from '../lib/state';
 import { surveyNeverPublished } from './CreatorCore';
 import { ROUTES } from '../lib/routes';
@@ -40,6 +43,7 @@ import {
   canManageAs,
   closeVersion,
   createInvitation,
+  reissueInvitation,
   localGrantsFor,
   expiredGrantsFor,
   refreshAfterWrite,
@@ -67,9 +71,31 @@ import {
 } from '../lib/labels';
 
 const CopyIcon = withIconClass(Copy);
+const RotateIcon = withIconClass(RotateCw);
+const DownloadCsvIcon = withIconClass(CloudDownload);
+const DownloadCodebookIcon = withIconClass(FileDown);
+
+function ExportIconButton({ label, icon: Icon, disabled, describedBy, onClick }: {
+  label: string;
+  icon: typeof DownloadCsvIcon;
+  disabled?: boolean;
+  describedBy?: string;
+  onClick: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <UiButton type="button" variant="outline" size="icon" aria-label={label} aria-describedby={describedBy} disabled={disabled} onClick={onClick}>
+          <Icon className="size-4" />
+          <span className="sr-only">{label}</span>
+        </UiButton>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
 const EyeIcon = withIconClass(Eye);
 const XIcon = withIconClass(X);
-const LinkIcon = withIconClass(Link);
 
 const VERSION_STATUS_VARIANT = {
   draft: 'secondary',
@@ -220,24 +246,53 @@ export function SharePage({ id }: { id: string }) {
   const invitationColumns: ColumnDef<(typeof invites)[number]>[] = [
     {
       accessorKey: 'code',
-      header: 'Kode undangan',
+      header: 'Tautan undangan',
       enableHiding: false,
       cell: ({ row }) => {
         const invite = row.original;
+        const active = invitationEffectiveStatus(invite) === 'active';
+        const url = invite.token ? absoluteRespondentUrl(invite.token) : null;
         return (
-          <div className="flex min-w-36 flex-col gap-1">
-            <Code>{invite.code}</Code>
-            {invite.token && invitationEffectiveStatus(invite) === 'active' ? (
-              <span className="flex items-center gap-1">
-                <IconActionLink to={ROUTES.respondentIntro(invite.token)} label={`Buka undangan ${invite.code}`} icon={EyeIcon} />
+          <div className="flex min-w-52 flex-col gap-1">
+            {active && url ? (
+              <span className="flex min-w-0 items-center gap-1">
+                <PlainLink to={ROUTES.respondentIntro(invite.token ?? '')} className="min-h-[44px] min-w-0 flex-1 truncate font-mono text-caption" aria-label={`Buka undangan ${invite.code}`}>
+                  {url}
+                </PlainLink>
                 <IconActionButton
                   label={`Salin tautan undangan ${invite.code}`}
                   icon={CopyIcon}
-                  onClick={() => void copyLink(absoluteRespondentUrl(invite.token ?? ''), invite.token ?? '')}
+                  onClick={() => void copyLink(url, invite.token ?? '')}
                 />
                 {copied === invite.token ? <span className="text-caption text-muted-foreground">Tersalin</span> : null}
               </span>
-            ) : null}
+            ) : active ? (
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="text-caption text-muted-foreground">Tautan tidak tersedia</span>
+                <CreatorButton
+                  type="button"
+                  variant="secondary"
+                  className="min-h-10 px-3 text-caption"
+                  aria-label={`Buat ulang tautan undangan ${invite.code}`}
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    setShareError(null);
+                    void reissueInvitation(invite.id)
+                      .then((created) => {
+                        setNewInvite(created);
+                        notify(`Tautan undangan ${created.code} dibuat.`);
+                      })
+                      .catch((error: unknown) => setShareError(error instanceof Error ? error.message : 'Tautan undangan gagal dibuat ulang.'))
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  Buat ulang tautan
+                </CreatorButton>
+              </span>
+            ) : (
+              <span className="text-caption text-muted-foreground">Tautan tidak aktif</span>
+            )}
           </div>
         );
       },
@@ -392,7 +447,7 @@ export function SharePage({ id }: { id: string }) {
             <p className="max-w-[70ch] text-body-sm text-ink-muted">
               Pakai tautan ini bila siapa saja boleh mengisi survei. Tautan tetap sama saat Anda menerbitkan perubahan dan selalu membuka versi terbaru.
             </p>
-            <div className="rounded-lg border border-border bg-n50 p-4">
+            <div className="relative rounded-lg border border-border bg-n50 p-4 pr-28">
               {canonicalUrl && canonicalLinkState?.active ? (
                 <p className="break-all font-mono text-body-sm font-bold tracking-mono text-foreground">{canonicalUrl}</p>
               ) : (
@@ -401,22 +456,14 @@ export function SharePage({ id }: { id: string }) {
                 </p>
               )}
               {canonicalLinkState?.detail && <p className="mt-2 text-caption text-ink-muted">{canonicalLinkState.detail}</p>}
+              <div className="absolute right-2 top-2 flex gap-1">
+                <IconActionButton label={canonicalToken && copied === canonicalToken ? 'Tersalin' : 'Salin tautan'} icon={CopyIcon} disabled={!canonicalUrl || !canonicalLinkState?.active} onClick={() => canonicalUrl && void copyLink(canonicalUrl, canonicalToken ?? '')} />
+                <IconActionButton label="Ganti tautan" icon={RotateIcon} disabled={!canRotateLink || printBusy} onClick={() => {
+                  setShareError(null);
+                  setTokenConfirm(true);
+                }} />
+              </div>
             </div>
-            <div className="flex flex-wrap gap-3">
-              <CreatorButton variant="secondary" disabled={!canonicalUrl || !canonicalLinkState?.active} onClick={() => canonicalUrl && void copyLink(canonicalUrl, canonicalToken ?? '')}>
-                {canonicalToken && copied === canonicalToken ? 'Tersalin' : 'Salin tautan'}
-              </CreatorButton>
-              {canonicalUrl && canonicalLinkState?.active && <CreatorActionLink to={ROUTES.respondentIntro(canonicalToken ?? '')} variant="secondary">Buka sebagai responden</CreatorActionLink>}
-              <CreatorButton variant="secondary" loading={printBusy} disabled={!canRotateLink || printBusy} onClick={() => {
-                setShareError(null);
-                setTokenConfirm(true);
-              }}>
-                <LinkIcon aria-hidden="true" className="size-4" /> Ganti tautan
-              </CreatorButton>
-            </div>
-            <p className="text-caption text-ink-muted">
-              Ganti tautan hanya bila tautan lama bocor atau tersebar ke orang yang tidak seharusnya. Tautan lama berhenti berlaku seketika.
-            </p>
           </CreatorCard>
 
           <CreatorCard className="flex flex-col gap-4">
@@ -505,9 +552,6 @@ export function SharePage({ id }: { id: string }) {
                     }}
                   />
                 </TooltipProvider>
-                <p className="text-caption text-ink-muted">
-                  Kode untuk mengisi tidak sama dengan ID peserta dalam berkas ekspor.
-                </p>
               </div>
             ) : (
               <p className="pt-2 text-body-sm text-ink-muted">Belum ada undangan khusus.</p>
@@ -657,7 +701,6 @@ export function ResultsPage({ id }: { id: string }) {
   const exportAllowed = canManage || myGrants.some((grant) => grants[grant.id]?.export);
   const individualAllowed = canManage || (myGrants.some((grant) => grants[grant.id]?.read) && Boolean(settings[id]?.allowIndividual));
   // Cermin server canReadFreeText: pengelola selalu boleh; pemegang grant butuh can_read_free_text.
-  const freeTextAllowed = canManage || myGrants.some((grant) => grants[grant.id]?.text);
   // CSV memuat baris per responden: server mensyaratkan izin ekspor dan izin baca individual (canExportIndividual).
   const csvAllowed = exportAllowed && individualAllowed;
   const csvBlockedReason = !exportAllowed || csvAllowed
@@ -834,10 +877,7 @@ export function ResultsPage({ id }: { id: string }) {
           <CreatorCard className="flex flex-col gap-3">
             <CreatorSectionTitle>Jawaban individual</CreatorSectionTitle>
             <p className="text-body-sm text-ink-muted">
-              Akses ini memerlukan izin membaca jawaban individual dan setiap pembacaan tercatat pada log audit.{' '}
-              {freeTextAllowed
-                ? 'Isian teks bebas hanya untuk penerima berizin; akun ini sudah memegang izin itu.'
-                : 'Teks bebas hanya tampil dengan izin terpisah.'}
+              Muat jawaban untuk melihat isian setiap responden satu per satu.
             </p>
             <div>
               <CreatorButton variant="secondary" loading={responsesBusy} disabled={responsesBusy || denied || !individualAllowed} onClick={loadResponses}>
@@ -894,7 +934,7 @@ export function ResultsPage({ id }: { id: string }) {
               </CreatorBanner>
             ) : (
               <CreatorBanner tone="info" title="Ekspor diizinkan">
-                CSV UTF-8 gabungan semua versi dengan kolom versi dan kodebook. Nama tidak masuk ekspor standar; token tidak pernah diekspor.
+                Satu file untuk semua versi. Nama responden tidak ikut diekspor.
               </CreatorBanner>
             )}
             <div className="grid gap-3 sm:grid-cols-2">
@@ -906,11 +946,11 @@ export function ResultsPage({ id }: { id: string }) {
               </Field>
             </div>
             <div className="flex flex-wrap gap-3">
-              <CreatorButton
-                variant="secondary"
+              <ExportIconButton
+                label={exportRequested ? 'CSV sudah diunduh' : 'Unduh CSV'}
+                icon={DownloadCsvIcon}
                 disabled={!csvAllowed || denied || !summary || !summary.total || loading || busy}
-                aria-describedby={!denied && csvBlockedReason ? 'alasan-csv-nonaktif' : undefined}
-                loading={busy}
+                describedBy={!denied && csvBlockedReason ? 'alasan-csv-nonaktif' : undefined}
                 onClick={() => {
                   const missing = exportContextErrors(exportRecipient, exportPurpose);
                   if (missing.recipient || missing.purpose) {
@@ -934,11 +974,10 @@ export function ResultsPage({ id }: { id: string }) {
                     .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Ekspor gagal.', 'danger'))
                     .finally(() => setBusy(false));
                 }}
-              >
-                {exportRequested ? 'CSV sudah diunduh' : 'Unduh CSV'}
-              </CreatorButton>
-              <CreatorButton
-                variant="secondary"
+              />
+              <ExportIconButton
+                label="Unduh kodebook"
+                icon={DownloadCodebookIcon}
                 disabled={!exportAllowed || denied || !summary || loading || busy}
                 onClick={() => {
                   setBusy(true);
@@ -955,13 +994,8 @@ export function ResultsPage({ id }: { id: string }) {
                     .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Ekspor gagal.', 'danger'))
                     .finally(() => setBusy(false));
                 }}
-              >
-                Unduh kodebook
-              </CreatorButton>
+              />
             </div>
-            <p className="text-caption text-ink-muted">
-              Teks bebas dan jawaban individual memerlukan izin terpisah; aktivitas ekspor tercatat pada log audit.
-            </p>
           </CreatorCard>
         </div>
       </StateView>

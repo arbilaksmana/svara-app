@@ -1147,7 +1147,7 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
         now,
       );
       if (context.kind === 'invitation') {
-        await run("UPDATE invitations SET status = 'used', used_at = ? WHERE id = ?", now, context.invitation!.id);
+        await run("UPDATE invitations SET status = 'used', used_at = ?, token_ciphertext = NULL WHERE id = ?", now, context.invitation!.id);
       }
       await run(
         `INSERT INTO integration_events (id, event_id, type, target, status, attempts, at, simulated, response_id, last_error, payload)
