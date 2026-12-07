@@ -371,15 +371,19 @@ test('CTF-13: undangan aktif yang lewat expires_at berbadge Kedaluwarsa; expires
   await hydrate(t.mock, {
     surveys: [survey('s_invitation_status', { status: 'published', current_version_id: 'v_invitation_status' })],
     versions: [version('v_invitation_status', 's_invitation_status', { status: 'published', published_at: '2026-11-03T03:00:00Z' })],
+    assignments: [
+      { id: 'asg_expired', survey_id: 's_invitation_status', version_id: 'v_invitation_status', label: 'Kelas kedaluwarsa', participant_ref: 'P-EXP' },
+      { id: 'asg_open', survey_id: 's_invitation_status', version_id: 'v_invitation_status', label: 'Kelas aktif', participant_ref: 'P-OPEN' },
+    ],
     invitations: [
-      { ...inviteBase, id: 'inv_expired', code: 'EXP-1', expires_at: '2020-01-01T00:00:00Z' },
-      { ...inviteBase, id: 'inv_open', code: 'OPEN-1', expires_at: null },
+      { ...inviteBase, id: 'inv_expired', assignment_id: 'asg_expired', code: 'EXP-1', expires_at: '2020-01-01T00:00:00Z' },
+      { ...inviteBase, id: 'inv_open', assignment_id: 'asg_open', code: 'OPEN-1', expires_at: null },
     ],
   });
   const html = render(createElement(SharePage, { id: 's_invitation_status' }), '/creator/surveys/s_invitation_status/share');
-  assert.match(row(html, 'EXP-1'), /Kedaluwarsa/);
-  assert.doesNotMatch(row(html, 'EXP-1'), />Aktif</);
-  assert.match(row(html, 'OPEN-1'), /Tanpa batas/);
+  assert.match(row(html, 'Kelas kedaluwarsa'), /Kedaluwarsa/);
+  assert.doesNotMatch(row(html, 'Kelas kedaluwarsa'), />Aktif</);
+  assert.match(row(html, 'Kelas aktif'), /Tanpa batas/);
 });
 
 /* 14 dan 15 — detail jawaban dan status arsip */
