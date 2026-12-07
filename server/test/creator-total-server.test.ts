@@ -695,6 +695,55 @@ test('ALL-04: izin free text berlaku sama pada responses dan export version=all'
   assert.equal(allowedCsv.text.split('\r\n')[0]?.includes('QOLD'), true, 'kolom teks bebas kembali setelah grant free text');
 });
 
+
+test('SCALE-SERVER-01: publish Skala berlabel kosong diizinkan dan summary/codebook memakai angka', async () => {
+  const creator = await session('creator.a@svara.local');
+  const scale = {
+    code: 'QSCALE', type: 'likert' as const, required: true, section: 'Bagian 1', label: 'Seberapa setuju kamu?',
+    hint: null, group_code: null, dimension_code: null, direction: null,
+    options: [1, 2, 3, 4, 5].map((value) => ({ label: '', value })),
+  };
+  const created = await data<{ survey: { id: string } }>(creator, '/surveys', 'POST', { title: 'Survei skala angka', owner_scope: 'organization' });
+  const id = created.survey.id;
+  const payload = payloadFor('Survei skala angka', [scale]);
+  const saved = await request(`/surveys/${id}`, 'PUT', payload, { Cookie: creator });
+  assert.equal(saved.status, 200, saved.text);
+  const published = await request(`/surveys/${id}/publish`, 'POST', undefined, { Cookie: creator });
+  assert.equal(published.status, 200, published.text);
+
+  const token = (published.json.data as { publicLink: { token: string } }).publicLink.token;
+  const consentSession = await consent(token);
+  const submitted = await submit(token, consentSession, answersFor([['QSCALE', 3]]), 'scale-blank-label-1');
+  assert.equal(submitted.status, 201, submitted.text);
+
+  const summary = await request(`/surveys/${id}/summary`, 'GET', undefined, { Cookie: creator });
+  assert.equal(summary.status, 200, summary.text);
+  const item = (summary.json.data as { items: Array<{ code: string; options: Array<{ label: string; value: number; count: number }> }> }).items.find((row) => row.code === 'QSCALE');
+  assert.deepEqual(item?.options.map((option) => [option.value, option.label]), [[1, '1'], [2, '2'], [3, '3'], [4, '4'], [5, '5']]);
+  assert.equal(item?.options[2]?.count, 1);
+
+  const codebook = await request(`/surveys/${id}/export?format=codebook`, 'GET', undefined, { Cookie: creator });
+  assert.equal(codebook.status, 200, codebook.text);
+  const rows = codebook.text.replace(/^\uFEFF/, '').trim().split(/\r?\n/).map((line) => line.split(','));
+  const scaleRows = rows.filter((row) => row[1] === 'QSCALE');
+  assert.deepEqual(scaleRows.map((row) => [row[9], row[10]]), [['1', '1'], ['2', '2'], ['3', '3'], ['4', '4'], ['5', '5']]);
+});
+
+test('SCALE-SERVER-02: publish Pilihan berlabel kosong tetap ditolak', async () => {
+  const creator = await session('creator.a@svara.local');
+  const invalidChoice = {
+    ...choice('QCHOICE', 'Pilih satu jawaban.'),
+    options: [{ label: '', value: 1 }, { label: 'Setuju', value: 2 }],
+  };
+  const created = await data<{ survey: { id: string } }>(creator, '/surveys', 'POST', { title: 'Survei pilihan kosong', owner_scope: 'organization' });
+  const id = created.survey.id;
+  const saved = await request(`/surveys/${id}`, 'PUT', payloadFor('Survei pilihan kosong', [invalidChoice]), { Cookie: creator });
+  assert.equal(saved.status, 200, saved.text);
+  const published = await request(`/surveys/${id}/publish`, 'POST', undefined, { Cookie: creator });
+  assert.equal(published.status, 422, published.text);
+  assert.match(published.text, /Label opsi/);
+});
+
 test('RATE-01: summary, responses, dan export memakai batas per akun dengan 429 konsisten', async () => {
   const creator = await session('creator.a@svara.local');
   const survey = await createPublished(creator, 'Survei rate limit hasil', [choice('Q1', 'Pertanyaan rate limit.')]);

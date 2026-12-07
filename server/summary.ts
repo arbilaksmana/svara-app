@@ -110,7 +110,8 @@ export async function summaryFor(versionId: string): Promise<VersionSummary> {
   const optionsByQuestion = new Map<string, SummaryOption[]>();
   for (const option of options) {
     const list = optionsByQuestion.get(option.question_id) ?? [];
-    list.push({ option_id: option.id, label: option.label, value: option.value, count: countByOption.get(option.id) ?? 0 });
+    const fallbackLabel = String(option.value ?? list.length + 1);
+    list.push({ option_id: option.id, label: option.label.trim() || fallbackLabel, value: option.value, count: countByOption.get(option.id) ?? 0 });
     optionsByQuestion.set(option.question_id, list);
   }
   const items = questions.map((question): SummaryItem => {

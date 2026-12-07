@@ -350,7 +350,7 @@ function validateForPublish(title: string, purpose: string, questions: QuestionI
     const labels = new Set<string>();
     let duplicateOptionLabel = false;
     for (const [optionIndex, option] of question.options.entries()) {
-      if (!option.label.trim()) errors.push(`Label opsi pada ${question.code} wajib diisi.`);
+      if (!option.label.trim() && question.type !== 'likert') errors.push(`Label opsi pada ${question.code} wajib diisi.`);
       const effectiveValue = option.value ?? optionIndex + 1;
       if (!Number.isFinite(effectiveValue)) errors.push(`Nilai opsi pada ${question.code} tidak valid.`);
       if (values.has(effectiveValue)) errors.push(`Nilai opsi ${effectiveValue} duplikat pada ${question.code}.`);
@@ -1388,7 +1388,7 @@ function exportColumnChanged(column: ExportColumn): boolean {
       return JSON.stringify([
         question.label,
         question.type,
-        options.map((option, index) => [option.label, option.value ?? index + 1]),
+        options.map((option, index) => [option.label.trim() || String(option.value ?? index + 1), option.value ?? index + 1]),
       ]);
     }),
   );
@@ -1461,7 +1461,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
             rows.push([
               ...base,
               option.value ?? index + 1,
-              option.label,
+              option.label.trim() || String(option.value ?? index + 1),
               option.value === null
                 ? 'Tidak dijawab / kosong; nilai NULL legacy diekspor sebagai nilai posisional'
                 : 'Tidak dijawab / kosong',
@@ -1510,7 +1510,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
               question.dimension_code,
               question.direction,
               option.value ?? index + 1,
-              option.label,
+              option.label.trim() || String(option.value ?? index + 1),
               option.value === null
                 ? 'Tidak dijawab / kosong; nilai NULL legacy diekspor sebagai nilai posisional'
                 : 'Tidak dijawab / kosong',
