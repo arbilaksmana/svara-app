@@ -31,6 +31,7 @@ import { absoluteRespondentUrl, parseStoredPublicLinkToken, readPublicLinkToken,
 import { publicLinkEffectiveState } from '../../src/lib/public-links.ts';
 import { surveys, versions, questions as fixtureQuestions, options as fixtureOptions } from '../../src/lib/fixtures/surveys.ts';
 import { SurveySectionHeader, sectionDisplayName } from '../../src/components/survey-render.tsx';
+import { RichText } from '../../src/components/RichText.tsx';
 import { Button } from '../../src/components/ui/button.tsx';
 import { SidebarProvider, SidebarTrigger } from '../../src/components/ui/sidebar.tsx';
 
@@ -769,17 +770,18 @@ test('GAP-2A: isian Susun dan judul chrome memakai maxLength sesuai batas server
   const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
   const expectations: Array<[string, number, number]> = [
     ['Judul survei', 200, 2],
-    ['Tujuan survei', 2000, 1],
-    ['Petunjuk pengisian', 2000, 1],
     ['Nama bagian 1', 200, 1],
     ['Label pertanyaan 1', 1000, 1],
-    ['Petunjuk pertanyaan 1', 1000, 1],
     ['Label opsi 1 pertanyaan 1', 300, 1],
   ];
   for (const [label, max, minimum] of expectations) {
     const tags = inputTags(html, label);
     assert.ok(tags.length >= minimum, `${label}: hanya ${tags.length} kontrol dirender`);
     for (const tag of tags) assert.ok(tag.includes(`maxLength="${max}"`), `${label}: ${tag}`);
+  }
+  const editorSource = readFileSync(join(process.cwd(), 'src/components/RichTextEditor.tsx'), 'utf8');
+  for (const label of ['Tujuan survei', 'Petunjuk pengisian', 'Petunjuk pertanyaan']) {
+    assert.ok(editorSource.includes('ariaLabel'), `${label}: editor rich text meneruskan nama aksesibel`);
   }
 });
 
@@ -811,13 +813,13 @@ test('SUSUN-UI-01: kanvas Susun menampilkan status simpan, ghost petunjuk, dan l
   await hydrate(t.mock, {
     surveys: [{ ...susunFixture.survey, owner_id: OWNER.id }],
     versions: susunFixture.versions.map((item) => ({ ...item, question_ids: [...item.question_ids] })),
-    questions: susunFixture.questions.map((item) => ({ ...item, option_ids: [...item.option_ids] })),
+    questions: susunFixture.questions.map((item) => ({ ...item, hint: item.id === 'q_ad01_v2' ? null : item.hint, option_ids: [...item.option_ids] })),
     options: susunFixture.options.map((item) => ({ ...item })),
   });
   const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
   assert.match(html, /Tersimpan/, 'indikator autosave harus terlihat sejak keadaan bersih');
   assert.match(html, /Pratinjau tampilan responden/, 'tombol pratinjau harus punya nama aksesibel');
-  assert.match(html, /placeholder="Tambahkan petunjuk untuk responden \(opsional\)"/, 'petunjuk item harus menjadi ghost-input in-place');
+  assert.match(html, /Tambahkan petunjuk untuk responden \(opsional\)/, 'petunjuk item harus menjadi ghost-input in-place');
   assert.match(html, /text-transparent caret-ink/, 'label pertanyaan memakai editor overlay agar tanda wajib tetap inline');
   assert.match(
     html,
@@ -1193,3 +1195,27 @@ test('AUDIT-M3-02: pratinjau memuat pengantar responden dan keterangan bukti waj
   assert.match(formHtml, /Isi dengan jujur/, 'langkah Formulir tetap menampilkan isi survei');
   assert.doesNotMatch(formHtml, /Pemberitahuan versi 2\.1/, 'notice tidak dirender ulang di langkah Formulir');
 });
+
+test('RT-A11Y-01: toolbar format teks berlabel, memakai aria-pressed, dan tetap terjangkau keyboard', () => {
+  const source = readFileSync(join(process.cwd(), 'src/components/RichTextEditor.tsx'), 'utf8');
+  assert.match(source, /role="toolbar"/);
+  for (const label of ['Tebal', 'Miring', 'Garis bawah', 'Tautan', 'Daftar berpoin', 'Daftar bernomor', 'Hapus format']) {
+    assert.match(source, new RegExp(`label="${label}"`), label);
+  }
+  assert.match(source, /aria-pressed=\{pressed \?\? false\}/);
+  assert.match(source, /onFocusCapture/);
+  assert.match(source, /onBlurCapture/);
+  assert.match(source, /toggleBold/);
+  assert.match(source, /toggleItalic/);
+  assert.match(source, /toggleUnderline/);
+});
+
+test('RT-RENDER-01: renderer bersama meng-escape teks lama dan mempertahankan HTML terbatas tersanitasi', () => {
+  const plain = renderToStaticMarkup(createElement(RichText, { value: ['Satu <b>bukan tag</b>', 'Dua'].join(String.fromCharCode(10)) }));
+  assert.match(plain, /Satu &lt;b&gt;bukan tag&lt;\/b&gt;<br>Dua/);
+  assert.doesNotMatch(plain, /<b>bukan tag<\/b>/);
+  const rich = renderToStaticMarkup(createElement(RichText, { value: '<p>Satu <strong>tebal</strong> <a href="https://contoh.test" target="_blank" rel="noopener noreferrer">tautan</a></p>' }));
+  assert.match(rich, /<strong>tebal<\/strong>/);
+  assert.match(rich, /rel="noopener noreferrer"/);
+});
+

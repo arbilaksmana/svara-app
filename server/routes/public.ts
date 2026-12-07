@@ -73,6 +73,8 @@ interface QuestionRow {
   group_code: string | null;
   dimension_code: string | null;
   direction: string | null;
+  /** JSON hasil subquery instrumen; dipakai agar metadata gambar tidak menambah round-trip. */
+  images_json?: string;
 }
 
 interface OptionRow {
@@ -178,10 +180,19 @@ function consentSessionHash(consentId: string, session: string): string {
 }
 
 async function questionRows(versionId: string): Promise<QuestionRow[]> {
-  return all<QuestionRow>('SELECT * FROM questions WHERE version_id = ? ORDER BY ord, code', versionId);
+  // Metadata gambar ikut dalam query pertanyaan sebagai JSON agar perjalanan publik tidak menambah
+  // satu round-trip per request. Postgres mengembalikan kolom ini sebagai teks dan diparse sekali.
+  return all<QuestionRow>(
+    `SELECT q.*,
+            (SELECT json_agg(to_jsonb(si) ORDER BY si.owner_type, si.owner_key)::text
+               FROM survey_images si
+              WHERE si.version_id = q.version_id) AS images_json
+       FROM questions q WHERE q.version_id = ? ORDER BY q.ord, q.code`,
+    versionId,
+  );
 }
 
-async function instrumentRows(versionId: string): Promise<{ questions: QuestionRow[]; optionsByQuestion: Map<string, OptionRow[]> }> {
+async function instrumentRows(versionId: string): Promise<{ questions: QuestionRow[]; optionsByQuestion: Map<string, OptionRow[]>; images: SurveyImageRow[] }> {
   const questions = await questionRows(versionId);
   const optionsByQuestion = new Map<string, OptionRow[]>();
   if (questions.length > 0) {
@@ -195,13 +206,23 @@ async function instrumentRows(versionId: string): Promise<{ questions: QuestionR
       else optionsByQuestion.set(option.question_id, [option]);
     }
   }
-  return { questions, optionsByQuestion };
+  let images: SurveyImageRow[] = [];
+  const encoded = questions[0]?.images_json;
+  if (encoded) {
+    try {
+      const parsed = JSON.parse(encoded) as SurveyImageRow[];
+      if (Array.isArray(parsed)) images = parsed;
+    } catch {
+      images = [];
+    }
+  }
+  return { questions, optionsByQuestion, images };
 }
 
 async function publicQuestions(versionId: string): Promise<{ questions: PublicQuestion[]; options: PublicOption[]; images: ReturnType<typeof publicImageShape>[] }> {
   const questions: PublicQuestion[] = [];
   const options: PublicOption[] = [];
-  const { questions: rows, optionsByQuestion } = await instrumentRows(versionId);
+  const { questions: rows, optionsByQuestion, images: imageRows } = await instrumentRows(versionId);
   for (const question of rows) {
     const questionOptions = optionsByQuestion.get(question.id) ?? [];
     questions.push({
@@ -221,7 +242,7 @@ async function publicQuestions(versionId: string): Promise<{ questions: PublicQu
     });
     for (const option of questionOptions) options.push({ ...option, order: option.ord });
   }
-  return { questions, options, images: (await imagesForVersion(versionId)).map(publicImageShape) };
+  return { questions, options, images: imageRows.map(publicImageShape) };
 }
 
 function respondentQuestionSignature(question: QuestionRow, options: OptionRow[], images: SurveyImageRow[]): string {

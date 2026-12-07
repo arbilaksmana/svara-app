@@ -919,6 +919,7 @@ surveysRouter.post('/surveys/:id/versions/:versionId/restore', async (req: Authe
     );
     if (!source) fail(404, 'version_not_found', 'Versi terbit tidak ditemukan untuk survei ini.');
     const baseUpdatedAt = typeof req.body?.base_updated_at === 'string' ? req.body.base_updated_at : null;
+    let replacedImageKeys: string[] = [];
     const draft = await withTx(async () => {
       const locked = await get<{ updated_at: string }>('SELECT updated_at FROM surveys WHERE id = ? FOR UPDATE', survey.id);
       if (baseUpdatedAt && locked?.updated_at !== baseUpdatedAt) {
@@ -927,12 +928,16 @@ surveysRouter.post('/surveys/:id/versions/:versionId/restore', async (req: Authe
       const questions = await questionInputsFor(source.id);
       const { draft: existingDraft } = await currentOrDraft(survey.id);
       const target = existingDraft ?? await createDraft(survey.id, source.notice_version);
+      if (existingDraft) {
+        replacedImageKeys = (await all<{ storage_key: string }>('SELECT storage_key FROM survey_images WHERE version_id = ?', target.id)).map((row) => row.storage_key);
+      }
       await writeDraftQuestions(target.id, questions);
       await copySurveyImages(source.id, target.id, survey.id);
       const now = nowIso();
       await run('UPDATE surveys SET updated_at = ?, current_version_id = ? WHERE id = ?', now, target.id, survey.id);
       return target;
     });
+    if (replacedImageKeys.length > 0) await deleteUnreferencedImageObjects(replacedImageKeys).catch(() => {});
     await audit(req, 'Kembalikan versi ke draf', `${survey.id} · v${source.number}`, 'berhasil', { draft_version_id: draft.id });
     res.json({ data: await detailFor(survey.id) });
   } catch (error) {
