@@ -166,41 +166,37 @@ test('Tautan dengan expires_at lampau selalu expired, apa pun status barisnya', 
   }
 });
 
-test('Tautan yang ditutup oleh publish versi baru tetap menyajikan versi terbaru; arsip mematikannya', async () => {
+test('Tautan umum stabil menyajikan versi terbaru; arsip mematikannya', async () => {
   const f = await fixture();
   const { token } = f.first.publicLink;
   const second = await f.publishNew();
-  const stale = (await f.link(f.first.version.id))!;
-  assert.equal(stale.status, 'closed');
-  assert.equal(stale.closed_reason, 'superseded');
+  assert.equal(await f.link(f.first.version.id), undefined, 'model baru memindahkan baris kanonik ke versi terbaru, bukan membuat tautan per versi');
   const response = await request(`/public/surveys/${token}`);
   assert.equal(response.status, 200, JSON.stringify(response.json));
   const data = response.json.data as { state: string; canSubmit: boolean; version: { number: number } };
   assert.equal(data.state, 'active');
   assert.equal(data.canSubmit, true);
-  assert.equal(data.version.number, second.version.number, 'token lama menyajikan versi terbit terbaru');
+  assert.equal(data.version.number, second.version.number, 'token yang sama menyajikan versi terbit terbaru');
 
-  // Arsip menutup survei: token lama berhenti menyajikan versi terbaru dan kontrak 'closed' dipakai.
   await call(`/surveys/${f.id}/archive`, 'POST');
   const archived = await request(`/public/surveys/${token}`);
   const after = archived.json.data as { state: string; canSubmit: boolean; version: { number: number } };
   assert.equal(after.state, 'closed');
   assert.equal(after.canSubmit, false);
-  assert.equal(after.version.number, 1, 'tetap di versi milik tautan; tidak memuat versi baru');
+  assert.equal(after.version.number, second.version.number, 'token arsip tetap menunjuk versi terakhir yang pernah terbit tanpa menerima kiriman');
 });
 
-test('Cetak ulang token mematikan semua tautan umum lama, termasuk versi lama yang dilayani ulang', async () => {
+test('Ganti tautan mematikan token lama dan menerbitkan token baru pada versi terbaru', async () => {
   const f = await fixture();
   const { token: oldVersionToken } = f.first.publicLink;
   const second = await f.publishNew();
   const before = (await request(`/public/surveys/${oldVersionToken}`)).json.data as { state: string; canSubmit: boolean };
-  assert.equal(before.canSubmit, true, 'sebelum cetak ulang, tautan versi lama masih dilayani ulang ke versi terbaru');
+  assert.equal(before.canSubmit, true, 'sebelum diganti, tautan stabil masih aktif pada versi terbaru');
 
   const reissued = await call<{ token: string }>(`/surveys/${f.id}/public-link/token`, 'POST');
-  const oldAfter = (await request(`/public/surveys/${oldVersionToken}`)).json.data as { state: string; canSubmit: boolean };
-  assert.equal(oldAfter.canSubmit, false, 'tautan versi lama berhenti berlaku sesudah cetak ulang');
-  assert.equal(oldAfter.state, 'closed');
-  assert.equal((await f.link(f.first.version.id))!.closed_reason, 'rotated');
+  const oldAfter = await request(`/public/surveys/${oldVersionToken}`);
+  assert.equal(oldAfter.status, 404, 'token lama tidak lagi dikenal setelah tautan diganti');
+  assert.equal(oldAfter.json.code, 'token_not_found');
 
   const fresh = (await request(`/public/surveys/${reissued.token}`)).json.data as { state: string; canSubmit: boolean; version: { number: number } };
   assert.equal(fresh.canSubmit, true);
@@ -225,12 +221,8 @@ test('Archive hanya menutup tautan active; close tidak menghidupkan revoked', as
     'SELECT status, closed_reason FROM public_links WHERE survey_id = ? ORDER BY version_id',
     f.id,
   );
-  assert.deepEqual(closed.map(({ status }) => status), ['closed', 'closed']);
-  // Tautan v1 yang sudah superseded ikut ditandai 'archived' agar terbit ulang tidak menghidupkannya.
-  assert.deepEqual(
-    closed.map(({ closed_reason }) => closed_reason).sort(),
-    ['archived', 'archived'],
-  );
+  assert.deepEqual(closed.map(({ status }) => status), ['closed'], 'model satu tautan hanya memiliki satu baris kanonik');
+  assert.deepEqual(closed.map(({ closed_reason }) => closed_reason), ['archived'], 'arsip menandai tautan kanonik agar terbit ulang tidak menghidupkannya');
 
   // public_links tidak punya status 'used' (tautan terpakai tetap 'active'); 'used' diuji terpisah.
   for (const status of ['revoked', 'expired']) {
