@@ -447,7 +447,15 @@ export function SurveyWorkspaceChrome({
               )}
             </div>
             <div className="flex h-10 items-center gap-1" data-survey-workspace="version-chips">
-              {versionChips.map((chip) => <span key={chip} className="rounded-full border border-n200 bg-n100 px-2 py-1 text-caption font-bold text-n700">{chip}</span>)}
+              {versionChips.map((chip) => {
+                const published = chip.startsWith('Terbit');
+                return (
+                  <span key={chip} className={cn('inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-caption font-bold', published ? 'border-success/30 bg-success-soft text-success-text' : 'border-analytic-text/30 bg-warning-soft text-analytic-text')}>
+                    <span aria-hidden="true" className={cn('size-1.5 rounded-full', published ? 'bg-success-fill' : 'bg-analytic-icon')} />
+                    {chip}
+                  </span>
+                );
+              })}
             </div>
             <div className="ms-auto flex min-h-10 items-center gap-1.5" data-survey-workspace="actions">
               <div role="status" aria-live="polite" data-survey-workspace="save-indicator" className="flex w-28 items-center gap-1.5 whitespace-nowrap text-caption text-ink-muted">
