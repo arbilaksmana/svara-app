@@ -67,8 +67,6 @@ export function RichTextEditor({
     content: richTextEditorValue(value),
     immediatelyRender: false,
     onUpdate: ({ editor: current }) => onChange(normalizedHtml(current)),
-    onFocus: () => setFocused(true),
-    onBlur: () => setFocused(false),
     editorProps: {
       attributes: {
         'aria-label': ariaLabel,
@@ -87,7 +85,13 @@ export function RichTextEditor({
 
   const empty = !richTextPlainText(value);
   return (
-    <div className={cn('relative w-full', className)}>
+    <div
+      className={cn('relative w-full', className)}
+      onFocusCapture={() => setFocused(true)}
+      onBlurCapture={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setFocused(false);
+      }}
+    >
       {focused && editor ? (
         <div role="toolbar" aria-label={`Format ${ariaLabel}`} className="sticky top-14 z-10 mb-1 flex w-fit max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-n200 bg-n0 p-1 shadow-raised">
           <ToolbarButton label="Tebal" pressed={editor.isActive('bold')} onClick={() => editor.chain().focus().toggleBold().run()} />
