@@ -7,7 +7,9 @@ import { closeTestDatabase, lockTestDatabase, resetTestDatabase } from './test-d
 // Impor dinamis: test-db.ts wajib menetapkan DATABASE_URL sebelum app/db dimuat.
 const { app } = await import('../app.ts');
 const { seedDemoIfEmpty } = await import('../seed-data.ts');
-const { get, run } = await import('../db.ts');
+const { get } = await import('../db.ts');
+const { hashPassword } = await import('../security.ts');
+const { insertCredentialAccount } = await import('../account-store.ts');
 
 let server: Server | undefined;
 let unlockTestDatabase: (() => Promise<void>) | undefined;
@@ -45,20 +47,15 @@ async function api(
   return { status: response.status, json, text };
 }
 
-async function insertOrgAdmin(id: string, email: string, organizationId: string | null = 'org_smk', role = 'org_admin'): Promise<void> {
-  const source = await get<{ password_hash: string }>('SELECT password_hash FROM accounts WHERE id = ?', 'u_orgadmin');
-  assert.ok(source, 'akun sumber hash seed harus ada');
-  await run(
-    'INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+async function insertOrgAdmin(id: string, email: string, organizationId: string | null = 'org_smk', role: 'org_admin' | 'creator' | 'super_admin' = 'org_admin'): Promise<void> {
+  await insertCredentialAccount({
     id,
     email,
-    `Admin ${id}`,
+    displayName: `Admin ${id}`,
     role,
-    'active',
-    source.password_hash,
-    new Date().toISOString(),
     organizationId,
-  );
+    passwordHash: await hashPassword('SvaraDemo123!'),
+  });
 }
 
 async function memberPost(cookie: string, id: string, action: 'demote' | 'remove') {
