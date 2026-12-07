@@ -113,6 +113,8 @@ export interface Assignment {
 /** 'closed' hanya status tampilan undangan survei: versinya sudah tidak terbit (baris DB tetap 'active'). */
 export type InvitationStatus = 'active' | 'used' | 'revoked' | 'expired' | 'closed';
 
+export type EmailSendStatus = 'queued' | 'sending' | 'sent' | 'logged' | 'failed';
+
 export interface Invitation {
   id: string;
   assignment_id: string;
@@ -128,6 +130,12 @@ export interface Invitation {
   token_hash: string;
   /** Token tautan undangan aktif. Hanya tersedia bagi pengelola survei yang berhak. */
   token?: string | null;
+  /** Alamat penerima bila undangan khusus diminta dikirim lewat email. */
+  recipient_email?: string | null;
+  /** Status terakhir antrean email undangan; null berarti tidak ada email. */
+  email_status?: EmailSendStatus | null;
+  email_sent_at?: string | null;
+  email_error?: string | null;
 }
 
 export type LinkStatus = 'active' | 'expired' | 'closed' | 'revoked';

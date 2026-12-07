@@ -1,4 +1,4 @@
-import type { AccountStatus, ConsentRequired, InvitationStatus, OrganizationType, Role, SurveyStatus, VersionStatus } from './types';
+import type { AccountStatus, ConsentRequired, EmailSendStatus, InvitationStatus, OrganizationType, Role, SurveyStatus, VersionStatus } from './types';
 
 export const STATUS_LABEL: Record<SurveyStatus | VersionStatus, string> = {
   draft: 'Draf',
@@ -64,6 +64,23 @@ export const INVITATION_STATUS_TONE: Record<InvitationStatus, 'success' | 'info'
   revoked: 'danger',
   expired: 'warning',
   closed: 'neutral',
+};
+
+
+export const EMAIL_SEND_STATUS_LABEL: Record<EmailSendStatus, string> = {
+  queued: 'Menunggu antrean',
+  sending: 'Mengirim',
+  sent: 'Terkirim',
+  logged: 'Tercatat, tidak dikirim',
+  failed: 'Gagal',
+};
+
+export const EMAIL_SEND_STATUS_TONE: Record<EmailSendStatus, 'success' | 'info' | 'danger' | 'warning' | 'neutral'> = {
+  queued: 'warning',
+  sending: 'info',
+  sent: 'success',
+  logged: 'neutral',
+  failed: 'danger',
 };
 
 /** Nama aktor mengikuti PRD §3; dipakai daftar akun super admin dan daftar anggota organisasi. */

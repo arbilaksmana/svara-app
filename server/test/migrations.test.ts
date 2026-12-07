@@ -62,11 +62,12 @@ const VERSIONS = [
   '033_single_public_link_per_survey.sql',
   '034_consent_required_context.sql',
   '035_invitation_token_ciphertext.sql',
+  '037_email_outbox.sql',
   '038_survey_rich_text_images.sql',
 ];
 
-test('migrasi membuat 33 tabel aplikasi dan mencatat versi', async () => {
-  assert.equal(await tableCount(), 33);
+test('migrasi membuat 35 tabel aplikasi dan mencatat versi', async () => {
+  assert.equal(await tableCount(), 35);
   const versions = await appliedVersions();
   assert.deepEqual(versions, VERSIONS);
 });
@@ -75,7 +76,7 @@ test('migrasi kedua idempoten dan tidak menerapkan ulang', async () => {
   const { migrate } = await import('../migrate.ts');
   const applied = await migrate();
   assert.deepEqual(applied, []);
-  assert.equal(await tableCount(), 33);
+  assert.equal(await tableCount(), 35);
   assert.deepEqual(await appliedVersions(), VERSIONS);
 });
 
@@ -642,7 +643,7 @@ test('033: satu tautan aktif per survei dan tautan aktif lama menjadi alias supe
     await client.end();
   }
 
-  assert.deepEqual(await migrate(), ['033_single_public_link_per_survey.sql', '034_consent_required_context.sql', '035_invitation_token_ciphertext.sql', '038_survey_rich_text_images.sql']);
+  assert.deepEqual(await migrate(), ['033_single_public_link_per_survey.sql', '034_consent_required_context.sql', '035_invitation_token_ciphertext.sql', '037_email_outbox.sql', '038_survey_rich_text_images.sql']);
   assert.equal(await indexExists('ux_public_links_one_active_survey'), true);
   const verify = new Client({ connectionString: databaseUrl });
   await verify.connect();

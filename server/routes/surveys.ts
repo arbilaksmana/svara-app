@@ -3,6 +3,8 @@ import { Router } from 'express';
 import type { Response } from 'express';
 import { all, get, nowIso, run, withTx } from '../db.ts';
 import { rateLimit, type AuthedRequest } from '../security.ts';
+import { enqueueEmail } from '../email-queue.ts';
+import { INVITATION_URL_PLACEHOLDER, invitationEmail, recipientEmailOrNull } from '../mailer.ts';
 import type { AuditActor } from '../http.ts';
 import {
   accessibleSurveys,
@@ -1056,11 +1058,20 @@ surveysRouter.post('/surveys/:id/invitations', async (req: AuthedRequest, res: R
     const label = asString(req.body?.label ?? '', 'label', 200);
     if (!label) fail(422, 'validation_error', 'Label penugasan wajib diisi.');
     const expiresAt = invitationExpiresAt(req.body?.expires_at);
+    const rawRecipient = req.body?.recipient_email;
+    if (rawRecipient !== undefined && rawRecipient !== null && String(rawRecipient).trim() !== '' && !recipientEmailOrNull(rawRecipient)) {
+      fail(422, 'validation_error', 'Email penerima undangan tidak valid.');
+    }
+    const recipientEmail = recipientEmailOrNull(rawRecipient);
     const assignmentId = newId('a');
     const invitationId = newId('inv');
     // SEC-09: 4 byte = 32 bit; kode 3 byte (24 bit) dapat brute force dalam hitungan jam.
     const code = `UND-${randomBytes(4).toString('hex').toUpperCase()}`;
     const token = randomBytes(18).toString('base64url');
+    const tokenCiphertext = encryptLinkToken(token);
+    if (recipientEmail && !tokenCiphertext) {
+      fail(503, 'email_token_unavailable', 'Email undangan memerlukan PUBLIC_LINK_TOKEN_KEY agar tautan dapat dibuka aman saat pengiriman.');
+    }
     await withTx(async () => {
       await run(
         'INSERT INTO assignments (id, survey_id, version_id, label, participant_ref) VALUES (?, ?, ?, ?, ?)',
@@ -1071,25 +1082,49 @@ surveysRouter.post('/surveys/:id/invitations', async (req: AuthedRequest, res: R
         `lokal-${randomBytes(3).toString('hex')}`,
       );
       await run(
-        `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, token_ciphertext, status, expires_at, used_at, revoked_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, NULL, NULL, ?)`,
+        `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, token_ciphertext, status, expires_at, used_at, revoked_at, created_at, recipient_email)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, NULL, NULL, ?, ?)`,
         invitationId,
         assignmentId,
         survey.id,
         published.id,
         code,
         sha256Hex(token),
-        encryptLinkToken(token),
+        tokenCiphertext,
         expiresAt,
         nowIso(),
+        recipientEmail,
       );
+      if (recipientEmail) {
+        // Body antrean memakai placeholder URL. Worker membuka token_ciphertext tepat sebelum
+        // pengiriman, jadi token mentah tidak pernah disimpan di email_outbox.
+        const content = invitationEmail({ surveyTitle: survey.title, label, invitationId, invitationUrl: INVITATION_URL_PLACEHOLDER, code, expiresAt });
+        await enqueueEmail({
+          kind: 'invitation',
+          recipientEmail,
+          subject: content.subject,
+          text: content.text,
+          html: content.html,
+          surveyId: survey.id,
+          invitationId,
+        });
+      }
     });
     // Kode undangan ditukar menjadi URL formulir lewat resolver publik; audit hanya memuat ID. Token
     // mentah juga keluar di respons ini; di basis data hanya hash untuk pencocokan dan ciphertext untuk pengelola.
     await audit(req, 'Buat undangan', `${survey.id} · ${invitationId}`, 'berhasil');
     res.status(201).json({
       data: {
-        invitation: { id: invitationId, code, assignment_id: assignmentId, version_id: published.id, status: 'active', expires_at: expiresAt },
+        invitation: {
+          id: invitationId,
+          code,
+          assignment_id: assignmentId,
+          version_id: published.id,
+          status: 'active',
+          expires_at: expiresAt,
+          recipient_email: recipientEmail,
+          email_status: recipientEmail ? 'queued' : null,
+        },
         token,
         url: `/s/${token}`,
       },
@@ -1190,8 +1225,8 @@ surveysRouter.get('/surveys/:id/settings', async (req: AuthedRequest, res: Respo
     if (!(await canReadSurveyMetadata(req.account, survey))) {
       fail(403, 'forbidden_survey', 'Anda tidak memiliki akses ke survei ini.');
     }
-    const settings = await get<{ allow_results: number; allow_individual: number }>(
-      'SELECT allow_results, allow_individual FROM survey_settings WHERE survey_id = ?',
+    const settings = await get<{ allow_results: number; allow_individual: number; response_notifications: number }>(
+      'SELECT allow_results, allow_individual, response_notifications FROM survey_settings WHERE survey_id = ?',
       survey.id,
     );
     res.json({
@@ -1199,6 +1234,7 @@ surveysRouter.get('/surveys/:id/settings', async (req: AuthedRequest, res: Respo
         allowResults: Boolean(settings?.allow_results),
         allowIndividual: Boolean(settings?.allow_individual),
         consentRequired: survey.consent_required,
+        responseNotifications: Boolean(settings?.response_notifications ?? 1),
       },
     });
   } catch (error) {
@@ -1217,6 +1253,9 @@ surveysRouter.put('/surveys/:id/settings', async (req: AuthedRequest, res: Respo
     const allowIndividual = req.body?.allowIndividual === undefined
       ? Boolean(storedSettings?.allow_individual ?? 0)
       : asBoolean(req.body.allowIndividual, false);
+    const responseNotifications = req.body?.responseNotifications === undefined
+      ? Boolean(storedSettings?.response_notifications ?? 1)
+      : asBoolean(req.body.responseNotifications, true);
     // Field yang tidak dikirim mempertahankan nilai tersimpan, sama seperti pengaturan izin hasil.
     const consentRequired =
       req.body?.consent_required === undefined
@@ -1224,16 +1263,18 @@ surveysRouter.put('/surveys/:id/settings', async (req: AuthedRequest, res: Respo
         : consentRequiredInput(req.body.consent_required, survey.organization_id);
     await withTx(async () => {
       await run(
-        `INSERT INTO survey_settings (survey_id, allow_results, allow_individual) VALUES (?, ?, ?)
-         ON CONFLICT(survey_id) DO UPDATE SET allow_results = excluded.allow_results, allow_individual = excluded.allow_individual`,
+        `INSERT INTO survey_settings (survey_id, allow_results, allow_individual, response_notifications) VALUES (?, ?, ?, ?)
+         ON CONFLICT(survey_id) DO UPDATE SET allow_results = excluded.allow_results, allow_individual = excluded.allow_individual,
+           response_notifications = excluded.response_notifications`,
         survey.id,
         allowResults ? 1 : 0,
         allowIndividual ? 1 : 0,
+        responseNotifications ? 1 : 0,
       );
       await run('UPDATE surveys SET consent_required = ?, updated_at = ? WHERE id = ?', consentRequired, nowIso(), survey.id);
     });
-    await audit(req, 'Ubah pengaturan hasil', survey.id, 'berhasil', { allowResults, allowIndividual, consentRequired });
-    res.json({ data: { allowResults, allowIndividual, consentRequired } });
+    await audit(req, 'Ubah pengaturan hasil', survey.id, 'berhasil', { allowResults, allowIndividual, consentRequired, responseNotifications });
+    res.json({ data: { allowResults, allowIndividual, consentRequired, responseNotifications } });
   } catch (error) {
     sendError(res, error);
   }

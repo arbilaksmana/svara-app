@@ -219,9 +219,9 @@ export async function grantFor(accountId: string, surveyId: string): Promise<Gra
 
 export async function settingsFor(
   surveyId: string,
-): Promise<{ allow_results: number; allow_individual: number } | undefined> {
-  return get<{ allow_results: number; allow_individual: number }>(
-    'SELECT allow_results, allow_individual FROM survey_settings WHERE survey_id = ?',
+): Promise<{ allow_results: number; allow_individual: number; response_notifications: number } | undefined> {
+  return get<{ allow_results: number; allow_individual: number; response_notifications: number }>(
+    'SELECT allow_results, allow_individual, response_notifications FROM survey_settings WHERE survey_id = ?',
     surveyId,
   );
 }

@@ -26,6 +26,7 @@ const MIGRATION_031 = '031_integration_token_revocation.sql';
 const MIGRATION_032 = '032_public_link_token_ciphertext.sql';
 const MIGRATION_033 = '033_single_public_link_per_survey.sql';
 const MIGRATION_034 = '034_consent_required_context.sql';
+const MIGRATION_037 = '037_email_outbox.sql';
 const MIGRATION_038 = '038_survey_rich_text_images.sql';
 
 let server: Server;
@@ -547,6 +548,7 @@ test('B1: 019 tidak gagal karena expires_at tak terurai pada tautan aktif', asyn
       MIGRATION_033,
       MIGRATION_034,
       '035_invitation_token_ciphertext.sql',
+      MIGRATION_037,
       MIGRATION_038,
     ],
     'migrasi 019-038 tetap berjalan',

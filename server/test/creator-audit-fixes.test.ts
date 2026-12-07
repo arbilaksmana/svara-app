@@ -236,7 +236,7 @@ test('AUDIT-02: salin survei membawa kebutuhan bukti dan pengaturan hasil sumber
     creator,
     `/surveys/${duplicated.survey.id}/settings`,
   );
-  assert.deepEqual(settings, { allowResults: true, allowIndividual: true, consentRequired: 'wajib_upload' });
+  assert.deepEqual(settings, { allowResults: true, allowIndividual: true, consentRequired: 'wajib_upload', responseNotifications: true });
 });
 
 test('AUDIT-03: simpan tanpa perubahan pertanyaan tidak membangkitkan status draf pada survei tertutup', async () => {
@@ -395,14 +395,14 @@ test('AUDIT-11: pembaruan pengaturan parsial mempertahankan field yang tidak dik
 
   const partialConsent = await request(path, 'PUT', { consent_required: 'wajib_upload' }, { Cookie: creator });
   assert.equal(partialConsent.status, 200, partialConsent.text);
-  assert.deepEqual(partialConsent.json.data, { allowResults: false, allowIndividual: true, consentRequired: 'wajib_upload' });
+  assert.deepEqual(partialConsent.json.data, { allowResults: false, allowIndividual: true, consentRequired: 'wajib_upload', responseNotifications: true });
 
   const partialIndividual = await request(path, 'PUT', { allowIndividual: false }, { Cookie: creator });
   assert.equal(partialIndividual.status, 200, partialIndividual.text);
-  assert.deepEqual(partialIndividual.json.data, { allowResults: false, allowIndividual: false, consentRequired: 'wajib_upload' });
+  assert.deepEqual(partialIndividual.json.data, { allowResults: false, allowIndividual: false, consentRequired: 'wajib_upload', responseNotifications: true });
 
   const stored = await data<{ allowResults: boolean; allowIndividual: boolean; consentRequired: string }>(creator, path);
-  assert.deepEqual(stored, { allowResults: false, allowIndividual: false, consentRequired: 'wajib_upload' });
+  assert.deepEqual(stored, { allowResults: false, allowIndividual: false, consentRequired: 'wajib_upload', responseNotifications: true });
 });
 
 test('GAP-6: cetak ulang token tautan umum dibatasi 30 per jam per akun', async () => {
