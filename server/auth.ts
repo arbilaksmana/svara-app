@@ -1,11 +1,12 @@
 import { betterAuth } from 'better-auth';
-import { APIError } from 'better-auth/api';
+import { APIError, createAuthMiddleware } from 'better-auth/api';
 import { randomBytes } from 'node:crypto';
-import { pool, get } from './db.ts';
+import { pool, get, nowIso, run } from './db.ts';
 import { enqueueEmail } from './email-queue.ts';
 import { escapeHtml } from './mailer.ts';
 import { hashPassword, verifyPassword, PASSWORD_MAX_LENGTH } from './password.ts';
 import { sessionCookieName } from './session-cookie-name.ts';
+import { newId } from './http.ts';
 
 const DEV_SECRET = 'svara-development-only-better-auth-secret-32bytes';
 const SESSION_HOURS = (() => {
@@ -94,6 +95,29 @@ function resetPasswordEmail(url: string): { subject: string; text: string; html:
     text: `Atur ulang kata sandi akun Svara Anda dengan membuka tautan ini:\n\n${url}\n\nTautan ini memiliki batas waktu. Bila Anda tidak meminta atur ulang, abaikan email ini; kata sandi Anda tidak berubah.`,
     html: `<p>Atur ulang kata sandi akun Svara Anda.</p><p><a href="${safe}">Atur ulang kata sandi</a></p><p>Tautan ini memiliki batas waktu. Bila Anda tidak meminta atur ulang, abaikan email ini; kata sandi Anda tidak berubah.</p>`,
   };
+}
+
+async function auditAuthEvent(
+  actor: string,
+  action: 'Masuk' | 'Keluar',
+  outcome: 'berhasil' | 'gagal',
+  accountId: string | null,
+): Promise<void> {
+  await run(
+    'INSERT INTO audit_logs (id, actor, action, object, outcome, at, metadata, account_id) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)',
+    newId('log'),
+    actor.slice(0, 254),
+    action,
+    'akun',
+    outcome,
+    nowIso(),
+    accountId,
+  );
+}
+
+function endpointPath(context: unknown): string | null {
+  const path = (context as { path?: unknown } | null)?.path;
+  return typeof path === 'string' ? path : null;
 }
 
 function generatedId(model: string): string {
@@ -284,6 +308,16 @@ export const auth = betterAuth({
           if (!account || account.status !== 'active') return false;
           return true;
         },
+        after: async (session, context) => {
+          if (!['/sign-in/email', '/callback/google'].includes(endpointPath(context) ?? '')) return;
+          await auditAuthEvent(session.userId, 'Masuk', 'berhasil', session.userId);
+        },
+      },
+      delete: {
+        after: async (session, context) => {
+          if (endpointPath(context) !== '/sign-out') return;
+          await auditAuthEvent(session.userId, 'Keluar', 'berhasil', session.userId);
+        },
       },
     },
   },
@@ -321,6 +355,23 @@ export const auth = betterAuth({
         }
       }
     },
+    after: createAuthMiddleware(async (input) => {
+      const ctx = input as typeof input & {
+        path?: string;
+        body?: { email?: unknown };
+        context?: { returned?: unknown };
+      };
+      if (ctx.path !== '/sign-in/email') return;
+      const returned = ctx.context?.returned as {
+        code?: string;
+        body?: { code?: string };
+      } | undefined;
+      const code = returned?.body?.code ?? returned?.code;
+      if (!['INVALID_EMAIL_OR_PASSWORD', 'FAILED_TO_CREATE_SESSION', 'EMAIL_NOT_VERIFIED'].includes(code ?? '')) return;
+      const body = ctx.body as { email?: unknown } | undefined;
+      const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase().slice(0, 254) : 'tidak-diketahui';
+      await auditAuthEvent(email || 'tidak-diketahui', 'Masuk', 'gagal', null);
+    }),
   },
 });
 

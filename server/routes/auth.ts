@@ -159,7 +159,6 @@ authRouter.post('/auth/login', async (req: AuthedRequest, res: Response) => {
     copySetCookies(req, res, result.headers);
     const user = result.response.user;
     const session = await get<{ expires_at: Date | string }>('SELECT expires_at FROM session WHERE token = ?', result.response.token);
-    await auditAuth(user.id, 'Masuk', 'berhasil', user.id);
     res.setHeader('Cache-Control', 'no-store');
     res.json({
       data: {
@@ -175,11 +174,6 @@ authRouter.post('/auth/login', async (req: AuthedRequest, res: Response) => {
       },
     });
   } catch (error) {
-    const failure = error as BetterAuthFailure;
-    const code = failure.body?.code ?? failure.code;
-    if (email && (code === 'INVALID_EMAIL_OR_PASSWORD' || code === 'FAILED_TO_CREATE_SESSION' || code === 'EMAIL_NOT_VERIFIED')) {
-      await auditAuth(email, 'Masuk', 'gagal', null).catch(() => undefined);
-    }
     sendBetterAuthError(res, error);
   }
 });
@@ -263,7 +257,6 @@ authRouter.post('/auth/logout', async (req: AuthedRequest, res: Response) => {
       returnHeaders: true,
     });
     copySetCookies(req, res, result.headers);
-    if (req.account) await auditAuth(req.account.id, 'Keluar', 'berhasil', req.account.id);
     res.json({ data: { ok: true, success: result.response.success } });
   } catch (error) {
     sendBetterAuthError(res, error);
