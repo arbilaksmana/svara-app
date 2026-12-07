@@ -37,7 +37,7 @@ import { allocateQuestionCodes } from '../question-codes.ts';
 import { CONTINUABLE_CLOSE_REASONS, requirePublishableNotice } from './public.ts';
 import { encryptLinkToken } from '../link-token-crypto.ts';
 import { SURVEY_FIELD_LIMIT } from '../survey-field-limits.ts';
-import { sanitizeRichTextInput, sanitizeRichTextOrNull } from '../rich-text.ts';
+import { sanitizeRichTextInput, sanitizeRichTextOrNull, stripRichText } from '../rich-text.ts';
 import { copySurveyImages, deleteUnreferencedImageObjects, imageObjectKey, imagesForVersion, newImageId, publicImageShape, validateImageUpload, type SurveyImageRow } from '../survey-images.ts';
 import { objectStorage, streamToBuffer } from '../storage.ts';
 
@@ -340,7 +340,7 @@ function questionsGroupedBySection<T extends { section: string }>(questions: T[]
 function validateForPublish(title: string, purpose: string, questions: QuestionInput[]): string[] {
   const errors: string[] = [];
   if (!title.trim()) errors.push('Judul survei wajib diisi.');
-  if (!purpose.trim()) errors.push('Tujuan survei wajib diisi.');
+  if (!stripRichText(purpose)) errors.push('Tujuan survei wajib diisi.');
   if (questions.length === 0) errors.push('Minimal satu pertanyaan diperlukan.');
   const codes = new Set<string>();
   for (const question of questions) {
