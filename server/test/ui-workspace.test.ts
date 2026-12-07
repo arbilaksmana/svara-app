@@ -279,6 +279,33 @@ test('UIX-17: survei tanpa versi terbit menampilkan keadaan kosong, bukan select
   assert.match(next.attrs, /href="\/creator\/surveys\/s_tanpa_versi\/susun"/);
 });
 
+/* ---------- BR-11 ---------- */
+
+test('BR-11: pemilik yang sudah keluar organisasi tidak mendapat permukaan kelola', async (t) => {
+  const orgSurvey = survey('s_org_lama', { organization_id: 'org_smk' });
+  const ownerSession = {
+    id: OWNER.id,
+    name: OWNER.display_name,
+    email: OWNER.email,
+    role: 'creator' as const,
+    serverRole: 'creator' as const,
+    organizationId: null,
+  };
+  assert.equal(store.canManageAs(ownerSession, orgSurvey), false, 'pemilik lintas organisasi tidak lagi mengelola');
+  assert.equal(store.canManageAs({ ...ownerSession, organizationId: 'org_smk' }, orgSurvey), true, 'anggota organisasi survei tetap mengelola');
+  assert.equal(store.canManageAs(ownerSession, survey('s_personal', { organization_id: null })), true, 'survei individual tetap dikelola pemiliknya');
+
+  await hydrate(t.mock, {
+    account: { ...OWNER, organization_id: null },
+    surveys: [orgSurvey],
+    versions: [version('v_org_lama_1', orgSurvey.id)],
+  });
+  const html = render(createElement(SusunPage, { id: orgSurvey.id }), `/creator/surveys/${orgSurvey.id}/susun`);
+  assert.match(html, /Akses hanya baca/);
+  assert.match(html, new RegExp(`href="/creator/surveys/${orgSurvey.id}/results"`));
+  assert.doesNotMatch(html, /Terbitkan|Bagikan|Pengaturan/, 'bekas anggota tidak melihat aksi yang pasti ditolak server');
+});
+
 /* ---------- UIX-19 ---------- */
 
 test('UIX-19: tautan di log audit dan integrasi super admin tidak menuju rute creator', async (t) => {
