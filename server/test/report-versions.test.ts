@@ -197,8 +197,8 @@ test('Ringkasan per versi tidak memuat kiriman atau pertanyaan versi lain', asyn
   assert.ok(!v2Codes.includes('OLD1'), 'versi 2 tidak memuat pertanyaan lama');
 
   const mismatched = await call(`/surveys/${surveyId}/summary?version=v_demo1_1`, { cookie: creator });
-  assert.equal(mismatched.status, 403, mismatched.text);
-  assert.equal((mismatched.body as { code?: string }).code, 'forbidden_version');
+  assert.equal(mismatched.status, 404, mismatched.text);
+  assert.equal((mismatched.body as { code?: string }).code, 'version_not_found', 'versi lintas survei disamakan dengan versi yang tidak ada');
 });
 
 test('BF-04: penutupan memperbaiki beberapa versi terbit lama tanpa mengaktifkan tautan yang dicabut', async () => {

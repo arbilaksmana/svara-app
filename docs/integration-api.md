@@ -368,6 +368,16 @@ Teks bebas **disertakan** sebagai string pada `value`; tidak ada field `text` te
 - Bila `assignment_id` juga dikirim dengan `version`, `version` menjadi filter tambahan. Versi yang tidak cocok — termasuk nomor/ID yang tidak resolve pada jalur assignment — menghasilkan `200` dengan `data: []` dan `pagination.total: 0`; `404 version_not_found` pada jalur ini hanya berlaku bila `assignment_id` tidak dikirim.
 - `data: []` berarti tidak ada baris pada filter itu. Ini bukan galat, bukan bukti survei tidak ada, dan bukan alasan memperlakukan polling sebagai kegagalan.
 
+### Masa tenggang versi yang digantikan
+
+Publish versi baru menutup versi lama sebagai `superseded`, tetapi responden yang sudah membuka formulir dan mencatat consent **sebelum** penutupan itu masih boleh menyelesaikan kiriman sampai 24 jam setelah versi digantikan. Kiriman semacam itu tetap dicatat pada `version_id` versi lama; untuk assignment undangan, `answered_version_id` karena itu dapat berupa versi lama sekalipun assignment dibuka ulang lewat versi terbaru. Consent yang baru dibuat setelah versi pengganti terbit selalu mengikat versi terbaru dan tidak dapat dipaksa ke versi lama.
+
+Masa tenggang bukan perpanjangan umum versi lama: tutup survei manual, arsip, dan rotasi token tautan umum menghentikan penerimaan seketika. Setelah masa tenggang berakhir submit ditolak `409 submission_closed` dengan detail `reason: "superseded"` agar klien dapat meminta responden membuka ulang tautan.
+
+Setelah republish, satu milestone dapat berisi jawaban dari beberapa `version_id`. Jangan menggabungkan jawaban hanya berdasarkan `question_code` tanpa melihat `version_id`; kelompokkan dulu per `version_id`, lalu lakukan pemetaan kode pertanyaan secara eksplisit bila instrumen memang dianggap setara.
+
+**Panduan Modul 13:** bila pertanyaan tiap milestone berbeda, gunakan satu survei per milestone. Bila survei yang sama memang dipakai berulang, `participant_ref` wajib memuat identitas milestone (misalnya `siswa:event:milestone`) karena assignment unik per survei dan `participant_ref` yang sama tidak dapat menerima undangan kedua untuk milestone berikutnya.
+
 ### Paginasi
 
 `pagination.total` menghitung **baris jawaban long** pada filter yang sama, bukan jumlah respons. Baris diurutkan deterministik menurut `(submitted_at, response_id, question_code)`. Ambil halaman berikutnya dengan menaikkan `offset` sampai `offset >= total`.

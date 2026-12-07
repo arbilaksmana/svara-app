@@ -140,3 +140,94 @@ export async function summaryFor(versionId: string): Promise<VersionSummary> {
     items,
   };
 }
+
+export interface CombinedSummaryItem extends SummaryItem {
+  present_in: number[];
+  changed: boolean;
+  by_version?: Array<SummaryItem & { number: number }>;
+}
+
+export interface AllVersionsSummary {
+  scope: 'all';
+  survey_id: string;
+  total: number;
+  versions: Array<{ version_id: string; number: number; status: string; total: number | null }>;
+  items: CombinedSummaryItem[];
+}
+
+interface VersionRowLite {
+  id: string;
+  survey_id: string;
+  number: number;
+  status: string;
+}
+
+function optionSignature(options: SummaryOption[]): string {
+  return JSON.stringify(options.map((option, index) => [option.label, option.value ?? index + 1]));
+}
+
+/** Ringkasan gabungan seluruh versi yang pernah terbit, dengan metadata dari versi terbaru pemilik kode. */
+export async function summaryForAllVersions(surveyId: string): Promise<AllVersionsSummary> {
+  const versions = await all<VersionRowLite>(
+    `SELECT id, survey_id, number, status FROM survey_versions
+      WHERE survey_id = ? AND published_at IS NOT NULL ORDER BY number`,
+    surveyId,
+  );
+  const summaries = await Promise.all(versions.map((version) => summaryFor(version.id)));
+  const entries = new Map<string, Array<{ summary: VersionSummary; item: SummaryItem }>>();
+  for (const summary of summaries) {
+    for (const item of summary.items) {
+      const list = entries.get(item.code) ?? [];
+      list.push({ summary, item });
+      entries.set(item.code, list);
+    }
+  }
+  const orderedCodes: string[] = [];
+  for (const summary of [...summaries].reverse()) {
+    for (const item of summary.items) {
+      if (!orderedCodes.includes(item.code)) orderedCodes.push(item.code);
+    }
+  }
+  const items = orderedCodes.map((code): CombinedSummaryItem => {
+    const occurrences = entries.get(code) ?? [];
+    const latest = occurrences[occurrences.length - 1]!.item;
+    const signatures = new Set(
+      occurrences.map(({ item }) => JSON.stringify([item.label, item.type, optionSignature(item.options)])),
+    );
+    const changed = signatures.size > 1;
+    const answered = occurrences.reduce((sum, occurrence) => sum + occurrence.item.answered, 0);
+    const skipped = occurrences.reduce((sum, occurrence) => sum + occurrence.item.skipped, 0);
+    const total = occurrences.reduce((sum, occurrence) => sum + occurrence.item.total, 0);
+    const options = changed
+      ? []
+      : latest.options.map((option, index) => ({
+          ...option,
+          count: occurrences.reduce((sum, occurrence) => sum + (occurrence.item.options[index]?.count ?? 0), 0),
+        }));
+    return {
+      ...latest,
+      answered,
+      skipped,
+      total,
+      options,
+      free_text_count: occurrences.reduce((sum, occurrence) => sum + occurrence.item.free_text_count, 0),
+      present_in: occurrences.map((occurrence) => occurrence.summary.number),
+      changed,
+      ...(changed
+        ? { by_version: occurrences.map((occurrence) => ({ ...occurrence.item, number: occurrence.summary.number })) }
+        : {}),
+    };
+  });
+  return {
+    scope: 'all',
+    survey_id: surveyId,
+    total: summaries.reduce((sum, summary) => sum + (summary.total ?? 0), 0),
+    versions: summaries.map((summary) => ({
+      version_id: summary.version_id,
+      number: summary.number,
+      status: summary.status,
+      total: summary.total,
+    })),
+    items,
+  };
+}
