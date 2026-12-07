@@ -1,5 +1,6 @@
 'use client';
 
+import { useId } from 'react';
 import type { ButtonHTMLAttributes, ReactNode } from 'react';
 import { StateLink } from '../lib/state';
 import { BusyButton } from '../components/BusyButton';
@@ -130,7 +131,7 @@ export function CreatorBanner({
   children: ReactNode;
 }) {
   return (
-    <Alert role="status" variant={tone === 'danger' ? 'destructive' : 'default'} className={CREATOR_BANNER_TONES[tone]}>
+    <Alert role={tone === 'danger' || tone === 'warning' ? 'alert' : 'status'} variant={tone === 'danger' ? 'destructive' : 'default'} className={CREATOR_BANNER_TONES[tone]}>
       <AlertTitle>{title}</AlertTitle>
       <AlertDescription className={tone === 'danger' ? undefined : 'text-current'}>{children}</AlertDescription>
     </Alert>
@@ -292,16 +293,25 @@ export function IconActionLink({
   disabledReason?: string;
   className?: string;
 }) {
+  const reasonId = useId();
   if (disabled) {
     return (
       <Tooltip>
         <TooltipTrigger asChild>
-          <span className="inline-flex cursor-not-allowed" title={disabledReason}>
-            <Button type="button" variant="ghost" size="icon" aria-label={label} disabled className={cn(actionTone(danger), className)}>
-              <Icon className="size-4" />
-              <span className="sr-only">{label}</span>
-            </Button>
-          </span>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={label}
+            aria-disabled="true"
+            aria-describedby={disabledReason ? reasonId : undefined}
+            className={cn('cursor-not-allowed opacity-50', actionTone(danger), className)}
+            onClick={(event) => event.preventDefault()}
+          >
+            <Icon className="size-4" />
+            <span className="sr-only">{label}</span>
+            {disabledReason ? <span id={reasonId} className="sr-only">{disabledReason}</span> : null}
+          </Button>
         </TooltipTrigger>
         <TooltipContent>{disabledReason ?? label}</TooltipContent>
       </Tooltip>
@@ -327,6 +337,7 @@ export function IconActionButton({
   icon: Icon,
   onClick,
   disabled,
+  disabledReason,
   loading,
   danger,
   className,
@@ -335,30 +346,32 @@ export function IconActionButton({
   icon: ClassIcon;
   onClick: () => void;
   disabled?: boolean;
+  disabledReason?: string;
   loading?: boolean;
   danger?: boolean;
   className?: string;
 }) {
+  const reasonId = useId();
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <span className="inline-flex">
-          <BusyButton
-            type="button"
-            variant="ghost"
-            size="icon"
-            aria-label={label}
-            className={cn(actionTone(danger), className)}
-            onClick={onClick}
-            disabled={disabled}
-            loading={loading}
-          >
-            <Icon className="size-4" />
-            <span className="sr-only">{label}</span>
-          </BusyButton>
-        </span>
+        <BusyButton
+          type="button"
+          variant="ghost"
+          size="icon"
+          aria-label={label}
+          aria-disabled={disabled || undefined}
+          aria-describedby={disabled && disabledReason ? reasonId : undefined}
+          className={cn(disabled && 'cursor-not-allowed opacity-50', actionTone(danger), className)}
+          onClick={() => { if (!disabled) onClick(); }}
+          loading={loading}
+        >
+          <Icon className="size-4" />
+          <span className="sr-only">{label}</span>
+          {disabled && disabledReason ? <span id={reasonId} className="sr-only">{disabledReason}</span> : null}
+        </BusyButton>
       </TooltipTrigger>
-      <TooltipContent>{label}</TooltipContent>
+      <TooltipContent>{disabled ? (disabledReason ?? label) : label}</TooltipContent>
     </Tooltip>
   );
 }
