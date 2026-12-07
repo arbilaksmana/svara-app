@@ -456,7 +456,7 @@ export function ScaleRangeEditor({ question, questionIndex, onRangeChange, onEnd
         <div className="flex min-w-24 flex-col gap-1">
           <span className="text-caption font-bold text-n600">Dari</span>
           <Select value={String(range.start)} onValueChange={(value) => onRangeChange(Number(value), range.end)}>
-            <SelectTrigger aria-label="Nilai awal skala" className="w-24"><SelectValue /></SelectTrigger>
+            <SelectTrigger aria-label="Nilai awal skala" className="w-24"><SelectValue>{range.start}</SelectValue></SelectTrigger>
             <SelectContent>
               {[0, 1].map((value) => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
             </SelectContent>
@@ -466,7 +466,7 @@ export function ScaleRangeEditor({ question, questionIndex, onRangeChange, onEnd
         <div className="flex min-w-24 flex-col gap-1">
           <span className="text-caption font-bold text-n600">Hingga</span>
           <Select value={String(range.end)} onValueChange={(value) => onRangeChange(range.start, Number(value))}>
-            <SelectTrigger aria-label="Nilai akhir skala" className="w-24"><SelectValue /></SelectTrigger>
+            <SelectTrigger aria-label="Nilai akhir skala" className="w-24"><SelectValue>{range.end}</SelectValue></SelectTrigger>
             <SelectContent>
               {Array.from({ length: 9 }, (_, index) => index + 2).map((value) => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
             </SelectContent>

@@ -114,7 +114,7 @@ export function answerQuestionLabel(questionLabel: string | undefined, code: str
 
 export function defaultResultsVersionSelection(versions: Array<Pick<SurveyVersion, 'id' | 'status' | 'published_at'>>): string {
   const everPublished = versions.filter((version) => version.published_at !== null || version.status !== 'draft');
-  if (everPublished.length > 1) return 'all';
+  if (everPublished.length > 0) return 'all';
   return versions.find((version) => version.status === 'published')?.id ?? everPublished[0]?.id ?? versions[0]?.id ?? '';
 }
 
@@ -133,6 +133,7 @@ export function combinedPresenceLabel(presentIn: number[], latestNumber = Math.m
 
 export function changedVersionsLabel(item: {
   changed?: boolean;
+  changed_at?: string | null;
   by_version?: Array<{
     number: number;
     label?: string;
@@ -148,7 +149,8 @@ export function changedVersionsLabel(item: {
     options: (version.options ?? []).map((option) => [option.label, option.value]),
   });
   const changedNumbers = rows.slice(1).filter((version, index) => signature(version) !== signature(rows[index]!)).map((version) => version.number);
-  return changedNumbers.length > 0 ? `Berubah di ${changedNumbers.map((number) => `v${number}`).join(', ')}` : 'Berubah antarversi';
+  if ('changed_at' in item && typeof item.changed_at === 'string' && item.changed_at) return `Diubah ${formatWIB(item.changed_at)}`;
+  return changedNumbers.length > 0 ? `Diubah ${formatWIB(new Date().toISOString())}` : 'Diubah antarversi';
 }
 
 export function exportScopeLabel(versionId: string, versionNumber?: number): string {
@@ -208,6 +210,7 @@ export function CombinedSummaryItemCard({ item, index, latestNumber }: { item: C
             <li key={option.option_id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-n200 py-2 last:border-0">
               <Code>{option.value ?? '—'}</Code>
               <span className="min-w-0 flex-1 text-body-sm text-ink">{option.label}</span>
+              {option.legacy && <CreatorBadge tone="warning">opsi lama</CreatorBadge>}
               <span className="text-body-sm font-bold text-ink">{option.count}</span>
               <span className="w-12 text-right text-body-sm text-ink-muted">
                 {item.answered === 0 ? '—' : `${Math.round((option.count / item.answered) * 100)}%`}
@@ -489,11 +492,11 @@ export function SharePage({ id }: { id: string }) {
         routeId="creator-share"
         state={state}
         emptyTitle="Belum ada tautan atau undangan"
-        emptyDetail="Buat tautan umum atau undangan individual untuk mulai menerima jawaban."
+        emptyDetail="Buat tautan umum atau undangan khusus untuk mulai menerima jawaban."
         permissionDetail="Hanya pemilik atau admin organisasi survei yang dapat membuat dan mencabut undangan."
       >
         <div className="mt-5 flex flex-col gap-5">
-          <p className="max-w-[70ch] text-body text-ink-muted">Bagikan tautan umum atau kirim undangan individual kepada peserta.</p>
+          <p className="max-w-[70ch] text-body text-ink-muted">Tautan umum cocok dibagikan terbuka kepada siapa saja. Undangan khusus memakai kode berbeda untuk tiap orang dan hanya bisa dipakai sekali.</p>
           {state === 'success' && <SuccessBanner title="Tautan siap dibagikan">Salin tautan atau kirim kode undangan kepada peserta.</SuccessBanner>}
           {state === 'validation' && <ValidationSummary items={['Masa berlaku undangan harus diisi.', 'Kode undangan tidak boleh sama dengan kode yang sudah ada.']} />}
           {state === 'expired' && <CreatorBanner tone="warning" title="Tautan kedaluwarsa">Tautan yang kedaluwarsa tidak menerima kiriman baru.</CreatorBanner>}
@@ -535,7 +538,7 @@ export function SharePage({ id }: { id: string }) {
 
           <CreatorCard className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <CreatorSectionTitle>Undangan individual</CreatorSectionTitle>
+              <CreatorSectionTitle>Undangan khusus</CreatorSectionTitle>
               <CreatorBadge tone="neutral">{invites.length} kode</CreatorBadge>
             </div>
             <CreatorDivider />
@@ -543,8 +546,8 @@ export function SharePage({ id }: { id: string }) {
               <DataTable
                 columns={invitationColumns}
                 data={invites}
-                caption="Daftar undangan individual survei"
-                emptyMessage="Belum ada undangan individual."
+                caption="Daftar undangan khusus survei"
+                emptyMessage="Belum ada undangan khusus."
                 compact
                 filterPlaceholder="Cari undangan…"
                 filterText={(invite) => {
@@ -1343,7 +1346,7 @@ export function HistoryPage({ id }: { id: string }) {
         permissionDetail="Riwayat hanya dapat dibaca pemilik atau admin organisasi survei."
       >
         <div className="mt-5 flex flex-col gap-5">
-          <p className="max-w-[70ch] text-body text-ink-muted">Lihat versi yang pernah diterbitkan, tutup penerimaan, atau arsipkan survei.</p>
+          <p className="max-w-[70ch] text-body text-ink-muted">Versi adalah catatan perubahan survei. Anda dapat mengembalikan versi lama ke draf, lalu menerbitkannya kembali.</p>
           {state === 'success' && <SuccessBanner title="Status versi diperbarui">Riwayat tetap tersimpan.</SuccessBanner>}
           {state === 'closed' && <CreatorBanner tone="warning" title="Versi lama ditutup">Kiriman baru ditolak; riwayat versi lama tetap dapat dibaca.</CreatorBanner>}
 
@@ -1361,17 +1364,17 @@ export function HistoryPage({ id }: { id: string }) {
           <CreatorCard className="flex flex-col gap-3">
             <CreatorSectionTitle>Aturan siklus hidup</CreatorSectionTitle>
             <ul className="flex list-inside list-disc flex-col gap-2 text-body-sm text-ink">
-              <li>Draf ke terbit menghasilkan snapshot tetap beserta tautan yang mengarah ke versi itu.</li>
-              <li>Saat versi baru terbit, formulir versi lama yang sudah dibuka masih diterima selama 24 jam; jawabannya masuk ke versi lama.</li>
-              <li>Pembukaan baru memakai versi terbaru.</li>
+              <li>Satu tautan umum selalu membuka versi terbit terbaru.</li>
+              <li>Versi lama adalah catatan instrumen; jawaban lama tetap tergabung dalam hasil.</li>
+              <li>Responden yang sedang mengisi saat survei diperbarui diminta memeriksa ulang jawabannya pada versi terbaru.</li>
               <li>Menutup survei atau mengarsipkannya menghentikan semua penerimaan seketika.</li>
               <li>Pengarsipan mengatur visibilitas pengelolaan tanpa menghapus riwayat.</li>
               <li>Salin survei tidak membawa respons, undangan, izin khusus, atau bukti persetujuan.</li>
             </ul>
             <CreatorPanel className="mt-2">
-              <p className="text-body-sm font-bold text-ink">Formulir lama yang sudah terbuka punya masa tenggang 24 jam</p>
+              <p className="text-body-sm font-bold text-ink">Satu tautan, selalu versi terbaru</p>
               <p className="mt-1 text-body-sm text-ink-muted">
-                Saat versi baru terbit, formulir versi lama yang sudah dibuka masih bisa dikirim selama 24 jam dan jawabannya masuk ke versi lama. Pembukaan baru memakai versi terbaru; menutup survei menghentikan semua penerimaan seketika.
+                Bagikan satu tautan umum kepada siapa saja, atau buat kode khusus per orang bila setiap peserta hanya boleh mengisi sekali. Riwayat versi tidak memisahkan hasil; semua jawaban ditampilkan bersama.
               </p>
             </CreatorPanel>
           </CreatorCard>

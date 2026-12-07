@@ -341,6 +341,7 @@ export interface SummaryOption {
   label: string;
   value: number | null;
   count: number;
+  legacy?: boolean;
 }
 
 export interface SummaryItem {
@@ -372,6 +373,7 @@ export interface VersionSummary {
 export interface CombinedSummaryItem extends SummaryItem {
   present_in: number[];
   changed: boolean;
+  changed_at?: string | null;
   by_version?: Array<SummaryItem & { number: number }>;
 }
 
@@ -691,9 +693,10 @@ export interface PublicFormData extends PublicContextData {
   };
 }
 
-export async function publicForm(token: string, consentId: string, view: 'form' | 'review'): Promise<PublicFormData> {
+export async function publicForm(token: string, consentId: string, view: 'form' | 'review', versionId?: string): Promise<PublicFormData> {
+  const versionQuery = versionId ? `&version_id=${encodeURIComponent(versionId)}` : '';
   return call<PublicFormData>(
-    `/public/surveys/${encodeURIComponent(token)}/${view}?consent_id=${encodeURIComponent(consentId)}`,
+    `/public/surveys/${encodeURIComponent(token)}/${view}?consent_id=${encodeURIComponent(consentId)}${versionQuery}`,
   );
 }
 
@@ -704,6 +707,7 @@ export interface ConsentPayload {
   notice_version: string;
   guardian_evidence_status: 'not_required' | 'self_attested';
   guardian_evidence_ref: string | null;
+  consent_version?: string;
 }
 
 export interface ConsentRecord {
@@ -768,11 +772,12 @@ export async function submitResponse(
   idempotencyKey: string,
   consentId: string,
   answers: AnswerPayload[],
+  versionId?: string,
 ): Promise<ReceiptData> {
   return call<ReceiptData>(`/public/surveys/${encodeURIComponent(token)}/responses`, {
     method: 'POST',
     headers: { 'Idempotency-Key': idempotencyKey },
-    body: { consent_id: consentId, answers },
+    body: { consent_id: consentId, answers, ...(versionId ? { version_id: versionId } : {}) },
   });
 }
 

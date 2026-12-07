@@ -51,11 +51,16 @@ import {
   discardAttempt,
   hasDraft,
   hasUnsentAttempt,
+  markConsentRenewal,
   markFlowEntry,
+  markSurveyUpdated,
+  consumeConsentRenewal,
+  consumeSurveyUpdated,
   readConsent,
   readReceipt,
   saveReceipt,
   submissionKey,
+  updateConsentVersion,
   useDraft,
   writeConsent,
   type DraftValue,
@@ -117,7 +122,7 @@ function usePublicPage(token: string, view: 'intro' | 'form' | 'review' = 'intro
     setLoading(true);
     setLoadError(null);
     const consent = view === 'intro' ? null : readConsent(token);
-    const request = consent && view !== 'intro' ? publicForm(token, consent.consent_id, view) : publicContext(token);
+    const request = consent && view !== 'intro' ? publicForm(token, consent.consent_id, view, consent.consent_version) : publicContext(token);
     void request
       .then((data) => {
         if (!cancelled) setCtx(data);
@@ -207,16 +212,27 @@ const CONSENT_CODES = new Set([
   'consent_required', 'consent_context_mismatch', 'consent_already_used', 'consent_expired', 'guardian_evidence_required',
 ]);
 
-export function isSupersededSubmissionError(error: unknown): boolean {
-  if (!(error instanceof ApiError) || error.status !== 409 || error.code !== 'submission_closed') return false;
-  const details = error.details && typeof error.details === 'object' ? error.details as { reason?: unknown } : null;
-  return error.reason === 'superseded' || details?.reason === 'superseded';
+export function isSurveyUpdatedError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.code === 'survey_updated';
 }
 
-export function supersededSubmissionMessage(error: unknown): string | null {
-  return isSupersededSubmissionError(error)
-    ? 'Survei ini sudah diperbarui, jadi jawaban dari versi lama tidak bisa dikirim. Buka ulang tautan untuk mengisi versi terbaru.'
-    : null;
+export function isConsentRenewalError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.code === 'consent_renewal_required';
+}
+
+/** Siapkan draft/consent lokal sebelum alih rute; jawaban tidak dibuang pada pembaruan survei. */
+export async function prepareUpdatedSurveyRedirect(token: string, error: unknown): Promise<'form' | 'intro' | null> {
+  if (isSurveyUpdatedError(error)) {
+    const latest = await publicContext(token);
+    updateConsentVersion(token, latest.consent_version);
+    markSurveyUpdated(token);
+    return 'form';
+  }
+  if (isConsentRenewalError(error)) {
+    markConsentRenewal(token);
+    return 'intro';
+  }
+  return null;
 }
 
 /** UIX-07: hanya gangguan jaringan atau server sementara yang ditawari "Coba lagi"; status tautan final tidak. */
@@ -793,7 +809,8 @@ export function IntroView({
                               notice_version: record.notice_version,
                               guardian_evidence_status: guardianRequired ? 'self_attested' : 'not_required',
                               guardian_evidence_ref: guardianRequired ? guardianRef.trim() : null,
-                            }, { resume: attempt === 'resumed' });
+                              consent_version: ctx.consent_version,
+                            }, { resume: attempt === 'resumed' || consumeConsentRenewal(token) });
                             markFlowEntry(token);
                             router.push(ROUTES.respondentForm(token));
                           })
@@ -843,6 +860,13 @@ export function resolveRespondentAnswer(
   }
 
   let option = options.find((candidate) => candidate.question_id === question.id && candidate.id === value?.optionId);
+  if (!option && value?.questionType === question.type && value.optionLabel !== undefined) {
+    option = options.find((candidate) =>
+      candidate.question_id === question.id &&
+      candidate.label.trim().toLowerCase() === value.optionLabel?.trim().toLowerCase() &&
+      (question.type !== 'likert' || candidate.value === value.optionValue),
+    );
+  }
   // Respons lama bisa dikirim sebagai teks angka. Pulihkan opsi yang dikenali server saat mengulang kiriman lama.
   if (!option && !value?.optionId && retryOnly && question.type === 'single_choice' && text) {
     const numeric = Number(text);
@@ -863,8 +887,8 @@ export function QuestionField({
   q: PublicContextData['questions'][number];
   token: string;
   value: { optionId: string | null; text: string };
-  setOption: (code: string, optionId: string | null) => void;
-  setText: (code: string, text: string) => void;
+  setOption: (code: string, optionId: string | null, meta?: { questionType: string; optionLabel?: string; optionValue?: number | null }) => void;
+  setText: (code: string, text: string, questionType?: string) => void;
   highlightEmpty: boolean;
   options: Array<{ id: string; value: number | null; label: string }>;
 }) {
@@ -887,7 +911,10 @@ export function QuestionField({
               options={options}
               name={`${token}-${q.id}`}
               selectedId={value.optionId}
-              onSelect={(optionId) => setOption(q.code, optionId)}
+              onSelect={(optionId) => {
+                const selected = options.find((option) => option.id === optionId);
+                setOption(q.code, optionId, { questionType: q.type, optionLabel: selected?.label, optionValue: selected?.value });
+              }}
               ariaRequired={q.required}
               ariaInvalid={showError}
             />
@@ -897,7 +924,7 @@ export function QuestionField({
                 className={`self-end px-2! text-sm! text-action! ${isLikert ? 'py-1! sm:min-h-8!' : ''}`}
                 onClick={() => {
                   fieldsetRef.current?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
-                  setOption(q.code, null);
+                  setOption(q.code, null, { questionType: q.type });
                 }}
               >
                 Hapus pilihan
@@ -917,7 +944,7 @@ export function QuestionField({
             hint={null}
             error={showError ? 'Item wajib ini belum diisi.' : undefined}
             value={value.text}
-            onChange={(text) => setText(q.code, text)}
+            onChange={(text) => setText(q.code, text, q.type)}
           />
         )}
       </fieldset>
@@ -982,6 +1009,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   // Dibaca sekali saat mount; kedatangan berikutnya (reload/deep link) kembali digerbangi karena tanda alur
   // sekali pakai dihapus di effect di bawah. Render awal tetap memuat sampai persetujuan terbaca.
   const [attemptGate, setAttemptGate] = useState(() => attemptGateNeeded(token));
+  const [surveyUpdatedAlert] = useState(() => consumeSurveyUpdated(token));
 
   useEffect(() => {
     setConsent(readConsent(token));
@@ -1065,13 +1093,18 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                 </Banner>
               </div>
             )}
+            {surveyUpdatedAlert && (
+              <div role="alert" className="rounded-xl border border-warning bg-warning-soft px-4 py-3 text-body-sm font-semibold text-ink">
+                Survei baru saja diperbarui. Mohon periksa ulang jawaban Anda.
+              </div>
+            )}
             {groupQuestionsBySection(items).map((section, sectionIndex) => (
               <section key={section.key} aria-label={section.name ? `Bagian ${sectionIndex + 1}: ${section.name}` : `Bagian ${sectionIndex + 1}`} className="flex flex-col gap-4 sm:gap-5">
                 <SurveySectionHeader index={sectionIndex + 1} name={section.name} />
                 {section.questions.map((q) => (
                   <QuestionField
                     key={q.id}
-                    q={q}
+                    q={surveyUpdatedAlert ? { ...q, label: `${q.label} — Pertanyaan ini diperbarui` } : q}
                     token={token}
                     value={draft[q.code] ?? { optionId: null, text: '' }}
                     setOption={setOption}
@@ -1188,6 +1221,14 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
     if (!consent && effective === 'default') router.replace(ROUTES.respondentIntro(token));
   }, [consentReady, consent, ctx, state, token, router]);
 
+  useEffect(() => {
+    if (!loadError) return;
+    void prepareUpdatedSurveyRedirect(token, loadError).then((target) => {
+      if (target === 'form') router.replace(ROUTES.respondentForm(token));
+      if (target === 'intro') router.replace(ROUTES.respondentIntro(token));
+    });
+  }, [loadError, token, router]);
+
   const retryOnly = ctx?.retryOnly === true;
   const rows = items.map((q) => ({ q, ...resolveRespondentAnswer(q, draft[q.code], ctx?.options ?? [], retryOnly) }));
   const emptyCount = rows.filter(({ q, answer }) => q.required && !answer).length;
@@ -1238,22 +1279,26 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
     setSubmitError(null);
     setSubmitSuperseded(false);
     const answers = rows.flatMap(({ answer }) => answer ? [answer] : []);
-    void submitResponse(token, key, consent.consent_id, answers)
+    void submitResponse(token, key, consent.consent_id, answers, ctx.consent_version)
       .then((receipt) => {
         completeSubmission(token, receipt, key);
         notify('Jawaban terkirim. Bukti pengiriman siap dilihat.');
         router.push(link(ROUTES.respondentReceipt(token)));
       })
       .catch((error: unknown) => {
-        const supersededMessage = supersededSubmissionMessage(error);
-        let message = supersededMessage ?? (
+        void prepareUpdatedSurveyRedirect(token, error).then((target) => {
+          if (target === 'form') router.push(ROUTES.respondentForm(token));
+          if (target === 'intro') router.push(ROUTES.respondentIntro(token));
+        });
+        const updatedMessage = isSurveyUpdatedError(error) ? 'Survei baru saja diperbarui. Mohon periksa ulang jawaban Anda.' : null;
+        let message = updatedMessage ?? (
           error instanceof ApiError
             ? error.code === 'already_submitted'
               ? 'Undangan ini sudah digunakan untuk satu respons final.'
               : error.message
             : 'Koneksi gagal. Jawaban Anda tetap tersimpan di perangkat ini; coba kirim ulang.'
         );
-        setSubmitSuperseded(supersededMessage !== null);
+        setSubmitSuperseded(updatedMessage !== null);
         if (error instanceof ApiError && error.code === 'required_items_missing' && error.details && typeof error.details === 'object' && 'fields' in error.details && Array.isArray(error.details.fields)) {
           const codes = error.details.fields.filter((code): code is string => typeof code === 'string');
           if (codes.length > 0) message = 'Kembali ke formulir dan lengkapi pertanyaan wajib berikut: ' + codes.join(', ') + '.';

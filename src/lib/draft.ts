@@ -1,7 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ConsentPayload, ReceiptData } from './api';
 
-export type DraftValue = { optionId: string | null; text: string };
+export type DraftValue = {
+  optionId: string | null;
+  text: string;
+  questionType?: string;
+  optionLabel?: string;
+  optionValue?: number | null;
+};
 
 export interface StoredReceipt {
   receipt: ReceiptData;
@@ -63,6 +69,35 @@ function removeVersions(prefix: string, token: string): void {
 export function readConsent(token: string): ConsentPayload | null {
   const consent = readJson(CONSENT_PREFIX + token) as Partial<ConsentPayload> | null;
   return consent?.respondent_click && consent.consent_id ? (consent as ConsentPayload) : null;
+}
+
+/** Perbarui token versi yang terakhir direview responden tanpa membuang consent/draft. */
+export function updateConsentVersion(token: string, consentVersion: string): void {
+  const consent = readConsent(token);
+  if (consent) writeJson(CONSENT_PREFIX + token, { ...consent, consent_version: consentVersion });
+}
+
+const UPDATED_PREFIX = 'svara.survey-updated.';
+const RENEWAL_PREFIX = 'svara.consent-renewal.';
+
+export function markSurveyUpdated(token: string): void {
+  writeJson(UPDATED_PREFIX + token, true);
+}
+
+export function consumeSurveyUpdated(token: string): boolean {
+  const value = readJson(UPDATED_PREFIX + token) === true;
+  removeKey(UPDATED_PREFIX + token);
+  return value;
+}
+
+export function markConsentRenewal(token: string): void {
+  writeJson(RENEWAL_PREFIX + token, true);
+}
+
+export function consumeConsentRenewal(token: string): boolean {
+  const value = readJson(RENEWAL_PREFIX + token) === true;
+  removeKey(RENEWAL_PREFIX + token);
+  return value;
 }
 
 /**
@@ -163,6 +198,19 @@ function readDraft(key: string | null): Record<string, DraftValue> {
   return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? (parsed as Record<string, DraftValue>) : {};
 }
 
+function migratePreviousDraft(token: string, version: number | null, key: string | null): Record<string, DraftValue> {
+  if (!key || version === null) return {};
+  const current = readDraft(key);
+  if (Object.keys(current).length > 0) return current;
+  const previous = versionKeys(DRAFT_PREFIX, token)
+    .filter((candidate) => candidate !== key)
+    .sort((a, b) => Number(b.slice(b.lastIndexOf('.') + 1)) - Number(a.slice(a.lastIndexOf('.') + 1)))[0];
+  if (!previous) return current;
+  const migrated = readDraft(previous);
+  if (Object.keys(migrated).length > 0) writeJson(key, migrated);
+  return migrated;
+}
+
 /**
  * Draft lokal untuk mengikuti alur intro → form → tinjau → bukti.
  * Ini bukan penyimpanan server dan tidak menggantikan transaksi PRD §6.1.
@@ -170,7 +218,7 @@ function readDraft(key: string | null): Record<string, DraftValue> {
 export function useDraft(token: string, version: number | null, questionCodes: string[]) {
   const key = version === null ? null : `${DRAFT_PREFIX}${token}.${version}`;
   const [draft, setDraft] = useState<Record<string, DraftValue>>(() => {
-    const stored = readDraft(key);
+    const stored = migratePreviousDraft(token, version, key);
     const base: Record<string, DraftValue> = {};
     for (const code of questionCodes) {
       base[code] = stored[code] ?? { optionId: null, text: '' };
@@ -179,33 +227,27 @@ export function useDraft(token: string, version: number | null, questionCodes: s
   });
 
   useEffect(() => {
-    setDraft((prev) => {
-      const stored = readDraft(key);
-      const next = { ...prev };
-      let changed = false;
-      for (const code of questionCodes) {
-        if (!(code in next)) {
-          next[code] = stored[code] ?? { optionId: null, text: '' };
-          changed = true;
-        }
-      }
-      return changed ? next : prev;
-    });
+    const stored = migratePreviousDraft(token, version, key);
+    const next: Record<string, DraftValue> = {};
+    for (const code of questionCodes) {
+      next[code] = stored[code] ?? { optionId: null, text: '' };
+    }
+    setDraft(next);
     // Kode pertanyaan berubah setelah konteks server selesai dimuat.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, questionCodes.join('|')]);
 
-  const setOption = useCallback((code: string, optionId: string | null) => {
+  const setOption = useCallback((code: string, optionId: string | null, meta?: { questionType: string; optionLabel?: string; optionValue?: number | null }) => {
     setDraft((prev) => {
-      const next = { ...prev, [code]: { ...prev[code], optionId } };
+      const next = { ...prev, [code]: { ...prev[code], optionId, ...(meta ?? {}) } };
       if (key) writeJson(key, { ...readDraft(key), ...next });
       return next;
     });
   }, [key]);
 
-  const setText = useCallback((code: string, text: string) => {
+  const setText = useCallback((code: string, text: string, questionType?: string) => {
     setDraft((prev) => {
-      const next = { ...prev, [code]: { ...prev[code], text } };
+      const next = { ...prev, [code]: { ...prev[code], text, ...(questionType ? { questionType } : {}) } };
       if (key) writeJson(key, { ...readDraft(key), ...next });
       return next;
     });

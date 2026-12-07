@@ -453,6 +453,11 @@ test('CTF-24: panel rentang skala memakai select, label ujung, dan tidak menawar
   assert.equal([...html.matchAll(/maxLength="300"/g)].length, 2, 'kedua label ujung memakai batas label opsi');
   assert.match(html, /Label titik tengah dari versi sebelumnya tetap tampil ke responden\./);
   assert.doesNotMatch(html, /Sesuaikan ke rentang/, 'rentang standar tidak memerlukan tindakan normalisasi');
+  const zeroQuestion = { key: 'q0', options: Array.from({ length: 11 }, (_, index) => ({ key: `z${index}`, value: index, label: '' })) };
+  const zero = render(createElement(Panel, { question: zeroQuestion, questionIndex: 0, onRangeChange: () => undefined, onEndpointLabelChange: () => undefined, onNormalize: () => undefined }), '/creator/surveys/s_demo1/susun');
+  assert.notEqual(zero.indexOf('>0<'), -1, 'nilai awal 0 harus tampil di Select, tidak boleh diperlakukan falsy');
+  const one = render(createElement(Panel, { question, questionIndex: 0, onRangeChange: () => undefined, onEndpointLabelChange: () => undefined, onNormalize: () => undefined }), '/creator/surveys/s_demo1/susun');
+  assert.notEqual(one.indexOf('>1<'), -1, 'nilai awal 1 tetap tampil');
   const odd = render(createElement(Panel, { question: { key: 'q2', options: [{ key: 'a', value: 3, label: 'Rendah' }, { key: 'b', value: 7, label: 'Tinggi' }] }, questionIndex: 0, onRangeChange: () => undefined, onEndpointLabelChange: () => undefined, onNormalize: () => undefined }), '/creator/surveys/s_demo1/susun');
   assert.match(odd, /Rentang tidak standar/);
   assert.match(odd, /Sesuaikan ke rentang/);
