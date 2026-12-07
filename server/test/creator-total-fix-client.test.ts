@@ -770,9 +770,8 @@ test('SHARE-SIMPLE-02: undangan khusus berisi menampilkan tabel di bawah formuli
   assert.doesNotMatch(html, /Buat undangan baru|Lihat riwayat versi/);
   const createAt = html.indexOf('Buat kode undangan');
   const tableAt = html.indexOf('Daftar undangan khusus survei');
-  const noteAt = html.indexOf('Kode untuk mengisi tidak sama dengan ID peserta dalam berkas ekspor.');
   assert.ok(createAt >= 0 && tableAt > createAt, 'tabel undangan berada di bawah formulir');
-  assert.ok(noteAt > tableAt, 'catatan singkat berada di bawah tabel');
+  assert.equal(html.indexOf('Kode untuk mengisi tidak sama dengan ID peserta dalam berkas ekspor.'), -1, 'catatan teknis lama dihapus');
   assert.match(html, /Cari undangan…/);
   assert.match(html, /Baris per halaman/);
   assert.match(html, /UND-XI/);
@@ -888,6 +887,43 @@ test('CFB-04: drag kartu dan bagian mengangkat item serta menggeser kartu lain d
   assert.match(susun, /motion-safe:-translate-y-4|motion-safe:translate-y-4/);
   assert.match(susun, /transition-\[transform,box-shadow,border-color\]/);
   assert.match(susun, /Naikkan pertanyaan/);
+});
+
+test('CFB-06-11: Bagikan memakai ikon di kotak tautan dan menghapus aksi serta catatan lama', async (t) => {
+  const linkRow: PublicLink = { id: 'pl_cfb', survey_id: 's_cfb_share', version_id: 'v_cfb_share', token: '', url: '', label: 'Tautan umum', status: 'active', expires_at: null };
+  await hydrate(t.mock, {
+    surveys: [survey('s_cfb_share', { status: 'published', current_version_id: 'v_cfb_share' })],
+    versions: [version('v_cfb_share', 's_cfb_share', { status: 'published', published_at: '2026-11-03T03:00:00Z' })],
+    publicLinks: [linkRow],
+  });
+  const html = render(createElement(SharePage, { id: 's_cfb_share' }), '/creator/surveys/s_cfb_share/share');
+  assert.match(html, /aria-label="Salin tautan"/);
+  assert.match(html, /aria-label="Ganti tautan"/);
+  assert.equal((html.match(/size-11/g) ?? []).length >= 2, true, 'kedua aksi memakai target ikon 44px');
+  assert.doesNotMatch(html, /Buka sebagai responden/);
+  assert.doesNotMatch(html, /Ganti tautan hanya bila tautan lama bocor/);
+  assert.doesNotMatch(html, /Kode untuk mengisi tidak sama dengan ID peserta/);
+  const dataSource = source('src/screens/CreatorData.tsx');
+  assert.match(dataSource, /TooltipContent>\{label\}<\/TooltipContent>/, 'ikon memakai tooltip dengan nama yang sama');
+  assert.match(dataSource, /title="Ganti tautan umum\?"/, 'dialog konfirmasi ganti tautan tetap ada');
+});
+
+test('CFB-12-17: Hasil memakai ikon ekspor, kartu individual ringkas, banner awam, dan chip versi bertone', async (t) => {
+  await hydrateSusun(t.mock);
+  const chrome = render(createElement(SurveyWorkspaceChrome, { id: 's_demo1', activeTab: 'results' }), '/creator/surveys/s_demo1/results');
+  assert.match(chrome, /bg-success-soft text-success-text/);
+  assert.match(chrome, /bg-warning-soft text-analytic-text/);
+  assert.match(chrome, /bg-success-fill/);
+  assert.match(chrome, /bg-analytic-icon/);
+  const dataSource = source('src/screens/CreatorData.tsx');
+  assert.match(dataSource, /label=\{exportRequested \? 'CSV sudah diunduh' : 'Unduh CSV'\}/);
+  assert.match(dataSource, /label="Unduh kodebook"/);
+  assert.match(dataSource, /size="icon"/);
+  assert.match(dataSource, /Muat jawaban untuk melihat isian setiap responden satu per satu\./);
+  assert.match(dataSource, /Satu file untuk semua versi\. Nama responden tidak ikut diekspor\./);
+  assert.doesNotMatch(dataSource, /Teks bebas dan jawaban individual memerlukan izin terpisah; aktivitas ekspor tercatat/);
+  assert.doesNotMatch(dataSource, /Akses ini memerlukan izin membaca jawaban individual/);
+  assert.match(dataSource, /Izin baca individual diperlukan/, 'penjelasan izin tetap tampil saat akses tidak dimiliki');
 });
 
 test('CFB-05: chrome sticky memakai lebar dan padding yang sama dengan konten workspace', async (t) => {
