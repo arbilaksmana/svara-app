@@ -21,6 +21,7 @@ import { absoluteRespondentUrl, rememberPublicLinkToken } from '../lib/public-li
 import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
 import { StateLink } from '../lib/state';
 import { archiveSurvey, canManageAs, closeVersion, duplicateVersion, publishVersion, surveyNoticeOf, surveyProfileOf, useStore } from '../lib/store';
+import { SURVEY_FIELD_LIMIT } from '../lib/survey-field-limits';
 import { cn } from '../lib/utils';
 import type { QuestionType, SurveyVersion } from '../lib/types';
 
@@ -381,6 +382,7 @@ export function SurveyWorkspaceChrome({
               {onTitleChange ? (
                 <Input
                   value={effectiveDraft.title}
+                  maxLength={SURVEY_FIELD_LIMIT.title}
                   aria-label="Judul survei"
                   onChange={(event) => onTitleChange(event.target.value)}
                   className="h-10 border-transparent bg-transparent px-2 text-body font-bold shadow-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-body"

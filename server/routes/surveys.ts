@@ -36,6 +36,7 @@ import { summaryFor } from '../summary.ts';
 import { allocateQuestionCodes } from '../question-codes.ts';
 import { CONTINUABLE_CLOSE_REASONS, requirePublishableNotice } from './public.ts';
 import { encryptLinkToken } from '../link-token-crypto.ts';
+import { SURVEY_FIELD_LIMIT } from '../../src/lib/survey-field-limits.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
@@ -163,7 +164,7 @@ function stringOrNull(value: unknown, field: string, max = 2000): string | null 
 function surveyTitleInput(value: unknown): string {
   if (typeof value !== 'string') fail(422, 'validation_error', 'Judul survei wajib berupa teks.', { field: 'title' });
   const trimmed = value.trim();
-  if (trimmed.length > 200) fail(422, 'validation_error', 'Judul survei maksimal 200 karakter.', { field: 'title', max: 200 });
+  if (trimmed.length > SURVEY_FIELD_LIMIT.title) fail(422, 'validation_error', 'Judul survei maksimal 200 karakter.', { field: 'title', max: SURVEY_FIELD_LIMIT.title });
   return trimmed;
 }
 
@@ -262,16 +263,16 @@ function parseQuestions(raw: unknown): QuestionInput[] {
       );
     }
     const label = typeof row.label === 'string' ? row.label.trim() : '';
-    if (label.length > 1000) fail(422, 'validation_error', `Label pertanyaan ${index + 1} maksimal 1000 karakter.`);
+    if (label.length > SURVEY_FIELD_LIMIT.questionLabel) fail(422, 'validation_error', `Label pertanyaan ${index + 1} maksimal 1000 karakter.`);
     const section = typeof row.section === 'string' ? row.section.trim() : 'Bagian 1';
-    if (section.length > 200) fail(422, 'validation_error', `Bagian pertanyaan ${index + 1} maksimal 200 karakter.`);
+    if (section.length > SURVEY_FIELD_LIMIT.section) fail(422, 'validation_error', `Bagian pertanyaan ${index + 1} maksimal 200 karakter.`);
     const optionsRaw = Array.isArray(row.options) ? row.options : [];
     if (optionsRaw.length > 50) fail(422, 'validation_error', `Pertanyaan ${code} maksimal memiliki 50 opsi.`);
     const options: OptionInput[] = optionsRaw.map((option, optionIndex) => {
       if (!option || typeof option !== 'object') fail(422, 'validation_error', `Opsi pada pertanyaan ${code} tidak valid.`);
       const opt = option as Record<string, unknown>;
       const optionLabel = typeof opt.label === 'string' ? opt.label.trim() : '';
-      if (optionLabel.length > 300) fail(422, 'validation_error', `Label opsi pada pertanyaan ${code} maksimal 300 karakter.`);
+      if (optionLabel.length > SURVEY_FIELD_LIMIT.optionLabel) fail(422, 'validation_error', `Label opsi pada pertanyaan ${code} maksimal 300 karakter.`);
       let value = optionIndex + 1;
       if (opt.value !== null && opt.value !== undefined && opt.value !== '') {
         const parsed = typeof opt.value === 'number' ? opt.value : typeof opt.value === 'string' ? Number(opt.value) : Number.NaN;
@@ -286,7 +287,7 @@ function parseQuestions(raw: unknown): QuestionInput[] {
       required: asBoolean(row.required, false),
       section,
       label,
-      hint: stringOrNull(row.hint, 'hint', 1000),
+      hint: stringOrNull(row.hint, 'hint', SURVEY_FIELD_LIMIT.hint),
       group_code: stringOrNull(row.group_code, 'group_code', 120),
       dimension_code: stringOrNull(row.dimension_code, 'dimension_code', 120),
       direction: stringOrNull(row.direction, 'direction', 20),
@@ -604,9 +605,9 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
     const survey = await requireManageSurvey(req.account, req.params.id);
     const title = surveyTitleInput(req.body?.title ?? '');
-    const purpose = asString(req.body?.purpose ?? '', 'purpose', 2000);
-    const objectLabel = asString(req.body?.object_label ?? '', 'object_label', 200);
-    const instructions = asString(req.body?.instructions ?? '', 'instructions', 2000);
+    const purpose = asString(req.body?.purpose ?? '', 'purpose', SURVEY_FIELD_LIMIT.purpose);
+    const objectLabel = asString(req.body?.object_label ?? '', 'object_label', SURVEY_FIELD_LIMIT.objectLabel);
+    const instructions = asString(req.body?.instructions ?? '', 'instructions', SURVEY_FIELD_LIMIT.instructions);
     const questions = parseQuestions(req.body?.questions ?? []);
     const baseUpdatedAt = typeof req.body?.base_updated_at === 'string' ? req.body.base_updated_at : null;
     if (!rateLimit({ key: `survey-save:${req.account.id}`, limit: 600, windowMs: 60 * 1000 })) {

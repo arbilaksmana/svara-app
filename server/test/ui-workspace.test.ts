@@ -8,6 +8,7 @@ import { CreatorListPage, surveyNeverPublished } from '../../src/screens/Creator
 import { draftProblems, PreviewCanvas } from '../../src/screens/creator-workspace.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
 import { deleteFocusTarget, nonSequentialOptionValues, OptionSequenceNotice, payloadFor as susunPayloadFor, sectionNameConflict, SusunPage, typeChangeDropsOptions, unusedSectionKey, versionChipsFor, withPositionalValues, withQuestionType } from '../../src/screens/CreatorSusun.tsx';
+import * as SusunModule from '../../src/screens/CreatorSusun.tsx';
 import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
@@ -15,7 +16,7 @@ import { DataTable } from '../../src/components/data-table.tsx';
 import { TooltipProvider } from '../../src/components/ui/tooltip.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import * as store from '../../src/lib/store.ts';
-import type { BootstrapData, DataRequest } from '../../src/lib/api.ts';
+import { ApiError, type BootstrapData, type DataRequest } from '../../src/lib/api.ts';
 import type { AccessGrant, Account, OrgAuditRow, OrgInvitation, OrgMember, OrgProfile, PublicLink, Survey, SurveyVersion } from '../../src/lib/types.ts';
 import { safeLoginNext } from '../../src/lib/routes.ts';
 import { countDirtyGrantDrafts, mergeGrantDrafts, newGrantScopeProblem, serverGrantPermissions } from '../../src/lib/grant-drafts.ts';
@@ -98,6 +99,20 @@ function row(html: string, text: string): string {
   const match = [...html.matchAll(/<(tr|li)\b[^>]*>[\s\S]*?<\/\1>/g)].find(([markup]) => markup.includes(text));
   assert.ok(match, `Baris dengan ${text} harus dirender`);
   return match[0];
+}
+
+/** Semua tag input/textarea yang memakai aria-label persis sama. */
+function inputTags(html: string, ariaLabel: string): string[] {
+  const needle = `aria-label="${ariaLabel}"`;
+  const tags: string[] = [];
+  let position = html.indexOf(needle);
+  while (position >= 0) {
+    const start = html.lastIndexOf('<', position);
+    const end = html.indexOf('>', position);
+    if (start >= 0 && end > start) tags.push(html.slice(start, end + 1));
+    position = html.indexOf(needle, position + needle.length);
+  }
+  return tags;
 }
 
 const ISO_DATE = /\d{4}-\d{2}-\d{2}/;
@@ -698,6 +713,41 @@ test('SUSUN-PUBLISH-01: pemeriksaan sebelum terbit menolak metadata kosong, item
     draftProblems({ ...base, questions: [base.questions[0], { ...base.questions[0], key: 'q2' }] }).includes('Kode item duplikat: Q1.'),
     'kode duplikat tetap ditolak sebelum dialog terbit memanggil server',
   );
+});
+
+test('GAP-2A: isian Susun dan judul chrome memakai maxLength sesuai batas server', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [{ ...susunFixture.survey, owner_id: OWNER.id }],
+    versions: susunFixture.versions.map((item) => ({ ...item, question_ids: [...item.question_ids] })),
+    questions: susunFixture.questions.map((item) => ({ ...item, option_ids: [...item.option_ids] })),
+    options: susunFixture.options.map((item) => ({ ...item })),
+  });
+  const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
+  const expectations: Array<[string, number, number]> = [
+    ['Judul survei', 200, 2],
+    ['Tujuan survei', 2000, 1],
+    ['Petunjuk pengisian', 2000, 1],
+    ['Nama bagian 1', 200, 1],
+    ['Label pertanyaan 1', 1000, 1],
+    ['Petunjuk pertanyaan 1', 1000, 1],
+    ['Label opsi 1 pertanyaan 1', 300, 1],
+  ];
+  for (const [label, max, minimum] of expectations) {
+    const tags = inputTags(html, label);
+    assert.ok(tags.length >= minimum, `${label}: hanya ${tags.length} kontrol dirender`);
+    for (const tag of tags) assert.ok(tag.includes(`maxLength="${max}"`), `${label}: ${tag}`);
+  }
+});
+
+test('GAP-2B: galat 422 autosave menyebut isian dan batas dari details server', () => {
+  const helper = (SusunModule as unknown as Record<string, unknown>).saveErrorMessage;
+  assert.equal(typeof helper, 'function', 'helper pesan galat autosave harus tersedia');
+  const message = (helper as (error: unknown) => string)(new ApiError(422, {
+    code: 'validation_error',
+    error: 'purpose terlalu panjang.',
+    details: { field: 'purpose', max: 2000 },
+  }));
+  assert.equal(message, 'Tujuan survei maksimal 2000 karakter.');
 });
 
 test('SUSUN-CHIP-01: chip versi hanya memasangkan Terbit vN dan Draf vN+1 yang benar-benar ada', () => {
