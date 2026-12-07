@@ -247,14 +247,14 @@ async function respondentInstrumentDiff(previousVersionId: string, latestVersion
   const beforeByCode = new Map(previous.questions.map((question) => [question.code, question]));
   const changed: string[] = [];
   const added: string[] = [];
+  const beforeImages = await imagesForVersion(previousVersionId);
+  const latestImages = await imagesForVersion(latestVersionId);
   for (const question of latest.questions) {
     const before = beforeByCode.get(question.code);
     if (!before) {
       added.push(question.code);
       continue;
     }
-    const beforeImages = await imagesForVersion(previousVersionId);
-  const latestImages = await imagesForVersion(latestVersionId);
     const beforeSignature = respondentQuestionSignature(before, previous.optionsByQuestion.get(before.id) ?? [], beforeImages);
     const latestSignature = respondentQuestionSignature(question, latest.optionsByQuestion.get(question.id) ?? [], latestImages);
     if (beforeSignature !== latestSignature) changed.push(question.code);
@@ -580,6 +580,7 @@ function publicPayload(context: PublicContext, includeQuestions = false) {
     consent_version: consentVersionToken(context.version.id),
     questions: includeQuestions ? context.questions : [],
     options: includeQuestions ? context.options : [],
+    images: includeQuestions ? context.images : [],
     profile: {
       ...context.profile,
       cross_border_transfer:

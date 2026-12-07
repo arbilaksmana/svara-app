@@ -3,6 +3,7 @@
 import type { ReactNode } from 'react';
 import { Radio } from './ui/radio';
 import { cn } from '../lib/utils';
+import { RichText } from './RichText';
 
 export type SurveyQuestionType = 'likert' | 'short_text' | 'single_choice';
 
@@ -62,7 +63,7 @@ export function QuestionHeading({ order, label, required }: { order: number; lab
 
 export function QuestionHint({ hint, className }: { hint: string | null | undefined; className?: string }) {
   if (!hint?.trim()) return null;
-  return <p className={cn('mt-1 wrap-break-word text-caption text-ink-muted', className)}>{hint}</p>;
+  return <RichText value={hint} className={cn('mt-1 text-caption text-ink-muted', className)} />;
 }
 
 /** Kepala bagian yang sama untuk pratinjau dan formulir responden. Hitungan item hanya milik kanvas creator. */

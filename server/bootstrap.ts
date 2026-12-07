@@ -60,6 +60,7 @@ interface QuestionRow {
   type: string;
   required: number;
   section: string;
+  section_key: string;
   label: string;
   hint: string | null;
   group_code: string | null;
@@ -190,6 +191,7 @@ export interface BootstrapPayload {
   versions: unknown[];
   questions: unknown[];
   options: unknown[];
+  images: unknown[];
   invitations: unknown[];
   publicLinks: unknown[];
   assignments: unknown[];
@@ -227,6 +229,7 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
       versions: [],
       questions: [],
       options: [],
+      images: [],
       invitations: [],
       publicLinks: [],
       assignments: [],
@@ -263,6 +266,13 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
     ? await all<OptionRow>(
         `SELECT * FROM question_options WHERE question_id IN (${placeholders(questionIds)}) ORDER BY question_id, ord`,
         ...questionIds,
+      )
+    : [];
+  const images = versionIds.length
+    ? await all<Record<string, unknown>>(
+        `SELECT id, survey_id, version_id, owner_type, owner_key, mime_type, size_bytes, width, height, alt_text, sha256
+           FROM survey_images WHERE version_id IN (${placeholders(versionIds)}) ORDER BY version_id, owner_type, owner_key`,
+        ...versionIds,
       )
     : [];
 
@@ -412,6 +422,7 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
       option_ids: questionOptionIds.get(row.id) ?? [],
     })),
     options: options.map((row) => ({ ...row, order: row.ord })),
+    images,
     invitations,
     publicLinks,
     assignments,

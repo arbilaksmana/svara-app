@@ -43,6 +43,8 @@ import { useToast } from '../components/Toast';
 import { GuardianEvidenceSummary } from '../components/GuardianEvidence';
 import { formatBytes, formatWIB } from '../lib/summary';
 import { QuestionChoiceOptions, QuestionHeading, QuestionHint, SurveySectionHeader, groupQuestionsBySection } from '../components/survey-render';
+import { RichText } from '../components/RichText';
+import { SurveyImageFigure } from '../components/SurveyImage';
 import { RECEIPT_STATUS_LABEL } from '../lib/labels';
 import {
   attemptGateNeeded,
@@ -77,6 +79,7 @@ import {
   submitResponse,
   type AnswerPayload,
   type ConsentPayload,
+  publicSurveyImageUrl,
   type PublicContextData,
   type ReceiptData,
 } from '../lib/api';
@@ -514,7 +517,7 @@ export function RespondentIntroPreview({
     <div className="flex flex-col gap-5 sm:gap-6">
       <section aria-label="Kartu pengantar" className="rounded-2xl border border-action-subtle bg-linear-to-br from-action-soft via-n0 to-n0 p-5 sm:p-8">
         <p className="wrap-break-word text-h2 font-bold text-ink">{title}</p>
-        {purpose.trim() && <p className="mt-3 max-w-[58ch] wrap-break-word text-body text-ink-muted">{purpose}</p>}
+        {purpose.trim() && <RichText value={purpose} className="mt-3 max-w-[58ch] text-body text-ink-muted" />}
         <dl className="mt-5 grid gap-x-6 gap-y-4 border-t border-action-subtle pt-4 text-body-sm sm:grid-cols-2">
           {organizer && (
             <div className="min-w-0">
@@ -636,7 +639,7 @@ export function IntroView({
       <div className="flex flex-col gap-5 sm:gap-6">
         <section aria-labelledby="survey-intro-title" className="rounded-2xl border border-action-subtle bg-linear-to-br from-action-soft via-n0 to-n0 p-5 sm:p-8">
           <h1 id="survey-intro-title" className="wrap-break-word text-h1 font-bold text-ink">{survey.title}</h1>
-          {survey.purpose.trim() && <p className="mt-3 max-w-[58ch] wrap-break-word text-body text-ink-muted">{survey.purpose}</p>}
+          {survey.purpose.trim() && <RichText value={survey.purpose} className="mt-3 max-w-[58ch] text-body text-ink-muted" />}
           <dl className="mt-5 grid gap-x-6 gap-y-4 border-t border-action-subtle pt-4 text-body-sm sm:grid-cols-2">
             {organizer && (
               <div className="min-w-0">
@@ -898,6 +901,8 @@ export function QuestionField({
   setText,
   highlightEmpty,
   options,
+  image,
+  imageSrc,
 }: {
   q: PublicContextData['questions'][number];
   token: string;
@@ -906,6 +911,8 @@ export function QuestionField({
   setText: (code: string, text: string, questionType?: string) => void;
   highlightEmpty: boolean;
   options: Array<{ id: string; value: number | null; label: string }>;
+  image?: { width: number; height: number; alt_text: string | null };
+  imageSrc?: string;
 }) {
   const fieldsetRef = useRef<HTMLFieldSetElement>(null);
   const isChoice = q.type !== 'short_text';
@@ -919,6 +926,7 @@ export function QuestionField({
       <fieldset ref={fieldsetRef} className="min-w-0" aria-describedby={showError && isChoice ? `err-${q.id}` : undefined}>
         <QuestionHeading order={q.order} label={q.label} required={q.required} />
         <QuestionHint hint={q.hint} className={isLikert ? 'mb-2' : 'mb-3'} />
+        {image && imageSrc ? <SurveyImageFigure image={image} src={imageSrc} className="mb-3 max-h-72 w-auto" /> : null}
         {isChoice ? (
           <div className={`flex flex-col ${isLikert ? 'gap-1' : 'gap-2'}`}>
             <QuestionChoiceOptions
@@ -1095,7 +1103,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
             </span>
             <div className="min-w-0">
               <h2 className="text-body font-bold text-ink">Petunjuk pengisian</h2>
-              <p className="mt-1 whitespace-pre-line wrap-break-word text-body-sm text-ink-muted">{survey.instructions.trim() || 'Jawab setiap pertanyaan sesuai petunjuk. Pertanyaan bertanda * wajib dijawab.'}</p>
+              <RichText value={survey.instructions.trim() || 'Jawab setiap pertanyaan sesuai petunjuk. Pertanyaan bertanda * wajib dijawab.'} className="mt-1 text-body-sm text-ink-muted" />
             </div>
           </div>
         </section>
@@ -1118,6 +1126,10 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
             {groupQuestionsBySection(items).map((section, sectionIndex) => (
               <section key={section.key} aria-label={section.name ? `Bagian ${sectionIndex + 1}: ${section.name}` : `Bagian ${sectionIndex + 1}`} className="flex flex-col gap-4 sm:gap-5">
                 <SurveySectionHeader index={sectionIndex + 1} name={section.name} />
+                {(() => {
+                  const image = ctx.images?.find((item) => item.owner_type === 'section' && item.owner_key === section.questions[0]?.section_key);
+                  return image ? <SurveyImageFigure image={image} src={publicSurveyImageUrl(token, image.id)} className="max-h-72 w-auto" /> : null;
+                })()}
                 {section.questions.map((q) => {
                   const updatedMark = surveyUpdatedAlert && surveyUpdatedMarks.changed.includes(q.code)
                     ? ' — Pertanyaan ini diperbarui'
@@ -1136,6 +1148,8 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                       setText={setText}
                       highlightEmpty={checked || effectiveState === 'validation'}
                       options={ctx.options.filter((option) => option.question_id === q.id).sort((a, b) => a.order - b.order)}
+                      image={ctx.images?.find((image) => image.owner_type === 'question' && image.owner_key === q.code)}
+                      imageSrc={(() => { const image = ctx.images?.find((item) => item.owner_type === 'question' && item.owner_key === q.code); return image ? publicSurveyImageUrl(token, image.id) : undefined; })()}
                     />
                   );
                 })}

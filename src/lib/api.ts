@@ -23,6 +23,7 @@ import type {
   Question,
   QuestionOption,
   Survey,
+  SurveyImage,
   SurveyNotice,
   SurveyProfile,
   SurveyVersion,
@@ -118,6 +119,7 @@ export interface BootstrapData {
   versions: SurveyVersion[];
   questions: Array<Question & { ord?: number }>;
   options: QuestionOption[];
+  images?: SurveyImage[];
   /** SEC-10: undangan tidak membawa token; token hanya ada pada respons penerbitan. */
   invitations: Array<Invitation & { token?: string | null; token_hash?: string }>;
   /** SEC-10: `token`/`url` kosong dan `token_hash` tidak dikirim; token hanya dari respons penerbitan. */
@@ -220,6 +222,7 @@ export interface SurveyDetail {
   survey: Survey;
   versions: SurveyVersion[];
   questions: Array<Question & { options: QuestionOption[] }>;
+  images?: SurveyImage[];
   profile: SurveyProfile;
 }
 
@@ -232,6 +235,7 @@ export interface QuestionPayload {
   type: Question['type'];
   required: boolean;
   section: string;
+  section_key?: string;
   label: string;
   hint: string | null;
   group_code: string | null;
@@ -342,6 +346,33 @@ export async function saveSettings(id: string, allowResults: boolean, allowIndiv
     method: 'PUT',
     body: { allowResults, allowIndividual, consent_required: consentRequired },
   });
+}
+
+export interface SurveyImageUploadInput {
+  owner_type: 'question' | 'section';
+  owner_key: string;
+  alt_text?: string | null;
+  file_base64: string;
+}
+
+export async function uploadSurveyImage(id: string, input: SurveyImageUploadInput): Promise<{ image_id: string; detail: SurveyDetail }> {
+  return call<{ image_id: string; detail: SurveyDetail }>(`/surveys/${encodeURIComponent(id)}/images`, { method: 'POST', body: input });
+}
+
+export async function updateSurveyImageAlt(id: string, imageId: string, altText: string | null): Promise<SurveyDetail> {
+  return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/images/${encodeURIComponent(imageId)}`, { method: 'PATCH', body: { alt_text: altText } });
+}
+
+export async function deleteSurveyImage(id: string, imageId: string): Promise<SurveyDetail> {
+  return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/images/${encodeURIComponent(imageId)}`, { method: 'DELETE' });
+}
+
+export function managerSurveyImageUrl(surveyId: string, imageId: string): string {
+  return `/api/v1/surveys/${encodeURIComponent(surveyId)}/images/${encodeURIComponent(imageId)}/file`;
+}
+
+export function publicSurveyImageUrl(token: string, imageId: string): string {
+  return `/api/v1/public/surveys/${encodeURIComponent(token)}/images/${encodeURIComponent(imageId)}`;
 }
 
 export interface SummaryOption {
@@ -672,6 +703,7 @@ export interface PublicContextData {
   consent_version: string;
   questions: Omit<Question, 'version_id'>[];
   options: QuestionOption[];
+  images?: SurveyImage[];
   profile: DeploymentProfile;
   notice: Notice;
   invitation: Pick<Invitation, 'code' | 'status'> | null;
