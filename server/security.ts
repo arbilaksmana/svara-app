@@ -23,6 +23,8 @@ export interface AccountRow {
 export interface AuthedRequest extends Request<Record<string, string>> {
   account?: AccountRow;
   actorId?: string;
+  /** Token sesi Better Auth mentah (tanpa tanda tangan cookie) untuk operasi yang harus mengecualikan sesi aktif. */
+  authSessionToken?: string;
 }
 
 export function sha256(value: string): string {
@@ -61,7 +63,7 @@ export function publicTokenShape(token: string): 'link' | 'invitation' | 'invita
 }
 
 /**
- * Perubahan status akun selain aktif→aktif mencabut semua sesi Better Auth akun itu.
+ * Perubahan status akun selain aktifâ†’aktif mencabut semua sesi Better Auth akun itu.
  * Panggil di transaksi yang sama dengan UPDATE status.
  */
 export async function revokeSessionsOnStatusChange(accountId: string, previous: string, next: string): Promise<void> {
@@ -116,6 +118,7 @@ export async function attachSession(req: AuthedRequest, _res: Response, next: Ne
       organization_id: user.organization_id ?? null,
     };
     req.actorId = user.id;
+    req.authSessionToken = result.session.token;
     next();
   } catch (error) {
     next(error);

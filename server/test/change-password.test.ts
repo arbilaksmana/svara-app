@@ -173,8 +173,8 @@ test('kegagalan COMMIT me-rollback hash baru dan pencabutan sesi (satu transaksi
     await run('ALTER TABLE audit_logs DROP CONSTRAINT audit_logs_account_id_fkey');
     await run('ALTER TABLE audit_logs ADD CONSTRAINT audit_logs_account_id_fkey FOREIGN KEY (account_id) REFERENCES accounts(id)');
   }
-  const account = await get<{ password_hash: string }>('SELECT password_hash FROM accounts WHERE id = ?', 'u_orgadmin');
-  assert.ok(account && (await verifyPassword(DEMO_PASSWORD, account.password_hash)), 'hash sandi harus di-rollback');
+  const account = await get<{ password: string }>("SELECT password FROM account WHERE provider_id = 'credential' AND user_id = ?", 'u_orgadmin');
+  assert.ok(account && (await verifyPassword(DEMO_PASSWORD, account.password)), 'hash sandi di tabel credential Better Auth harus di-rollback');
   assert.equal(await me(active.cookie), 200, 'sesi aktif tetap hidup setelah rollback');
   assert.equal(await me(other.cookie), 200, 'sesi lain tidak boleh terhapus oleh transaksi yang gagal');
   const stillValid = await login('orgadmin@svara.local', DEMO_PASSWORD);

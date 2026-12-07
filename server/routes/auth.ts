@@ -7,10 +7,12 @@ import {
   PASSWORD_MAX_LENGTH,
   rateLimitRefund,
   clientIp,
+  hashPassword,
   passwordPolicyError,
   rateLimit,
   requireAuth,
   secureCookie,
+  verifyPassword,
 } from '../security.ts';
 import { buildBootstrap } from '../bootstrap.ts';
 import { ApiError, newId, sendError } from '../http.ts';
@@ -276,15 +278,37 @@ authRouter.post('/auth/change-password', requireAuth, async (req: AuthedRequest,
     if (!newPassword || newPassword.length > PASSWORD_MAX_LENGTH) throw new ApiError(422, 'validation_error', 'Kata sandi baru wajib diisi.');
     const passwordError = passwordPolicyError(newPassword);
     if (passwordError) throw new ApiError(422, 'weak_password', passwordError);
-    const result = await auth.api.changePassword({
-      body: { currentPassword, newPassword, revokeOtherSessions: true },
-      headers: headersForAuth(req),
-      returnHeaders: true,
-    });
-    copySetCookies(req, res, result.headers);
     const account = req.account;
     if (!account) throw new ApiError(401, 'unauthenticated', 'Sesi tidak ditemukan.');
-    await auditAuth(account.id, 'Ganti kata sandi', 'berhasil', account.id);
+    // Batas per akun+IP diverifikasi sebelum scrypt agar brute-force sandi lama tidak menjadi oracle waktu.
+    if (!rateLimit({ key: `change:${clientIp(req)}:${account.id}`, limit: 8, windowMs: 15 * 60 * 1000 })) {
+      throw new ApiError(429, 'rate_limited', 'Terlalu banyak percobaan ganti kata sandi. Coba lagi beberapa menit lagi.');
+    }
+    const credential = await get<{ password: string }>(
+      "SELECT password FROM account WHERE provider_id = 'credential' AND user_id = ?",
+      account.id,
+    );
+    if (!credential || !(await verifyPassword(currentPassword, credential.password))) {
+      throw new ApiError(403, 'invalid_current_password', 'Kata sandi saat ini tidak cocok.');
+    }
+    const newHash = await hashPassword(newPassword);
+    // Hash, pencabutan sesi lain, dan audit harus satu transaksi. Ini adalah alasan endpoint kompatibilitas
+    // menulis langsung ke skema Better Auth, bukan memanggil auth.api.changePassword yang menjalankan
+    // transaksi internal terpisah dari audit Svara.
+    await withTx(async () => {
+      const changed = await run(
+        "UPDATE account SET password = ?, updated_at = CURRENT_TIMESTAMP WHERE provider_id = 'credential' AND user_id = ?",
+        newHash,
+        account.id,
+      );
+      if (changed !== 1) throw new ApiError(409, 'credential_conflict', 'Kredensial akun berubah bersamaan. Muat ulang lalu coba lagi.');
+      if (req.authSessionToken) {
+        await run('DELETE FROM session WHERE user_id = ? AND token <> ?', account.id, req.authSessionToken);
+      } else {
+        await run('DELETE FROM session WHERE user_id = ?', account.id);
+      }
+      await auditAuth(account.id, 'Ganti kata sandi', 'berhasil', account.id);
+    });
     res.setHeader('Cache-Control', 'no-store');
     res.json({ data: { ok: true } });
   } catch (error) {
