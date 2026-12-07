@@ -58,7 +58,11 @@ export function betterAuthConfigurationProblem(env: NodeJS.ProcessEnv = process.
 function authSecret(): string {
   const configured = process.env.BETTER_AUTH_SECRET?.trim();
   if (configured) return configured;
-  if (process.env.NODE_ENV === 'production') throw new Error('BETTER_AUTH_SECRET wajib diisi di produksi.');
+  if (process.env.NODE_ENV === 'production') {
+    // Jangan bocor/memakai secret fallback produksi. Nilai acak per proses membuat impor modul tetap
+    // gagal-tertutup; server/index menolak start lebih awal lewat betterAuthConfigurationProblem.
+    return randomBytes(32).toString('hex');
+  }
   return DEV_SECRET;
 }
 
