@@ -485,3 +485,100 @@ test('CTF-18: istilah undangan dan penjelasan token memakai bahasa awam yang kon
   assert.match(html, /Terbitkan token baru dan hentikan tautan lama/);
   assert.doesNotMatch(html, /Tampilkan token|Cetak ulang memakai/);
 });
+
+/* 19 — hasil semua versi */
+test('CTF-19: mode Semua versi dipilih bawaan dan ringkasan gabungan menjelaskan perubahan per versi', () => {
+  const defaultSelection = member<(versions: Array<Pick<SurveyVersion, 'id' | 'status' | 'published_at'>>) => string>(CreatorDataModule, 'defaultResultsVersionSelection');
+  assert.equal(typeof defaultSelection, 'function', 'helper bawaan versi hasil harus tersedia');
+  const presence = member<(presentIn: number[]) => string>(CreatorDataModule, 'combinedPresenceLabel');
+  assert.equal(typeof presence, 'function', 'helper kehadiran lintas versi harus tersedia');
+  const changed = member<(item: { changed?: boolean; by_version?: Array<{ number: number }> }) => string | null>(CreatorDataModule, 'changedVersionsLabel');
+  assert.equal(typeof changed, 'function', 'helper penanda perubahan lintas versi harus tersedia');
+  const exportScope = member<(versionId: string, versionNumber?: number) => string>(CreatorDataModule, 'exportScopeLabel');
+  assert.equal(typeof exportScope, 'function', 'helper cakupan ekspor harus tersedia');
+  if (typeof defaultSelection === 'function') {
+    const v1 = { id: 'v1', status: 'closed' as const, published_at: '2026-11-01T00:00:00Z' };
+    const v2 = { id: 'v2', status: 'published' as const, published_at: '2026-11-03T00:00:00Z' };
+    const draft = { id: 'vd', status: 'draft' as const, published_at: null };
+    assert.equal(defaultSelection([v1, v2, draft]), 'all');
+    assert.equal(defaultSelection([v2, draft]), 'v2');
+  }
+  if (typeof presence === 'function') {
+    assert.equal(presence([1, 2]), 'Ada di v1–v2');
+    assert.equal(presence([2]), 'Sejak v2');
+    assert.equal(presence([1, 3]), 'Ada di v1, v3');
+  }
+  if (typeof changed === 'function') {
+    assert.equal(changed({ changed: true, by_version: [{ number: 2 }] }), 'Berubah di v2');
+    assert.equal(changed({ changed: false }), null);
+  }
+  if (typeof exportScope === 'function') {
+    assert.match(exportScope('all'), /Semua versi/);
+    assert.match(exportScope('all'), /kolom versi/i);
+    assert.equal(exportScope('v1', 1), 'Versi 1');
+  }
+  const dataSource = source('src/screens/CreatorData.tsx');
+  assert.match(dataSource, /version_number/);
+  assert.match(dataSource, /Semua versi/);
+});
+
+test('CTF-19: kartu ringkasan gabungan tidak menggabungkan opsi pertanyaan changed', () => {
+  const Card = member<(props: { item: unknown; index: number }) => ReactNode>(CreatorDataModule, 'CombinedSummaryItemCard');
+  assert.equal(typeof Card, 'function', 'kartu ringkasan lintas versi harus tersedia sebagai seam SSR');
+  if (typeof Card !== 'function') return;
+  const item = {
+    question_id: 'q1', code: 'Q1', section: 'Umum', label: 'Seberapa puas Anda?', type: 'single_choice', required: true,
+    answered: 18, skipped: 2, total: 20, options: [], free_text_count: 0,
+    present_in: [1, 2], changed: true,
+    by_version: [
+      { number: 1, answered: 10, skipped: 1, total: 11, options: [{ option_id: 'o1', label: 'Lama', value: 1, count: 10 }] },
+      { number: 2, answered: 8, skipped: 1, total: 9, options: [{ option_id: 'o2', label: 'Baru', value: 1, count: 8 }] },
+    ],
+  };
+  const html = render(createElement(Card, { item, index: 0 }), '/creator/surveys/s/results');
+  assert.match(html, /Berubah di v1, v2|Berubah di v2/);
+  assert.match(html, /Ada di v1–v2/);
+  assert.match(html, /v1: 10 terjawab/);
+  assert.match(html, /v2: 8 terjawab/);
+  assert.match(html, /Lama/);
+  assert.match(html, /Baru/);
+});
+
+/* 20 — teks siklus versi */
+test('CTF-20: teks siklus versi menjelaskan masa tenggang 24 jam dan penutupan seketika', () => {
+  const history = source('src/screens/CreatorData.tsx');
+  assert.match(history, /24 jam/);
+  assert.match(history, /pembukaan baru memakai versi terbaru/i);
+  assert.match(history, /menghentikan semua penerimaan seketika|semua penerimaan seketika/i);
+  const landing = source('src/screens/Landing.tsx');
+  assert.match(landing, /24 jam/);
+  assert.doesNotMatch(landing, /Formulir yang sudah terbuka tetap mengirim ke versinya\./);
+});
+
+/* 21 — submit versi yang digantikan */
+test('CTF-21: penolakan superseded menjelaskan survei diperbarui dan menawarkan buka ulang tautan', async () => {
+  const { ApiError } = await import('../../src/lib/api.ts');
+  const detector = member<(error: unknown) => boolean>(CreatorDataModule, 'unused');
+  void detector;
+  const respondent = await import('../../src/screens/Respondent.tsx');
+  const isSuperseded = member<(error: unknown) => boolean>(respondent, 'isSupersededSubmissionError');
+  assert.equal(typeof isSuperseded, 'function', 'helper deteksi superseded harus tersedia');
+  const messageFor = member<(error: unknown) => string | null>(respondent, 'supersededSubmissionMessage');
+  assert.equal(typeof messageFor, 'function', 'helper pesan superseded harus tersedia');
+  const withDetails = new ApiError(409, { code: 'submission_closed', error: 'Pengiriman ditutup.', details: { reason: 'superseded' } });
+  const topLevel = new ApiError(409, { code: 'submission_closed', error: 'Pengiriman ditutup.', reason: 'superseded' } as never);
+  if (typeof isSuperseded === 'function') {
+    assert.equal(isSuperseded(withDetails), true);
+    assert.equal(isSuperseded(topLevel), true);
+    assert.equal(isSuperseded(new ApiError(409, { code: 'submission_closed', error: 'ditutup' })), false);
+  }
+  if (typeof messageFor === 'function') {
+    const message = messageFor(withDetails);
+    assert.match(message ?? '', /sudah diperbarui/i);
+    assert.match(message ?? '', /versi terbaru/i);
+    assert.match(message ?? '', /buka ulang tautan/i);
+  }
+  const respondentSource = source('src/screens/Respondent.tsx');
+  assert.match(respondentSource, /Buka ulang tautan/);
+  assert.match(respondentSource, /ROUTES\.respondentIntro\(token\)/);
+});

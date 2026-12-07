@@ -27,10 +27,10 @@ import { CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorB
 import { useScreenState } from '../lib/state';
 import { surveyNeverPublished } from './CreatorCore';
 import { ROUTES } from '../lib/routes';
-import type { ConsentRequired, Invitation } from '../lib/types';
+import type { ConsentRequired, Invitation, SurveyVersion } from '../lib/types';
 import { findSurvey, versionsFor, questionsFor, publishedVersionFor } from '../lib/fixtures/surveys';
 import { formatInvitationExpiry, formatWIB } from '../lib/summary';
-import { getSummary, getResponses, downloadExport, printPublicLinkToken, ApiError, type VersionSummary, type IndividualResponse } from '../lib/api';
+import { getSummary, getResponses, downloadExport, printPublicLinkToken, ApiError, isAllVersionsSummary, type CombinedSummaryItem, type SummaryResult, type IndividualResponse } from '../lib/api';
 import { useToast } from '../components/Toast';
 import {
   allAssignments,
@@ -110,6 +110,100 @@ export function invitationEffectiveStatus(invitation: Pick<Invitation, 'status' 
 
 export function answerQuestionLabel(questionLabel: string | undefined, code: string): string {
   return questionLabel ?? code;
+}
+
+export function defaultResultsVersionSelection(versions: Array<Pick<SurveyVersion, 'id' | 'status' | 'published_at'>>): string {
+  const everPublished = versions.filter((version) => version.published_at !== null || version.status !== 'draft');
+  if (everPublished.length > 1) return 'all';
+  return versions.find((version) => version.status === 'published')?.id ?? everPublished[0]?.id ?? versions[0]?.id ?? '';
+}
+
+export function combinedPresenceLabel(presentIn: number[], latestNumber = Math.max(...presentIn, 0)): string {
+  const present = [...new Set(presentIn)].sort((a, b) => a - b);
+  if (present.length === 0) return 'Tidak ada di versi terbit';
+  const contiguous = present.every((number, index) => index === 0 || number === present[index - 1]! + 1);
+  const first = present[0]!;
+  const last = present[present.length - 1]!;
+  if (contiguous && first > 1 && last >= latestNumber) return `Sejak v${first}`;
+  if (contiguous && first === 1 && last === 1) return 'Ada di v1';
+  if (contiguous && first === 1 && present.length > 1) return `Ada di v1–v${last}`;
+  if (contiguous && first > 1) return `Ada di v${first}${last === first ? '' : `–v${last}`}`;
+  return `Ada di ${present.map((number) => `v${number}`).join(', ')}`;
+}
+
+export function changedVersionsLabel(item: { changed?: boolean; by_version?: Array<{ number: number }> }): string | null {
+  if (!item.changed) return null;
+  const numbers = item.by_version?.map((version) => version.number).filter((number) => Number.isFinite(number)) ?? [];
+  return numbers.length > 0 ? `Berubah di ${numbers.map((number) => `v${number}`).join(', ')}` : 'Berubah antarversi';
+}
+
+export function exportScopeLabel(versionId: string, versionNumber?: number): string {
+  if (versionId === 'all') return 'Semua versi · kolom versi disertakan';
+  return versionNumber ? `Versi ${versionNumber}` : 'Versi terpilih';
+}
+
+export function CombinedSummaryItemCard({ item, index, latestNumber }: { item: CombinedSummaryItem; index: number; latestNumber?: number }) {
+  const changedLabel = changedVersionsLabel(item);
+  return (
+    <CreatorCard className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          {sectionDisplayName(item.section) && <CreatorLabel>{sectionDisplayName(item.section)}</CreatorLabel>}
+          <p className="mt-1 text-body font-bold text-ink">{index + 1}. {item.label}</p>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <CreatorBadge tone="neutral">{combinedPresenceLabel(item.present_in, latestNumber)}</CreatorBadge>
+            {changedLabel && <CreatorBadge tone="warning">{changedLabel}</CreatorBadge>}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <CreatorBadge tone="neutral">Terjawab {item.answered}</CreatorBadge>
+          <CreatorBadge tone="neutral">Dilewati {item.skipped}</CreatorBadge>
+          <CreatorBadge tone="info">Total {item.total}</CreatorBadge>
+        </div>
+      </div>
+      <CreatorDivider />
+      {item.changed && item.by_version ? (
+        <div className="flex flex-col gap-3">
+          {item.by_version.map((version) => (
+            <section key={`${item.question_id}-v${version.number}`} className="rounded-lg border border-border p-3" aria-label={`v${version.number}`}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-body-sm font-bold text-ink">v{version.number}: {version.answered} terjawab · {version.total} total</p>
+              {version.label !== item.label && <p className="mt-1 text-body-sm text-ink-muted">{version.label}</p>}
+                <CreatorBadge tone="neutral">Dilewati {version.skipped}</CreatorBadge>
+              </div>
+              {version.type !== 'short_text' && (
+                <ul className="mt-2 flex flex-col">
+                  {version.options.map((option) => (
+                    <li key={option.option_id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-n200 py-2 last:border-0">
+                      <Code>{option.value ?? '—'}</Code>
+                      <span className="min-w-0 flex-1 text-body-sm text-ink">{option.label}</span>
+                      <span className="text-body-sm font-bold text-ink">{option.count}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          ))}
+          <p className="text-caption text-ink-muted">Opsi pertanyaan ini berubah antarversi, jadi jumlah pilihannya tidak digabung.</p>
+        </div>
+      ) : item.type === 'short_text' ? (
+        <p className="text-body-sm text-ink">{item.free_text_count > 0 ? `${item.free_text_count} isian teks dalam dataset gabungan.` : 'Belum ada jawaban'}</p>
+      ) : (
+        <ul className="flex flex-col">
+          {item.options.map((option) => (
+            <li key={option.option_id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-n200 py-2 last:border-0">
+              <Code>{option.value ?? '—'}</Code>
+              <span className="min-w-0 flex-1 text-body-sm text-ink">{option.label}</span>
+              <span className="text-body-sm font-bold text-ink">{option.count}</span>
+              <span className="w-12 text-right text-body-sm text-ink-muted">
+                {item.answered === 0 ? '—' : `${Math.round((option.count / item.answered) * 100)}%`}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </CreatorCard>
+  );
 }
 
 export function historyActionTone(action: 'close' | 'archive' | 'restore' | 'delete' | null): 'danger' | 'primary' {
@@ -537,13 +631,15 @@ export function ResultsPage({ id }: { id: string }) {
   const survey = admin?.surveys.find((entry) => entry.id === id);
   const versionList = versionsFor(id);
   const selectableVersions = versionList.filter((version) => version.status !== 'draft');
-  const fallbackVersion = publishedVersionFor(id)?.id ?? selectableVersions[0]?.id ?? '';
+  const everPublishedCount = selectableVersions.filter((version) => version.published_at !== null || version.status !== 'draft').length;
+  const fallbackVersion = defaultResultsVersionSelection(selectableVersions);
   const [versionId, setVersionId] = useState(fallbackVersion);
   useEffect(() => {
+    if (versionId === 'all' && everPublishedCount > 1) return;
     if (versionId && versionList.some((version) => version.id === versionId)) return;
     if (fallbackVersion) setVersionId(fallbackVersion);
-  }, [versionId, fallbackVersion, versionList]);
-  const [summary, setSummary] = useState<VersionSummary | null>(null);
+  }, [versionId, fallbackVersion, versionList, everPublishedCount]);
+  const [summary, setSummary] = useState<SummaryResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<Error | null>(null);
@@ -570,6 +666,11 @@ export function ResultsPage({ id }: { id: string }) {
       enableHiding: false,
       cell: ({ row }) => <span className="font-mono text-caption text-foreground">{row.original.id}</span>,
     },
+    ...(versionId === 'all' ? [{
+      accessorKey: 'version_number',
+      header: 'Versi',
+      cell: ({ row }: { row: { original: IndividualResponse } }) => `v${row.original.version_number ?? '?'}`,
+    } satisfies ColumnDef<IndividualResponse>] : []),
     {
       accessorKey: 'submitted_at',
       header: 'Dikirim',
@@ -750,6 +851,7 @@ export function ResultsPage({ id }: { id: string }) {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
+                    {everPublishedCount > 1 && <SelectItem value="all">Semua versi</SelectItem>}
                     {selectableVersions.map((v) => (
                       <SelectItem key={v.id} value={v.id}>Versi {v.number} · {STATUS_LABEL[v.status]}</SelectItem>
                     ))}
@@ -774,7 +876,10 @@ export function ResultsPage({ id }: { id: string }) {
             )}
           </CreatorCard>
 
-          {summary?.items.map((item, itemIndex) => (
+          {isAllVersionsSummary(summary) && summary.items.map((item, itemIndex) => (
+            <CombinedSummaryItemCard key={`${item.question_id}-${item.present_in.join('-')}`} item={item} index={itemIndex} latestNumber={Math.max(...summary.versions.map((version) => version.number), 0)} />
+          ))}
+          {summary && !isAllVersionsSummary(summary) && summary.items.map((item, itemIndex) => (
             <CreatorCard key={item.question_id} className="flex flex-col gap-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
@@ -868,7 +973,7 @@ export function ResultsPage({ id }: { id: string }) {
                     emptyMessage="Belum ada jawaban individual."
                     compact
                     filterPlaceholder="Cari respons…"
-                    filterText={(response) => `${response.id} ${response.collection_mode} ${response.answers.map((answer) => answer.question_code).join(' ')}`}
+                    filterText={(response) => `${response.id} v${response.version_number ?? ''} ${response.collection_mode} ${response.answers.map((answer) => answer.question_code).join(' ')}`}
                   />
                 </TooltipProvider>
                 <ResponsesPaginationControl shown={responses.length} total={responsesTotal ?? responses.length} busy={responsesBusy} onLoadMore={loadMoreResponses} />
@@ -892,9 +997,12 @@ export function ResultsPage({ id }: { id: string }) {
               </CreatorBanner>
             ) : (
               <CreatorBanner tone="info" title="Ekspor diizinkan">
-                CSV UTF-8 per versi dan kodebook. Nama tidak masuk ekspor standar; token tidak pernah diekspor.
+                CSV UTF-8 {versionId === 'all' ? 'gabungan semua versi dengan kolom versi' : 'per versi'} dan kodebook. Nama tidak masuk ekspor standar; token tidak pernah diekspor.
               </CreatorBanner>
             )}
+            <p className="text-body-sm text-ink">
+              Cakupan ekspor: <strong>{exportScopeLabel(versionId, selectableVersions.find((version) => version.id === versionId)?.number)}</strong>
+            </p>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field id="ekspor-penerima" label="Penerima data" hint="Untuk siapa ekspor ini dibuat. Wajib sebelum mengunduh CSV per-responden." required error={exportErrors.recipient}>
                 {(aria) => <UiInput {...aria} maxLength={200} value={exportRecipient} onChange={(e) => { setExportRecipient(e.target.value); setExportErrors((current) => ({ ...current, recipient: undefined })); }} />}
@@ -933,7 +1041,7 @@ export function ResultsPage({ id }: { id: string }) {
                     .finally(() => setBusy(false));
                 }}
               >
-                {exportRequested ? 'CSV sudah diunduh' : 'Unduh CSV'}
+                {exportRequested ? 'CSV sudah diunduh' : versionId === 'all' ? 'Unduh CSV semua versi' : 'Unduh CSV'}
               </CreatorButton>
               <CreatorButton
                 variant="secondary"
@@ -954,7 +1062,7 @@ export function ResultsPage({ id }: { id: string }) {
                     .finally(() => setBusy(false));
                 }}
               >
-                Unduh kodebook
+                {versionId === 'all' ? 'Unduh kodebook semua versi' : 'Unduh kodebook'}
               </CreatorButton>
             </div>
             <p className="text-caption text-ink-muted">
@@ -983,7 +1091,7 @@ export function ResultsPage({ id }: { id: string }) {
                 <h3 className="text-body-sm font-bold text-foreground">Jawaban per item</h3>
                 <dl className="flex flex-col gap-2">
                   {selectedResponse.answers.map((answer, answerIndex) => {
-                    const resultQuestion = questionsFor(versionId).find((question) => question.code === answer.question_code);
+                    const resultQuestion = questionsFor(selectedResponse.version_id ?? versionId).find((question) => question.code === answer.question_code);
                     return (
                     <div key={`${selectedResponse.id}-${answer.question_code}`} className="rounded-md border border-border p-3">
                       <dt className="text-caption font-bold text-foreground">{answerIndex + 1}. {answerQuestionLabel(resultQuestion?.label, answer.question_code)}</dt>
@@ -1240,15 +1348,16 @@ export function HistoryPage({ id }: { id: string }) {
             <CreatorSectionTitle>Aturan siklus hidup</CreatorSectionTitle>
             <ul className="flex list-inside list-disc flex-col gap-2 text-body-sm text-ink">
               <li>Draf ke terbit menghasilkan snapshot tetap beserta tautan yang mengarah ke versi itu.</li>
-              <li>Formulir A yang sedang dibuka tetap mengirim ke A selama penerimaan A masih terbuka.</li>
-              <li>Penutupan menghentikan kiriman baru dan merekam waktu penutupan.</li>
+              <li>Saat versi baru terbit, formulir versi lama yang sudah dibuka masih diterima selama 24 jam; jawabannya masuk ke versi lama.</li>
+              <li>Pembukaan baru memakai versi terbaru.</li>
+              <li>Menutup survei atau mengarsipkannya menghentikan semua penerimaan seketika.</li>
               <li>Pengarsipan mengatur visibilitas pengelolaan tanpa menghapus riwayat.</li>
               <li>Salin survei tidak membawa respons, undangan, izin khusus, atau bukti persetujuan.</li>
             </ul>
             <CreatorPanel className="mt-2">
-              <p className="text-body-sm font-bold text-ink">Versi yang sedang dibuka responden tidak berpindah otomatis</p>
+              <p className="text-body-sm font-bold text-ink">Formulir lama yang sudah terbuka punya masa tenggang 24 jam</p>
               <p className="mt-1 text-body-sm text-ink-muted">
-                Saat versi baru diterbitkan, formulir yang sudah terbuka pada versi lama tetap mengirim ke versi tersebut selama penerimaannya masih terbuka.
+                Saat versi baru terbit, formulir versi lama yang sudah dibuka masih bisa dikirim selama 24 jam dan jawabannya masuk ke versi lama. Pembukaan baru memakai versi terbaru; menutup survei menghentikan semua penerimaan seketika.
               </p>
             </CreatorPanel>
           </CreatorCard>

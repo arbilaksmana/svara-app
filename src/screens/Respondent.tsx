@@ -207,6 +207,18 @@ const CONSENT_CODES = new Set([
   'consent_required', 'consent_context_mismatch', 'consent_already_used', 'consent_expired', 'guardian_evidence_required',
 ]);
 
+export function isSupersededSubmissionError(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.status !== 409 || error.code !== 'submission_closed') return false;
+  const details = error.details && typeof error.details === 'object' ? error.details as { reason?: unknown } : null;
+  return error.reason === 'superseded' || details?.reason === 'superseded';
+}
+
+export function supersededSubmissionMessage(error: unknown): string | null {
+  return isSupersededSubmissionError(error)
+    ? 'Survei ini sudah diperbarui, jadi jawaban dari versi lama tidak bisa dikirim. Buka ulang tautan untuk mengisi versi terbaru.'
+    : null;
+}
+
 /** UIX-07: hanya gangguan jaringan atau server sementara yang ditawari "Coba lagi"; status tautan final tidak. */
 function loadFailure(error: Error): LoadFailure {
   if (!(error instanceof ApiError) || error.status === 0 || error.status === 408 || error.status === 429 || error.status >= 500) {
@@ -1155,6 +1167,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
   const { draft } = useDraft(token, ctx?.version.number ?? null, items.map((q) => q.code));
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
+  const [submitSuperseded, setSubmitSuperseded] = useState(false);
   const [consent, setConsent] = useState<ConsentPayload | null>(initialConsent ?? null);
   const [consentReady, setConsentReady] = useState(initialConsent !== undefined);
   // Sama dengan formulir: gerbang hanya untuk kedatangan langsung dengan isian tertinggal.
@@ -1223,6 +1236,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
     }
     setSubmitting(true);
     setSubmitError(null);
+    setSubmitSuperseded(false);
     const answers = rows.flatMap(({ answer }) => answer ? [answer] : []);
     void submitResponse(token, key, consent.consent_id, answers)
       .then((receipt) => {
@@ -1231,12 +1245,15 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
         router.push(link(ROUTES.respondentReceipt(token)));
       })
       .catch((error: unknown) => {
-        let message =
+        const supersededMessage = supersededSubmissionMessage(error);
+        let message = supersededMessage ?? (
           error instanceof ApiError
             ? error.code === 'already_submitted'
               ? 'Undangan ini sudah digunakan untuk satu respons final.'
               : error.message
-            : 'Koneksi gagal. Jawaban Anda tetap tersimpan di perangkat ini; coba kirim ulang.';
+            : 'Koneksi gagal. Jawaban Anda tetap tersimpan di perangkat ini; coba kirim ulang.'
+        );
+        setSubmitSuperseded(supersededMessage !== null);
         if (error instanceof ApiError && error.code === 'required_items_missing' && error.details && typeof error.details === 'object' && 'fields' in error.details && Array.isArray(error.details.fields)) {
           const codes = error.details.fields.filter((code): code is string => typeof code === 'string');
           if (codes.length > 0) message = 'Kembali ke formulir dan lengkapi pertanyaan wajib berikut: ' + codes.join(', ') + '.';
@@ -1361,7 +1378,14 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
               <div className="px-5 pb-4 pt-5 sm:px-7 sm:pt-6">
                 <h2 id="review-submit-title" className="text-h3 font-bold text-ink">{retryOnly ? 'Pulihkan bukti pengiriman' : 'Pengiriman jawaban'}</h2>
                 <p id="review-submit-note" className="mt-1 text-body-sm text-ink-muted">{submissionNote}</p>
-                {submitError && <div className="mt-4"><Banner tone="danger" title="Pengiriman gagal">{submitError}</Banner></div>}
+                {submitError && (
+                  <div className="mt-4">
+                    <Banner tone="danger" title="Pengiriman gagal">
+                      <span>{submitError}</span>
+                      {submitSuperseded && <span className="ml-2 inline-block"><ActionLink to={ROUTES.respondentIntro(token)}>Buka ulang tautan</ActionLink></span>}
+                    </Banner>
+                  </div>
+                )}
               </div>
               <div className="flex flex-col gap-2 border-t border-n200 bg-n50 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-7">
                 {!retryOnly && (

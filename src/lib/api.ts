@@ -33,18 +33,21 @@ interface ApiErrorBody {
   error?: string;
   code?: string;
   details?: unknown;
+  reason?: string;
 }
 
 export class ApiError extends Error {
   status: number;
   code: string;
   details: unknown;
+  reason?: string;
 
   constructor(status: number, body: ApiErrorBody) {
     super(body.error ?? 'Permintaan tidak dapat diselesaikan.');
     this.status = status;
     this.code = body.code ?? `http_${status}`;
     this.details = body.details;
+    this.reason = body.reason;
   }
 }
 
@@ -366,9 +369,29 @@ export interface VersionSummary {
   items: SummaryItem[];
 }
 
-export async function getSummary(id: string, versionId?: string): Promise<VersionSummary> {
+export interface CombinedSummaryItem extends SummaryItem {
+  present_in: number[];
+  changed: boolean;
+  by_version?: Array<SummaryItem & { number: number }>;
+}
+
+export interface AllVersionsSummary {
+  scope: 'all';
+  survey_id: string;
+  total: number | null;
+  versions: Array<{ version_id: string; number: number; status: string; total: number | null }>;
+  items: CombinedSummaryItem[];
+}
+
+export type SummaryResult = VersionSummary | AllVersionsSummary;
+
+export function isAllVersionsSummary(summary: SummaryResult | null): summary is AllVersionsSummary {
+  return Boolean(summary && 'scope' in summary && summary.scope === 'all');
+}
+
+export async function getSummary(id: string, versionId?: string): Promise<SummaryResult> {
   const query = versionId ? `?version=${encodeURIComponent(versionId)}` : '';
-  return call<VersionSummary>(`/surveys/${encodeURIComponent(id)}/summary${query}`);
+  return call<SummaryResult>(`/surveys/${encodeURIComponent(id)}/summary${query}`);
 }
 
 export interface ResponseAnswer {
@@ -385,6 +408,8 @@ export interface IndividualResponse {
   submitted_at: string;
   collection_mode: string;
   identity_source: string;
+  version_id?: string;
+  version_number?: number;
   answers: ResponseAnswer[];
 }
 

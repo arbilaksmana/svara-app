@@ -47,7 +47,7 @@ const CAPABILITIES = [
   {
     title: 'Versi terkunci saat terbit',
     photo: '15% 60%',
-    detail: 'Publikasi membekukan konfigurasi. Formulir yang sudah terbuka tetap mengirim ke versinya.',
+    detail: 'Publikasi membekukan konfigurasi. Formulir yang sudah terbuka masih bisa dikirim sampai 24 jam setelah versi baru terbit.',
     Mock: VersionMock,
   },
   {
