@@ -231,6 +231,13 @@ test('akun suspended ditolak login dan sesi aktifnya tidak lagi dipercaya', asyn
   assert.equal((again.json as { code?: string }).code, 'invalid_credentials', 'penolakan suspended tidak membocorkan status akun');
 });
 
+test('endpoint native change-password dimatikan agar tidak melewati audit dan pencabutan sesi Svara', async () => {
+  const response = await request('/api/auth/change-password', {
+    body: { currentPassword: PASSWORD, newPassword: NEW_PASSWORD },
+  });
+  assert.equal(response.status, 404, response.text);
+});
+
 test('endpoint Better Auth mutasi tetap dilindungi x-svara-client', async () => {
   const missing = await request('/api/auth/sign-in/email', {
     body: { email: 'x@example.test', password: PASSWORD },

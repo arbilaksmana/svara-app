@@ -329,6 +329,12 @@ export const auth = betterAuth({
         body?: { email?: unknown };
         headers?: HeadersInit;
       };
+      if (ctx.path === '/change-password') {
+        throw APIError.from('NOT_FOUND', {
+          code: 'endpoint_disabled',
+          message: 'Endpoint tidak tersedia. Gunakan /api/v1/auth/change-password.',
+        });
+      }
       if (ctx.path === '/sign-up/email' || ctx.path === '/reset-password') {
         const body = ctx.body as {
           password?: unknown;

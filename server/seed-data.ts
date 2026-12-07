@@ -332,14 +332,14 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
     await run('UPDATE surveys SET current_version_id = ? WHERE id = ?', 'v_demo4_1', 's_demo4');
 
     const questions: Array<[string, string, string, number, string, boolean, string, string, string | null, string | null, string | null]> = [
-      ['q_ad01', 'v_demo1_1', 'AD01', 1, 'likert', true, 'Bagian 1 Â· Penerimaan', 'Alat bantu ini membantu saya menyelesaikan tugas yang diberikan.', null, null, 'adopsi'],
-      ['q_ts01', 'v_demo1_1', 'TS01', 2, 'likert', true, 'Bagian 1 Â· Penerimaan', 'Saya merasa terbebani ketika harus memakai beberapa fitur alat bantu tersebut.', null, null, 'beban'],
-      ['q_k02', 'v_demo1_1', 'K02', 3, 'short_text', false, 'Bagian 2 Â· Kendala', 'Ceritakan kendala yang Anda temui (opsional).', 'Jangan tuliskan nama atau data identitas lain.', null, null],
-      ['q_ad01_v2', 'v_demo1_2', 'AD01', 1, 'likert', true, 'Bagian 1 Â· Penerimaan', 'Alat bantu ini membantu saya menyelesaikan tugas yang diberikan.', 'Jawab berdasarkan pengalaman Anda memakai alat bantu tersebut.', null, 'adopsi'],
-      ['q_ts01_v2', 'v_demo1_2', 'TS01', 2, 'likert', true, 'Bagian 1 Â· Penerimaan', 'Saya merasa terbebani ketika harus memakai beberapa fitur alat bantu tersebut.', 'Pertimbangkan seluruh fitur alat bantu, bukan hanya satu fitur.', null, 'beban'],
-      ['q_p01', 'v_demo2_1', 'P01', 1, 'likert', true, 'Bagian 1 Â· Layanan', 'Proses peminjaman mudah saya ikuti.', null, null, 'proses'],
-      ['q_p02', 'v_demo2_1', 'P02', 2, 'likert', true, 'Bagian 1 Â· Layanan', 'Ruang baca nyaman digunakan.', null, null, 'fasilitas'],
-      ['q_k01', 'v_demo2_1', 'K01', 3, 'short_text', false, 'Bagian 2 Â· Komentar', 'Saran singkat untuk layanan (opsional).', 'Jangan tuliskan nama atau data identitas lain.', null, null],
+      ['q_ad01', 'v_demo1_1', 'AD01', 1, 'likert', true, 'Bagian 1 · Penerimaan', 'Alat bantu ini membantu saya menyelesaikan tugas yang diberikan.', null, null, 'adopsi'],
+      ['q_ts01', 'v_demo1_1', 'TS01', 2, 'likert', true, 'Bagian 1 · Penerimaan', 'Saya merasa terbebani ketika harus memakai beberapa fitur alat bantu tersebut.', null, null, 'beban'],
+      ['q_k02', 'v_demo1_1', 'K02', 3, 'short_text', false, 'Bagian 2 · Kendala', 'Ceritakan kendala yang Anda temui (opsional).', 'Jangan tuliskan nama atau data identitas lain.', null, null],
+      ['q_ad01_v2', 'v_demo1_2', 'AD01', 1, 'likert', true, 'Bagian 1 · Penerimaan', 'Alat bantu ini membantu saya menyelesaikan tugas yang diberikan.', 'Jawab berdasarkan pengalaman Anda memakai alat bantu tersebut.', null, 'adopsi'],
+      ['q_ts01_v2', 'v_demo1_2', 'TS01', 2, 'likert', true, 'Bagian 1 · Penerimaan', 'Saya merasa terbebani ketika harus memakai beberapa fitur alat bantu tersebut.', 'Pertimbangkan seluruh fitur alat bantu, bukan hanya satu fitur.', null, 'beban'],
+      ['q_p01', 'v_demo2_1', 'P01', 1, 'likert', true, 'Bagian 1 · Layanan', 'Proses peminjaman mudah saya ikuti.', null, null, 'proses'],
+      ['q_p02', 'v_demo2_1', 'P02', 2, 'likert', true, 'Bagian 1 · Layanan', 'Ruang baca nyaman digunakan.', null, null, 'fasilitas'],
+      ['q_k01', 'v_demo2_1', 'K01', 3, 'short_text', false, 'Bagian 2 · Komentar', 'Saran singkat untuk layanan (opsional).', 'Jangan tuliskan nama atau data identitas lain.', null, null],
       ['q_old01', 'v_demo4_1', 'L01', 1, 'likert', true, 'Bagian 1', 'Pernyataan pada versi lama yang sudah ditutup.', null, null, null],
     ];
     for (const [id, version, code, ord, type, required, section, label, hint, group, dimension] of questions) {
@@ -379,12 +379,12 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
 
     await run(
       `INSERT INTO assignments (id, survey_id, version_id, label, participant_ref) VALUES
-       ('a_demo01', 's_demo1', 'v_demo1_1', 'Kelas A Â· 01', 'lokal-01'),
-       ('a_demo02', 's_demo1', 'v_demo1_1', 'Kelas A Â· 02', 'lokal-02'),
-       ('a_demo03', 's_demo1', 'v_demo1_1', 'Kelas A Â· 03', 'lokal-03'),
-       ('a_demo04', 's_demo1', 'v_demo1_1', 'Kelas A Â· 04', 'lokal-04'),
-       ('a_demo05', 's_demo1', 'v_demo1_1', 'Kelas A Â· 05', 'lokal-05'),
-       ('a_demo06', 's_demo1', 'v_demo1_1', 'Kelas Uji Â· 06', 'lokal-06'),
+       ('a_demo01', 's_demo1', 'v_demo1_1', 'Kelas A · 01', 'lokal-01'),
+       ('a_demo02', 's_demo1', 'v_demo1_1', 'Kelas A · 02', 'lokal-02'),
+       ('a_demo03', 's_demo1', 'v_demo1_1', 'Kelas A · 03', 'lokal-03'),
+       ('a_demo04', 's_demo1', 'v_demo1_1', 'Kelas A · 04', 'lokal-04'),
+       ('a_demo05', 's_demo1', 'v_demo1_1', 'Kelas A · 05', 'lokal-05'),
+       ('a_demo06', 's_demo1', 'v_demo1_1', 'Kelas Uji · 06', 'lokal-06'),
        ('a_perpus01', 's_demo2', 'v_demo2_1', 'Penugasan perpustakaan 01', 'lokal-p01')`,
     );
 
@@ -418,8 +418,8 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
     }
 
     const links: Array<[string, string, string, string, string, string]> = [
-      ['pl_demo1', 's_demo1', 'v_demo1_1', 'pl_demoTautanUmum1A', 'Tautan umum Â· survei utama', 'active'],
-      ['pl_demo2', 's_demo2', 'v_demo2_1', 'pl_demoTautanPrps01', 'Tautan umum Â· perpustakaan', 'active'],
+      ['pl_demo1', 's_demo1', 'v_demo1_1', 'pl_demoTautanUmum1A', 'Tautan umum · survei utama', 'active'],
+      ['pl_demo2', 's_demo2', 'v_demo2_1', 'pl_demoTautanPrps01', 'Tautan umum · perpustakaan', 'active'],
     ];
     for (const [id, survey, version, token, label, status] of links) {
       await run(
@@ -497,7 +497,7 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
     await answer('r_demo04', 'AD01', 'q_ad01', 5);
     await answer('r_demo04', 'TS01', 'q_ts01', 1);
     await answer('r_demo04', 'K02', 'q_k02', null);
-    // PRD Â§7 fixture skoring AC08: AD01 = 2, 4, 4, 5, kosong. Item wajib tetap bisa kosong pada
+    // PRD §7 fixture skoring AC08: AD01 = 2, 4, 4, 5, kosong. Item wajib tetap bisa kosong pada
     // data final seed; validasi kirim hanya membatasi klien, bukan baris final yang sudah tersimpan.
     await answer('r_demo05', 'AD01', 'q_ad01', null);
     await answer('r_demo05', 'TS01', 'q_ts01', 4);
@@ -559,14 +559,14 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
     }
 
     const audit: Array<[string, string, string, string, string, string]> = [
-      ['log_01', 'u_creator_a', 'Publikasi versi', 's_demo1 Â· v1', 'berhasil', '2026-11-03T03:00:00Z'],
-      ['log_02', 'u_creator_a', 'Buat undangan', 's_demo1 Â· penugasan', 'berhasil', '2026-11-04T02:10:00Z'],
-      ['log_03', 'u_petugas', 'Baca jawaban individual', 's_demo1 Â· v1', 'berhasil', '2026-11-10T06:00:00Z'],
-      ['log_04', 'u_creator_b', 'Unduh hasil', 's_demo1 Â· v1', 'ditolak', '2026-11-10T06:05:00Z'],
-      ['log_05', 'u_creator_a', 'Cabut undangan', 's_demo1 Â· kode', 'berhasil', '2026-11-10T02:00:00Z'],
-      ['log_06', 'layanan-15', 'Ambil skema', 's_demo1 Â· v1', 'gagal', '2026-11-11T01:00:00Z'],
+      ['log_01', 'u_creator_a', 'Publikasi versi', 's_demo1 · v1', 'berhasil', '2026-11-03T03:00:00Z'],
+      ['log_02', 'u_creator_a', 'Buat undangan', 's_demo1 · penugasan', 'berhasil', '2026-11-04T02:10:00Z'],
+      ['log_03', 'u_petugas', 'Baca jawaban individual', 's_demo1 · v1', 'berhasil', '2026-11-10T06:00:00Z'],
+      ['log_04', 'u_creator_b', 'Unduh hasil', 's_demo1 · v1', 'ditolak', '2026-11-10T06:05:00Z'],
+      ['log_05', 'u_creator_a', 'Cabut undangan', 's_demo1 · kode', 'berhasil', '2026-11-10T02:00:00Z'],
+      ['log_06', 'layanan-15', 'Ambil skema', 's_demo1 · v1', 'gagal', '2026-11-11T01:00:00Z'],
       ['log_07', 'u_admin', 'Ubah peran akun', 'akun u_creator_b', 'berhasil', '2026-11-12T04:00:00Z'],
-      ['log_08', 'u_creator_a', 'Ekspor CSV', 's_demo1 Â· v1', 'berhasil', '2026-11-12T07:30:00Z'],
+      ['log_08', 'u_creator_a', 'Ekspor CSV', 's_demo1 · v1', 'berhasil', '2026-11-12T07:30:00Z'],
     ];
     for (const [id, actor, action, object, outcome, at] of audit) {
       await run(
