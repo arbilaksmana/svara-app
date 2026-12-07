@@ -518,7 +518,7 @@ test('AUDIT-H2-02: status efektif tautan lama menjelaskan remap dan penerbitan b
 
   const html = render(createElement(SharePage, { id: 's_linkstatus' }), '/creator/surveys/s_linkstatus/share');
   assert.match(html, /Diarahkan ke versi terbit terbaru/);
-  assert.match(html, /Cetak ulang memakai tautan versi terbaru\./);
+  assert.match(html, /Token baru memakai tautan versi terbaru; tautan lama berhenti\./);
 
   await hydrate(t.mock, {
     surveys: [survey('s_linkstatus', { status: 'closed', current_version_id: 'v_linkstatus_1' })],
