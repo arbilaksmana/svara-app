@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import type { ColumnDef } from '@tanstack/react-table';
 import { Copy } from 'runeicons-react/icons/Copy';
@@ -186,7 +186,7 @@ export function ResponsesPaginationControl({ shown, total, busy, onLoadMore }: {
 }
 
 export function SharePage({ id }: { id: string }) {
-  const { state, link } = useScreenState('creator-share');
+  const { state } = useScreenState('creator-share');
   const notify = useToast();
   const { revision, session } = useStore();
   void revision;
@@ -196,11 +196,18 @@ export function SharePage({ id }: { id: string }) {
   const hasPublishedVersion = Boolean(latestPublishedVersion);
   const canInvite = hasPublishedVersion && survey?.status !== 'closed' && survey?.status !== 'archived' && state !== 'closed';
   const [label, setLabel] = useState('');
+  const [labelError, setLabelError] = useState<string | null>(null);
+  const labelInputRef = useRef<HTMLInputElement | null>(null);
   const [expiresAt, setExpiresAt] = useState(() => localDateInputValue(30));
   const [busy, setBusy] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
   const [newInvite, setNewInvite] = useState<{ code: string; token: string } | null>(null);
+  const newInviteRef = useRef<HTMLDivElement | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<{ id: string; code: string } | null>(null);
+
+  useEffect(() => {
+    if (newInvite) newInviteRef.current?.focus();
+  }, [newInvite]);
 
   const links = allPublicLinks().filter((linkItem) => linkItem.survey_id === id);
   const invites = allInvitations().filter((invite) => invite.survey_id === id);
@@ -376,20 +383,6 @@ export function SharePage({ id }: { id: string }) {
           {state === 'expired' && <CreatorBanner tone="warning" title="Tautan kedaluwarsa">Tautan yang kedaluwarsa tidak menerima kiriman baru.</CreatorBanner>}
           {state === 'revoked' && <CreatorBanner tone="danger" title="Undangan dicabut">Kode yang dicabut tidak dapat dipakai lagi.</CreatorBanner>}
           {shareError && <CreatorBanner tone="danger" title="Tindakan gagal">{shareError}</CreatorBanner>}
-          {newInvite && (
-            <CreatorBanner tone="success" title={`Undangan ${newInvite.code} dibuat`}>
-              <div className="flex flex-wrap items-center gap-3">
-                <PlainLink to={ROUTES.respondentIntro(newInvite.token)} className="min-h-[44px] break-all">{absoluteRespondentUrl(newInvite.token)}</PlainLink>
-                <CreatorButton
-                  type="button"
-                  variant="secondary"
-                  onClick={() => void copyLink(absoluteRespondentUrl(newInvite.token), newInvite.token)}
-                >
-                  {copied === newInvite.token ? 'Tersalin' : 'Salin tautan'}
-                </CreatorButton>
-              </div>
-            </CreatorBanner>
-          )}
 
           <CreatorCard className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -426,7 +419,7 @@ export function SharePage({ id }: { id: string }) {
             </p>
           </CreatorCard>
 
-          <CreatorCard className="flex flex-col gap-3">
+          <CreatorCard className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <CreatorSectionTitle>Undangan khusus</CreatorSectionTitle>
               <CreatorBadge tone="neutral">{invites.length} kode</CreatorBadge>
@@ -434,59 +427,91 @@ export function SharePage({ id }: { id: string }) {
             <p className="max-w-[70ch] text-body-sm text-ink-muted">
               Pakai undangan khusus bila setiap peserta hanya boleh mengisi sekali. Tiap orang mendapat kode dan tautan berbeda.
             </p>
-            <CreatorDivider />
-            <TooltipProvider>
-              <DataTable
-                columns={invitationColumns}
-                data={invites}
-                caption="Daftar undangan khusus survei"
-                emptyMessage="Belum ada undangan khusus."
-                compact
-                filterPlaceholder="Cari undangan…"
-                filterText={(invite) => {
-                  const assignment = assignments.find((a) => a.id === invite.assignment_id);
-                  return `${invite.code} ${assignment?.label ?? ''} ${assignment?.participant_ref ?? ''}`;
-                }}
-              />
-            </TooltipProvider>
-            <p className="text-caption text-ink-muted">
-              Kode undangan yang dipakai untuk mengisi berbeda dari ID pseudonim yang diekspor. Hash token tidak ditampilkan.
-            </p>
-          </CreatorCard>
-
-          <CreatorCard className="flex flex-col gap-3">
-            <CreatorSectionTitle>Buat undangan baru</CreatorSectionTitle>
             {!hasPublishedVersion && (
               <p className="text-caption text-ink-muted">Terbitkan satu versi terlebih dahulu; undangan hanya dapat dibuat untuk versi terbit.</p>
             )}
             {hasPublishedVersion && !canInvite && (
               <p className="text-caption text-ink-muted">Survei sudah ditutup atau diarsipkan, sehingga undangan baru tidak dapat dibuat.</p>
             )}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field id="penugasan-baru" label="Label penugasan">
-                {(aria) => <UiInput {...aria} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Nama kelas atau kelompok" />}
+            <div className="grid gap-3 @2xl/main:grid-cols-[minmax(0,1fr)_minmax(10rem,14rem)_auto]">
+              <Field id="penugasan-baru" label="Label penugasan" error={labelError ?? undefined}>
+                {(aria) => (
+                  <UiInput
+                    ref={labelInputRef}
+                    {...aria}
+                    value={label}
+                    onChange={(e) => {
+                      setLabel(e.target.value);
+                      if (labelError) setLabelError(null);
+                    }}
+                    placeholder="Nama kelas atau kelompok"
+                  />
+                )}
               </Field>
               <Field id="kedaluwarsa-baru" label="Berlaku sampai" hint="Kode tidak berlaku setelah tanggal ini.">
                 {(aria) => <UiInput {...aria} type="date" min={localDateInputValue()} value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />}
               </Field>
+              <div className="@2xl/main:pt-7">
+                <CreatorButton className="w-full @2xl/main:w-auto" disabled={state === 'loading' || !canInvite || busy} loading={busy} onClick={() => {
+                  if (!label.trim()) {
+                    setLabelError('Isi label penugasan terlebih dahulu.');
+                    labelInputRef.current?.focus();
+                    return;
+                  }
+                  setLabelError(null);
+                  setBusy(true);
+                  setShareError(null);
+                  setNewInvite(null);
+                  void createInvitation(id, label.trim(), expiresAt)
+                    .then((created) => {
+                      setLabel('');
+                      setNewInvite(created);
+                      notify(`Undangan ${created.code} dibuat.`);
+                    })
+                    .catch((error: unknown) => setShareError(error instanceof Error ? error.message : 'Undangan gagal dibuat.'))
+                    .finally(() => setBusy(false));
+                }}>Buat kode undangan</CreatorButton>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-3">
-              <CreatorButton disabled={state === 'loading' || !canInvite || busy} loading={busy} onClick={() => {
-                if (!label.trim()) { notify('Isi label penugasan terlebih dahulu.', 'danger'); return; }
-                setBusy(true);
-                setShareError(null);
-                setNewInvite(null);
-                void createInvitation(id, label.trim(), expiresAt)
-                  .then((created) => {
-                    setLabel('');
-                    setNewInvite(created);
-                    notify(`Undangan ${created.code} dibuat.`);
-                  })
-                  .catch((error: unknown) => setShareError(error instanceof Error ? error.message : 'Undangan gagal dibuat.'))
-                  .finally(() => setBusy(false));
-              }}>Buat kode undangan</CreatorButton>
-              <CreatorActionLink to={link(ROUTES.creatorHistory(id))} variant="secondary">Lihat riwayat versi</CreatorActionLink>
-            </div>
+            {newInvite && (
+              <div ref={newInviteRef} tabIndex={-1} className="scroll-mt-24">
+                <CreatorBanner tone="success" title={`Undangan ${newInvite.code} dibuat`}>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <PlainLink to={ROUTES.respondentIntro(newInvite.token)} className="min-h-[44px] break-all">{absoluteRespondentUrl(newInvite.token)}</PlainLink>
+                    <CreatorButton
+                      type="button"
+                      variant="secondary"
+                      onClick={() => void copyLink(absoluteRespondentUrl(newInvite.token), newInvite.token)}
+                    >
+                      {copied === newInvite.token ? 'Tersalin' : 'Salin tautan'}
+                    </CreatorButton>
+                  </div>
+                </CreatorBanner>
+              </div>
+            )}
+            {invites.length > 0 ? (
+              <div className="flex flex-col gap-3 pt-2">
+                <TooltipProvider>
+                  <DataTable
+                    columns={invitationColumns}
+                    data={invites}
+                    caption="Daftar undangan khusus survei"
+                    emptyMessage="Belum ada undangan khusus."
+                    compact
+                    filterPlaceholder="Cari undangan…"
+                    filterText={(invite) => {
+                      const assignment = assignments.find((a) => a.id === invite.assignment_id);
+                      return `${invite.code} ${assignment?.label ?? ''} ${assignment?.participant_ref ?? ''}`;
+                    }}
+                  />
+                </TooltipProvider>
+                <p className="text-caption text-ink-muted">
+                  Kode untuk mengisi tidak sama dengan ID peserta dalam berkas ekspor.
+                </p>
+              </div>
+            ) : (
+              <p className="pt-2 text-body-sm text-ink-muted">Belum ada undangan khusus.</p>
+            )}
           </CreatorCard>
         </div>
       </StateView>

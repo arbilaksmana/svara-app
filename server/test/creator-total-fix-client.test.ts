@@ -724,6 +724,60 @@ test('ONE-LINK-01: Bagikan menampilkan satu Tautan umum dan Undangan khusus berb
   assert.match(dataSource, /Tautan umum yang lama langsung berhenti berlaku/);
 });
 
+test('SHARE-SIMPLE-01: undangan khusus kosong berada dalam satu kartu berisi formulir tanpa toolbar tabel', async (t) => {
+  const linkRow: PublicLink = {
+    id: 'pl_share_simple', survey_id: 's_share_simple', version_id: 'v_share_simple', token: '', url: '', label: 'Tautan umum', status: 'active', expires_at: null,
+  };
+  await hydrate(t.mock, {
+    surveys: [survey('s_share_simple', { status: 'published', current_version_id: 'v_share_simple' })],
+    versions: [version('v_share_simple', 's_share_simple', { status: 'published', published_at: '2026-11-03T03:00:00Z' })],
+    publicLinks: [linkRow],
+  });
+  const html = render(createElement(SharePage, { id: 's_share_simple' }), '/creator/surveys/s_share_simple/share');
+
+  assert.equal((html.match(/data-slot="card"/g) ?? []).length, 2, 'Bagikan hanya punya kartu Tautan umum dan satu kartu Undangan khusus');
+  assert.equal((html.match(/<h2[^>]*>Undangan khusus<\/h2>/g) ?? []).length, 1);
+  assert.doesNotMatch(html, /Buat undangan baru/);
+  assert.doesNotMatch(html, /Lihat riwayat versi/);
+
+  const titleAt = html.indexOf('Undangan khusus');
+  const labelAt = html.indexOf('Label penugasan');
+  const expiryAt = html.indexOf('Berlaku sampai');
+  const createAt = html.indexOf('Buat kode undangan');
+  const emptyAt = html.indexOf('Belum ada undangan khusus.');
+  assert.ok(titleAt >= 0 && labelAt > titleAt && expiryAt > labelAt && createAt > expiryAt && emptyAt > createAt,
+    'urutan dalam kartu harus judul, formulir, lalu keadaan daftar kosong');
+  assert.equal((html.match(/Kode tidak berlaku setelah tanggal ini\./g) ?? []).length, 1, 'hint tanggal hanya tampil sekali');
+  assert.doesNotMatch(html, /Cari undangan…|Baris per halaman|Halaman sebelumnya|Daftar undangan khusus survei|<table[\s>]/,
+    'toolbar, paginasi, dan tabel kosong tidak dirender saat belum ada undangan');
+  assert.doesNotMatch(html, /Kode untuk mengisi tidak sama dengan ID peserta dalam berkas ekspor\./,
+    'catatan teknis daftar tidak tampil saat daftar masih kosong');
+});
+
+test('SHARE-SIMPLE-02: undangan khusus berisi menampilkan tabel di bawah formulir dengan catatan singkat', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [survey('s_share_filled', { status: 'published', current_version_id: 'v_share_filled' })],
+    versions: [version('v_share_filled', 's_share_filled', { status: 'published', published_at: '2026-11-03T03:00:00Z' })],
+    assignments: [{ id: 'asg_share_filled', survey_id: 's_share_filled', version_id: 'v_share_filled', label: 'Kelas XI', participant_ref: 'P-01' }],
+    invitations: [{
+      id: 'inv_share_filled', assignment_id: 'asg_share_filled', survey_id: 's_share_filled', version_id: 'v_share_filled', code: 'UND-XI',
+      status: 'active', expires_at: null, used_at: null, revoked_at: null, token_hash: 'hash', token: 'tok_share_filled',
+    }],
+  });
+  const html = render(createElement(SharePage, { id: 's_share_filled' }), '/creator/surveys/s_share_filled/share');
+
+  assert.equal((html.match(/data-slot="card"/g) ?? []).length, 2, 'daftar tetap berada di kartu Undangan khusus, bukan kartu baru');
+  assert.doesNotMatch(html, /Buat undangan baru|Lihat riwayat versi/);
+  const createAt = html.indexOf('Buat kode undangan');
+  const tableAt = html.indexOf('Daftar undangan khusus survei');
+  const noteAt = html.indexOf('Kode untuk mengisi tidak sama dengan ID peserta dalam berkas ekspor.');
+  assert.ok(createAt >= 0 && tableAt > createAt, 'tabel undangan berada di bawah formulir');
+  assert.ok(noteAt > tableAt, 'catatan singkat berada di bawah tabel');
+  assert.match(html, /Cari undangan…/);
+  assert.match(html, /Baris per halaman/);
+  assert.match(html, /UND-XI/);
+});
+
 test('ONE-LINK-02: Riwayat menjadi log versi dengan aksi kembalikan ke draf', async (t) => {
   await hydrate(t.mock, {
     surveys: [survey('s_hist_one', { status: 'published', current_version_id: 'v_hist_two' })],
