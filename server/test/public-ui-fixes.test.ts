@@ -14,7 +14,7 @@ import { PreviewCanvas, loadDraft } from '../../src/screens/creator-workspace.ts
 import { PrivacyPage } from '../../src/screens/Public.tsx';
 import * as storage from '../../src/lib/draft.ts';
 import { loadBootstrap } from '../../src/lib/store.ts';
-import type { BootstrapData, ConsentPayload, PublicContextData, ReceiptData } from '../../src/lib/api.ts';
+import { ApiError, type BootstrapData, type ConsentPayload, type PublicContextData, type ReceiptData } from '../../src/lib/api.ts';
 
 class MemoryStorage implements Storage {
   #items = new Map<string, string>();
@@ -480,4 +480,86 @@ test('UIX-04/NR-06: kebijakan privasi tidak mewajibkan "bukti verifikasi" yang t
   );
   // Notice generik: tidak menyebut umur atau wali responden.
   assert.doesNotMatch(text, /kategori usia|responden anak|orang tua/i);
+});
+
+
+test('UPD-CLIENT-01: survey_updated memuat konteks terbaru, menandai formulir, dan membawa draf versi lama', async (t) => {
+  const token = 'pl_updated_flow';
+  storage.writeConsent(token, { ...consent('c_updated'), consent_version: 'djM' } as ConsentPayload);
+  sessionStorage.setItem(`svara.draft.${token}.3`, JSON.stringify({
+    SK1: { optionId: 'opt_sering', text: '', questionType: 'single_choice', optionLabel: 'Sering', optionValue: 1 },
+    SR1: { optionId: null, text: 'Jawaban yang masih valid', questionType: 'short_text' },
+  }));
+  const latest: PublicContextData = { ...PUBLIC_CTX, version: { number: 4, notice_version: 'N-2' }, consent_version: 'djQ' };
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ data: latest }));
+  const target = await respondent.prepareUpdatedSurveyRedirect(token, new ApiError(409, { code: 'survey_updated', error: 'Survei baru saja diperbarui.' }));
+  assert.equal(target, 'form');
+  assert.equal(storage.consumeSurveyUpdated(token), true, 'penanda peringatan terbaca sekali');
+  assert.equal(storage.consumeSurveyUpdated(token), false, 'penanda tidak berulang');
+  assert.equal(storage.readConsent(token)?.consent_version, 'djQ', 'versi consent lokal mengikuti konteks terbaru');
+  assert.equal(formDraft(token, 4), 'opt_sering|Jawaban yang masih valid', 'draf dibawa dari versi lama menurut kode pertanyaan');
+});
+
+test('UPD-CLIENT-02: consent_renewal_required mengarah ke pengantar tanpa membuang draf', async () => {
+  const token = 'pl_renewal_flow';
+  sessionStorage.setItem(`svara.draft.${token}.3`, JSON.stringify({
+    SK1: { optionId: 'opt_sering', text: '' },
+    SR1: { optionId: null, text: 'Tetap tersimpan' },
+  }));
+  const target = await respondent.prepareUpdatedSurveyRedirect(token, new ApiError(409, { code: 'consent_renewal_required', error: 'Persetujuan perlu diperbarui.' }));
+  assert.equal(target, 'intro');
+  assert.equal(storage.attemptGateNeeded(token), false, 'pengalihan otomatis ke pengantar tidak boleh berhenti di layar isian sebelumnya');
+  const resume = storage.consumeConsentRenewal(token);
+  assert.equal(resume, true, 'penanda pembaruan persetujuan terbaca sekali');
+  storage.writeConsent(token, consent('c_renewed'), { resume });
+  assert.equal(formDraft(token), 'opt_sering|Tetap tersimpan', 'draf tetap utuh setelah persetujuan baru dicatat dan responden kembali ke formulir');
+});
+
+test('UPD-CLIENT-03: survey_updated dari tinjau langsung ke formulir, jawaban terpetakan, dan penanda selektif', async (t) => {
+  const token = 'pl_update_selective';
+  const question = (id: string, code: string, order: number, label: string): PublicContextData['questions'][number] => ({
+    id, code, order, type: 'single_choice', required: true, section: 'Umum', label,
+    hint: null, group_code: null, dimension_code: null, option_ids: [],
+  });
+  const q1 = question('q1_v2', 'Q01', 1, 'Apakah materi jelas? (diperbarui)');
+  const q2 = question('q2_v2', 'Q02', 2, 'Pilih hari favorit');
+  const q3 = question('q3_v2', 'Q03', 3, 'Pilih kelompok');
+  const options: PublicContextData['options'] = [
+    { id: 'q1v2_ya', question_id: q1.id, order: 1, label: 'Ya', value: 1 },
+    { id: 'q1v2_tidak', question_id: q1.id, order: 2, label: 'Tidak', value: 0 },
+    { id: 'q2v2_senin', question_id: q2.id, order: 1, label: 'Senin', value: 1 },
+    { id: 'q2v2_selasa', question_id: q2.id, order: 2, label: 'Selasa', value: 2 },
+    { id: 'q3v2_a', question_id: q3.id, order: 1, label: 'A', value: 1 },
+    { id: 'q3v2_b', question_id: q3.id, order: 2, label: 'B', value: 2 },
+  ];
+  const latest: PublicContextData = {
+    ...PUBLIC_CTX,
+    version: { number: 2, notice_version: 'N-2' },
+    consent_version: 'djJ',
+    questions: [q1, q2, q3],
+    options,
+  };
+  const storedConsent = { ...consent('c_update_selective'), consent_version: 'djE' } as ConsentPayload;
+  storage.writeConsent(token, storedConsent);
+  sessionStorage.setItem(`svara.draft.${token}.1`, JSON.stringify({
+    Q01: { optionId: 'q1v1_ya', text: '', questionType: 'single_choice', optionLabel: 'Ya', optionValue: 1 },
+    Q02: { optionId: 'q2v1_senin', text: '', questionType: 'single_choice', optionLabel: 'Senin', optionValue: 1 },
+  }));
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ data: latest }));
+  const target = await respondent.prepareUpdatedSurveyRedirect(token, new ApiError(409, {
+    code: 'survey_updated',
+    error: 'Survei baru saja diperbarui.',
+    details: { latest_version_number: 2, changed_question_codes: ['Q01'], new_question_codes: ['Q03'] },
+  }));
+  assert.equal(target, 'form');
+  assert.equal(storage.attemptGateNeeded(token), false, 'alih otomatis karena pembaruan survei tidak boleh berhenti di layar isian sebelumnya');
+
+  const html = render(createElement(respondent.FormPage, { token, initialContext: latest, initialConsent: storedConsent }), `/s/${token}/form`);
+  assert.match(html, /role="alert"[^>]*>Survei baru saja diperbarui\. Mohon periksa ulang jawaban Anda\./);
+  assert.match(html, new RegExp(`id="${token}-q1_v2-q1v2_ya"[^>]*checked`), 'Q01 Ya harus tercentang pada id opsi versi terbaru');
+  assert.match(html, new RegExp(`id="${token}-q2_v2-q2v2_senin"[^>]*checked`), 'Q02 Senin harus tercentang pada id opsi versi terbaru');
+  assert.match(html, /Apakah materi jelas\? \(diperbarui\) — Pertanyaan ini diperbarui/);
+  assert.doesNotMatch(html, /Pilih hari favorit — Pertanyaan ini diperbarui/);
+  assert.match(html, /Pilih kelompok — Pertanyaan baru/);
+  assert.equal(count(html, /Pertanyaan ini diperbarui/g), 1, 'hanya pertanyaan yang berubah yang memakai tanda diperbarui');
 });

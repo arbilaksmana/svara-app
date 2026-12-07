@@ -51,11 +51,18 @@ import {
   discardAttempt,
   hasDraft,
   hasUnsentAttempt,
+  markConsentRenewal,
   markFlowEntry,
+  markSurveyUpdated,
+  markSurveyUpdatedQuestions,
+  consumeConsentRenewal,
+  consumeSurveyUpdated,
+  consumeSurveyUpdatedQuestions,
   readConsent,
   readReceipt,
   saveReceipt,
   submissionKey,
+  updateConsentVersion,
   useDraft,
   writeConsent,
   type DraftValue,
@@ -117,7 +124,7 @@ function usePublicPage(token: string, view: 'intro' | 'form' | 'review' = 'intro
     setLoading(true);
     setLoadError(null);
     const consent = view === 'intro' ? null : readConsent(token);
-    const request = consent && view !== 'intro' ? publicForm(token, consent.consent_id, view) : publicContext(token);
+    const request = consent && view !== 'intro' ? publicForm(token, consent.consent_id, view, consent.consent_version) : publicContext(token);
     void request
       .then((data) => {
         if (!cancelled) setCtx(data);
@@ -206,6 +213,42 @@ const BLOCKED_CODES: Record<string, LoadFailure['blockedState']> = {
 const CONSENT_CODES = new Set([
   'consent_required', 'consent_context_mismatch', 'consent_already_used', 'consent_expired', 'guardian_evidence_required',
 ]);
+
+export function isSurveyUpdatedError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.code === 'survey_updated';
+}
+
+export function isConsentRenewalError(error: unknown): boolean {
+  return error instanceof ApiError && error.status === 409 && error.code === 'consent_renewal_required';
+}
+
+function apiCodeList(error: ApiError, key: string): string[] {
+  if (!error.details || typeof error.details !== 'object') return [];
+  const value = (error.details as Record<string, unknown>)[key];
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
+/** Siapkan draft/consent lokal sebelum alih rute; jawaban tidak dibuang pada pembaruan survei. */
+export async function prepareUpdatedSurveyRedirect(token: string, error: unknown): Promise<'form' | 'intro' | null> {
+  if (isSurveyUpdatedError(error)) {
+    const latest = await publicContext(token);
+    updateConsentVersion(token, latest.consent_version);
+    const apiError = error as ApiError;
+    markSurveyUpdated(token);
+    markSurveyUpdatedQuestions(token, {
+      changed: apiCodeList(apiError, 'changed_question_codes'),
+      added: apiCodeList(apiError, 'new_question_codes'),
+    });
+    markFlowEntry(token);
+    return 'form';
+  }
+  if (isConsentRenewalError(error)) {
+    markConsentRenewal(token);
+    markFlowEntry(token);
+    return 'intro';
+  }
+  return null;
+}
 
 /** UIX-07: hanya gangguan jaringan atau server sementara yang ditawari "Coba lagi"; status tautan final tidak. */
 function loadFailure(error: Error): LoadFailure {
@@ -781,7 +824,8 @@ export function IntroView({
                               notice_version: record.notice_version,
                               guardian_evidence_status: guardianRequired ? 'self_attested' : 'not_required',
                               guardian_evidence_ref: guardianRequired ? guardianRef.trim() : null,
-                            }, { resume: attempt === 'resumed' });
+                              consent_version: ctx.consent_version,
+                            }, { resume: attempt === 'resumed' || consumeConsentRenewal(token) });
                             markFlowEntry(token);
                             router.push(ROUTES.respondentForm(token));
                           })
@@ -831,6 +875,13 @@ export function resolveRespondentAnswer(
   }
 
   let option = options.find((candidate) => candidate.question_id === question.id && candidate.id === value?.optionId);
+  if (!option && value?.questionType === question.type && value.optionLabel !== undefined) {
+    option = options.find((candidate) =>
+      candidate.question_id === question.id &&
+      candidate.label.trim().toLowerCase() === value.optionLabel?.trim().toLowerCase() &&
+      (question.type !== 'likert' || candidate.value === value.optionValue),
+    );
+  }
   // Respons lama bisa dikirim sebagai teks angka. Pulihkan opsi yang dikenali server saat mengulang kiriman lama.
   if (!option && !value?.optionId && retryOnly && question.type === 'single_choice' && text) {
     const numeric = Number(text);
@@ -851,8 +902,8 @@ export function QuestionField({
   q: PublicContextData['questions'][number];
   token: string;
   value: { optionId: string | null; text: string };
-  setOption: (code: string, optionId: string | null) => void;
-  setText: (code: string, text: string) => void;
+  setOption: (code: string, optionId: string | null, meta?: { questionType: string; optionLabel?: string; optionValue?: number | null }) => void;
+  setText: (code: string, text: string, questionType?: string) => void;
   highlightEmpty: boolean;
   options: Array<{ id: string; value: number | null; label: string }>;
 }) {
@@ -875,7 +926,10 @@ export function QuestionField({
               options={options}
               name={`${token}-${q.id}`}
               selectedId={value.optionId}
-              onSelect={(optionId) => setOption(q.code, optionId)}
+              onSelect={(optionId) => {
+                const selected = options.find((option) => option.id === optionId);
+                setOption(q.code, optionId, { questionType: q.type, optionLabel: selected?.label, optionValue: selected?.value });
+              }}
               ariaRequired={q.required}
               ariaInvalid={showError}
             />
@@ -885,7 +939,7 @@ export function QuestionField({
                 className={`self-end px-2! text-sm! text-action! ${isLikert ? 'py-1! sm:min-h-8!' : ''}`}
                 onClick={() => {
                   fieldsetRef.current?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
-                  setOption(q.code, null);
+                  setOption(q.code, null, { questionType: q.type });
                 }}
               >
                 Hapus pilihan
@@ -905,7 +959,7 @@ export function QuestionField({
             hint={null}
             error={showError ? 'Item wajib ini belum diisi.' : undefined}
             value={value.text}
-            onChange={(text) => setText(q.code, text)}
+            onChange={(text) => setText(q.code, text, q.type)}
           />
         )}
       </fieldset>
@@ -970,6 +1024,8 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   // Dibaca sekali saat mount; kedatangan berikutnya (reload/deep link) kembali digerbangi karena tanda alur
   // sekali pakai dihapus di effect di bawah. Render awal tetap memuat sampai persetujuan terbaca.
   const [attemptGate, setAttemptGate] = useState(() => attemptGateNeeded(token));
+  const [surveyUpdatedAlert] = useState(() => consumeSurveyUpdated(token));
+  const [surveyUpdatedMarks] = useState(() => consumeSurveyUpdatedQuestions(token));
 
   useEffect(() => {
     setConsent(readConsent(token));
@@ -987,6 +1043,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   }, [consentReady, consent, ctx, state, token, router]);
 
   const answers = items.map((q) => ({ q, ...resolveRespondentAnswer(q, draft[q.code], ctx?.options ?? []) }));
+  const resolvedOptionByCode = new Map(answers.map(({ q, option }) => [q.code, option]));
   const emptyRequired = answers.filter(({ q, answer }) => q.required && !answer);
   const answeredCount = answers.filter(({ answer }) => answer !== null).length;
   useEffect(() => {
@@ -1053,21 +1110,35 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                 </Banner>
               </div>
             )}
+            {surveyUpdatedAlert && (
+              <div role="alert" className="rounded-xl border border-warning bg-warning-soft px-4 py-3 text-body-sm font-semibold text-ink">
+                Survei baru saja diperbarui. Mohon periksa ulang jawaban Anda.
+              </div>
+            )}
             {groupQuestionsBySection(items).map((section, sectionIndex) => (
               <section key={section.key} aria-label={section.name ? `Bagian ${sectionIndex + 1}: ${section.name}` : `Bagian ${sectionIndex + 1}`} className="flex flex-col gap-4 sm:gap-5">
                 <SurveySectionHeader index={sectionIndex + 1} name={section.name} />
-                {section.questions.map((q) => (
-                  <QuestionField
-                    key={q.id}
-                    q={q}
-                    token={token}
-                    value={draft[q.code] ?? { optionId: null, text: '' }}
-                    setOption={setOption}
-                    setText={setText}
-                    highlightEmpty={checked || effectiveState === 'validation'}
-                    options={ctx.options.filter((option) => option.question_id === q.id).sort((a, b) => a.order - b.order)}
-                  />
-                ))}
+                {section.questions.map((q) => {
+                  const updatedMark = surveyUpdatedAlert && surveyUpdatedMarks.changed.includes(q.code)
+                    ? ' — Pertanyaan ini diperbarui'
+                    : surveyUpdatedAlert && surveyUpdatedMarks.added.includes(q.code)
+                      ? ' — Pertanyaan baru'
+                      : '';
+                  const resolvedOption = resolvedOptionByCode.get(q.code);
+                  const stored = draft[q.code] ?? { optionId: null, text: '' };
+                  return (
+                    <QuestionField
+                      key={q.id}
+                      q={updatedMark ? { ...q, label: `${q.label}${updatedMark}` } : q}
+                      token={token}
+                      value={{ ...stored, optionId: resolvedOption?.id ?? null }}
+                      setOption={setOption}
+                      setText={setText}
+                      highlightEmpty={checked || effectiveState === 'validation'}
+                      options={ctx.options.filter((option) => option.question_id === q.id).sort((a, b) => a.order - b.order)}
+                    />
+                  );
+                })}
               </section>
             ))}
             <section aria-labelledby="form-progress-title" className="overflow-hidden rounded-2xl border border-n200 bg-n0">
@@ -1175,6 +1246,14 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
     if (!consent && effective === 'default') router.replace(ROUTES.respondentIntro(token));
   }, [consentReady, consent, ctx, state, token, router]);
 
+  useEffect(() => {
+    if (!loadError) return;
+    void prepareUpdatedSurveyRedirect(token, loadError).then((target) => {
+      if (target === 'form') router.replace(ROUTES.respondentForm(token));
+      if (target === 'intro') router.replace(ROUTES.respondentIntro(token));
+    });
+  }, [loadError, token, router]);
+
   const retryOnly = ctx?.retryOnly === true;
   const rows = items.map((q) => ({ q, ...resolveRespondentAnswer(q, draft[q.code], ctx?.options ?? [], retryOnly) }));
   const emptyCount = rows.filter(({ q, answer }) => q.required && !answer).length;
@@ -1224,19 +1303,25 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
     setSubmitting(true);
     setSubmitError(null);
     const answers = rows.flatMap(({ answer }) => answer ? [answer] : []);
-    void submitResponse(token, key, consent.consent_id, answers)
+    void submitResponse(token, key, consent.consent_id, answers, ctx.consent_version)
       .then((receipt) => {
         completeSubmission(token, receipt, key);
         notify('Jawaban terkirim. Bukti pengiriman siap dilihat.');
         router.push(link(ROUTES.respondentReceipt(token)));
       })
       .catch((error: unknown) => {
-        let message =
+        void prepareUpdatedSurveyRedirect(token, error).then((target) => {
+          if (target === 'form') router.push(ROUTES.respondentForm(token));
+          if (target === 'intro') router.push(ROUTES.respondentIntro(token));
+        });
+        const updatedMessage = isSurveyUpdatedError(error) ? 'Survei baru saja diperbarui. Mohon periksa ulang jawaban Anda.' : null;
+        let message = updatedMessage ?? (
           error instanceof ApiError
             ? error.code === 'already_submitted'
               ? 'Undangan ini sudah digunakan untuk satu respons final.'
               : error.message
-            : 'Koneksi gagal. Jawaban Anda tetap tersimpan di perangkat ini; coba kirim ulang.';
+            : 'Koneksi gagal. Jawaban Anda tetap tersimpan di perangkat ini; coba kirim ulang.'
+        );
         if (error instanceof ApiError && error.code === 'required_items_missing' && error.details && typeof error.details === 'object' && 'fields' in error.details && Array.isArray(error.details.fields)) {
           const codes = error.details.fields.filter((code): code is string => typeof code === 'string');
           if (codes.length > 0) message = 'Kembali ke formulir dan lengkapi pertanyaan wajib berikut: ' + codes.join(', ') + '.';
@@ -1361,7 +1446,13 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
               <div className="px-5 pb-4 pt-5 sm:px-7 sm:pt-6">
                 <h2 id="review-submit-title" className="text-h3 font-bold text-ink">{retryOnly ? 'Pulihkan bukti pengiriman' : 'Pengiriman jawaban'}</h2>
                 <p id="review-submit-note" className="mt-1 text-body-sm text-ink-muted">{submissionNote}</p>
-                {submitError && <div className="mt-4"><Banner tone="danger" title="Pengiriman gagal">{submitError}</Banner></div>}
+                {submitError && (
+                  <div className="mt-4">
+                    <Banner tone="danger" title="Pengiriman gagal">
+                      <span>{submitError}</span>
+                    </Banner>
+                  </div>
+                )}
               </div>
               <div className="flex flex-col gap-2 border-t border-n200 bg-n50 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-7">
                 {!retryOnly && (

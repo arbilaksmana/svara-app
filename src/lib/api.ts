@@ -33,18 +33,21 @@ interface ApiErrorBody {
   error?: string;
   code?: string;
   details?: unknown;
+  reason?: string;
 }
 
 export class ApiError extends Error {
   status: number;
   code: string;
   details: unknown;
+  reason?: string;
 
   constructor(status: number, body: ApiErrorBody) {
     super(body.error ?? 'Permintaan tidak dapat diselesaikan.');
     this.status = status;
     this.code = body.code ?? `http_${status}`;
     this.details = body.details;
+    this.reason = body.reason;
   }
 }
 
@@ -65,9 +68,9 @@ interface CallOptions {
   headers?: Record<string, string>;
 }
 
-async function call<T>(path: string, options: CallOptions = {}): Promise<T> {
+async function request(path: string, options: CallOptions = {}): Promise<unknown> {
   const mocked = mockResponse(path, options.method ?? 'GET');
-  if (mocked !== null) return mocked as T;
+  if (mocked !== null) return mocked;
   const headers = new Headers(options.headers);
   headers.set('Accept', 'application/json');
   headers.set('X-Svara-Client', 'web');
@@ -93,8 +96,13 @@ async function call<T>(path: string, options: CallOptions = {}): Promise<T> {
     const body = payload && typeof payload === 'object' ? (payload as ApiErrorBody) : {};
     throw new ApiError(response.status, body);
   }
+  return payload;
+}
+
+async function call<T>(path: string, options: CallOptions = {}): Promise<T> {
+  const payload = await request(path, options);
   if (payload && typeof payload === 'object' && 'data' in payload) {
-    return payload.data as T;
+    return (payload as { data: T }).data;
   }
   return payload as T;
 }
@@ -291,6 +299,10 @@ export async function restoreSurvey(id: string): Promise<SurveyDetail> {
   return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/restore`, { method: 'POST' });
 }
 
+export async function restoreVersion(id: string, versionId: string): Promise<SurveyDetail> {
+  return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/restore`, { method: 'POST' });
+}
+
 export async function closeSurvey(id: string): Promise<void> {
   await call(`/surveys/${encodeURIComponent(id)}/close`, { method: 'POST' });
 }
@@ -333,6 +345,7 @@ export interface SummaryOption {
   label: string;
   value: number | null;
   count: number;
+  legacy?: boolean;
 }
 
 export interface SummaryItem {
@@ -361,9 +374,29 @@ export interface VersionSummary {
   items: SummaryItem[];
 }
 
-export async function getSummary(id: string, versionId?: string): Promise<VersionSummary> {
+export interface CombinedSummaryItem extends SummaryItem {
+  present_in: number[];
+  changed: boolean;
+  changed_at: string | null;
+}
+
+export interface AllVersionsSummary {
+  scope: 'all';
+  survey_id: string;
+  total: number | null;
+  versions: Array<{ version_id: string; number: number; status: string; total: number | null }>;
+  items: CombinedSummaryItem[];
+}
+
+export type SummaryResult = VersionSummary | AllVersionsSummary;
+
+export function isAllVersionsSummary(summary: SummaryResult | null): summary is AllVersionsSummary {
+  return Boolean(summary && 'scope' in summary && summary.scope === 'all');
+}
+
+export async function getSummary(id: string, versionId?: string): Promise<SummaryResult> {
   const query = versionId ? `?version=${encodeURIComponent(versionId)}` : '';
-  return call<VersionSummary>(`/surveys/${encodeURIComponent(id)}/summary${query}`);
+  return call<SummaryResult>(`/surveys/${encodeURIComponent(id)}/summary${query}`);
 }
 
 export interface ResponseAnswer {
@@ -380,13 +413,36 @@ export interface IndividualResponse {
   submitted_at: string;
   collection_mode: string;
   identity_source: string;
+  version_id?: string;
+  version_number?: number;
   answers: ResponseAnswer[];
 }
 
-export async function getResponses(id: string, versionId: string): Promise<IndividualResponse[]> {
-  return call<IndividualResponse[]>(
-    `/surveys/${encodeURIComponent(id)}/responses?version=${encodeURIComponent(versionId)}`,
-  );
+export interface ResponsesPage {
+  data: IndividualResponse[];
+  pagination: { total: number; limit: number; offset: number };
+}
+
+export async function getResponses(
+  id: string,
+  options: { limit?: number; offset?: number; version?: string } = {},
+): Promise<ResponsesPage> {
+  const params = new URLSearchParams();
+  if (options.version) params.set('version', options.version);
+  if (options.limit !== undefined) params.set('limit', String(options.limit));
+  if (options.offset !== undefined) params.set('offset', String(options.offset));
+  const query = params.toString();
+  const payload = await request(`/surveys/${encodeURIComponent(id)}/responses${query ? `?${query}` : ''}`);
+  if (payload && typeof payload === 'object' && 'data' in payload) {
+    const envelope = payload as { data: IndividualResponse[]; pagination?: { total: number; limit: number; offset: number } };
+    const rows = Array.isArray(envelope.data) ? envelope.data : [];
+    return {
+      data: rows,
+      pagination: envelope.pagination ?? { total: rows.length, limit: rows.length, offset: 0 },
+    };
+  }
+  const rows = Array.isArray(payload) ? payload as IndividualResponse[] : [];
+  return { data: rows, pagination: { total: rows.length, limit: rows.length, offset: 0 } };
 }
 
 /**
@@ -396,9 +452,9 @@ export async function getResponses(id: string, versionId: string): Promise<Indiv
  */
 export async function downloadExport(
   id: string,
-  versionId: string,
   format: 'csv' | 'codebook',
   context?: { recipient: string; purpose: string },
+  versionId?: string,
 ): Promise<{ blob: Blob; filename: string }> {
   const headers: Record<string, string> = { 'X-Svara-Client': 'web' };
   if (format === 'csv' && context) {
@@ -408,7 +464,7 @@ export async function downloadExport(
   let response: Response;
   try {
     response = await fetch(
-      `/api/v1/surveys/${encodeURIComponent(id)}/export?version=${encodeURIComponent(versionId)}&format=${format}`,
+      `/api/v1/surveys/${encodeURIComponent(id)}/export?${versionId ? `version=${encodeURIComponent(versionId)}&` : ''}format=${format}`,
       { credentials: 'same-origin', headers },
     );
   } catch {
@@ -641,9 +697,10 @@ export interface PublicFormData extends PublicContextData {
   };
 }
 
-export async function publicForm(token: string, consentId: string, view: 'form' | 'review'): Promise<PublicFormData> {
+export async function publicForm(token: string, consentId: string, view: 'form' | 'review', versionId?: string): Promise<PublicFormData> {
+  const versionQuery = versionId ? `&version_id=${encodeURIComponent(versionId)}` : '';
   return call<PublicFormData>(
-    `/public/surveys/${encodeURIComponent(token)}/${view}?consent_id=${encodeURIComponent(consentId)}`,
+    `/public/surveys/${encodeURIComponent(token)}/${view}?consent_id=${encodeURIComponent(consentId)}${versionQuery}`,
   );
 }
 
@@ -654,6 +711,7 @@ export interface ConsentPayload {
   notice_version: string;
   guardian_evidence_status: 'not_required' | 'self_attested';
   guardian_evidence_ref: string | null;
+  consent_version?: string;
 }
 
 export interface ConsentRecord {
@@ -718,11 +776,12 @@ export async function submitResponse(
   idempotencyKey: string,
   consentId: string,
   answers: AnswerPayload[],
+  versionId?: string,
 ): Promise<ReceiptData> {
   return call<ReceiptData>(`/public/surveys/${encodeURIComponent(token)}/responses`, {
     method: 'POST',
     headers: { 'Idempotency-Key': idempotencyKey },
-    body: { consent_id: consentId, answers },
+    body: { consent_id: consentId, answers, ...(versionId ? { version_id: versionId } : {}) },
   });
 }
 

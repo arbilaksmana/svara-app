@@ -127,14 +127,15 @@ after(async () => {
 });
 
 
-test('AUDIT-H2-01: cetak ulang token memakai tautan versi terbit terbaru tanpa bentrok unique index', async () => {
+test('AUDIT-H2-01: ganti tautan memakai baris kanonik versi terbaru tanpa bentrok unique index', async () => {
   const creator = await session('creator.a@svara.local');
   const survey = await createPublished(creator, 'Survei cetak ulang tautan uji audit');
   const changed = { ...survey.payload, questions: [likert('KP01', 'Label versi kedua.'), survey.payload.questions[1]!] };
   await data(creator, `/surveys/${survey.id}`, 'PUT', changed);
   const second = await data<{ version: { id: string; number: number } }>(creator, `/surveys/${survey.id}/publish`, 'POST');
-  const beforeRows = await all<{ id: string }>('SELECT id FROM public_links WHERE survey_id = ?', survey.id);
-  assert.equal(beforeRows.length, 2, 'desain terkunci: setiap versi terbit memiliki baris tautannya');
+  const beforeRows = await all<{ id: string; version_id: string }>('SELECT id, version_id FROM public_links WHERE survey_id = ?', survey.id);
+  assert.equal(beforeRows.length, 1, 'model satu tautan kanonik: baris yang sama dipindah ke versi terbaru');
+  assert.equal(beforeRows[0]!.version_id, second.version.id);
 
   const reissued = await request(`/surveys/${survey.id}/public-link/token`, 'POST', undefined, { Cookie: creator });
   assert.equal(reissued.status, 201, reissued.text);
@@ -147,16 +148,14 @@ test('AUDIT-H2-01: cetak ulang token memakai tautan versi terbit terbaru tanpa b
   const oldToken = survey.published.publicLink.token;
   assert.ok(oldToken, 'publish pertama mengembalikan token awal');
   const oldContext = await request(`/public/surveys/${oldToken}`);
-  assert.equal(oldContext.status, 200, oldContext.text);
-  assert.equal((oldContext.json.data as { state: string }).state, 'closed', 'cetak ulang mematikan token v1 lama (keputusan owner: tautan bocor harus mati)');
-  const afterRows = await all<{ id: string }>('SELECT id FROM public_links WHERE survey_id = ?', survey.id);
-  assert.equal(afterRows.length, 2, 'cetak ulang tidak menambah atau mengurangi baris tautan');
+  assert.equal(oldContext.status, 404, 'token lama tidak lagi dikenal setelah tautan diganti');
+  assert.equal((oldContext.json as { code?: string }).code, 'token_not_found');
+  const afterRows = await all<{ id: string; version_id: string; closed_reason: string | null }>('SELECT id, version_id, closed_reason FROM public_links WHERE survey_id = ?', survey.id);
+  assert.equal(afterRows.length, 1, 'ganti tautan pada model kanonik tidak menambah atau mengurangi baris');
+  assert.equal(afterRows[0]!.version_id, second.version.id);
+  assert.equal(afterRows[0]!.closed_reason, null);
   const detailAfter = await detail(creator, survey.id);
-  assert.equal(
-    detailAfter.publicLinks.find((link) => link.version_id === survey.published.version.id)?.closed_reason,
-    'rotated',
-    'closed_reason baris lama dikirim ke klien',
-  );
+  assert.equal(detailAfter.publicLinks.length, 1, 'detail hanya mengirim tautan kanonik');
   assert.equal(
     detailAfter.publicLinks.find((link) => link.version_id === second.version.id)?.closed_reason,
     null,
@@ -164,7 +163,7 @@ test('AUDIT-H2-01: cetak ulang token memakai tautan versi terbit terbaru tanpa b
   );
   const bootstrap = await data<{ publicLinks: Array<{ survey_id: string; version_id: string; closed_reason: string | null }> }>(creator, '/bootstrap');
   const bootstrapLinks = bootstrap.publicLinks.filter((link) => link.survey_id === survey.id);
-  assert.equal(bootstrapLinks.find((link) => link.version_id === survey.published.version.id)?.closed_reason, 'rotated', 'bootstrap juga mengirim closed_reason baris lama');
+  assert.equal(bootstrapLinks.length, 1, 'bootstrap hanya mengirim tautan kanonik');
   assert.equal(bootstrapLinks.find((link) => link.version_id === second.version.id)?.closed_reason, null);
 });
 
@@ -254,7 +253,7 @@ test('AUDIT-03: simpan tanpa perubahan pertanyaan tidak membangkitkan status dra
   const changed = { ...unchanged, questions: [likert('KP01', 'Label berubah setelah penutupan.'), unchanged.questions[1]!] };
   await data(creator, `/surveys/${survey.id}`, 'PUT', changed);
   const afterChanged = await detail(creator, survey.id);
-  assert.equal(afterChanged.survey.status, 'draft');
+  assert.equal(afterChanged.survey.status, 'closed', 'status closed tidak berubah meskipun instrumen membuat versi draf');
   assert.equal(afterChanged.versions.some((version) => version.status === 'draft'), true, 'perubahan instrumen membuat draf');
   const republished = await request(`/surveys/${survey.id}/publish`, 'POST', undefined, { Cookie: creator });
   assert.equal(republished.status, 200, republished.text);

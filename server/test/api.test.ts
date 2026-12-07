@@ -339,7 +339,7 @@ test('UIX-01/BR-01: creator melihat survei ber-grant tanpa memperoleh hak kelola
     assert.deepEqual(await list(creator), expected, 'gabungan milik + grant terurut tanpa duplikasi');
     assert.deepEqual((await bootstrap(creator)).surveys.map((s) => s.id), expected);
     await setGrants('u_orgadmin', ['s_demo3']);
-    assert.deepEqual(await list(orgAdmin), ['s_demo1', 's_demo2', 's_demo4'], 'grant tidak melebarkan lingkup org_admin');
+    assert.deepEqual(await list(orgAdmin), expected, 'grant aktif ikut menyumbang visibilitas org_admin tanpa hak kelola');
     assert.deepEqual(await list(admin), expected, 'super_admin tetap melihat seluruh survei');
     await setGrants('u_petugas', []);
     assert.deepEqual(await list(officer), [], 'pencabutan grant langsung menghapus visibilitas');
@@ -3213,7 +3213,7 @@ test('SEC-02: consent menolak notice yang berubah sejak intro dan mencatat notic
   }
 });
 
-test('Tautan umum v1 menyajikan v2 dan menyimpan respons pada v2', async (t) => {
+test('Tautan umum stabil menyajikan versi terbit terbaru dan menyimpan respons pada versi itu', async (t) => {
   const cookie = await session('creator.a@svara.local');
   async function createSurvey(title: string) {
     const { survey } = data<{ survey: { id: string } }>(await call('/surveys', {
@@ -3239,6 +3239,7 @@ test('Tautan umum v1 menyajikan v2 dan menyimpan respons pada v2', async (t) => 
   const title = 'Survei riwayat tautan';
   const path = await createSurvey(title);
   const v1 = await publish(path, title, 'Q1');
+  const stableToken = v1.publicLink.token;
   const v1Intro = data<{ consent_version: string }>(await call(`/public/surveys/${v1.publicLink.token}`));
   // Referensi wali wajib dikirim: tanpa itu fixture gagal 422 di setup (bukan di assertion remap) pada
   // profil yang mewajibkan wali, sehingga bukti merah tidak pernah mencapai perilaku yang diuji.
@@ -3254,13 +3255,13 @@ test('Tautan umum v1 menyajikan v2 dan menyimpan respons pada v2', async (t) => 
   assert.equal(oldConsent.status, 201, oldConsent.text);
   const otherTitle = 'Survei kedua';
   const otherSurvey = await createSurvey(otherTitle);
-  await publish(otherSurvey, otherTitle, 'OTHER1');
+  const otherFirst = await publish(otherSurvey, otherTitle, 'OTHER1');
   await publish(otherSurvey, otherTitle, 'OTHER2');
-  const other = await publish(otherSurvey, otherTitle, 'OTHER3');
-  const otherPath = `/public/surveys/${other.publicLink.token}`;
+  await publish(otherSurvey, otherTitle, 'OTHER3');
+  const otherPath = `/public/surveys/${otherFirst.publicLink.token}`;
   const v2 = await publish(path, title, 'Q2');
-  const oldPath = `/public/surveys/${v1.publicLink.token}`;
-  const currentPath = `/public/surveys/${v2.publicLink.token}`;
+  const oldPath = `/public/surveys/${stableToken}`;
+  const currentPath = `/public/surveys/${stableToken}`;
   const key = 'kiriman-tautan-v1-0001';
   let receiptRequest: { path: string; cookie: string } | undefined;
   type LinkContext = { state: string; canSubmit: boolean; consent_version: string; version: { number: number } };
@@ -3274,9 +3275,9 @@ test('Tautan umum v1 menyajikan v2 dan menyimpan respons pada v2', async (t) => 
     assert.equal(context.canSubmit, true);
     assert.ok(!response.text.includes(v1.version.id) && !response.text.includes(v2.version.id));
     const { consent_id: oldConsentId } = data<{ consent_id: string }>(oldConsent);
-    const stale = await call(`${oldPath}/form?consent_id=${oldConsentId}`, { cookie: consentCookie(oldConsent) });
-    assert.equal(stale.status, 409, stale.text);
-    assert.equal(stale.json?.code, 'consent_context_mismatch');
+    const continued = await call(`${oldPath}/form?consent_id=${oldConsentId}`, { cookie: consentCookie(oldConsent) });
+    assert.equal(continued.status, 200, continued.text);
+    assert.equal(data<{ version: { number: number } }>(continued).version.number, 2, 'consent lama yang masih sah memakai konteks versi terbaru');
 
     const issued = await call(`${oldPath}/consent`, {
       method: 'POST', body: { version_id: context.consent_version, respondent_click: true, eligibility: true, guardian_evidence_ref: 'ref-wali-versi' },
@@ -3307,7 +3308,7 @@ test('Tautan umum v1 menyajikan v2 dan menyimpan respons pada v2', async (t) => 
     }
   });
 
-  await t.test('token versi aktif tetap melayani versi miliknya', async () => {
+  await t.test('token yang sama tetap aktif setelah versi baru terbit', async () => {
     const current = data<LinkContext>(await call(currentPath, { redirect: 'manual' }));
     assert.equal(current.state, 'active');
     assert.equal(current.canSubmit, true);
@@ -3315,8 +3316,8 @@ test('Tautan umum v1 menyajikan v2 dan menyimpan respons pada v2', async (t) => 
   });
 
   await t.test('token v1 langsung menyajikan v3 setelah publikasi ketiga', async () => {
-    const v3 = await publish(path, title, 'Q3');
-    const latest = data<LinkContext>(await call(`/public/surveys/${v3.publicLink.token}`));
+    await publish(path, title, 'Q3');
+    const latest = data<LinkContext>(await call(`/public/surveys/${stableToken}`));
     assert.equal(latest.version.number, 3);
     assert.deepEqual(data(await call(oldPath)), latest);
     assert.deepEqual(data(await call(currentPath)), latest);

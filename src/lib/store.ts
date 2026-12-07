@@ -465,6 +465,11 @@ export async function restoreSurvey(surveyId: string): Promise<void> {
   await refreshAfterWrite();
 }
 
+export async function restoreSurveyVersion(surveyId: string, versionId: string): Promise<void> {
+  await api.restoreVersion(surveyId, versionId);
+  await refreshAfterWrite();
+}
+
 export async function closeVersion(surveyId: string): Promise<void> {
   await api.closeSurvey(surveyId);
   await refreshAfterWrite();
@@ -482,11 +487,7 @@ export async function saveSettings(
   consentRequired: ConsentRequired,
 ): Promise<void> {
   await api.saveSettings(surveyId, allowResults, allowIndividual, consentRequired);
-  settings = {
-    ...settings,
-    [surveyId]: { allowResults, allowIndividual, consentRequired, savedAt: new Date().toISOString() },
-  };
-  emit();
+  await refreshAfterWrite();
 }
 
 export async function saveGrants(next: Record<string, GrantState>): Promise<void> {
@@ -693,8 +694,18 @@ export function localSettingsFor(surveyId: string): SettingsState | undefined {
   return settings[surveyId];
 }
 
+export function grantActive(grant: Pick<AccessGrant, 'expires_at'>, now = Date.now()): boolean {
+  if (grant.expires_at === null) return true;
+  const at = Date.parse(grant.expires_at);
+  return Number.isFinite(at) && at > now;
+}
+
 export function localGrantsFor(accountId: string): AccessGrant[] {
-  return accessGrants.filter((grant) => grant.account_id === accountId);
+  return accessGrants.filter((grant) => grant.account_id === accountId && grantActive(grant));
+}
+
+export function expiredGrantsFor(accountId: string): AccessGrant[] {
+  return accessGrants.filter((grant) => grant.account_id === accountId && !grantActive(grant));
 }
 
 export function sessionRole(): Role | null {

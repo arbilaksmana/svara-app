@@ -168,7 +168,7 @@ Respons `201`:
 }
 ```
 
-`token` mentah hanya muncul pada respons ini; server hanya menyimpan hash-nya. `version_id` adalah versi terbit terbaru saat undangan dibuat.
+`token` mentah hanya muncul pada respons ini; server hanya menyimpan hash-nya. `version_id` adalah versi terbit terbaru saat undangan dibuat; saat dibuka kemudian, undangan tetap diarahkan ke versi terbit terbaru.
 
 Bila `participant_ref` sudah memiliki assignment pada survei itu, respons `409` adalah:
 
@@ -367,6 +367,18 @@ Teks bebas **disertakan** sebagai string pada `value`; tidak ada field `text` te
 - `data[].version_id` adalah versi aktual baris jawaban dan merupakan kunci pengelompokan yang benar setelah republish.
 - Bila `assignment_id` juga dikirim dengan `version`, `version` menjadi filter tambahan. Versi yang tidak cocok — termasuk nomor/ID yang tidak resolve pada jalur assignment — menghasilkan `200` dengan `data: []` dan `pagination.total: 0`; `404 version_not_found` pada jalur ini hanya berlaku bila `assignment_id` tidak dikirim.
 - `data: []` berarti tidak ada baris pada filter itu. Ini bukan galat, bukan bukti survei tidak ada, dan bukan alasan memperlakukan polling sebagai kegagalan.
+
+### Satu tautan dan pembaruan versi
+
+Satu survei memiliki satu tautan umum aktif. Tautan itu tidak berubah saat versi baru diterbitkan dan selalu membuka versi terbit terbaru. Rotasi "Ganti tautan" tetap tersedia sebagai tindakan keamanan: token lama yang dirotasi berhenti berlaku dan token penggantinya menjadi satu-satunya tautan umum aktif. Undangan khusus tetap dibuat per peserta, disimpan hash-only, bersifat sekali pakai untuk respons final, dan juga membuka versi terbit terbaru saat diisi.
+
+Tidak ada masa tenggang untuk mengirim ke versi yang sudah digantikan. Submit atau review yang masih menyatakan versi lama ditolak `409 survey_updated` dengan `details.latest_version_id` dan `details.latest_version_number`; klien harus memuat versi terbaru, membawa jawaban yang masih cocok menurut kode pertanyaan, lalu meminta responden memeriksa ulang. Tutup survei manual dan arsip tetap menghasilkan `409 submission_closed` seperti biasa.
+
+Persetujuan responden dapat dipakai lintas versi pada survei dan jalur akses yang sama hanya bila `notice_version` serta kebutuhan bukti persetujuan tidak berubah. Bila salah satu berubah, form/review/submit menghasilkan `409 consent_renewal_required` dan responden wajib menyetujui pemberitahuan terbaru. Consent tetap terikat pada survei dan tautan/undangan asalnya serta tetap sekali pakai pada submit final.
+
+`answered_version_id` dan kolom `version_id` pada respons tetap menunjuk versi yang benar-benar dijawab. Nilai ini tetap sah untuk analisis longitudinal atau pengelompokan versi; tampilan bawaan aplikasi menggabungkan semua versi menurut kode pertanyaan, sedangkan parameter `version=<id>` pada API hasil tetap didukung untuk integrasi yang memerlukan satu versi.
+
+**Panduan Modul 13:** bila pertanyaan tiap milestone berbeda, gunakan satu survei per milestone. Bila survei yang sama memang dipakai berulang, `participant_ref` wajib memuat identitas milestone (misalnya `siswa:event:milestone`) karena assignment unik per survei dan `participant_ref` yang sama tidak dapat menerima undangan kedua untuk milestone berikutnya.
 
 ### Paginasi
 

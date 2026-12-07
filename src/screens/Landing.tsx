@@ -47,11 +47,11 @@ const CAPABILITIES = [
   {
     title: 'Versi terkunci saat terbit',
     photo: '15% 60%',
-    detail: 'Publikasi membekukan konfigurasi. Formulir yang sudah terbuka tetap mengirim ke versinya.',
+    detail: 'Publikasi membekukan konfigurasi. Tautan yang sama selalu membuka versi terbit terbaru; responden yang sedang mengisi diminta memeriksa ulang jawabannya.',
     Mock: VersionMock,
   },
   {
-    title: 'Hasil per versi, opsi nol tetap tampil',
+    title: 'Hasil gabungan, opsi nol tetap tampil',
     photo: '85% 45%',
     detail: 'Frekuensi tiap pilihan, jumlah terjawab, dan jumlah dilewati. Penyebut nol tidak dibagi.',
     Mock: ResultsMock,
@@ -59,7 +59,7 @@ const CAPABILITIES = [
   {
     title: 'Ekspor CSV tanpa token',
     photo: '50% 75%',
-    detail: 'Satu berkas per versi berisi kode item, bukan nama. Token tidak pernah masuk ekspor.',
+    detail: 'Satu berkas gabungan berisi kode item dan kolom versi, bukan nama. Token tidak pernah masuk ekspor.',
     Mock: CsvMock,
   },
 ];
@@ -74,7 +74,7 @@ const FAQ = [
   },
   {
     q: 'Formulir sudah terbuka, lalu versi baru terbit. Jawaban masuk ke mana?',
-    a: 'Ke versi yang sedang dibuka. Formulir tidak dipindahkan diam-diam ke versi baru; kiriman baru ke versi lama ditolak setelah versi itu ditutup.',
+    a: 'Responden diminta memeriksa ulang jawabannya pada versi terbaru. Jawaban yang masih cocok dengan pertanyaan yang sama dibawa kembali; jawaban untuk pertanyaan yang berubah perlu diisi ulang.',
   },
   {
     q: 'Apakah tautan umum menjamin satu respons per orang?',
@@ -321,7 +321,7 @@ function CsvMock({ className }: MockProps) {
           </div>
         ))}
       </div>
-      <p className="text-center text-caption">128 baris · satu berkas per versi</p>
+      <p className="text-center text-caption">128 baris · satu berkas gabungan dengan kolom versi</p>
     </GlassCard>
   );
 }
@@ -547,7 +547,7 @@ const FLOW_STEPS: FeatureStep[] = [
   { id: 'susun', name: 'Susun', description: 'Judul, tujuan, bagian, kode item, dan urutan pertanyaan dalam satu draf.', visual: <SurveyObject stage="draft" /> },
   { id: 'terbitkan', name: 'Terbitkan', description: 'Item divalidasi, lalu dibekukan menjadi versi tetap yang tidak berubah lagi.', visual: <SurveyObject stage="published" /> },
   { id: 'bagikan', name: 'Bagikan', description: 'Kirim tautan umum, atau undangan individual untuk tiap peserta.', visual: <SurveyObject stage="shared" /> },
-  { id: 'hasil', name: 'Baca hasil', description: 'Ringkasan per versi langsung tersedia, lalu unduh CSV sesuai izin.', visual: <SurveyObject stage="results" /> },
+  { id: 'hasil', name: 'Baca hasil', description: 'Ringkasan gabungan langsung tersedia, lalu unduh CSV sesuai izin.', visual: <SurveyObject stage="results" /> },
 ];
 
 export function HomePage() {
@@ -634,7 +634,7 @@ export function HomePage() {
             </h1>
             <p className="mt-5 max-w-[46ch] text-pretty text-[1.05rem] leading-[1.5] text-white">
               Kelola pertanyaan berskala dan isian singkat, bekukan menjadi versi, kirim tautan atau undangan,
-              lalu baca ringkasan per versi — tanpa mengubah kode untuk tiap topik.
+              lalu baca ringkasan gabungan — tanpa mengubah kode untuk tiap topik.
             </p>
             <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
               <Link

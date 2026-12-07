@@ -6,6 +6,7 @@ import type { MouseEvent, ReactNode } from 'react';
 interface NavigationGuardValue {
   dirty: boolean;
   message: string;
+  navigate?: (href: string) => void;
 }
 
 const NavigationGuardContext = createContext<NavigationGuardValue | null>(null);
@@ -16,13 +17,15 @@ const DEFAULT_MESSAGE = 'Perubahan belum disimpan. Tinggalkan halaman ini?';
 export function NavigationGuardProvider({
   dirty,
   message = DEFAULT_MESSAGE,
+  navigate,
   children,
 }: {
   dirty: boolean;
   message?: string;
+  navigate?: (href: string) => void;
   children: ReactNode;
 }) {
-  const value = useMemo(() => ({ dirty, message }), [dirty, message]);
+  const value = useMemo(() => ({ dirty, message, navigate }), [dirty, message, navigate]);
 
   useEffect(() => {
     if (!dirty) return;
@@ -56,7 +59,14 @@ export function allowNavigation(event: MouseEvent<HTMLAnchorElement>, guard: Nav
   if (event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return true;
   const href = event.currentTarget.getAttribute('href');
   if (href && sameDocument(href)) return true;
-  return window.confirm(guard.message);
+  if (guard.navigate && href) {
+    event.preventDefault();
+    guard.navigate(href);
+    return false;
+  }
+  const allowed = window.confirm(guard.message);
+  if (!allowed) event.preventDefault();
+  return allowed;
 }
 
 /** Untuk tombol aksi yang meninggalkan halaman, mis. keluar. */

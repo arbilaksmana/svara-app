@@ -59,6 +59,8 @@ const VERSIONS = [
   '030_integration_token_consumer.sql',
   '031_integration_token_revocation.sql',
   '032_public_link_token_ciphertext.sql',
+  '033_single_public_link_per_survey.sql',
+  '034_consent_required_context.sql',
 ];
 
 test('migrasi membuat 31 tabel aplikasi dan mencatat versi', async () => {
@@ -596,4 +598,66 @@ test('NEW-PO-02: versi tanpa jalur reparasi tetap menolak checksum yang berubah'
     await setStoredChecksum(version, original);
   }
   assert.deepEqual(await migrate(), [], 'pemulihan manual mengembalikan start normal');
+});
+
+test('model terbaru tidak memiliki kolom masa tenggang accept_until', async () => {
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    const columns = await client.query<{ column_name: string }>(
+      "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'survey_versions' AND column_name = 'accept_until'",
+    );
+    assert.deepEqual(columns.rows, [], 'masa tenggang 24 jam dihapus atas keputusan owner');
+    assert.equal((await appliedVersions()).at(-1), '034_consent_required_context.sql');
+  } finally {
+    await client.end();
+  }
+});
+
+
+test('033: satu tautan aktif per survei dan tautan aktif lama menjadi alias superseded', async () => {
+  const { migrate, resetSchema } = await import('../migrate.ts');
+  await resetSchema();
+  await migrate({ to: '032' });
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    await client.query(`
+      INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at)
+      VALUES ('u_l33', 'l33@example.org', 'L33', 'creator', 'active', 'scrypt$x$y', '2026-11-01T00:00:00Z');
+      INSERT INTO profiles (id, organization_name, organization_type, policy_url, terms_url, notice_version, synthetic_placeholder)
+      VALUES ('p_l33', 'Org L33', 'organization', '/p', '/t', '1.0', 1);
+      INSERT INTO surveys (id, owner_id, profile_id, title, purpose, object_label, instructions, status, created_at, updated_at)
+      VALUES ('s_l33', 'u_l33', 'p_l33', 'Survei L33', '', '', '', 'published', '2026-11-01T00:00:00Z', '2026-11-01T00:00:00Z');
+      INSERT INTO survey_versions (id, survey_id, number, status, notice_version, published_at, closed_at)
+      VALUES ('v_l33_1', 's_l33', 1, 'closed', '1.0', '2026-10-31T00:00:00Z', '2026-11-01T00:00:00Z'),
+             ('v_l33_2', 's_l33', 2, 'published', '1.0', '2026-11-01T00:00:00Z', NULL);
+      INSERT INTO public_links (id, survey_id, version_id, token_hash, label, status, expires_at, created_at)
+      VALUES ('pl_l33_old', 's_l33', 'v_l33_1', 'hash_old', 'Umum lama', 'active', NULL, '2026-10-31T00:00:00Z'),
+             ('pl_l33_new', 's_l33', 'v_l33_2', 'hash_new', 'Umum baru', 'active', NULL, '2026-11-01T00:00:00Z');
+    `);
+  } finally {
+    await client.end();
+  }
+
+  assert.deepEqual(await migrate(), ['033_single_public_link_per_survey.sql', '034_consent_required_context.sql']);
+  assert.equal(await indexExists('ux_public_links_one_active_survey'), true);
+  const verify = new Client({ connectionString: databaseUrl });
+  await verify.connect();
+  try {
+    const rows = await verify.query<{ id: string; status: string; closed_reason: string | null }>(
+      'SELECT id, status, closed_reason FROM public_links ORDER BY id',
+    );
+    assert.deepEqual(rows.rows, [
+      { id: 'pl_l33_new', status: 'active', closed_reason: null },
+      { id: 'pl_l33_old', status: 'closed', closed_reason: 'superseded' },
+    ]);
+    await assert.rejects(
+      verify.query("INSERT INTO public_links (id, survey_id, version_id, token_hash, label, status, created_at) VALUES ('pl_l33_extra', 's_l33', 'v_l33_2', 'hash_extra', 'Extra', 'active', '2026-11-02T00:00:00Z')"),
+      (error: unknown) => typeof error === 'object' && error !== null && 'code' in error && error.code === '23505',
+      'indeks parsial menolak tautan aktif kedua',
+    );
+  } finally {
+    await verify.end();
+  }
 });

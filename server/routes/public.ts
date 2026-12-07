@@ -69,6 +69,7 @@ interface QuestionRow {
   hint: string | null;
   group_code: string | null;
   dimension_code: string | null;
+  direction: string | null;
 }
 
 interface OptionRow {
@@ -148,6 +149,7 @@ interface ConsentRow {
   id: string;
   version_id: string;
   notice_version: string;
+  consent_required: string;
   basis: string;
   recorded_at: string;
   guardian_evidence_status: string;
@@ -174,24 +176,29 @@ async function questionRows(versionId: string): Promise<QuestionRow[]> {
   return all<QuestionRow>('SELECT * FROM questions WHERE version_id = ? ORDER BY ord, code', versionId);
 }
 
+async function instrumentRows(versionId: string): Promise<{ questions: QuestionRow[]; optionsByQuestion: Map<string, OptionRow[]> }> {
+  const questions = await questionRows(versionId);
+  const optionsByQuestion = new Map<string, OptionRow[]>();
+  if (questions.length > 0) {
+    const placeholders = questions.map(() => '?').join(', ');
+    for (const option of await all<OptionRow>(
+      `SELECT * FROM question_options WHERE question_id IN (${placeholders}) ORDER BY question_id, ord`,
+      ...questions.map((row) => row.id),
+    )) {
+      const bucket = optionsByQuestion.get(option.question_id);
+      if (bucket) bucket.push(option);
+      else optionsByQuestion.set(option.question_id, [option]);
+    }
+  }
+  return { questions, optionsByQuestion };
+}
+
 async function publicQuestions(versionId: string): Promise<{ questions: PublicQuestion[]; options: PublicOption[] }> {
   const questions: PublicQuestion[] = [];
   const options: PublicOption[] = [];
-  const rows = await questionRows(versionId);
-  const byQuestion = new Map<string, OptionRow[]>();
-  if (rows.length > 0) {
-    const placeholders = rows.map(() => '?').join(', ');
-    for (const option of await all<OptionRow>(
-      `SELECT * FROM question_options WHERE question_id IN (${placeholders}) ORDER BY question_id, ord`,
-      ...rows.map((row) => row.id),
-    )) {
-      const bucket = byQuestion.get(option.question_id);
-      if (bucket) bucket.push(option);
-      else byQuestion.set(option.question_id, [option]);
-    }
-  }
+  const { questions: rows, optionsByQuestion } = await instrumentRows(versionId);
   for (const question of rows) {
-    const questionOptions = byQuestion.get(question.id) ?? [];
+    const questionOptions = optionsByQuestion.get(question.id) ?? [];
     questions.push({
       id: question.id,
       code: question.code,
@@ -209,6 +216,41 @@ async function publicQuestions(versionId: string): Promise<{ questions: PublicQu
     for (const option of questionOptions) options.push({ ...option, order: option.ord });
   }
   return { questions, options };
+}
+
+function respondentQuestionSignature(question: QuestionRow, options: OptionRow[]): string {
+  return JSON.stringify([
+    question.type,
+    question.label,
+    question.required === 1,
+    question.hint,
+    question.section,
+    question.group_code,
+    question.dimension_code,
+    question.direction,
+    options.map((option, index) => [option.label, option.value ?? index + 1]),
+  ]);
+}
+
+/** Diff instrumen yang dibutuhkan responden: kode baru pada versi terbaru dan kode lama yang isinya berubah. */
+async function respondentInstrumentDiff(previousVersionId: string, latestVersionId: string): Promise<{ changed: string[]; added: string[] }> {
+  if (previousVersionId === latestVersionId) return { changed: [], added: [] };
+  const previous = await instrumentRows(previousVersionId);
+  const latest = await instrumentRows(latestVersionId);
+  const beforeByCode = new Map(previous.questions.map((question) => [question.code, question]));
+  const changed: string[] = [];
+  const added: string[] = [];
+  for (const question of latest.questions) {
+    const before = beforeByCode.get(question.code);
+    if (!before) {
+      added.push(question.code);
+      continue;
+    }
+    const beforeSignature = respondentQuestionSignature(before, previous.optionsByQuestion.get(before.id) ?? []);
+    const latestSignature = respondentQuestionSignature(question, latest.optionsByQuestion.get(question.id) ?? []);
+    if (beforeSignature !== latestSignature) changed.push(question.code);
+  }
+  return { changed, added };
 }
 
 /**
@@ -387,7 +429,9 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
   let version = version0;
   const expired = link.status === 'expired' || (link.expires_at !== null && Date.parse(link.expires_at) < Date.now());
   // Tautan yang dicabut ditolak sebelum isi survei dibaca; arsip/penutupan tetap dilayani sebagai
-  // 'closed' (tanpa pertanyaan, tanpa kiriman) seperti kontrak publik sebelumnya.
+  // 'closed' (tanpa pertanyaan, tanpa kiriman) seperti kontrak publik sebelumnya. `revoked` dan
+  // `expired` tidak lagi ditulis oleh kode server saat ini, tetapi migrasi lama tidak melarangnya dan
+  // instalasi dapat membawa baris historis/manual; cabang ini sengaja dipertahankan fail-closed.
   if (link.status === 'revoked') fail(409, 'link_revoked', 'Tautan ini sudah tidak aktif.');
   let state = baseState(version, survey);
   // Expiry menang atas status baris: tautan yang lewat expires_at selalu 'expired' walau barisnya
@@ -439,10 +483,58 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
   };
 }
 
-// SEC-02: id versi tidak boleh bocor ke responden (juga mencakup id draf). Token buram di bawah membuat
-// klien bisa mengirim balik versi yang dirender tanpa memegang id internalnya.
+// SEC-02: token ini hanya encoding base64url dari id versi agar shape opak secara konvensional dan
+// ukurannya tetap pendek; ia BUKAN enkripsi dan tidak menyembunyikan id dari pihak yang membacanya.
+// Koreksi 2026-12: komentar lama keliru mengklaim id tidak bocor. Perilaku sengaja tidak diubah karena
+// klien dan kontrak consent memakai token ini apa adanya.
 function consentVersionToken(versionId: string): string {
   return Buffer.from(versionId, 'utf8').toString('base64url');
+}
+
+function timestampMs(value: string | null | undefined): number {
+  return value ? Date.parse(value) : Number.NaN;
+}
+
+/** Rotasi adalah pencabutan akses seketika; tautan superseded/closed masih sah sebagai jalur remap. */
+function accessPathOpen(context: PublicContext): boolean {
+  if (context.kind === 'invitation') return context.state === 'active';
+  const link = context.link!;
+  if (link.expires_at !== null && timestampMs(link.expires_at) < Date.now()) return false;
+  if (link.status === 'active') return true;
+  return link.status === 'closed' && CONTINUABLE_CLOSE_REASONS.some((reason) => reason === link.closed_reason);
+}
+
+function rotatedPublicLink(context: PublicContext): boolean {
+  return context.kind === 'public' && context.link?.status === 'closed' && context.link.closed_reason === 'rotated';
+}
+
+/** Hanya versi terbit terbaru yang menerima kiriman; versi yang digantikan tidak punya masa tenggang. */
+function submissionWindow(
+  context: PublicContext,
+  _consent: ConsentRow,
+  version: VersionRow,
+): { open: boolean; reason?: 'superseded' | 'rotated' | 'closed' } {
+  if (!accessPathOpen(context)) return { open: false, reason: rotatedPublicLink(context) ? 'rotated' : 'closed' };
+  if (context.survey.status !== 'published') return { open: false, reason: 'closed' };
+  if (version.status === 'published') return { open: true };
+  return { open: false, reason: 'superseded' };
+}
+
+function failSubmissionClosed(context: PublicContext, reason?: string): never {
+  fail(409, 'submission_closed', 'Versi ini sudah tidak menerima kiriman.', {
+    state: context.state,
+    ...(reason ? { reason } : {}),
+  });
+}
+
+/** Konteks versi lain milik survei yang sama; state/canSubmit akses asal dipertahankan untuk dievaluasi pemanggil. */
+async function contextForVersion(context: PublicContext, versionId: string): Promise<PublicContext> {
+  if (versionId === context.version.id) return context;
+  const version = await get<VersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', versionId, context.survey.id);
+  if (!version) fail(409, 'submission_closed', 'Versi respons ini tidak tersedia lagi.');
+  const notice = await noticeForVersion(context.profile, version.notice_version);
+  const { questions, options } = await publicQuestions(version.id);
+  return { ...context, version, notice, questions, options };
 }
 
 /**
@@ -451,11 +543,9 @@ function consentVersionToken(versionId: string): string {
  * dan consent diambil dari versi attempt agar hash idempotensi bisa dibandingkan apa adanya.
  */
 async function contextForStoredAttempt(context: PublicContext, versionId: string): Promise<PublicContext> {
-  if (versionId === context.version.id) return context;
-  const version = await get<VersionRow>('SELECT * FROM survey_versions WHERE id = ?', versionId);
-  if (!version) fail(409, 'submission_closed', 'Versi respons ini tidak tersedia lagi.');
-  const { questions, options } = await publicQuestions(version.id);
-  return { ...context, version, questions, options, state: 'active', canSubmit: false };
+  if (versionId === context.version.id) return { ...context, state: 'active', canSubmit: false };
+  const stored = await contextForVersion(context, versionId);
+  return { ...stored, state: 'active', canSubmit: false };
 }
 
 function publicPayload(context: PublicContext, includeQuestions = false) {
@@ -489,7 +579,7 @@ function publicPayload(context: PublicContext, includeQuestions = false) {
     invitation: context.invitation
       ? {
           code: context.invitation.code,
-          status: context.state === 'used' ? 'used' : context.invitation.status,
+          status: context.state === 'used' || context.state === 'expired' ? context.state : context.invitation.status,
         }
       : null,
   };
@@ -561,7 +651,7 @@ async function parseAnswers(context: PublicContext, raw: unknown): Promise<Valid
 
 function consentForSession(context: PublicContext, versionId: string, id: string, session: string, lock = false) {
   return get<ConsentRow>(
-    `SELECT id, version_id, notice_version, basis, recorded_at, guardian_evidence_status, guardian_evidence_ref,
+    `SELECT id, version_id, notice_version, consent_required, basis, recorded_at, guardian_evidence_status, guardian_evidence_ref,
             guardian_evidence_file, response_id
        FROM consent_records
       WHERE id = ? AND survey_id = ? AND version_id = ? AND status = 'granted'
@@ -580,20 +670,46 @@ function consentForSession(context: PublicContext, versionId: string, id: string
  * Consent milik sesi ini tanpa syarat versi; dipakai review historis yang harus tetap terbuka untuk
  * attempt pada versi lama sesudah publish berikutnya. Form/review versi lain tetap ditolak pemanggil.
  */
-function sessionConsent(context: PublicContext, id: string, session: string) {
+function sessionConsent(context: PublicContext, id: string, session: string, lock = false) {
   return get<ConsentRow>(
-    `SELECT id, version_id, notice_version, basis, recorded_at, guardian_evidence_status, guardian_evidence_ref,
+    `SELECT id, version_id, notice_version, consent_required, basis, recorded_at, guardian_evidence_status, guardian_evidence_ref,
             guardian_evidence_file, response_id
        FROM consent_records
       WHERE id = ? AND survey_id = ? AND status = 'granted'
         AND invitation_id IS NOT DISTINCT FROM ? AND public_link_id IS NOT DISTINCT FROM ?
-        AND respondent_session_hash = ?`,
+        AND respondent_session_hash = ?${lock ? ' FOR UPDATE' : ''}`,
     id,
     context.survey.id,
     context.invitation?.id ?? null,
     context.link?.id ?? null,
     consentSessionHash(id, session),
   );
+}
+
+async function failSurveyUpdated(context: PublicContext, previousVersionId?: string): Promise<never> {
+  const diff = previousVersionId ? await respondentInstrumentDiff(previousVersionId, context.version.id) : { changed: [], added: [] };
+  fail(409, 'survey_updated', 'Survei baru saja diperbarui. Mohon periksa ulang jawaban Anda.', {
+    latest_version_id: context.version.id,
+    latest_version_number: context.version.number,
+    changed_question_codes: diff.changed,
+    new_question_codes: diff.added,
+  });
+}
+
+function validateCrossVersionConsent(context: PublicContext, consent: ConsentRow): void {
+  if (consent.version_id === context.version.id) return;
+  if (consent.notice_version !== context.version.notice_version || consent.consent_required !== context.survey.consent_required) {
+    fail(409, 'consent_renewal_required', 'Pemberitahuan atau syarat persetujuan berubah. Baca pengantar terbaru lalu setujui kembali.');
+  }
+}
+
+function intendedVersionMatches(context: PublicContext, raw: unknown): boolean {
+  if (typeof raw !== 'string' || !raw.trim()) return false;
+  try {
+    return Buffer.from(raw.trim(), 'base64url').toString('utf8') === context.version.id;
+  } catch {
+    return false;
+  }
 }
 
 async function requireConsent(
@@ -603,7 +719,7 @@ async function requireConsent(
   if (!id) fail(403, 'consent_required', 'Persetujuan belum tercatat. Buka pengantar dan setujui pemberitahuan.');
   const session = respondentSession(req);
   if (!session) fail(409, 'consent_context_mismatch', 'Buka kembali pengantar dan catat persetujuan untuk sesi ini.');
-  const consent = await consentForSession(context, context.version.id, id, session, lock);
+  const consent = await sessionConsent(context, id, session, lock);
   if (!consent) fail(409, 'consent_context_mismatch', 'Buka kembali pengantar dan catat persetujuan untuk sesi ini.');
   return consent;
 }
@@ -706,20 +822,30 @@ publicRouter.post('/public/surveys/:token/consent', async (req: AuthedRequest, r
     }
     await withTx(async () => {
       // Versi diperiksa di dalam transaksi agar publish yang terjadi setelah resolve tidak lolos.
+      // Kunci baris menentukan urutan sah: consent yang menang balapan tercatat sebelum penutupan,
+      // sedangkan consent yang menunggu publish melihat versi sudah closed dan ditolak.
       const shownVersionId = Buffer.from(shownToken, 'base64url').toString('utf8');
       if (shownVersionId !== context.version.id) {
         fail(409, 'notice_changed', 'Pemberitahuan atau versi survei berubah. Baca ulang pengantar lalu setujui.');
       }
+      const freshVersion = await get<{ status: string }>(
+        'SELECT status FROM survey_versions WHERE id = ? FOR NO KEY UPDATE',
+        context.version.id,
+      );
+      if (freshVersion?.status !== 'published') {
+        failSubmissionClosed(context, 'closed');
+      }
       await run(
-        `INSERT INTO consent_records (id, survey_id, version_id, notice_version, basis, status, recorded_at,
+        `INSERT INTO consent_records (id, survey_id, version_id, notice_version, consent_required, basis, status, recorded_at,
           respondent_click, guardian_evidence_status, guardian_evidence_ref, guardian_evidence_file,
           guardian_evidence_mime, guardian_evidence_size, guardian_evidence_uploaded_at,
           invitation_id, public_link_id, respondent_session_hash, response_id)
-         VALUES (?, ?, ?, ?, ?, 'granted', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+         VALUES (?, ?, ?, ?, ?, ?, 'granted', ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
         consentId,
         context.survey.id,
         context.version.id,
         context.version.notice_version,
+        context.survey.consent_required,
         basis,
         recordedAt,
         guardianStatus,
@@ -783,12 +909,20 @@ async function loadPublicForm(req: AuthedRequest, res: Response, allowRetry: boo
     const context = retryOnly && owned.version_id !== resolved.version.id
       ? await contextForStoredAttempt(resolved, owned.version_id)
       : resolved;
-    const consent = owned?.version_id === context.version.id
-      ? owned
-      : await requireConsent(context, req, req.query.consent_id);
+    if (!retryOnly) {
+      if (!owned) await requireConsent(context, req, req.query.consent_id);
+      if (!owned) fail(409, 'consent_context_mismatch', 'Buka kembali pengantar dan catat persetujuan untuk sesi ini.');
+      validateCrossVersionConsent(context, owned);
+      // Review adalah gerbang final: responden harus memuat ulang dan menyatakan versi terbaru.
+      // Form selalu menampilkan versi terbaru agar jawaban dapat dibawa per kode pertanyaan.
+      if (allowRetry && owned.version_id !== context.version.id && !intendedVersionMatches(context, req.query.version_id)) {
+        await failSurveyUpdated(context, owned.version_id);
+      }
+    }
+    const consent = owned ?? await requireConsent(context, req, req.query.consent_id);
     if (!retryOnly) {
       if (!context.canSubmit) {
-        fail(409, `submission_${context.state}`, `Formulir tidak dapat dibuka: ${context.state}.`);
+        fail(409, `submission_${context.state}`, `Formulir tidak dapat dibuka: ${context.state}.`, { state: context.state });
       }
       requireUnusedConsent(context, consent);
     }
@@ -849,7 +983,7 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
     if (key.length < 8 || key.length > 128) {
       fail(422, 'idempotency_key_required', 'Header Idempotency-Key wajib diisi (8–128 karakter).');
     }
-    const context = await resolvePublicContext(pathParam(req, 'token'));
+    let context = await resolvePublicContext(pathParam(req, 'token'));
     auditObject = `${context.survey.id} · v${context.version.number}`;
     const scope = context.kind === 'invitation' ? `invitation:${context.invitation!.id}` : `public:${context.link!.id}`;
     const outcome = await withTx(async () => {
@@ -890,7 +1024,19 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
         }
         return { receipt: await receiptFor(existingAttempt.response_id), created: false };
       }
-      const consent = await requireConsent(context, req, req.body?.consent_id);
+      const consentId = typeof req.body?.consent_id === 'string' ? req.body.consent_id.trim() : '';
+      if (!consentId) fail(403, 'consent_required', 'Persetujuan belum tercatat. Buka pengantar dan setujui pemberitahuan.');
+      const session = respondentSession(req);
+      if (!session) fail(409, 'consent_context_mismatch', 'Buka kembali pengantar dan catat persetujuan untuk sesi ini.');
+      const consent = await sessionConsent(context, consentId, session);
+      if (!consent) fail(409, 'consent_context_mismatch', 'Buka kembali pengantar dan catat persetujuan untuk sesi ini.');
+      const initialWindow = submissionWindow(context, consent, context.version);
+      if (!initialWindow.open) failSubmissionClosed(context, initialWindow.reason);
+      validateCrossVersionConsent(context, consent);
+      const staleIntendedVersion = !intendedVersionMatches(context, req.body?.version_id) && consent.version_id !== context.version.id;
+      // Versi lama harus memicu muat ulang sebelum jawaban lama divalidasi terhadap instrumen baru;
+      // kalau tidak, pertanyaan wajib yang baru ditambahkan keliru menutupi survey_updated.
+      if (staleIntendedVersion) await failSurveyUpdated(context, consent.version_id);
       const answers = await parseAnswers(context, req.body?.answers);
       const hash = payloadHash({
         consent_id: consent.id,
@@ -901,27 +1047,59 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
           skipped: answer.skipped,
         })),
       });
-      if (!context.canSubmit) {
-        fail(409, `submission_${context.state}`, `Formulir tidak dapat menerima kiriman: ${context.state}.`, { state: context.state });
-      }
       if (context.kind === 'invitation') {
-        const lockedInvitation = await get<{ status: string; used_at: string | null }>(
-          'SELECT status, used_at FROM invitations WHERE id = ? FOR UPDATE',
+        const lockedInvitation = await get<{ status: string; used_at: string | null; expires_at: string | null }>(
+          'SELECT status, used_at, expires_at FROM invitations WHERE id = ? FOR UPDATE',
           context.invitation!.id,
         );
         if (!lockedInvitation || lockedInvitation.status !== 'active' || lockedInvitation.used_at) {
           fail(409, 'invitation_inactive', 'Undangan ini sudah tidak aktif.');
         }
+        if (invitationExpired(lockedInvitation.expires_at)) {
+          fail(409, 'invitation_expired', 'Undangan ini sudah kedaluwarsa.');
+        }
         const existing = await get<{ id: string }>('SELECT id FROM responses WHERE assignment_id = ? LIMIT 1', context.assignment!.id);
         if (existing) fail(409, 'already_submitted', 'Undangan ini sudah digunakan untuk respons final.');
       }
-      requireUnusedConsent(context, await requireConsent(context, req, consent.id, true));
+      // Kunci survei seperti publish, lalu pastikan versi yang divalidasi masih versi terbit terbaru.
+      await get('SELECT id FROM surveys WHERE id = ? FOR NO KEY UPDATE', context.survey.id);
+      const latestPublished = await get<{ id: string; number: number }>(
+        "SELECT id, number FROM survey_versions WHERE survey_id = ? AND status = 'published' ORDER BY number DESC LIMIT 1",
+        context.survey.id,
+      );
+      if (!latestPublished || latestPublished.id !== context.version.id) await failSurveyUpdated(context, consent.version_id);
+      const lockedConsent = await requireConsent(context, req, consent.id, true);
+      requireUnusedConsent(context, lockedConsent);
+      // Urutan kunci mengikuti publish/close (versi lalu tautan) agar submit serentak tidak deadlock.
+      // Kunci versi sampai transaksi selesai: submit yang menang balapan dianggap sebelum close;
+      // submit yang menunggu melihat status final. Ini juga mengikat close/archive manual.
+      const freshVersion = await get<{ status: string; closed_at: string | null }>(
+        'SELECT status, closed_at FROM survey_versions WHERE id = ? FOR NO KEY UPDATE',
+        context.version.id,
+      );
+      if (!freshVersion) failSubmissionClosed(context, 'closed');
+      context = { ...context, version: { ...context.version, ...freshVersion } };
+      if (context.kind === 'public') {
+        const freshLink = await get<{ status: string; closed_reason: string | null; expires_at: string | null }>(
+          'SELECT status, closed_reason, expires_at FROM public_links WHERE id = ? FOR UPDATE',
+          context.link!.id,
+        );
+        if (!freshLink) fail(404, 'public_link_not_found', 'Tautan survei tidak ditemukan atau sudah tidak berlaku.');
+        context = {
+          ...context,
+          link: { ...context.link!, status: freshLink.status, closed_reason: freshLink.closed_reason, expires_at: freshLink.expires_at },
+        };
+        if (rotatedPublicLink(context)) failSubmissionClosed(context, 'rotated');
+        if (freshLink.expires_at !== null && timestampMs(freshLink.expires_at) < Date.now()) {
+          fail(409, 'submission_expired', 'Tautan survei sudah kedaluwarsa.', { state: 'expired' });
+        }
+      }
       const responseId = newId('r');
       const respondentId = newId('p');
       const now = nowIso();
-      // Jangan biarkan penutupan versi commit di antara pengecekan status dan penyimpanan respons.
-      const freshVersion = await get<{ status: string }>('SELECT status FROM survey_versions WHERE id = ? FOR SHARE', context.version.id);
-      if (freshVersion?.status !== 'published') fail(409, 'submission_closed', 'Versi ini sudah ditutup.');
+      const window = submissionWindow(context, lockedConsent, context.version);
+      if (!window.open) failSubmissionClosed(context, window.reason);
+      if (staleIntendedVersion) await failSurveyUpdated(context, consent.version_id);
       await run(
         'INSERT INTO respondents (id, source, external_ref, created_at) VALUES (?, ?, NULL, ?)',
         respondentId,
