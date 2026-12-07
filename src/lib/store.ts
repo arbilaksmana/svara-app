@@ -465,6 +465,11 @@ export async function restoreSurvey(surveyId: string): Promise<void> {
   await refreshAfterWrite();
 }
 
+export async function restoreSurveyVersion(surveyId: string, versionId: string): Promise<void> {
+  await api.restoreVersion(surveyId, versionId);
+  await refreshAfterWrite();
+}
+
 export async function closeVersion(surveyId: string): Promise<void> {
   await api.closeSurvey(surveyId);
   await refreshAfterWrite();

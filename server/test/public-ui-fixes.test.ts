@@ -14,7 +14,7 @@ import { PreviewCanvas, loadDraft } from '../../src/screens/creator-workspace.ts
 import { PrivacyPage } from '../../src/screens/Public.tsx';
 import * as storage from '../../src/lib/draft.ts';
 import { loadBootstrap } from '../../src/lib/store.ts';
-import type { BootstrapData, ConsentPayload, PublicContextData, ReceiptData } from '../../src/lib/api.ts';
+import { ApiError, type BootstrapData, type ConsentPayload, type PublicContextData, type ReceiptData } from '../../src/lib/api.ts';
 
 class MemoryStorage implements Storage {
   #items = new Map<string, string>();
@@ -480,4 +480,34 @@ test('UIX-04/NR-06: kebijakan privasi tidak mewajibkan "bukti verifikasi" yang t
   );
   // Notice generik: tidak menyebut umur atau wali responden.
   assert.doesNotMatch(text, /kategori usia|responden anak|orang tua/i);
+});
+
+
+test('UPD-CLIENT-01: survey_updated memuat konteks terbaru, menandai formulir, dan membawa draf versi lama', async (t) => {
+  const token = 'pl_updated_flow';
+  storage.writeConsent(token, { ...consent('c_updated'), consent_version: 'djM' } as ConsentPayload);
+  sessionStorage.setItem(`svara.draft.${token}.3`, JSON.stringify({
+    SK1: { optionId: 'opt_sering', text: '', questionType: 'single_choice', optionLabel: 'Sering', optionValue: 1 },
+    SR1: { optionId: null, text: 'Jawaban yang masih valid', questionType: 'short_text' },
+  }));
+  const latest: PublicContextData = { ...PUBLIC_CTX, version: { number: 4, notice_version: 'N-2' }, consent_version: 'djQ' };
+  t.mock.method(globalThis, 'fetch', async () => Response.json({ data: latest }));
+  const target = await respondent.prepareUpdatedSurveyRedirect(token, new ApiError(409, { code: 'survey_updated', error: 'Survei baru saja diperbarui.' }));
+  assert.equal(target, 'form');
+  assert.equal(storage.consumeSurveyUpdated(token), true, 'penanda peringatan terbaca sekali');
+  assert.equal(storage.consumeSurveyUpdated(token), false, 'penanda tidak berulang');
+  assert.equal(storage.readConsent(token)?.consent_version, 'djQ', 'versi consent lokal mengikuti konteks terbaru');
+  assert.equal(formDraft(token, 4), 'opt_sering|Jawaban yang masih valid', 'draf dibawa dari versi lama menurut kode pertanyaan');
+});
+
+test('UPD-CLIENT-02: consent_renewal_required mengarah ke pengantar tanpa membuang draf', async () => {
+  const token = 'pl_renewal_flow';
+  sessionStorage.setItem(`svara.draft.${token}.3`, JSON.stringify({
+    SK1: { optionId: 'opt_sering', text: '' },
+    SR1: { optionId: null, text: 'Tetap tersimpan' },
+  }));
+  const target = await respondent.prepareUpdatedSurveyRedirect(token, new ApiError(409, { code: 'consent_renewal_required', error: 'Persetujuan perlu diperbarui.' }));
+  assert.equal(target, 'intro');
+  assert.equal(storage.consumeConsentRenewal(token), true, 'penanda pembaruan persetujuan terbaca sekali');
+  assert.equal(formDraft(token), 'opt_sering|Tetap tersimpan', 'draf tetap utuh saat responden kembali ke formulir');
 });

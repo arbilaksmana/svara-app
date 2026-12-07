@@ -449,7 +449,7 @@ test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bu
   assert.ok(share.includes(`value="${localInputDate(30)}"`), 'default kedaluwarsa adalah tanggal lokal 30 hari ke depan');
   assert.ok(share.includes(`min="${localInputDate(0)}"`), 'input kedaluwarsa menolak tanggal lampau');
   assert.ok(!share.includes('value="2026-12-31"'), 'default tidak boleh literal tetap');
-  assert.match(share, /sticky right-0/, 'kolom aksi tautan umum tetap terjangkau di layar sempit');
+  assert.match(share, /Ganti tautan/, 'satu tautan umum menawarkan aksi ganti tautan');
   const invitation = row(share, 'UND-TANGGAL');
   assert.doesNotMatch(invitation, ISO_DATE, 'Tabel undangan tidak boleh menampilkan tanggal ISO');
   assert.match(invitation, /12 November 2026 pukul 09\.15 WIB/);
@@ -499,7 +499,7 @@ test('AUDIT-05: URL responden absolut dan token session tidak dirender pada SSR'
   }
 });
 
-test('AUDIT-H2-02: status efektif tautan lama menjelaskan remap dan penerbitan berikutnya', async (t) => {
+test('AUDIT-H2-02: Bagikan hanya menampilkan tautan umum kanonik, bukan daftar tautan per versi', async (t) => {
   const oldLink: PublicLink = {
     id: 'pl_lama', survey_id: 's_linkstatus', version_id: 'v_linkstatus_1', token: '',
     url: '', label: 'Tautan v1', status: 'closed', closed_reason: 'superseded', expires_at: null,
@@ -517,8 +517,8 @@ test('AUDIT-H2-02: status efektif tautan lama menjelaskan remap dan penerbitan b
   });
 
   const html = render(createElement(SharePage, { id: 's_linkstatus' }), '/creator/surveys/s_linkstatus/share');
-  assert.match(html, /Diarahkan ke versi terbit terbaru/);
-  assert.match(html, /Token baru memakai tautan versi terbaru; tautan lama berhenti\./);
+  assert.match(html, /Tautan umum/);
+  assert.doesNotMatch(html, /Daftar tautan umum survei|Diarahkan ke versi terbit terbaru/, 'baris tautan lama tidak lagi dirender sebagai daftar per versi');
 
   await hydrate(t.mock, {
     surveys: [survey('s_linkstatus', { status: 'closed', current_version_id: 'v_linkstatus_1' })],
@@ -526,8 +526,7 @@ test('AUDIT-H2-02: status efektif tautan lama menjelaskan remap dan penerbitan b
     publicLinks: [{ ...oldLink, closed_reason: 'closed' }],
   });
   const closedHtml = render(createElement(SharePage, { id: 's_linkstatus' }), '/creator/surveys/s_linkstatus/share');
-  assert.match(closedHtml, /Tautan aktif lagi saat versi baru diterbitkan\./);
-  assert.doesNotMatch(closedHtml, /Diarahkan ke versi terbit terbaru/);
+  assert.match(closedHtml, /Tidak aktif/);
 
   for (const [status, reason] of [['closed', 'archived'], ['revoked', null], ['expired', null]] as const) {
     const state = publicLinkEffectiveState({

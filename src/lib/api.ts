@@ -299,6 +299,10 @@ export async function restoreSurvey(id: string): Promise<SurveyDetail> {
   return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/restore`, { method: 'POST' });
 }
 
+export async function restoreVersion(id: string, versionId: string): Promise<SurveyDetail> {
+  return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/restore`, { method: 'POST' });
+}
+
 export async function closeSurvey(id: string): Promise<void> {
   await call(`/surveys/${encodeURIComponent(id)}/close`, { method: 'POST' });
 }
@@ -373,8 +377,7 @@ export interface VersionSummary {
 export interface CombinedSummaryItem extends SummaryItem {
   present_in: number[];
   changed: boolean;
-  changed_at?: string | null;
-  by_version?: Array<SummaryItem & { number: number }>;
+  changed_at: string | null;
 }
 
 export interface AllVersionsSummary {
@@ -422,13 +425,14 @@ export interface ResponsesPage {
 
 export async function getResponses(
   id: string,
-  versionId: string,
-  options: { limit?: number; offset?: number } = {},
+  options: { limit?: number; offset?: number; version?: string } = {},
 ): Promise<ResponsesPage> {
-  const params = new URLSearchParams({ version: versionId });
+  const params = new URLSearchParams();
+  if (options.version) params.set('version', options.version);
   if (options.limit !== undefined) params.set('limit', String(options.limit));
   if (options.offset !== undefined) params.set('offset', String(options.offset));
-  const payload = await request(`/surveys/${encodeURIComponent(id)}/responses?${params.toString()}`);
+  const query = params.toString();
+  const payload = await request(`/surveys/${encodeURIComponent(id)}/responses${query ? `?${query}` : ''}`);
   if (payload && typeof payload === 'object' && 'data' in payload) {
     const envelope = payload as { data: IndividualResponse[]; pagination?: { total: number; limit: number; offset: number } };
     const rows = Array.isArray(envelope.data) ? envelope.data : [];
@@ -448,9 +452,9 @@ export async function getResponses(
  */
 export async function downloadExport(
   id: string,
-  versionId: string,
   format: 'csv' | 'codebook',
   context?: { recipient: string; purpose: string },
+  versionId?: string,
 ): Promise<{ blob: Blob; filename: string }> {
   const headers: Record<string, string> = { 'X-Svara-Client': 'web' };
   if (format === 'csv' && context) {
@@ -460,7 +464,7 @@ export async function downloadExport(
   let response: Response;
   try {
     response = await fetch(
-      `/api/v1/surveys/${encodeURIComponent(id)}/export?version=${encodeURIComponent(versionId)}&format=${format}`,
+      `/api/v1/surveys/${encodeURIComponent(id)}/export?${versionId ? `version=${encodeURIComponent(versionId)}&` : ''}format=${format}`,
       { credentials: 'same-origin', headers },
     );
   } catch {

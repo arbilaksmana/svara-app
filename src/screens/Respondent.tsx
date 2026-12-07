@@ -1104,7 +1104,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                 {section.questions.map((q) => (
                   <QuestionField
                     key={q.id}
-                    q={surveyUpdatedAlert ? { ...q, label: `${q.label} — Pertanyaan ini diperbarui` } : q}
+                    q={surveyUpdatedAlert ? { ...q, label: `${q.label} â€” Pertanyaan ini diperbarui` } : q}
                     token={token}
                     value={draft[q.code] ?? { optionId: null, text: '' }}
                     setOption={setOption}
@@ -1200,7 +1200,6 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
   const { draft } = useDraft(token, ctx?.version.number ?? null, items.map((q) => q.code));
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
-  const [submitSuperseded, setSubmitSuperseded] = useState(false);
   const [consent, setConsent] = useState<ConsentPayload | null>(initialConsent ?? null);
   const [consentReady, setConsentReady] = useState(initialConsent !== undefined);
   // Sama dengan formulir: gerbang hanya untuk kedatangan langsung dengan isian tertinggal.
@@ -1277,7 +1276,6 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
     }
     setSubmitting(true);
     setSubmitError(null);
-    setSubmitSuperseded(false);
     const answers = rows.flatMap(({ answer }) => answer ? [answer] : []);
     void submitResponse(token, key, consent.consent_id, answers, ctx.consent_version)
       .then((receipt) => {
@@ -1298,7 +1296,6 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
               : error.message
             : 'Koneksi gagal. Jawaban Anda tetap tersimpan di perangkat ini; coba kirim ulang.'
         );
-        setSubmitSuperseded(updatedMessage !== null);
         if (error instanceof ApiError && error.code === 'required_items_missing' && error.details && typeof error.details === 'object' && 'fields' in error.details && Array.isArray(error.details.fields)) {
           const codes = error.details.fields.filter((code): code is string => typeof code === 'string');
           if (codes.length > 0) message = 'Kembali ke formulir dan lengkapi pertanyaan wajib berikut: ' + codes.join(', ') + '.';
@@ -1427,7 +1424,6 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
                   <div className="mt-4">
                     <Banner tone="danger" title="Pengiriman gagal">
                       <span>{submitError}</span>
-                      {submitSuperseded && <span className="ml-2 inline-block"><ActionLink to={ROUTES.respondentIntro(token)}>Buka ulang tautan</ActionLink></span>}
                     </Banner>
                   </div>
                 )}
