@@ -10,7 +10,7 @@ import { ConfirmDialog } from '../../src/components/ui.tsx';
 import { HomePage } from '../../src/screens/Landing.tsx';
 import * as respondent from '../../src/screens/Respondent.tsx';
 import { ResultsPage } from '../../src/screens/CreatorData.tsx';
-import { PreviewPage } from '../../src/screens/CreatorCore.tsx';
+import { PreviewCanvas, loadDraft } from '../../src/screens/creator-workspace.tsx';
 import { PrivacyPage } from '../../src/screens/Public.tsx';
 import * as storage from '../../src/lib/draft.ts';
 import { loadBootstrap } from '../../src/lib/store.ts';
@@ -212,7 +212,7 @@ test('NEW-UX-E: pratinjau isian singkat wajib sama dengan formulir responden (la
   };
   t.mock.method(globalThis, 'fetch', async () => Response.json({ data }));
   await loadBootstrap();
-  const preview = render(createElement(PreviewPage, { id: 's_baca' }), '/creator/surveys/s_baca/preview');
+  const preview = render(createElement(PreviewCanvas, { draft: loadDraft('s_baca'), surveyId: 's_baca', initialStep: 'form' }), '/creator/surveys/s_baca/susun');
   const [requiredTag, optionalTag] = textareas(preview);
   assert.ok(requiredTag && optionalTag, `Pratinjau harus merender dua textarea: ${textareas(preview).join(' ')}`);
 

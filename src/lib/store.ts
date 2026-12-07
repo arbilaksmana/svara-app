@@ -719,7 +719,9 @@ export function canManageAs(
   survey: Pick<Survey, 'owner_id' | 'organization_id'> | null | undefined,
 ): boolean {
   if (!session || !survey) return false;
-  if (survey.owner_id === session.id) return true;
+  if (survey.owner_id === session.id) {
+    return survey.organization_id == null || session.organizationId === survey.organization_id;
+  }
   return (
     session.serverRole === 'org_admin' &&
     session.organizationId !== null &&

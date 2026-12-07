@@ -23,6 +23,7 @@ import { ApiError } from '../lib/api';
 import { canManageAs, saveDraftWithDetail, useStore } from '../lib/store';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../lib/editor-sync';
 import { createSerialSaver } from '../lib/serial-saver';
+import { SURVEY_FIELD_LIMIT } from '../lib/survey-field-limits';
 import { cn } from '../lib/utils';
 import {
   QUESTION_TYPE_CONFIG,
@@ -60,6 +61,25 @@ function nextKey(prefix: string) {
 
 export function withPositionalValues<T extends { value: number | null }>(options: T[]): T[] {
   return options.map((option, index) => ({ ...option, value: index + 1 }));
+}
+
+
+/** Nilai opsi yang menyimpang dari penomoran posisi 1..n; null berarti tidak perlu peringatan. */
+export function nonSequentialOptionValues(question: EditQuestion): Array<number | null> | null {
+  if (!QUESTION_TYPE_CONFIG[question.type].choice || question.options.length === 0) return null;
+  const values = question.options.map((option) => option.value);
+  return values.every((value, index) => value === index + 1) ? null : values;
+}
+
+/** Catatan eksplisit untuk draf lama; normalisasi hanya terjadi saat creator menekan tombolnya. */
+export function OptionSequenceNotice({ values, onReorder }: { values: Array<number | null>; onReorder: () => void }) {
+  const shown = values.map((value) => value ?? '—').join(', ');
+  return (
+    <div className="mt-3 rounded-lg border border-n200 bg-warning-soft p-3">
+      <p className="text-caption text-ink">Nilai opsi tidak berurutan ({shown}).</p>
+      <CreatorButton type="button" variant="secondary" className="mt-2 min-h-10 px-3" onClick={onReorder}>Urutkan ulang 1–{values.length}</CreatorButton>
+    </div>
+  );
 }
 
 export function sectionNameConflict(name: string, ownKey: string, keys: string[]): number | null {
@@ -122,14 +142,14 @@ function useAutoHeightTextarea(value: string, enabled = true) {
   return ref;
 }
 
-function InlineInput({ value, onChange, placeholder, className, ariaLabel, multiline = false, invalid = false, describedBy }: {
-  value: string; onChange: (value: string) => void; placeholder: string; className?: string; ariaLabel: string; multiline?: boolean; invalid?: boolean; describedBy?: string;
+function InlineInput({ value, onChange, placeholder, className, ariaLabel, multiline = false, invalid = false, describedBy, maxLength }: {
+  value: string; onChange: (value: string) => void; placeholder: string; className?: string; ariaLabel: string; multiline?: boolean; invalid?: boolean; describedBy?: string; maxLength?: number;
 }) {
   const ref = useAutoHeightTextarea(value, multiline);
   const cls = cn('h-auto w-full min-w-0 border-0 bg-transparent p-0 text-inherit shadow-none outline-none placeholder:text-n400', className);
   return multiline
-    ? <Textarea ref={ref} value={value} aria-label={ariaLabel} aria-invalid={invalid || undefined} aria-describedby={describedBy} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cn(cls, 'min-h-0 resize-none overflow-hidden [field-sizing:content]')} rows={1} />
-    : <Input value={value} aria-label={ariaLabel} aria-invalid={invalid || undefined} aria-describedby={describedBy} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cls} />;
+    ? <Textarea ref={ref} value={value} maxLength={maxLength} aria-label={ariaLabel} aria-invalid={invalid || undefined} aria-describedby={describedBy} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cn(cls, 'min-h-0 resize-none overflow-hidden [field-sizing:content]')} rows={1} />
+    : <Input value={value} maxLength={maxLength} aria-label={ariaLabel} aria-invalid={invalid || undefined} aria-describedby={describedBy} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cls} />;
 }
 
 function InlineLabelInput({ value, onChange, placeholder, ariaLabel, required }: {
@@ -144,6 +164,7 @@ function InlineLabelInput({ value, onChange, placeholder, ariaLabel, required }:
       <textarea
         rows={1}
         value={value}
+        maxLength={SURVEY_FIELD_LIMIT.questionLabel}
         aria-label={ariaLabel}
         onChange={(event) => onChange(event.target.value)}
         className="absolute inset-0 h-full w-full resize-none overflow-hidden whitespace-pre-wrap wrap-break-word border-0 bg-transparent p-0 text-transparent caret-ink shadow-none outline-none [font-family:inherit] [font-size:inherit] [font-weight:inherit] [letter-spacing:inherit] [line-height:inherit] focus-visible:ring-[3px] focus-visible:ring-ring/50"
@@ -159,12 +180,36 @@ function InlineOptionInput({ value, align, ariaLabel, onChange }: { value: strin
       ref={ref}
       rows={1}
       value={value}
+      maxLength={SURVEY_FIELD_LIMIT.optionLabel}
       aria-label={ariaLabel}
       onClick={(event) => event.stopPropagation()}
       onChange={(event) => onChange(event.target.value)}
       className={cn('block h-auto min-h-0 w-full min-w-0 resize-none overflow-hidden border-0 bg-transparent p-0 text-inherit shadow-none outline-none [field-sizing:content] [font-size:inherit] [line-height:inherit] focus-visible:ring-[3px] focus-visible:ring-ring/50', align === 'center' ? 'text-center' : 'text-left')}
     />
   );
+}
+
+const SAVE_FIELD_LABEL: Record<string, string> = {
+  title: 'Judul survei',
+  purpose: 'Tujuan survei',
+  object_label: 'Objek survei',
+  instructions: 'Petunjuk pengisian',
+  hint: 'Petunjuk pertanyaan',
+  dimension_code: 'Dimensi pertanyaan',
+  group_code: 'Kode grup pertanyaan',
+};
+
+/** Pesan banner autosave; 422 server yang membawa `details.field` menyebut isiannya langsung. */
+export function saveErrorMessage(error: unknown): string {
+  if (error instanceof ApiError && error.status === 422 && error.details && typeof error.details === 'object') {
+    const details = error.details as { field?: unknown; max?: unknown };
+    if (typeof details.field === 'string') {
+      const label = SAVE_FIELD_LABEL[details.field] ?? `Isian ${details.field}`;
+      if (typeof details.max === 'number') return `${label} maksimal ${details.max} karakter.`;
+      return `${label} ditolak server: ${error.message}`;
+    }
+  }
+  return error instanceof Error ? error.message : 'Draf gagal disimpan.';
 }
 
 function IconButton({ label, icon: Icon, onClick, disabled, danger = false }: { label: string; icon: typeof PlusIcon; onClick: () => void; disabled?: boolean; danger?: boolean }) {
@@ -251,7 +296,7 @@ export function SusunPage({ id }: { id: string }) {
         setSaveMessage(error.message);
       } else {
         setSaveState('error');
-        setSaveMessage(error instanceof Error ? error.message : 'Draf gagal disimpan.');
+        setSaveMessage(saveErrorMessage(error));
       }
       return false;
     }
@@ -394,9 +439,9 @@ export function SusunPage({ id }: { id: string }) {
 
       <main className="mx-auto mt-5 flex w-full max-w-[720px] flex-col gap-5 pb-6">
         <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
-          <InlineInput value={draft.title} ariaLabel="Judul survei" placeholder="Judul survei" multiline onChange={(value) => mutate((current) => ({ ...current, title: value }))} className="text-h1 font-bold text-ink md:text-h1" />
-          <InlineInput value={draft.purpose} ariaLabel="Tujuan survei" placeholder="Tujuan survei" multiline onChange={(value) => mutate((current) => ({ ...current, purpose: value }))} className="mt-3 text-body text-ink md:text-body" />
-          <InlineInput value={draft.instructions} ariaLabel="Petunjuk pengisian" placeholder="Petunjuk pengisian" multiline onChange={(value) => mutate((current) => ({ ...current, instructions: value }))} className="mt-3 text-body-sm text-ink-muted md:text-body-sm" />
+          <InlineInput value={draft.title} maxLength={SURVEY_FIELD_LIMIT.title} ariaLabel="Judul survei" placeholder="Judul survei" multiline onChange={(value) => mutate((current) => ({ ...current, title: value }))} className="text-h1 font-bold text-ink md:text-h1" />
+          <InlineInput value={draft.purpose} maxLength={SURVEY_FIELD_LIMIT.purpose} ariaLabel="Tujuan survei" placeholder="Tujuan survei" multiline onChange={(value) => mutate((current) => ({ ...current, purpose: value }))} className="mt-3 text-body text-ink md:text-body" />
+          <InlineInput value={draft.instructions} maxLength={SURVEY_FIELD_LIMIT.instructions} ariaLabel="Petunjuk pengisian" placeholder="Petunjuk pengisian" multiline onChange={(value) => mutate((current) => ({ ...current, instructions: value }))} className="mt-3 text-body-sm text-ink-muted md:text-body-sm" />
         </section>
 
         {sections.map((section, sectionIndex) => (
@@ -411,6 +456,7 @@ export function SusunPage({ id }: { id: string }) {
                     ariaLabel={`Nama bagian ${sectionIndex + 1}`}
                     placeholder="Nama bagian"
                     multiline
+                    maxLength={SURVEY_FIELD_LIMIT.section}
                     invalid={sectionNameDrafts[section.key] !== undefined}
                     describedBy={sectionNameDrafts[section.key] !== undefined ? `nama-bagian-galat-${sectionIndex + 1}` : undefined}
                     onChange={(value) => {
@@ -461,7 +507,7 @@ export function SusunPage({ id }: { id: string }) {
                         <span>{questionIndex + 1}.</span>
                         <InlineLabelInput value={question.label} ariaLabel={`Label pertanyaan ${questionIndex + 1}`} placeholder="Tulis pertanyaan" required={question.required} onChange={(value) => updateQuestion(question.key, { label: value })} />
                       </div>
-                      <InlineInput value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" multiline onChange={(value) => updateQuestion(question.key, { hint: value })} className="mb-3 mt-1 text-caption text-ink-muted md:text-caption" />
+                      <InlineInput value={question.hint} maxLength={SURVEY_FIELD_LIMIT.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" multiline onChange={(value) => updateQuestion(question.key, { hint: value })} className="mb-3 mt-1 text-caption text-ink-muted md:text-caption" />
                       {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${questionIndex + 1}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
                         <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={(option, optionIndex) => (
                           <InlineOptionInput value={option.label} align={QUESTION_TYPE_CONFIG[question.type].optionAlign} ariaLabel={`Label opsi ${optionIndex + 1} pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />
@@ -488,6 +534,15 @@ export function SusunPage({ id }: { id: string }) {
                               <span className="text-ink-muted">Tema yang diukur — dipakai saat analisis. Tidak terlihat responden.</span>
                             </label>
                           </div>
+                          {nonSequentialOptionValues(question) && (
+                            <OptionSequenceNotice
+                              values={nonSequentialOptionValues(question)!}
+                              onReorder={() => mutate((current) => ({
+                                ...current,
+                                questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues(item.options) } : item),
+                              }))}
+                            />
+                          )}
                           <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-n200 pt-3">
                             <div className="flex items-center gap-0.5">
                               <IconButton label="Naikkan pertanyaan" icon={UpIcon} disabled={questionIndex === 0} onClick={() => moveQuestion(question.key, -1)} />

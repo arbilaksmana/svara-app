@@ -9,18 +9,19 @@ import { Checkbox } from '../components/ui/checkbox';
 import { DialogFooter } from '../components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
 import { Input } from '../components/ui/input';
-import { Textarea } from '../components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
 import { withIconClass } from '../components/rune-icon';
 import { useToast } from '../components/Toast';
 import { QuestionChoiceOptions, QuestionHint, RequiredMark, SurveySectionHeader, groupQuestionsBySection } from '../components/survey-render';
+import { RespondentIntroPreview, ShortTextAnswer } from './Respondent';
 import { CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog, CreatorFormDialog } from './creator-ui';
 import { ApiError, previewSurveyChange, type SurveyPayload } from '../lib/api';
 import { draftVersionFor, editorVersionFor, findSurvey, optionsFor, publishedVersionFor, questionsFor } from '../lib/fixtures/surveys';
 import { absoluteRespondentUrl, rememberPublicLinkToken } from '../lib/public-link-token';
-import { ROUTES } from '../lib/routes';
+import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
 import { StateLink } from '../lib/state';
-import { archiveSurvey, canManageAs, closeVersion, duplicateVersion, publishVersion, useStore } from '../lib/store';
+import { archiveSurvey, canManageAs, closeVersion, duplicateVersion, publishVersion, surveyNoticeOf, surveyProfileOf, useStore } from '../lib/store';
+import { SURVEY_FIELD_LIMIT } from '../lib/survey-field-limits';
 import { cn } from '../lib/utils';
 import type { QuestionType, SurveyVersion } from '../lib/types';
 
@@ -128,42 +129,104 @@ export function draftProblems(draft: EditDraft): string[] {
   if (!draft.title.trim()) problems.push('Judul survei wajib diisi.');
   if (!draft.purpose.trim()) problems.push('Tujuan survei wajib diisi.');
   if (draft.questions.length === 0) problems.push('Minimal satu pertanyaan diperlukan.');
+  const duplicateCodes = draft.questions
+    .map((question) => question.code.trim().toUpperCase())
+    .filter((code, index, list) => code !== '' && list.indexOf(code) !== index);
+  if (duplicateCodes.length > 0) problems.push(`Kode item duplikat: ${[...new Set(duplicateCodes)].join(', ')}.`);
   draft.questions.forEach((question, index) => {
     const item = `Pertanyaan ${index + 1}`;
     if (!question.label.trim()) problems.push(`${item}: label wajib diisi.`);
     if (QUESTION_TYPE_CONFIG[question.type].choice) {
       if (question.options.length < 2) problems.push(`${item}: minimal dua opsi.`);
       question.options.forEach((option) => { if (!option.label.trim()) problems.push(`${item}: semua label opsi wajib diisi.`); });
+      const labels = new Set<string>();
+      const duplicate = question.options.some((option) => {
+        const normalized = option.label.trim().toLowerCase();
+        if (!normalized) return false;
+        if (labels.has(normalized)) return true;
+        labels.add(normalized);
+        return false;
+      });
+      if (duplicate) problems.push(`${item}: label opsi kembar tidak boleh diulang.`);
     }
   });
   return problems;
 }
 
-function PreviewCanvas({ draft }: { draft: EditDraft }) {
+export function PreviewCanvas({ draft, surveyId, initialStep = 'intro' }: { draft: EditDraft; surveyId?: string; initialStep?: 'intro' | 'form' }) {
+  const [step, setStep] = useState<'intro' | 'form'>(initialStep);
+  const survey = surveyId ? findSurvey(surveyId) : undefined;
+  const profile = surveyId ? surveyProfileOf(surveyId) : undefined;
+  const notice = surveyId ? surveyNoticeOf(surveyId) : undefined;
+
   return (
     <div className="mx-auto flex w-full max-w-[720px] flex-col gap-5">
-      <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
-        <h1 className="text-h1 font-bold text-ink">{draft.title || 'Tanpa judul'}</h1>
-        {draft.purpose && <p className="mt-3 text-body text-ink">{draft.purpose}</p>}
-        {draft.instructions && <p className="mt-3 text-body-sm text-ink-muted">{draft.instructions}</p>}
-      </section>
-      {groupQuestionsBySection(draft.questions).map((section, sectionIndex) => (
-        <section key={section.key} className="flex flex-col gap-4">
-          <SurveySectionHeader index={sectionIndex + 1} name={section.name} />
-          {section.questions.map((question) => {
-            const order = draft.questions.indexOf(question) + 1;
-            return (
-              <fieldset key={question.key} className="rounded-lg border border-n200 bg-n0 p-4 sm:p-5">
-                <legend className="max-w-full text-body font-bold text-ink">{order}. {question.label || 'Pertanyaan tanpa label'}{question.required && <>{'\u00a0'}<RequiredMark /></>}</legend>
-                <QuestionHint hint={question.hint} className="mb-3" />
-                {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${order}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
-                  <QuestionChoiceOptions type={question.type} name={`preview-${question.key}`} interactive={false} options={question.options.map((option, index) => ({ id: `${index}`, label: option.label, value: option.value }))} />
-                )}
-              </fieldset>
-            );
-          })}
-        </section>
-      ))}
+      <div role="group" aria-label="Langkah pratinjau" className="grid grid-cols-2 gap-1 rounded-lg border border-n200 bg-n50 p-1">
+        {([
+          ['intro', 'Pengantar'],
+          ['form', 'Formulir'],
+        ] as const).map(([key, label]) => (
+          <Button
+            key={key}
+            type="button"
+            variant={step === key ? 'secondary' : 'ghost'}
+            aria-pressed={step === key}
+            className="min-h-11"
+            onClick={() => setStep(key)}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+
+      {step === 'intro' ? (
+        notice && survey ? (
+          <div aria-label="Pratinjau pengantar responden">
+            <RespondentIntroPreview
+              title={draft.title || survey.title}
+              purpose={draft.purpose}
+              organizer={profile?.organization_name ?? null}
+              organizationScoped={Boolean(survey.organization_id)}
+              objectLabel={draft.object_label}
+              notice={notice}
+              contact={profile?.data_request_contact ?? null}
+              guardianRequired={survey.consent_required === 'wajib_upload'}
+              privacyHref={survey.organization_id ? privacyRouteForOrganization(survey.organization_id) : ROUTES.privacy}
+            />
+          </div>
+        ) : (
+          <CreatorBanner tone="warning" title="Pemberitahuan belum tersedia">
+            Data pemberitahuan penggunaan data survei ini belum termuat. Muat ulang halaman sebelum memeriksa langkah pengantar.
+          </CreatorBanner>
+        )
+      ) : (
+        <>
+          <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
+            <h1 className="text-h1 font-bold text-ink">{draft.title || 'Tanpa judul'}</h1>
+            {draft.purpose && <p className="mt-3 text-body text-ink">{draft.purpose}</p>}
+            {draft.instructions && <p className="mt-3 text-body-sm text-ink-muted">{draft.instructions}</p>}
+          </section>
+          {groupQuestionsBySection(draft.questions).map((section, sectionIndex) => (
+            <section key={section.key} className="flex flex-col gap-4">
+              <SurveySectionHeader index={sectionIndex + 1} name={section.name} />
+              {section.questions.map((question) => {
+                const order = draft.questions.indexOf(question) + 1;
+                return (
+                  <fieldset key={question.key} className="rounded-lg border border-n200 bg-n0 p-4 sm:p-5">
+                    <legend className="max-w-full text-body font-bold text-ink">{order}. {question.label || 'Pertanyaan tanpa label'}{question.required && <>{' '}<RequiredMark /></>}</legend>
+                    <QuestionHint hint={question.hint} className="mb-3" />
+                    {question.type === 'short_text' ? (
+                      <ShortTextAnswer id={`preview-${question.key}-text`} label={question.label || `Pertanyaan ${order}`} required={question.required} hint={null} disabled />
+                    ) : (
+                      <QuestionChoiceOptions type={question.type} name={`preview-${question.key}`} interactive={false} options={question.options.map((option, index) => ({ id: `${index}`, label: option.label, value: option.value }))} />
+                    )}
+                  </fieldset>
+                );
+              })}
+            </section>
+          ))}
+        </>
+      )}
     </div>
   );
 }
@@ -328,6 +391,7 @@ export function SurveyWorkspaceChrome({
               {onTitleChange ? (
                 <Input
                   value={effectiveDraft.title}
+                  maxLength={SURVEY_FIELD_LIMIT.title}
                   aria-label="Judul survei"
                   onChange={(event) => onTitleChange(event.target.value)}
                   className="h-10 border-transparent bg-transparent px-2 text-body font-bold shadow-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-body"
@@ -396,7 +460,7 @@ export function SurveyWorkspaceChrome({
       />
 
       <CreatorFormDialog open={previewOpen} title="Pratinjau responden" description="Tampilan ini memakai struktur yang sama dengan formulir responden." onClose={() => setPreviewOpen(false)} className="sm:max-w-3xl">
-        <PreviewCanvas draft={effectiveDraft} />
+        <PreviewCanvas draft={effectiveDraft} surveyId={id} />
       </CreatorFormDialog>
 
       <CreatorFormDialog open={publishOpen} title={publishToken !== null ? 'Versi baru terbit' : published ? 'Terbitkan perubahan' : 'Terbitkan survei'} description={publishToken !== null ? 'Survei siap menerima jawaban.' : 'Penerbitan membuat versi baru yang dapat dibagikan kepada responden.'} onClose={() => setPublishOpen(false)} className="sm:max-w-xl">

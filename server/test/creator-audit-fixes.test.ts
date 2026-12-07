@@ -5,7 +5,7 @@ import { after, before, beforeEach, test } from 'node:test';
 import type { QuestionPayload, SurveyPayload } from '../../src/lib/api.ts';
 import { app } from '../app.ts';
 import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
-import { all } from '../db.ts';
+import { all, run } from '../db.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
 import { resetRateLimits } from '../security.ts';
 
@@ -24,7 +24,7 @@ interface SurveyDetailData {
   survey: { id: string; status: string; consent_required: string; current_version_id: string | null };
   versions: Array<{ id: string; number: number; status: string }>;
   publicLinks: Array<{ id: string; version_id: string; closed_reason: string | null }>;
-  questions: Array<{ code: string; label: string; version_id: string; order: number }>;
+  questions: Array<{ id: string; code: string; label: string; version_id: string; order: number; options?: Array<{ label: string; value: number | null }> }>;
 }
 
 let server: Server;
@@ -205,6 +205,26 @@ test('SUSUN-CODE-01: kode item tetap melekat pada item yang sama lintas insert d
   assert.equal(new Set(finalCodes.values()).size, 3, 'insert/reorder tidak boleh menimbulkan tabrakan Qnn');
 });
 
+test('GAP-5: duplikat mempertahankan nilai opsi NULL dan salinannya tetap dapat terbit', async () => {
+  const creator = await session('creator.a@svara.local');
+  const source = await createPublished(creator, 'Survei nilai opsi null');
+  const question = (await all<{ id: string }>('SELECT id FROM questions WHERE version_id = ? ORDER BY ord LIMIT 1', source.published.version.id))[0];
+  assert.ok(question, 'pertanyaan sumber harus ada');
+  await run('UPDATE question_options SET value = NULL WHERE question_id = ?', question.id);
+
+  const duplicated = await request(`/surveys/${source.id}/duplicate`, 'POST', undefined, { Cookie: creator });
+  assert.equal(duplicated.status, 201, duplicated.text);
+  const copiedSurvey = (duplicated.json.data as { survey: { id: string } }).survey;
+  const copied = await detail(creator, copiedSurvey.id);
+  const copiedDraft = copied.versions.find((version) => version.status === 'draft');
+  assert.ok(copiedDraft, 'salinan harus punya draf');
+  const copiedQuestion = copied.questions.find((item) => item.version_id === copiedDraft.id && item.order === 1);
+  assert.deepEqual(copiedQuestion?.options?.map((option) => option.value), [null, null, null, null, null]);
+
+  const published = await request(`/surveys/${copiedSurvey.id}/publish`, 'POST', undefined, { Cookie: creator });
+  assert.equal(published.status, 200, published.text);
+});
+
 test('AUDIT-02: salin survei membawa kebutuhan bukti dan pengaturan hasil sumber', async () => {
   const creator = await session('creator.a@svara.local');
   const duplicated = await data<{ survey: { id: string; consent_required: string } }>(
@@ -331,6 +351,29 @@ test('AUDIT-07: batas instrumen dan nilai opsi nonnumerik ditolak dengan pesan y
   }
 });
 
+test('GAP-3A: publish menolak label opsi kembar dalam satu pertanyaan', async () => {
+  const creator = await session('creator.a@svara.local');
+  const created = await data<{ survey: { id: string } }>(creator, '/surveys', 'POST', {
+    title: 'Survei label opsi kembar',
+    owner_scope: 'organization',
+  });
+  const basePayload = surveyPayload('Survei label opsi kembar', 'Label dasar.');
+  const first = basePayload.questions[0]!;
+  first.options = [
+    { label: '  Setuju  ', value: 1 },
+    { label: 'setuju', value: 2 },
+    { label: 'Tidak setuju', value: 3 },
+  ];
+  const saved = await request(`/surveys/${created.survey.id}`, 'PUT', basePayload, { Cookie: creator });
+  assert.equal(saved.status, 200, 'draf boleh disimpan sebelum publikasi');
+
+  const published = await request(`/surveys/${created.survey.id}/publish`, 'POST', undefined, { Cookie: creator });
+  assert.equal(published.status, 422, published.text);
+  assert.equal(published.json.code, 'publish_blocked');
+  const details = published.json.details as { errors?: string[] } | undefined;
+  assert.ok(details?.errors?.some((message) => message.includes('Label opsi kembar') && message.includes('KP01')), published.text);
+});
+
 test('AUDIT-10: offset respons negatif atau non-integer ditolak 422', async () => {
   const creator = await session('creator.a@svara.local');
   for (const offset of ['-5', '1.5', 'abc']) {
@@ -361,6 +404,18 @@ test('AUDIT-11: pembaruan pengaturan parsial mempertahankan field yang tidak dik
 
   const stored = await data<{ allowResults: boolean; allowIndividual: boolean; consentRequired: string }>(creator, path);
   assert.deepEqual(stored, { allowResults: false, allowIndividual: false, consentRequired: 'wajib_upload' });
+});
+
+test('GAP-6: cetak ulang token tautan umum dibatasi 30 per jam per akun', async () => {
+  const creator = await session('creator.a@svara.local');
+  const survey = await createPublished(creator, 'Survei batas cetak ulang token');
+  for (let attempt = 1; attempt <= 30; attempt += 1) {
+    const response = await request(`/surveys/${survey.id}/public-link/token`, 'POST', undefined, { Cookie: creator });
+    assert.equal(response.status, 201, `percobaan ${attempt}: ${response.text}`);
+  }
+  const limited = await request(`/surveys/${survey.id}/public-link/token`, 'POST', undefined, { Cookie: creator });
+  assert.equal(limited.status, 429, limited.text);
+  assert.equal(limited.json.code, 'rate_limited');
 });
 
 test('AUDIT-M-01: pembuatan survei dibatasi 30 per jam per akun dan berbagi ember dengan duplikat', async () => {

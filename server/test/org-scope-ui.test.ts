@@ -4,7 +4,7 @@ import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
-import { CreatorListPage, EditorPage, PublishPage } from '../../src/screens/CreatorCore.tsx';
+import { CreatorListPage } from '../../src/screens/CreatorCore.tsx';
 import { SurveyWorkspaceTabs } from '../../src/screens/creator-workspace.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage } from '../../src/screens/CreatorData.tsx';
 import { OrgSurveysPage } from '../../src/screens/OrgSurveys.tsx';
@@ -153,8 +153,6 @@ test('ORS-02a: org_admin organisasi X mendapat tombol kelola di survei organisas
   assertManages(IN_ORG_X.id);
   for (const screen of [
     render(createElement(SusunPage, { id: IN_ORG_X.id })),
-    render(createElement(EditorPage, { id: IN_ORG_X.id })),
-    render(createElement(PublishPage, { id: IN_ORG_X.id })),
     render(createElement(SharePage, { id: IN_ORG_X.id })),
     render(createElement(SettingsPage, { id: IN_ORG_X.id })),
     render(createElement(HistoryPage, { id: IN_ORG_X.id })),
@@ -194,7 +192,7 @@ test('ORS-02b: org_admin organisasi X tidak mendapat tombol kelola di survei org
   assert.doesNotMatch(otherRow, manageLinks);
   assert.match(otherRow, /Lihat hasil/);
   assertReadsOnly(IN_ORG_Y.id);
-  assert.match(render(createElement(EditorPage, { id: IN_ORG_Y.id })), /Survei tidak ditemukan/);
+  assert.match(render(createElement(SusunPage, { id: IN_ORG_Y.id })), /Survei tidak ditemukan/);
 });
 
 test('ORS-02c: org_admin tanpa organisasi tidak mendapat tombol kelola pada survei organization_id NULL', async (t) => {
