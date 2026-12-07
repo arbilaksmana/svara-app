@@ -58,16 +58,18 @@ async function hydrateOfficer(mock: TestContext['mock'], canReadFreeText: boolea
   await refreshBootstrap();
 }
 
-test('T5: petugas berizin teks bebas tidak lagi melihat peringatan izin terpisah', async (t) => {
+test('T5: petugas berizin teks bebas melihat kartu individual ringkas', async (t) => {
   await hydrateOfficer(t.mock, true);
   const html = render(grantedSurvey.id);
   assert.match(html, /Jawaban individual/, 'Kartu jawaban individual harus dirender untuk petugas ber-grant');
   assert.doesNotMatch(html, /Teks bebas hanya tampil dengan izin terpisah/, 'Izin teks bebas sudah ada; kalimat peringatan lama kontradiktif');
-  assert.match(html, /teks bebas hanya untuk penerima berizin/i, 'Keterangan pengganti harus menyebut siapa yang boleh membaca teks bebas');
+  assert.match(html, /Muat jawaban untuk melihat isian setiap responden satu per satu\./, 'Kartu hanya berisi satu kalimat awam');
+  assert.doesNotMatch(html, /teks bebas hanya untuk penerima berizin/i, 'Detail izin tidak lagi tampil di kartu');
 });
 
-test('T5: tanpa izin teks bebas, peringatan izin terpisah tetap tampil', async (t) => {
+test('T5: tanpa izin teks bebas, kartu individual tetap ringkas', async (t) => {
   await hydrateOfficer(t.mock, false);
   const html = render(grantedSurvey.id);
-  assert.match(html, /Teks bebas hanya tampil dengan izin terpisah/, 'Tanpa izin, peringatan tetap wajib tampil');
+  assert.match(html, /Muat jawaban untuk melihat isian setiap responden satu per satu\./, 'Detail izin teks bebas tidak tampil selama akses individual tidak ditolak');
+  assert.doesNotMatch(html, /Teks bebas hanya tampil dengan izin terpisah/, 'Peringatan lama dihapus dari kartu');
 });
