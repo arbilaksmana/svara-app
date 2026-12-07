@@ -39,6 +39,9 @@ import { allocateQuestionCodes } from '../question-codes.ts';
 import { CONTINUABLE_CLOSE_REASONS, requirePublishableNotice } from './public.ts';
 import { encryptLinkToken } from '../link-token-crypto.ts';
 import { SURVEY_FIELD_LIMIT } from '../survey-field-limits.ts';
+import { sanitizeRichTextInput, sanitizeRichTextOrNull, stripRichText } from '../rich-text.ts';
+import { copySurveyImages, deleteUnreferencedImageObjects, imageObjectKey, imagesForVersion, newImageId, publicImageShape, validateImageUpload, type SurveyImageRow } from '../survey-images.ts';
+import { objectStorage, streamToBuffer } from '../storage.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
@@ -62,6 +65,7 @@ interface QuestionDbRow {
   type: QuestionType;
   required: number;
   section: string;
+  section_key: string;
   label: string;
   hint: string | null;
   group_code: string | null;
@@ -88,6 +92,7 @@ interface QuestionInput {
   type: QuestionType;
   required: boolean;
   section: string;
+  section_key: string;
   label: string;
   hint: string | null;
   group_code: string | null;
@@ -232,10 +237,12 @@ async function detailFor(surveyId: string) {
   const versions = await versionRows(surveyId);
   const versionDetails: Array<VersionDbRow & { question_ids: string[] }> = [];
   const questions: SerializedQuestion[] = [];
+  const images = [];
   for (const version of versions) {
     const rows = await questionRows(version.id);
     versionDetails.push({ ...version, question_ids: rows.map((question) => question.id) });
     for (const row of rows) questions.push(await serializeQuestion(row));
+    images.push(...(await imagesForVersion(version.id)).map(publicImageShape));
   }
   // Tautan umum hanya untuk survei ini: pemegang izin kelola dapat memulihkan tokennya satu per satu
   // (POST /surveys/:id/public-link/token), bukan dari daftar lintas survei di bootstrap.
@@ -243,7 +250,7 @@ async function detailFor(surveyId: string) {
     'SELECT id, survey_id, version_id, label, status, closed_reason, expires_at, created_at FROM public_links WHERE survey_id = ? ORDER BY created_at DESC',
     surveyId,
   );
-  return { survey, versions: versionDetails, questions, profile: await surveyProfileFor(survey), publicLinks };
+  return { survey, versions: versionDetails, questions, images, profile: await surveyProfileFor(survey), publicLinks };
 }
 
 function parseQuestions(raw: unknown): QuestionInput[] {
@@ -269,6 +276,9 @@ function parseQuestions(raw: unknown): QuestionInput[] {
     if (label.length > SURVEY_FIELD_LIMIT.questionLabel) fail(422, 'validation_error', `Label pertanyaan ${index + 1} maksimal 1000 karakter.`);
     const section = typeof row.section === 'string' ? row.section.trim() : 'Bagian 1';
     if (section.length > SURVEY_FIELD_LIMIT.section) fail(422, 'validation_error', `Bagian pertanyaan ${index + 1} maksimal 200 karakter.`);
+    const rawSectionKey = typeof row.section_key === 'string' ? row.section_key.trim() : '';
+    if (rawSectionKey && !/^[A-Za-z0-9_-]{1,80}$/.test(rawSectionKey)) fail(422, 'validation_error', `Kunci bagian pertanyaan ${index + 1} tidak valid.`);
+    const sectionKey = rawSectionKey || `sec_${sha256Hex(section).slice(0, 20)}`;
     const optionsRaw = Array.isArray(row.options) ? row.options : [];
     if (optionsRaw.length > 50) fail(422, 'validation_error', `Pertanyaan ${code} maksimal memiliki 50 opsi.`);
     const options: OptionInput[] = optionsRaw.map((option, optionIndex) => {
@@ -289,8 +299,9 @@ function parseQuestions(raw: unknown): QuestionInput[] {
       type: type as QuestionType,
       required: asBoolean(row.required, false),
       section,
+      section_key: sectionKey,
       label,
-      hint: stringOrNull(row.hint, 'hint', SURVEY_FIELD_LIMIT.hint),
+      hint: sanitizeRichTextOrNull(row.hint, 'hint', SURVEY_FIELD_LIMIT.hint),
       group_code: stringOrNull(row.group_code, 'group_code', 120),
       dimension_code: stringOrNull(row.dimension_code, 'dimension_code', 120),
       direction: stringOrNull(row.direction, 'direction', 20),
@@ -331,7 +342,7 @@ function questionsGroupedBySection<T extends { section: string }>(questions: T[]
 function validateForPublish(title: string, purpose: string, questions: QuestionInput[]): string[] {
   const errors: string[] = [];
   if (!title.trim()) errors.push('Judul survei wajib diisi.');
-  if (!purpose.trim()) errors.push('Tujuan survei wajib diisi.');
+  if (!stripRichText(purpose)) errors.push('Tujuan survei wajib diisi.');
   if (questions.length === 0) errors.push('Minimal satu pertanyaan diperlukan.');
   const codes = new Set<string>();
   for (const question of questions) {
@@ -367,11 +378,19 @@ function validateForPublish(title: string, purpose: string, questions: QuestionI
 
 async function writeDraftQuestions(versionId: string, questions: QuestionInput[]): Promise<void> {
   await run('DELETE FROM questions WHERE version_id = ?', versionId);
+  await run('DELETE FROM survey_sections WHERE version_id = ?', versionId);
+  const sections = new Map<string, { key: string; name: string; ord: number }>();
+  for (const question of questions) {
+    if (!sections.has(question.section_key)) sections.set(question.section_key, { key: question.section_key, name: question.section || 'Bagian 1', ord: sections.size + 1 });
+  }
+  for (const section of sections.values()) {
+    await run('INSERT INTO survey_sections (id, version_id, section_key, ord, name) VALUES (?, ?, ?, ?, ?)', newId('sec'), versionId, section.key, section.ord, section.name);
+  }
   for (const [index, question] of questions.entries()) {
     const questionId = newId('q');
     await run(
-      `INSERT INTO questions (id, version_id, code, ord, type, required, section, label, hint, group_code, dimension_code, direction)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      `INSERT INTO questions (id, version_id, code, ord, type, required, section, section_key, label, hint, group_code, dimension_code, direction)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       questionId,
       versionId,
       question.code,
@@ -379,6 +398,7 @@ async function writeDraftQuestions(versionId: string, questions: QuestionInput[]
       question.type,
       question.required ? 1 : 0,
       question.section || 'Bagian 1',
+      question.section_key,
       question.label,
       question.hint,
       question.group_code,
@@ -617,9 +637,9 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
     const survey = await requireManageSurvey(req.account, req.params.id);
     const title = surveyTitleInput(req.body?.title ?? '');
-    const purpose = asString(req.body?.purpose ?? '', 'purpose', SURVEY_FIELD_LIMIT.purpose);
+    const purpose = sanitizeRichTextInput(req.body?.purpose ?? '', 'purpose', SURVEY_FIELD_LIMIT.purpose);
     const objectLabel = asString(req.body?.object_label ?? '', 'object_label', SURVEY_FIELD_LIMIT.objectLabel);
-    const instructions = asString(req.body?.instructions ?? '', 'instructions', SURVEY_FIELD_LIMIT.instructions);
+    const instructions = sanitizeRichTextInput(req.body?.instructions ?? '', 'instructions', SURVEY_FIELD_LIMIT.instructions);
     const questions = parseQuestions(req.body?.questions ?? []);
     const baseUpdatedAt = typeof req.body?.base_updated_at === 'string' ? req.body.base_updated_at : null;
     if (!rateLimit({ key: `survey-save:${req.account.id}`, limit: 600, windowMs: 60 * 1000 })) {
@@ -658,8 +678,11 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
       let target = draft ?? published;
       const savedQuestions = draftQuestions ?? baseline;
       if (JSON.stringify(questions) !== JSON.stringify(savedQuestions)) {
+        const copySource = target?.id;
+        const hadDraft = Boolean(draft);
         target = draft ?? (await createDraft(survey.id, notice.notice_version));
         await writeDraftQuestions(target.id, questions);
+        if (!hadDraft && copySource) await copySurveyImages(copySource, target.id, survey.id);
       }
       const status = survey.status === 'published' || survey.status === 'closed' ? survey.status : target?.status === 'draft' ? 'draft' : survey.status;
       await run(
@@ -732,6 +755,7 @@ surveysRouter.post('/surveys/:id/duplicate', async (req: AuthedRequest, res: Res
           type: question.type,
           required: question.required === 1,
           section: question.section,
+          section_key: question.section_key,
           label: question.label,
           hint: question.hint,
           group_code: question.group_code,
@@ -741,6 +765,7 @@ surveysRouter.post('/surveys/:id/duplicate', async (req: AuthedRequest, res: Res
         });
       }
       await writeDraftQuestions(draft.id, copies);
+      await copySurveyImages(sourceVersion.id, draft.id, id);
     });
     await audit(req, 'Salin survei', id, 'berhasil', { source: source.id });
     res.status(201).json({ data: await detailFor(id) });
@@ -848,6 +873,7 @@ surveysRouter.post('/surveys/:id/publish', async (req: AuthedRequest, res: Respo
           type: question.type,
           required: question.required === 1,
           section: question.section,
+          section_key: question.section_key,
           label: question.label,
           hint: question.hint,
           group_code: question.group_code,
@@ -895,6 +921,7 @@ surveysRouter.post('/surveys/:id/versions/:versionId/restore', async (req: Authe
     );
     if (!source) fail(404, 'version_not_found', 'Versi terbit tidak ditemukan untuk survei ini.');
     const baseUpdatedAt = typeof req.body?.base_updated_at === 'string' ? req.body.base_updated_at : null;
+    let replacedImageKeys: string[] = [];
     const draft = await withTx(async () => {
       const locked = await get<{ updated_at: string }>('SELECT updated_at FROM surveys WHERE id = ? FOR UPDATE', survey.id);
       if (baseUpdatedAt && locked?.updated_at !== baseUpdatedAt) {
@@ -903,11 +930,16 @@ surveysRouter.post('/surveys/:id/versions/:versionId/restore', async (req: Authe
       const questions = await questionInputsFor(source.id);
       const { draft: existingDraft } = await currentOrDraft(survey.id);
       const target = existingDraft ?? await createDraft(survey.id, source.notice_version);
+      if (existingDraft) {
+        replacedImageKeys = (await all<{ storage_key: string }>('SELECT storage_key FROM survey_images WHERE version_id = ?', target.id)).map((row) => row.storage_key);
+      }
       await writeDraftQuestions(target.id, questions);
+      await copySurveyImages(source.id, target.id, survey.id);
       const now = nowIso();
       await run('UPDATE surveys SET updated_at = ?, current_version_id = ? WHERE id = ?', now, target.id, survey.id);
       return target;
     });
+    if (replacedImageKeys.length > 0) await deleteUnreferencedImageObjects(replacedImageKeys).catch(() => {});
     await audit(req, 'Kembalikan versi ke draf', `${survey.id} · v${source.number}`, 'berhasil', { draft_version_id: draft.id });
     res.json({ data: await detailFor(survey.id) });
   } catch (error) {
@@ -1918,6 +1950,130 @@ surveysRouter.get('/surveys/:id/responses', async (req: AuthedRequest, res: Resp
       })),
       pagination: { total, limit, offset },
     });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+function parseImageUploadBody(body: unknown): { ownerType: 'question' | 'section'; ownerKey: string; altText: string | null; bytes: Buffer } {
+  const row = (body ?? {}) as Record<string, unknown>;
+  const ownerType = row.owner_type === 'question' || row.owner_type === 'section' ? row.owner_type : null;
+  if (!ownerType) fail(422, 'validation_error', 'owner_type harus question atau section.', { field: 'owner_type' });
+  const ownerKey = typeof row.owner_key === 'string' ? row.owner_key.trim() : '';
+  if (!ownerKey || ownerKey.length > 120) fail(422, 'validation_error', 'owner_key wajib diisi.', { field: 'owner_key' });
+  const altText = typeof row.alt_text === 'string' ? row.alt_text.trim().slice(0, 500) : null;
+  const encoded = typeof row.file_base64 === 'string' ? row.file_base64.replace(/^data:[^,]+,/, '').replace(/\s/gu, '') : '';
+  if (!encoded) fail(422, 'validation_error', 'file_base64 wajib diisi.', { field: 'file' });
+  const bytes = Buffer.from(encoded, 'base64');
+  if (!bytes.length) fail(422, 'validation_error', 'file_base64 bukan base64 yang valid.', { field: 'file' });
+  return { ownerType, ownerKey, altText: altText || null, bytes };
+}
+
+async function ensureEditableImageDraft(survey: { id: string; current_version_id: string | null }, noticeVersion: string): Promise<string> {
+  const versions = await versionRows(survey.id);
+  const draft = versions.find((version) => version.status === 'draft');
+  if (draft) return draft.id;
+  const source = versions.findLast((version) => version.published_at !== null) ?? versions.find((version) => version.id === survey.current_version_id) ?? versions.at(-1);
+  if (!source) fail(409, 'no_version', 'Survei belum memiliki versi.');
+  const target = await createDraft(survey.id, noticeVersion);
+  await writeDraftQuestions(target.id, await questionInputsFor(source.id));
+  await copySurveyImages(source.id, target.id, survey.id);
+  return target.id;
+}
+
+surveysRouter.post('/surveys/:id/images', async (req: AuthedRequest, res: Response) => {
+  let replacedStorageKey: string | null = null;
+  try {
+    if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    const survey = await requireManageSurvey(req.account, req.params.id);
+    const input = parseImageUploadBody(req.body);
+    const inspected = validateImageUpload(input.bytes);
+    const notice = await noticeVersionFor(survey.organization_id);
+    const imageId = newImageId();
+    const storageKey = imageObjectKey(imageId, inspected.mimeType);
+    const now = nowIso();
+    const row = await withTx(async () => {
+      const versionId = await ensureEditableImageDraft(survey, notice.notice_version);
+      const exists = input.ownerType === 'question'
+        ? await get('SELECT id FROM questions WHERE version_id = ? AND code = ?', versionId, input.ownerKey)
+        : await get('SELECT id FROM survey_sections WHERE version_id = ? AND section_key = ?', versionId, input.ownerKey);
+      if (!exists) fail(422, 'image_owner_not_found', 'Pertanyaan atau bagian tujuan gambar tidak ditemukan. Simpan draf lalu coba lagi.');
+      const previous = await get<SurveyImageRow>('SELECT * FROM survey_images WHERE version_id = ? AND owner_type = ? AND owner_key = ?', versionId, input.ownerType, input.ownerKey);
+      replacedStorageKey = previous?.storage_key ?? null;
+      if (previous) await run('DELETE FROM survey_images WHERE id = ?', previous.id);
+      await objectStorage().put(storageKey, input.bytes, { contentType: inspected.mimeType });
+      await run(
+        `INSERT INTO survey_images (id, survey_id, version_id, owner_type, owner_key, storage_key, mime_type, size_bytes, width, height, alt_text, sha256, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        imageId, survey.id, versionId, input.ownerType, input.ownerKey, storageKey, inspected.mimeType,
+        input.bytes.length, inspected.width, inspected.height, input.altText, inspected.sha256, now, now,
+      );
+      await run('UPDATE surveys SET updated_at = ? WHERE id = ?', now, survey.id);
+      return { id: imageId, version_id: versionId };
+    });
+    if (replacedStorageKey) await deleteUnreferencedImageObjects([replacedStorageKey]).catch(() => {});
+    await audit(req, 'Unggah gambar survei', survey.id, 'berhasil', { owner_type: input.ownerType, owner_key: input.ownerKey });
+    res.status(201).json({ data: { image_id: row.id, version_id: row.version_id, detail: await detailFor(survey.id) } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+surveysRouter.patch('/surveys/:id/images/:imageId', async (req: AuthedRequest, res: Response) => {
+  try {
+    if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    const survey = await requireManageSurvey(req.account, req.params.id);
+    const altText = typeof req.body?.alt_text === 'string' && req.body.alt_text.trim() ? req.body.alt_text.trim().slice(0, 500) : null;
+    const updated = await run(
+      `UPDATE survey_images SET alt_text = ?, updated_at = ? WHERE id = ? AND survey_id = ?
+       AND version_id IN (SELECT id FROM survey_versions WHERE survey_id = ? AND status = 'draft')`,
+      altText, nowIso(), req.params.imageId, survey.id, survey.id,
+    );
+    if (!updated) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
+    res.json({ data: await detailFor(survey.id) });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+surveysRouter.delete('/surveys/:id/images/:imageId', async (req: AuthedRequest, res: Response) => {
+  let storageKey: string | null = null;
+  try {
+    if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    const survey = await requireManageSurvey(req.account, req.params.id);
+    await withTx(async () => {
+      const row = await get<SurveyImageRow>(
+        `SELECT * FROM survey_images WHERE id = ? AND survey_id = ?
+         AND version_id IN (SELECT id FROM survey_versions WHERE survey_id = ? AND status = 'draft')`,
+        req.params.imageId, survey.id, survey.id,
+      );
+      if (!row) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
+      storageKey = row.storage_key;
+      await run('DELETE FROM survey_images WHERE id = ?', row.id);
+      await run('UPDATE surveys SET updated_at = ? WHERE id = ?', nowIso(), survey.id);
+    });
+    if (storageKey) await deleteUnreferencedImageObjects([storageKey]).catch(() => {});
+    res.json({ data: await detailFor(survey.id) });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+surveysRouter.get('/surveys/:id/images/:imageId/file', async (req: AuthedRequest, res: Response) => {
+  try {
+    if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    const survey = await requireSurvey(req.params.id);
+    if (!(await canReadSurveyMetadata(req.account, survey))) fail(403, 'forbidden_survey', 'Anda tidak memiliki akses ke survei ini.');
+    const row = await get<SurveyImageRow>('SELECT * FROM survey_images WHERE id = ? AND survey_id = ?', req.params.imageId, survey.id);
+    if (!row) fail(404, 'image_not_found', 'Gambar tidak ditemukan.');
+    const object = await objectStorage().get(row.storage_key);
+    if (!object) fail(404, 'image_not_found', 'Berkas gambar tidak ditemukan.');
+    const bytes = await streamToBuffer(object.body);
+    if (bytes.length !== row.size_bytes) fail(409, 'image_mismatch', 'Ukuran berkas gambar tidak cocok dengan metadata.');
+    res.setHeader('Content-Type', row.mime_type);
+    res.setHeader('Content-Length', String(bytes.length));
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.end(bytes);
   } catch (error) {
     sendError(res, error);
   }

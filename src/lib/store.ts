@@ -9,6 +9,7 @@ import {
   assignments,
   invitations,
   publicLinks,
+  surveyImages,
 } from './fixtures/surveys';
 import { profiles } from './fixtures/profiles';
 import {
@@ -244,6 +245,7 @@ function hydrate(data: api.BootstrapData): void {
     })),
   );
   replace(options, data.options);
+  replace(surveyImages, data.images ?? []);
   replace(assignments, data.assignments);
   // SEC-10: server hanya mengirim token undangan aktif kepada pengelola survei. Nilai null berarti
   // undangan nonaktif atau baris lama tanpa ciphertext; UI tidak boleh mengarang token.
@@ -427,6 +429,21 @@ export async function saveDraft(surveyId: string, payload: api.SurveyPayload): P
 
 export async function saveDraftWithDetail(surveyId: string, payload: api.SurveyPayload): Promise<{ detail: api.SurveySaveResult; savedAt: string }> {
   return writeSurveyDraft(surveyId, payload);
+}
+
+export async function uploadImage(surveyId: string, input: api.SurveyImageUploadInput): Promise<void> {
+  await api.uploadSurveyImage(surveyId, input);
+  await refreshAfterWrite();
+}
+
+export async function updateImageAlt(surveyId: string, imageId: string, altText: string | null): Promise<void> {
+  await api.updateSurveyImageAlt(surveyId, imageId, altText);
+  await refreshAfterWrite();
+}
+
+export async function deleteImage(surveyId: string, imageId: string): Promise<void> {
+  await api.deleteSurveyImage(surveyId, imageId);
+  await refreshAfterWrite();
 }
 
 export async function publishVersion(surveyId: string): Promise<string | null> {

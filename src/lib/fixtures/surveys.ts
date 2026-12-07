@@ -6,7 +6,10 @@ import type {
   Assignment,
   Invitation,
   PublicLink,
+  SurveyImage,
 } from '../types';
+
+export const surveyImages: SurveyImage[] = [];
 
 /** Dua survei dengan topik berbeda memakai skema yang sama (PRD §1.1, AC01). */
 
@@ -255,6 +258,7 @@ export const questions: Question[] = [
     type: 'likert',
     required: true,
     section: 'Bagian 1',
+    section_key: 'sec_bagian_1',
     label: 'Pernyataan pada versi lama yang sudah ditutup.',
     hint: null,
     group_code: null,

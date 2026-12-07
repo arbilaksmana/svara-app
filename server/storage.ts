@@ -12,7 +12,7 @@ import {
 } from '@aws-sdk/client-s3';
 
 /** Namespace object storage aplikasi. Prefix ini juga menjadi prefix key di bucket S3. */
-export type StorageArea = 'guardian-evidence' | 'org-privacy';
+export type StorageArea = 'guardian-evidence' | 'org-privacy' | 'survey-images';
 
 export interface PutStorageObjectOptions {
   contentType?: string;
@@ -138,8 +138,10 @@ export function storageConfigurationProblem(env: NodeJS.ProcessEnv = process.env
 export function localStorageRoot(area: StorageArea, env: NodeJS.ProcessEnv = process.env): string {
   const configured = area === 'guardian-evidence'
     ? env.GUARDIAN_EVIDENCE_DIR?.trim()
-    : env.ORG_PRIVACY_DIR?.trim();
-  const fallback = area === 'guardian-evidence' ? './var/guardian-evidence' : './var/org-privacy';
+    : area === 'org-privacy'
+      ? env.ORG_PRIVACY_DIR?.trim()
+      : env.SURVEY_IMAGES_DIR?.trim();
+  const fallback = area === 'guardian-evidence' ? './var/guardian-evidence' : area === 'org-privacy' ? './var/org-privacy' : './var/survey-images';
   return resolve(configured || fallback);
 }
 
@@ -160,7 +162,7 @@ function assertSafeStorageKey(key: string): { area: StorageArea; parts: string[]
   }
   const parts = key.split('/');
   const [area, ...objectParts] = parts;
-  if ((area !== 'guardian-evidence' && area !== 'org-privacy') || objectParts.length === 0) {
+  if ((area !== 'guardian-evidence' && area !== 'org-privacy' && area !== 'survey-images') || objectParts.length === 0) {
     throw new Error('Object storage key tidak valid.');
   }
   for (const part of parts) {

@@ -15,10 +15,12 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../com
 import { withIconClass } from '../components/rune-icon';
 import { useToast } from '../components/Toast';
 import { QuestionChoiceOptions, QuestionHint, RequiredMark, SurveySectionHeader, groupQuestionsBySection } from '../components/survey-render';
+import { RichText } from '../components/RichText';
+import { SurveyImageFigure } from '../components/SurveyImage';
 import { RespondentIntroPreview, ShortTextAnswer } from './Respondent';
 import { CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog, CreatorFormDialog, IconActionLink } from './creator-ui';
-import { ApiError, previewSurveyChange, type SurveyPayload } from '../lib/api';
-import { draftVersionFor, editorVersionFor, findSurvey, optionsFor, publishedVersionFor, questionsFor } from '../lib/fixtures/surveys';
+import { ApiError, managerSurveyImageUrl, previewSurveyChange, type SurveyPayload } from '../lib/api';
+import { draftVersionFor, editorVersionFor, findSurvey, optionsFor, publishedVersionFor, questionsFor, surveyImages } from '../lib/fixtures/surveys';
 import { absoluteRespondentUrl, rememberPublicLinkToken } from '../lib/public-link-token';
 import { useNavigationGuard } from '../lib/navigation-guard';
 import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
@@ -64,6 +66,7 @@ export interface EditQuestion {
   type: QuestionType;
   required: boolean;
   section: string;
+  section_key?: string;
   label: string;
   hint: string;
   dimension_code: string;
@@ -97,6 +100,7 @@ export function loadDraft(surveyId: string): EditDraft {
       type: question.type,
       required: question.required,
       section: question.section,
+      section_key: question.section_key,
       label: question.label,
       hint: question.hint ?? '',
       dimension_code: question.dimension_code ?? '',
@@ -118,6 +122,7 @@ export function payloadFor(draft: EditDraft, baseUpdatedAt: string | null): Surv
       type: question.type,
       required: question.required,
       section: question.section || 'Bagian 1',
+      section_key: question.section_key,
       label: question.label,
       hint: question.hint.trim() || null,
       group_code: null,
@@ -162,6 +167,9 @@ export function PreviewCanvas({ draft, surveyId, initialStep = 'intro' }: { draf
   const survey = surveyId ? findSurvey(surveyId) : undefined;
   const profile = surveyId ? surveyProfileOf(surveyId) : undefined;
   const notice = surveyId ? surveyNoticeOf(surveyId) : undefined;
+  const editorVersion = surveyId ? editorVersionFor(surveyId) : undefined;
+  const versionImages = surveyImages.filter((image) => image.version_id === editorVersion?.id);
+  const imageFor = (ownerType: 'question' | 'section', ownerKey: string | undefined) => ownerKey ? versionImages.find((image) => image.owner_type === ownerType && image.owner_key === ownerKey) : undefined;
 
   return (
     <div className="mx-auto flex w-full max-w-[720px] flex-col gap-5">
@@ -207,18 +215,20 @@ export function PreviewCanvas({ draft, surveyId, initialStep = 'intro' }: { draf
         <>
           <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
             <h1 className="text-h1 font-bold text-ink">{draft.title || 'Tanpa judul'}</h1>
-            {draft.purpose && <p className="mt-3 text-body text-ink">{draft.purpose}</p>}
-            {draft.instructions && <p className="mt-3 text-body-sm text-ink-muted">{draft.instructions}</p>}
+            <RichText value={draft.purpose} className="mt-3 text-body text-ink" />
+            <RichText value={draft.instructions} className="mt-3 text-body-sm text-ink-muted" />
           </section>
           {groupQuestionsBySection(draft.questions).map((section, sectionIndex) => (
             <section key={section.key} className="flex flex-col gap-4">
               <SurveySectionHeader index={sectionIndex + 1} name={section.name} />
+              {(() => { const image = imageFor('section', section.questions[0]?.section_key); return image && surveyId ? <SurveyImageFigure image={image} src={managerSurveyImageUrl(surveyId, image.id)} className="max-h-72 w-auto" /> : null; })()}
               {section.questions.map((question) => {
                 const order = draft.questions.indexOf(question) + 1;
                 return (
                   <fieldset key={question.key} className="rounded-lg border border-n200 bg-n0 p-4 sm:p-5">
                     <legend className="max-w-full text-body font-bold text-ink">{order}. {question.label || 'Pertanyaan tanpa label'}{question.required && <>{' '}<RequiredMark /></>}</legend>
                     <QuestionHint hint={question.hint} className="mb-3" />
+                    {(() => { const image = imageFor('question', question.code); return image && surveyId ? <SurveyImageFigure image={image} src={managerSurveyImageUrl(surveyId, image.id)} className="mb-3 max-h-72 w-auto" /> : null; })()}
                     {question.type === 'short_text' ? (
                       <ShortTextAnswer id={`preview-${question.key}-text`} label={question.label || `Pertanyaan ${order}`} required={question.required} hint={null} disabled />
                     ) : (
