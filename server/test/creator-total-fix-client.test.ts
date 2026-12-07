@@ -926,6 +926,29 @@ test('CFB-12-17: Hasil memakai ikon ekspor, kartu individual ringkas, banner awa
   assert.match(dataSource, /Izin baca individual diperlukan/, 'penjelasan izin tetap tampil saat akses tidak dimiliki');
 });
 
+test('CFB-09: tabel undangan menampilkan tautan aktif dan fallback reissue untuk undangan lama', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [survey('s_inv_link', { status: 'published', current_version_id: 'v_inv_link' })],
+    versions: [version('v_inv_link', 's_inv_link', { status: 'published', published_at: '2026-11-03T03:00:00Z' })],
+    assignments: [
+      { id: 'asg_inv_new', survey_id: 's_inv_link', version_id: 'v_inv_link', label: 'Kelas A', participant_ref: 'P-01' },
+      { id: 'asg_inv_old', survey_id: 's_inv_link', version_id: 'v_inv_link', label: 'Kelas B', participant_ref: 'P-02' },
+    ],
+    invitations: [
+      { id: 'inv_new', assignment_id: 'asg_inv_new', survey_id: 's_inv_link', version_id: 'v_inv_link', code: 'UND-NEW', status: 'active', expires_at: null, used_at: null, revoked_at: null, token_hash: '', token: 'tok_inv_new' },
+      { id: 'inv_old', assignment_id: 'asg_inv_old', survey_id: 's_inv_link', version_id: 'v_inv_link', code: 'UND-OLD', status: 'active', expires_at: null, used_at: null, revoked_at: null, token_hash: '' },
+    ],
+  });
+  const html = render(createElement(SharePage, { id: 's_inv_link' }), '/creator/surveys/s_inv_link/share');
+  assert.match(html, /Tautan undangan/);
+  assert.doesNotMatch(html, /Kode undangan/);
+  assert.match(html, /\/s\/tok_inv_new/, 'tautan undangan aktif tampil di kolom pertama');
+  assert.match(html, /aria-label="Salin tautan undangan UND-NEW"/);
+  assert.match(html, /Tautan tidak tersedia/);
+  assert.match(html, /aria-label="Buat ulang tautan undangan UND-OLD"/);
+  assert.match(source('src/screens/CreatorData.tsx'), /reissueInvitation/);
+});
+
 test('CFB-05: chrome sticky memakai lebar dan padding yang sama dengan konten workspace', async (t) => {
   await hydrateSusun(t.mock);
   const html = render(createElement(SurveyWorkspaceChrome, { id: 's_demo1', activeTab: 'share' }), '/creator/surveys/s_demo1/share');

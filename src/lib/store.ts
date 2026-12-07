@@ -244,14 +244,13 @@ function hydrate(data: api.BootstrapData): void {
   );
   replace(options, data.options);
   replace(assignments, data.assignments);
-  // SEC-10: server tidak lagi mengirim token pada bootstrap; nilai kosong menjaga bentuk tipe untuk fixture
-  // lama. Undangan hanya dapat dibuka dari tautan yang sudah dibagikan, tautan umum dicetak ulang lewat
-  // `printPublicLinkToken`.
+  // SEC-10: server hanya mengirim token undangan aktif kepada pengelola survei. Nilai null berarti
+  // undangan nonaktif atau baris lama tanpa ciphertext; UI tidak boleh mengarang token.
   replace(
     invitations,
     data.invitations.map((invitation) => ({
       ...invitation,
-      token: '',
+      token: invitation.token ?? null,
       status: invitation.status as Invitation['status'],
     })),
   );
@@ -453,6 +452,12 @@ export async function createInvitation(
 export async function revokeInvitation(invitationId: string): Promise<void> {
   await api.revokeInvitation(invitationId);
   await refreshAfterWrite();
+}
+
+export async function reissueInvitation(invitationId: string): Promise<{ code: string; token: string }> {
+  const result = await api.reissueInvitation(invitationId);
+  await refreshAfterWrite();
+  return { code: result.invitation.code, token: result.token };
 }
 
 export async function deleteDraftSurvey(surveyId: string): Promise<void> {

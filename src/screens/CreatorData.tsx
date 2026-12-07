@@ -26,7 +26,7 @@ import { Button as UiButton } from '../components/ui/button';
 import { withIconClass } from '../components/rune-icon';
 import { Input as UiInput } from '../components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
-import { CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorButton, CreatorCard, CreatorConfirmDialog, CreatorDivider, CreatorLabel, CreatorPanel, CreatorSectionTitle, IconActionButton, IconActionLink, ProfileField } from './creator-ui';
+import { CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorButton, CreatorCard, CreatorConfirmDialog, CreatorDivider, CreatorLabel, CreatorPanel, CreatorSectionTitle, IconActionButton, ProfileField } from './creator-ui';
 import { useScreenState } from '../lib/state';
 import { surveyNeverPublished } from './CreatorCore';
 import { ROUTES } from '../lib/routes';
@@ -43,6 +43,7 @@ import {
   canManageAs,
   closeVersion,
   createInvitation,
+  reissueInvitation,
   localGrantsFor,
   expiredGrantsFor,
   refreshAfterWrite,
@@ -245,24 +246,53 @@ export function SharePage({ id }: { id: string }) {
   const invitationColumns: ColumnDef<(typeof invites)[number]>[] = [
     {
       accessorKey: 'code',
-      header: 'Kode undangan',
+      header: 'Tautan undangan',
       enableHiding: false,
       cell: ({ row }) => {
         const invite = row.original;
+        const active = invitationEffectiveStatus(invite) === 'active';
+        const url = invite.token ? absoluteRespondentUrl(invite.token) : null;
         return (
-          <div className="flex min-w-36 flex-col gap-1">
-            <Code>{invite.code}</Code>
-            {invite.token && invitationEffectiveStatus(invite) === 'active' ? (
-              <span className="flex items-center gap-1">
-                <IconActionLink to={ROUTES.respondentIntro(invite.token)} label={`Buka undangan ${invite.code}`} icon={EyeIcon} />
+          <div className="flex min-w-52 flex-col gap-1">
+            {active && url ? (
+              <span className="flex min-w-0 items-center gap-1">
+                <PlainLink to={ROUTES.respondentIntro(invite.token ?? '')} className="min-h-[44px] min-w-0 flex-1 truncate font-mono text-caption" aria-label={`Buka undangan ${invite.code}`}>
+                  {url}
+                </PlainLink>
                 <IconActionButton
                   label={`Salin tautan undangan ${invite.code}`}
                   icon={CopyIcon}
-                  onClick={() => void copyLink(absoluteRespondentUrl(invite.token ?? ''), invite.token ?? '')}
+                  onClick={() => void copyLink(url, invite.token ?? '')}
                 />
                 {copied === invite.token ? <span className="text-caption text-muted-foreground">Tersalin</span> : null}
               </span>
-            ) : null}
+            ) : active ? (
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="text-caption text-muted-foreground">Tautan tidak tersedia</span>
+                <CreatorButton
+                  type="button"
+                  variant="secondary"
+                  className="min-h-10 px-3 text-caption"
+                  aria-label={`Buat ulang tautan undangan ${invite.code}`}
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    setShareError(null);
+                    void reissueInvitation(invite.id)
+                      .then((created) => {
+                        setNewInvite(created);
+                        notify(`Tautan undangan ${created.code} dibuat.`);
+                      })
+                      .catch((error: unknown) => setShareError(error instanceof Error ? error.message : 'Tautan undangan gagal dibuat ulang.'))
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  Buat ulang tautan
+                </CreatorButton>
+              </span>
+            ) : (
+              <span className="text-caption text-muted-foreground">Tautan tidak aktif</span>
+            )}
           </div>
         );
       },

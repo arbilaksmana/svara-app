@@ -124,8 +124,8 @@ export interface Invitation {
   revoked_at: string | null;
   /** Hash token hanya untuk kontrak; tidak pernah dirender pada UI (PRD §9.1). */
   token_hash: string;
-  /** Token tautan undangan. Hanya tersedia bagi pengelola survei. */
-  token?: string;
+  /** Token tautan undangan aktif. Hanya tersedia bagi pengelola survei yang berhak. */
+  token?: string | null;
 }
 
 export type LinkStatus = 'active' | 'expired' | 'closed' | 'revoked';
