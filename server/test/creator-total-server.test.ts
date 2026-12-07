@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import type { Server } from 'node:http';
 import { after, before, beforeEach, test } from 'node:test';
 import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
-import { resetRateLimits } from '../security.ts';
+import { rateLimit, resetRateLimits } from '../security.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
@@ -551,6 +551,8 @@ test('LOW-05: payload publik menampilkan status undangan expired efektif', async
   const payload = await request(`/public/surveys/${invitation.token}`);
   assert.equal(payload.status, 200, payload.text);
   assert.equal((payload.json.data as { invitation: { status: string } }).invitation.status, 'expired');
+  const bootstrap = await data<{ invitations: Array<{ survey_id: string; status: string }> }>(creator, '/bootstrap');
+  assert.equal(bootstrap.invitations.find((row) => row.survey_id === survey.id)?.status, 'expired', 'bootstrap memakai status efektif yang sama');
 });
 
 async function createTwoVersionSurvey() {
@@ -657,4 +659,35 @@ test('ALL-03: export version=all memakai kolom versi, sel kosong lintas versi, d
   assert.match(codebook.text, /versions/);
   assert.match(codebook.text, /QCHG/);
   assert.match(codebook.text, /true/);
+});
+
+test('RATE-01: summary, responses, dan export memakai batas per akun dengan 429 konsisten', async () => {
+  const creator = await session('creator.a@svara.local');
+  const survey = await createPublished(creator, 'Survei rate limit hasil', [choice('Q1', 'Pertanyaan rate limit.')]);
+  const fill = (key: string, count: number) => {
+    for (let index = 0; index < count; index += 1) assert.equal(rateLimit({ key, limit: count + 1, windowMs: 60 * 60 * 1000 }), true);
+  };
+
+  let ok = await request(`/surveys/${survey.id}/summary`, 'GET', undefined, { Cookie: creator });
+  assert.equal(ok.status, 200, ok.text);
+  fill('summary-read:u_creator_a', 599);
+  ok = await request(`/surveys/${survey.id}/summary`, 'GET', undefined, { Cookie: creator });
+  assert.equal(ok.status, 429, ok.text);
+  assert.equal(ok.json.code, 'rate_limited');
+
+  resetRateLimits();
+  ok = await request(`/surveys/${survey.id}/responses`, 'GET', undefined, { Cookie: creator });
+  assert.equal(ok.status, 200, ok.text);
+  fill('responses-read:u_creator_a', 599);
+  ok = await request(`/surveys/${survey.id}/responses`, 'GET', undefined, { Cookie: creator });
+  assert.equal(ok.status, 429, ok.text);
+  assert.equal(ok.json.code, 'rate_limited');
+
+  resetRateLimits();
+  ok = await request(`/surveys/${survey.id}/export?recipient=uji&purpose=uji`, 'GET', undefined, { Cookie: creator });
+  assert.equal(ok.status, 200, ok.text);
+  fill('survey-export:u_creator_a', 59);
+  ok = await request(`/surveys/${survey.id}/export?recipient=uji&purpose=uji`, 'GET', undefined, { Cookie: creator });
+  assert.equal(ok.status, 429, ok.text);
+  assert.equal(ok.json.code, 'rate_limited');
 });
