@@ -65,7 +65,12 @@ async function request(path: string, method = 'GET', body?: unknown, headers: Re
     body: body === undefined ? undefined : JSON.stringify(body),
   });
   const text = await response.text();
-  const json = (text ? JSON.parse(text) : {}) as Result['json'];
+  let json = {} as Result['json'];
+  try {
+    json = (text ? JSON.parse(text) : {}) as Result['json'];
+  } catch {
+    // Ekspor CSV memang bukan JSON; pemanggil memakai properti text.
+  }
   return { status: response.status, json, headers: response.headers, text };
 }
 
@@ -454,4 +459,81 @@ test('RACE-01: dua cetak ulang token paralel menyisakan token aktif yang sama de
   const activeHashes = tokens.map((token) => createHash('sha256').update(token).digest('hex'));
   assert.ok(activeHashes.includes(active!.token_hash), 'token aktif harus menjadi salah satu token yang dikembalikan');
   assert.equal(active!.token_hash, activeHashes[1], 'token dari permintaan yang menang terakhir adalah satu-satunya token aktif');
+});
+
+test('LOW-01: pagination jawaban individual membawa total, limit, offset, dan nomor versi', async () => {
+  const creator = await session('creator.a@svara.local');
+  const survey = await createPublished(creator, 'Survei pagination respons', [choice('Q1', 'Pertanyaan pagination.')]);
+  const token = survey.published.publicLink.token!;
+  for (const index of [1, 2]) {
+    const sessionConsent = await consent(token);
+    const submitted = await submit(token, sessionConsent, answersFor([['Q1', index]]), `pagination-key-${index}`);
+    assert.equal(submitted.status, 201, submitted.text);
+  }
+  const pageResponse = await request(`/surveys/${survey.id}/responses?limit=1&offset=1`, 'GET', undefined, { Cookie: creator });
+  assert.equal(pageResponse.status, 200, pageResponse.text);
+  const page = pageResponse.json as unknown as { data: Array<{ version_id: string; version_number: number }>; pagination: { total: number; limit: number; offset: number } };
+  assert.equal(page.data.length, 1);
+  assert.deepEqual(page.pagination, { total: 2, limit: 1, offset: 1 });
+  assert.equal(page.data[0]?.version_id, survey.published.version.id);
+  assert.equal(page.data[0]?.version_number, 1);
+});
+
+test('LOW-02: version_id milik survei lain dan version_id tidak ada memberi respons seragam', async () => {
+  const creator = await session('creator.a@svara.local');
+  const first = await createPublished(creator, 'Survei oracle pertama', [choice('Q1', 'Pertanyaan oracle 1.')]);
+  const second = await createPublished(creator, 'Survei oracle kedua', [choice('Q1', 'Pertanyaan oracle 2.')]);
+  for (const endpoint of ['summary', 'responses', 'export?recipient=uji&purpose=uji']) {
+    const foreign = await request(`/surveys/${first.id}/${endpoint}${endpoint.includes('?') ? '&' : '?'}version=${second.published.version.id}`, 'GET', undefined, { Cookie: creator });
+    const missing = await request(`/surveys/${first.id}/${endpoint}${endpoint.includes('?') ? '&' : '?'}version=v_tidak_ada`, 'GET', undefined, { Cookie: creator });
+    assert.equal(foreign.status, 404, `${endpoint} foreign: ${foreign.text}`);
+    assert.equal(missing.status, 404, `${endpoint} missing: ${missing.text}`);
+    assert.equal(foreign.json.code, missing.json.code, `${endpoint} membocorkan keberadaan versi lintas survei`);
+  }
+});
+
+test('LOW-03: menyimpan draf pada survei closed tidak menghidupkan status draft', async () => {
+  const creator = await session('creator.a@svara.local');
+  const survey = await createPublished(creator, 'Survei closed simpan draf', [choice('Q1', 'Pertanyaan closed.')]);
+  await data(creator, `/surveys/${survey.id}/close`, 'POST');
+  await data(creator, `/surveys/${survey.id}`, 'PUT', { ...survey.payload, questions: [choice('Q1', 'Pertanyaan closed berubah.')] });
+  const stored = await get<{ status: string }>('SELECT status FROM surveys WHERE id = ?', survey.id);
+  assert.equal(stored?.status, 'closed');
+});
+
+test('LOW-04: nilai NULL legacy diekspor posisional dan dijelaskan pada kodebook', async () => {
+  const creator = await session('creator.a@svara.local');
+  const survey = await createPublished(creator, 'Survei nilai legacy', [choice('Q1', 'Pertanyaan legacy.')]);
+  const token = survey.published.publicLink.token!;
+  const consentSession = await consent(token);
+  const submitted = await submit(token, consentSession, answersFor([['Q1', 1]]), 'legacy-null-1');
+  assert.equal(submitted.status, 201, submitted.text);
+  await run(
+    `UPDATE question_options SET value = NULL WHERE question_id IN (SELECT id FROM questions WHERE version_id = ? AND code = 'Q1') AND ord = 1`,
+    survey.published.version.id,
+  );
+  await run(
+    `UPDATE answers SET value = NULL WHERE response_id = ? AND question_code = 'Q1'`,
+    (submitted.json.data as { response_id: string }).response_id,
+  );
+  const csv = await request(`/surveys/${survey.id}/export?recipient=uji&purpose=uji`, 'GET', undefined, { Cookie: creator });
+  assert.equal(csv.status, 200, csv.text);
+  const dataLine = csv.text.split('\r\n').find((line) => line.startsWith((submitted.json.data as { response_id: string }).response_id));
+  assert.equal(dataLine?.split(',')[10], '1');
+  const codebook = await request(`/surveys/${survey.id}/export?format=codebook`, 'GET', undefined, { Cookie: creator });
+  assert.equal(codebook.status, 200, codebook.text);
+  assert.match(codebook.text, /nilai NULL legacy diekspor sebagai nilai posisional/);
+});
+
+test('LOW-05: payload publik menampilkan status undangan expired efektif', async () => {
+  const creator = await session('creator.a@svara.local');
+  const survey = await createPublished(creator, 'Survei undangan kedaluwarsa', [choice('Q1', 'Pertanyaan undangan expired.')]);
+  const invitation = await data<{ token: string; invitation: { id: string } }>(creator, `/surveys/${survey.id}/invitations`, 'POST', {
+    label: 'Undangan expired',
+    expires_at: '2027-01-01',
+  });
+  await run('UPDATE invitations SET expires_at = ? WHERE token_hash IS NOT NULL AND id IN (SELECT id FROM invitations WHERE survey_id = ? LIMIT 1)', '2020-01-01T00:00:00Z', survey.id);
+  const payload = await request(`/public/surveys/${invitation.token}`);
+  assert.equal(payload.status, 200, payload.text);
+  assert.equal((payload.json.data as { invitation: { status: string } }).invitation.status, 'expired');
 });

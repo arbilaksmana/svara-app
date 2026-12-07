@@ -663,7 +663,7 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
         target = draft ?? (await createDraft(survey.id, notice.notice_version));
         await writeDraftQuestions(target.id, questions);
       }
-      const status = survey.status === 'published' ? 'published' : target?.status === 'draft' ? 'draft' : survey.status;
+      const status = survey.status === 'published' || survey.status === 'closed' ? survey.status : target?.status === 'draft' ? 'draft' : survey.status;
       await run(
         'UPDATE surveys SET title = ?, purpose = ?, object_label = ?, instructions = ?, status = ?, updated_at = ?, current_version_id = ? WHERE id = ?',
         title,
@@ -1212,16 +1212,29 @@ async function defaultResultVersion(surveyId: string): Promise<VersionRow> {
   return version;
 }
 
+/**
+ * Versi hasil selalu diresolusi dalam lingkup survei. ID yang tidak ada dan ID milik survei lain
+ * menghasilkan jawaban yang sama sehingga endpoint tidak menjadi oracle keberadaan version_id.
+ */
+async function resultVersion(surveyId: string, requested: string): Promise<VersionRow> {
+  if (!requested) return defaultResultVersion(surveyId);
+  const version = await get<VersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', requested, surveyId);
+  if (!version) fail(404, 'version_not_found', 'Versi hasil tidak ditemukan untuk survei ini.');
+  return version;
+}
+
 surveysRouter.get('/surveys/:id/summary', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    if (!rateLimit({ key: `summary-read:${req.account.id}`, limit: 600, windowMs: 60 * 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak pembacaan ringkasan dalam satu jam. Coba lagi nanti.');
+    }
     const survey = await requireSurvey(req.params.id);
     if (!(await canReadAggregate(req.account, survey))) {
       fail(403, 'forbidden_summary', 'Ringkasan tidak tersedia untuk akun ini.');
     }
     const requested = typeof req.query.version === 'string' ? req.query.version : '';
-    const version = requested ? await requireVersion(requested) : await defaultResultVersion(survey.id);
-    if (version.survey_id !== survey.id) fail(403, 'forbidden_version', 'Versi bukan milik survei ini.');
+    const version = await resultVersion(survey.id, requested);
     res.json({ data: await summaryFor(version.id) });
   } catch (error) {
     sendError(res, error);
@@ -1317,6 +1330,9 @@ async function answersForResponses(responseIds: string[]): Promise<Map<string, A
 surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    if (!rateLimit({ key: `survey-export:${req.account.id}`, limit: 60, windowMs: 60 * 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak ekspor survei dalam satu jam. Coba lagi nanti.');
+    }
     const survey = await requireSurvey(req.params.id);
     const format: ExportFormat = req.query.format === 'codebook' ? 'codebook' : 'csv';
     if (!(await canExport(req.account, survey))) {
@@ -1343,8 +1359,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
     const context =
       format === 'csv' ? { recipient: exportContext(req, 'recipient'), purpose: exportContext(req, 'purpose') } : undefined;
     const requested = typeof req.query.version === 'string' ? req.query.version : '';
-    const version = requested ? await requireVersion(requested) : await defaultResultVersion(survey.id);
-    if (version.survey_id !== survey.id) fail(403, 'forbidden_version', 'Versi bukan milik survei ini.');
+    const version = await resultVersion(survey.id, requested);
     const questions = await questionRows(version.id);
     const includeText = await canReadFreeText(req.account, survey);
     if (format === 'codebook') {
@@ -1359,8 +1374,23 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
         if (options.length === 0) {
           rows.push([version.number, question.code, question.label, question.type, question.required, question.section, question.group_code, question.dimension_code, question.direction, '', '', includeText ? 'Tidak dijawab / kosong' : 'Tidak dijawab / kosong (teks dibatasi izin)']);
         } else {
-          for (const option of options) {
-            rows.push([version.number, question.code, question.label, question.type, question.required, question.section, question.group_code, question.dimension_code, question.direction, option.value, option.label, 'Tidak dijawab / kosong']);
+          for (const [index, option] of options.entries()) {
+            rows.push([
+              version.number,
+              question.code,
+              question.label,
+              question.type,
+              question.required,
+              question.section,
+              question.group_code,
+              question.dimension_code,
+              question.direction,
+              option.value ?? index + 1,
+              option.label,
+              option.value === null
+                ? 'Tidak dijawab / kosong; nilai NULL legacy diekspor sebagai nilai posisional'
+                : 'Tidak dijawab / kosong',
+            ]);
           }
         }
       }
@@ -1382,6 +1412,8 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
     const textQuestions = new Set(questions.filter((question) => question.type === 'short_text').map((question) => question.code));
     const unorderedExportQuestions = includeText ? questions : questions.filter((question) => !textQuestions.has(question.code));
     const exportQuestions = questionsGroupedBySection(unorderedExportQuestions);
+    const exportOptions = new Map<string, OptionDbRow[]>();
+    for (const question of exportQuestions) exportOptions.set(question.id, await optionRows(question.id));
     // `surveys` dibaca sekali per ekspor; batch berikutnya hanya membaca `responses`.
     // `organisasi` = id organisasi pemilik survei atau literal `publik`, `cara_masuk` = asal kiriman.
     const organisasi = survey.organization_id ?? 'publik';
@@ -1456,7 +1488,12 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
               const answer = byCode.get(question.code);
               if (!answer || answer.skipped === 1) return '';
               if (question.type === 'short_text') return includeText ? answer.text ?? '' : '';
-              return answer.value ?? '';
+              if (answer.value !== null && answer.value !== undefined) return answer.value;
+              // Instrumen lama dapat menyimpan option.value NULL. Ringkasan memperlakukan jawaban itu
+              // terjawab, jadi CSV mengekspor nilai efektif posisional yang sama dengan validasi publish.
+              const options = exportOptions.get(question.id) ?? [];
+              const position = options.findIndex((option) => option.id === answer.option_id);
+              return position >= 0 ? position + 1 : '';
             }),
           ])}${CSV_EOL}`;
         }
@@ -1522,27 +1559,37 @@ function parseOffset(raw: unknown): number {
 surveysRouter.get('/surveys/:id/responses', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    if (!rateLimit({ key: `responses-read:${req.account.id}`, limit: 600, windowMs: 60 * 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak pembacaan jawaban individual dalam satu jam. Coba lagi nanti.');
+    }
     const survey = await requireSurvey(req.params.id);
     if (!(await canReadIndividual(req.account, survey))) {
       await audit(req, 'Baca jawaban individual', survey.id, 'ditolak');
       fail(403, 'forbidden_individual', 'Akun ini tidak memiliki izin membaca jawaban individual.');
     }
     const requested = typeof req.query.version === 'string' ? req.query.version : '';
-    const version = requested ? await requireVersion(requested) : await defaultResultVersion(survey.id);
-    if (version.survey_id !== survey.id) fail(403, 'forbidden_version', 'Versi bukan milik survei ini.');
+    const version = await resultVersion(survey.id, requested);
     const includeText = await canReadFreeText(req.account, survey);
-    const rows = await all<ResponseDbRow>(
-      `SELECT * FROM responses WHERE survey_id = ? AND version_id = ? ORDER BY submitted_at DESC LIMIT ? OFFSET ?`,
+    const limit = parseLimit(req.query.limit);
+    const offset = parseOffset(req.query.offset);
+    const total = (await get<{ count: number }>(
+      'SELECT COUNT(*) AS count FROM responses WHERE survey_id = ? AND version_id = ?',
       survey.id,
       version.id,
-      parseLimit(req.query.limit),
-      parseOffset(req.query.offset),
+    ))?.count ?? 0;
+    const rows = await all<ResponseDbRow>(
+      `SELECT * FROM responses WHERE survey_id = ? AND version_id = ? ORDER BY submitted_at DESC, id DESC LIMIT ? OFFSET ?`,
+      survey.id,
+      version.id,
+      limit,
+      offset,
     );
     const answersByResponse = await answersForResponses(rows.map((response) => response.id));
     await audit(req, 'Baca jawaban individual', `${survey.id} · v${version.number}`, 'berhasil', { count: rows.length, includeText });
     res.json({
       data: rows.map((response) => ({
         ...response,
+        version_number: version.number,
         answers: (answersByResponse.get(response.id) ?? []).map((answer) => ({
           question_code: answer.question_code,
           option_id: answer.option_id,
@@ -1551,6 +1598,7 @@ surveysRouter.get('/surveys/:id/responses', async (req: AuthedRequest, res: Resp
           skipped: answer.skipped === 1,
         })),
       })),
+      pagination: { total, limit, offset },
     });
   } catch (error) {
     sendError(res, error);

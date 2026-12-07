@@ -387,7 +387,9 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
   let version = version0;
   const expired = link.status === 'expired' || (link.expires_at !== null && Date.parse(link.expires_at) < Date.now());
   // Tautan yang dicabut ditolak sebelum isi survei dibaca; arsip/penutupan tetap dilayani sebagai
-  // 'closed' (tanpa pertanyaan, tanpa kiriman) seperti kontrak publik sebelumnya.
+  // 'closed' (tanpa pertanyaan, tanpa kiriman) seperti kontrak publik sebelumnya. `revoked` dan
+  // `expired` tidak lagi ditulis oleh kode server saat ini, tetapi migrasi lama tidak melarangnya dan
+  // instalasi dapat membawa baris historis/manual; cabang ini sengaja dipertahankan fail-closed.
   if (link.status === 'revoked') fail(409, 'link_revoked', 'Tautan ini sudah tidak aktif.');
   let state = baseState(version, survey);
   // Expiry menang atas status baris: tautan yang lewat expires_at selalu 'expired' walau barisnya
@@ -439,8 +441,10 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
   };
 }
 
-// SEC-02: id versi tidak boleh bocor ke responden (juga mencakup id draf). Token buram di bawah membuat
-// klien bisa mengirim balik versi yang dirender tanpa memegang id internalnya.
+// SEC-02: token ini hanya encoding base64url dari id versi agar shape opak secara konvensional dan
+// ukurannya tetap pendek; ia BUKAN enkripsi dan tidak menyembunyikan id dari pihak yang membacanya.
+// Koreksi 2026-12: komentar lama keliru mengklaim id tidak bocor. Perilaku sengaja tidak diubah karena
+// klien dan kontrak consent memakai token ini apa adanya.
 function consentVersionToken(versionId: string): string {
   return Buffer.from(versionId, 'utf8').toString('base64url');
 }
@@ -548,7 +552,7 @@ function publicPayload(context: PublicContext, includeQuestions = false) {
     invitation: context.invitation
       ? {
           code: context.invitation.code,
-          status: context.state === 'used' ? 'used' : context.invitation.status,
+          status: context.state === 'used' || context.state === 'expired' ? context.state : context.invitation.status,
         }
       : null,
   };
