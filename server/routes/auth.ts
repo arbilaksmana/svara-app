@@ -145,16 +145,11 @@ authRouter.post('/auth/login', async (req: AuthedRequest, res: Response) => {
     if (!rateLimit({ key: broadKey, limit: 200, windowMs: 15 * 60 * 1000 })) {
       throw new ApiError(429, 'rate_limited', LOGIN_RATE_LIMITED);
     }
-    let result;
-    try {
-      result = await auth.api.signInEmail({
-        body: { email, password },
-        headers: headersForAuth(req),
-        returnHeaders: true,
-      });
-    } catch (cause) {
-      throw cause;
-    }
+    const result = await auth.api.signInEmail({
+      body: { email, password },
+      headers: headersForAuth(req),
+      returnHeaders: true,
+    });
     rateLimitRefund(broadKey);
     copySetCookies(req, res, result.headers);
     const user = result.response.user;
