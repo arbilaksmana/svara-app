@@ -862,7 +862,7 @@ async function loadPublicForm(req: AuthedRequest, res: Response, allowRetry: boo
     const owned = consentId && session ? await sessionConsent(resolved, consentId, session) : undefined;
     // Review retry milik attempt historis memakai versi milik consent, bukan versi terbit sekarang.
     const retryOnly = allowRetry && owned !== undefined && owned.response_id !== null;
-    let context = retryOnly && owned.version_id !== resolved.version.id
+    const context = retryOnly && owned.version_id !== resolved.version.id
       ? await contextForStoredAttempt(resolved, owned.version_id)
       : resolved;
     if (!retryOnly) {
