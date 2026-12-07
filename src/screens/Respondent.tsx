@@ -54,8 +54,10 @@ import {
   markConsentRenewal,
   markFlowEntry,
   markSurveyUpdated,
+  markSurveyUpdatedQuestions,
   consumeConsentRenewal,
   consumeSurveyUpdated,
+  consumeSurveyUpdatedQuestions,
   readConsent,
   readReceipt,
   saveReceipt,
@@ -220,16 +222,29 @@ export function isConsentRenewalError(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.code === 'consent_renewal_required';
 }
 
+function apiCodeList(error: ApiError, key: string): string[] {
+  if (!error.details || typeof error.details !== 'object') return [];
+  const value = (error.details as Record<string, unknown>)[key];
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
+
 /** Siapkan draft/consent lokal sebelum alih rute; jawaban tidak dibuang pada pembaruan survei. */
 export async function prepareUpdatedSurveyRedirect(token: string, error: unknown): Promise<'form' | 'intro' | null> {
   if (isSurveyUpdatedError(error)) {
     const latest = await publicContext(token);
     updateConsentVersion(token, latest.consent_version);
+    const apiError = error as ApiError;
     markSurveyUpdated(token);
+    markSurveyUpdatedQuestions(token, {
+      changed: apiCodeList(apiError, 'changed_question_codes'),
+      added: apiCodeList(apiError, 'new_question_codes'),
+    });
+    markFlowEntry(token);
     return 'form';
   }
   if (isConsentRenewalError(error)) {
     markConsentRenewal(token);
+    markFlowEntry(token);
     return 'intro';
   }
   return null;
@@ -1010,6 +1025,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   // sekali pakai dihapus di effect di bawah. Render awal tetap memuat sampai persetujuan terbaca.
   const [attemptGate, setAttemptGate] = useState(() => attemptGateNeeded(token));
   const [surveyUpdatedAlert] = useState(() => consumeSurveyUpdated(token));
+  const [surveyUpdatedMarks] = useState(() => consumeSurveyUpdatedQuestions(token));
 
   useEffect(() => {
     setConsent(readConsent(token));
@@ -1027,6 +1043,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   }, [consentReady, consent, ctx, state, token, router]);
 
   const answers = items.map((q) => ({ q, ...resolveRespondentAnswer(q, draft[q.code], ctx?.options ?? []) }));
+  const resolvedOptionByCode = new Map(answers.map(({ q, option }) => [q.code, option]));
   const emptyRequired = answers.filter(({ q, answer }) => q.required && !answer);
   const answeredCount = answers.filter(({ answer }) => answer !== null).length;
   useEffect(() => {
@@ -1101,18 +1118,27 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
             {groupQuestionsBySection(items).map((section, sectionIndex) => (
               <section key={section.key} aria-label={section.name ? `Bagian ${sectionIndex + 1}: ${section.name}` : `Bagian ${sectionIndex + 1}`} className="flex flex-col gap-4 sm:gap-5">
                 <SurveySectionHeader index={sectionIndex + 1} name={section.name} />
-                {section.questions.map((q) => (
-                  <QuestionField
-                    key={q.id}
-                    q={surveyUpdatedAlert ? { ...q, label: `${q.label} — Pertanyaan ini diperbarui` } : q}
-                    token={token}
-                    value={draft[q.code] ?? { optionId: null, text: '' }}
-                    setOption={setOption}
-                    setText={setText}
-                    highlightEmpty={checked || effectiveState === 'validation'}
-                    options={ctx.options.filter((option) => option.question_id === q.id).sort((a, b) => a.order - b.order)}
-                  />
-                ))}
+                {section.questions.map((q) => {
+                  const updatedMark = surveyUpdatedAlert && surveyUpdatedMarks.changed.includes(q.code)
+                    ? ' — Pertanyaan ini diperbarui'
+                    : surveyUpdatedAlert && surveyUpdatedMarks.added.includes(q.code)
+                      ? ' — Pertanyaan baru'
+                      : '';
+                  const resolvedOption = resolvedOptionByCode.get(q.code);
+                  const stored = draft[q.code] ?? { optionId: null, text: '' };
+                  return (
+                    <QuestionField
+                      key={q.id}
+                      q={updatedMark ? { ...q, label: `${q.label}${updatedMark}` } : q}
+                      token={token}
+                      value={{ ...stored, optionId: resolvedOption?.id ?? null }}
+                      setOption={setOption}
+                      setText={setText}
+                      highlightEmpty={checked || effectiveState === 'validation'}
+                      options={ctx.options.filter((option) => option.question_id === q.id).sort((a, b) => a.order - b.order)}
+                    />
+                  );
+                })}
               </section>
             ))}
             <section aria-labelledby="form-progress-title" className="overflow-hidden rounded-2xl border border-n200 bg-n0">

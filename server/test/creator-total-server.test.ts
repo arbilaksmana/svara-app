@@ -274,6 +274,43 @@ test('UPD-01: consent versi lama yang masih setara dipakai lintas versi, tetapi 
   assert.equal((submitted.json.data as { version_number: number }).version_number, 2);
 });
 
+test('UPD-04: survey_updated membawa diff pertanyaan berubah/baru berdasarkan isi lintas versi', async () => {
+  const creator = await session('creator.a@svara.local');
+  const v1Questions = [
+    choice('Q01', 'Apakah materi jelas?'),
+    choice('Q02', 'Pilih hari favorit'),
+  ];
+  const survey = await createPublished(creator, 'Survei diff pembaruan responden', v1Questions);
+  const token = survey.published.publicLink.token!;
+  const beforeConsent = await consent(token);
+  await publishNext(creator, survey, [
+    choice('Q01', 'Apakah materi jelas? (diperbarui)'),
+    choice('Q02', 'Pilih hari favorit'),
+    choice('Q03', 'Pilih kelompok'),
+  ]);
+
+  const staleReview = await form(token, beforeConsent, true);
+  assert.equal(staleReview.status, 409, staleReview.text);
+  assert.equal(staleReview.json.code, 'survey_updated');
+  const reviewDetails = staleReview.json.details as {
+    latest_version_id?: string;
+    latest_version_number?: number;
+    changed_question_codes?: string[];
+    new_question_codes?: string[];
+  };
+  assert.equal(typeof reviewDetails.latest_version_id, 'string');
+  assert.equal(reviewDetails.latest_version_number, 2);
+  assert.deepEqual(reviewDetails.changed_question_codes, ['Q01']);
+  assert.deepEqual(reviewDetails.new_question_codes, ['Q03']);
+
+  const staleSubmit = await submit(token, beforeConsent, answersFor([['Q01', 2], ['Q02', 1]]), 'survey-updated-diff');
+  assert.equal(staleSubmit.status, 409, staleSubmit.text);
+  assert.equal(staleSubmit.json.code, 'survey_updated');
+  const submitDetails = staleSubmit.json.details as { changed_question_codes?: string[]; new_question_codes?: string[] };
+  assert.deepEqual(submitDetails.changed_question_codes, ['Q01']);
+  assert.deepEqual(submitDetails.new_question_codes, ['Q03']);
+});
+
 test('UPD-02: perubahan kewajiban bukti persetujuan memaksa consent_renewal_required', async () => {
   const creator = await session('creator.a@svara.local');
   const survey = await createPublished(creator, 'Survei persetujuan berubah', [choice('Q1', 'Pertanyaan persetujuan v1.')]);

@@ -78,7 +78,17 @@ export function updateConsentVersion(token: string, consentVersion: string): voi
 }
 
 const UPDATED_PREFIX = 'svara.survey-updated.';
+const UPDATED_QUESTIONS_PREFIX = 'svara.survey-updated-questions.';
 const RENEWAL_PREFIX = 'svara.consent-renewal.';
+
+export interface SurveyUpdatedQuestionMarks {
+  changed: string[];
+  added: string[];
+}
+
+function codeList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : [];
+}
 
 export function markSurveyUpdated(token: string): void {
   writeJson(UPDATED_PREFIX + token, true);
@@ -88,6 +98,16 @@ export function consumeSurveyUpdated(token: string): boolean {
   const value = readJson(UPDATED_PREFIX + token) === true;
   removeKey(UPDATED_PREFIX + token);
   return value;
+}
+
+export function markSurveyUpdatedQuestions(token: string, marks: SurveyUpdatedQuestionMarks): void {
+  writeJson(UPDATED_QUESTIONS_PREFIX + token, marks);
+}
+
+export function consumeSurveyUpdatedQuestions(token: string): SurveyUpdatedQuestionMarks {
+  const stored = readJson(UPDATED_QUESTIONS_PREFIX + token) as Partial<SurveyUpdatedQuestionMarks> | null;
+  removeKey(UPDATED_QUESTIONS_PREFIX + token);
+  return { changed: codeList(stored?.changed), added: codeList(stored?.added) };
 }
 
 export function markConsentRenewal(token: string): void {

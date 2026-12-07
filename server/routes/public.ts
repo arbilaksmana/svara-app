@@ -69,6 +69,7 @@ interface QuestionRow {
   hint: string | null;
   group_code: string | null;
   dimension_code: string | null;
+  direction: string | null;
 }
 
 interface OptionRow {
@@ -175,24 +176,29 @@ async function questionRows(versionId: string): Promise<QuestionRow[]> {
   return all<QuestionRow>('SELECT * FROM questions WHERE version_id = ? ORDER BY ord, code', versionId);
 }
 
+async function instrumentRows(versionId: string): Promise<{ questions: QuestionRow[]; optionsByQuestion: Map<string, OptionRow[]> }> {
+  const questions = await questionRows(versionId);
+  const optionsByQuestion = new Map<string, OptionRow[]>();
+  if (questions.length > 0) {
+    const placeholders = questions.map(() => '?').join(', ');
+    for (const option of await all<OptionRow>(
+      `SELECT * FROM question_options WHERE question_id IN (${placeholders}) ORDER BY question_id, ord`,
+      ...questions.map((row) => row.id),
+    )) {
+      const bucket = optionsByQuestion.get(option.question_id);
+      if (bucket) bucket.push(option);
+      else optionsByQuestion.set(option.question_id, [option]);
+    }
+  }
+  return { questions, optionsByQuestion };
+}
+
 async function publicQuestions(versionId: string): Promise<{ questions: PublicQuestion[]; options: PublicOption[] }> {
   const questions: PublicQuestion[] = [];
   const options: PublicOption[] = [];
-  const rows = await questionRows(versionId);
-  const byQuestion = new Map<string, OptionRow[]>();
-  if (rows.length > 0) {
-    const placeholders = rows.map(() => '?').join(', ');
-    for (const option of await all<OptionRow>(
-      `SELECT * FROM question_options WHERE question_id IN (${placeholders}) ORDER BY question_id, ord`,
-      ...rows.map((row) => row.id),
-    )) {
-      const bucket = byQuestion.get(option.question_id);
-      if (bucket) bucket.push(option);
-      else byQuestion.set(option.question_id, [option]);
-    }
-  }
+  const { questions: rows, optionsByQuestion } = await instrumentRows(versionId);
   for (const question of rows) {
-    const questionOptions = byQuestion.get(question.id) ?? [];
+    const questionOptions = optionsByQuestion.get(question.id) ?? [];
     questions.push({
       id: question.id,
       code: question.code,
@@ -210,6 +216,41 @@ async function publicQuestions(versionId: string): Promise<{ questions: PublicQu
     for (const option of questionOptions) options.push({ ...option, order: option.ord });
   }
   return { questions, options };
+}
+
+function respondentQuestionSignature(question: QuestionRow, options: OptionRow[]): string {
+  return JSON.stringify([
+    question.type,
+    question.label,
+    question.required === 1,
+    question.hint,
+    question.section,
+    question.group_code,
+    question.dimension_code,
+    question.direction,
+    options.map((option, index) => [option.label, option.value ?? index + 1]),
+  ]);
+}
+
+/** Diff instrumen yang dibutuhkan responden: kode baru pada versi terbaru dan kode lama yang isinya berubah. */
+async function respondentInstrumentDiff(previousVersionId: string, latestVersionId: string): Promise<{ changed: string[]; added: string[] }> {
+  if (previousVersionId === latestVersionId) return { changed: [], added: [] };
+  const previous = await instrumentRows(previousVersionId);
+  const latest = await instrumentRows(latestVersionId);
+  const beforeByCode = new Map(previous.questions.map((question) => [question.code, question]));
+  const changed: string[] = [];
+  const added: string[] = [];
+  for (const question of latest.questions) {
+    const before = beforeByCode.get(question.code);
+    if (!before) {
+      added.push(question.code);
+      continue;
+    }
+    const beforeSignature = respondentQuestionSignature(before, previous.optionsByQuestion.get(before.id) ?? []);
+    const latestSignature = respondentQuestionSignature(question, latest.optionsByQuestion.get(question.id) ?? []);
+    if (beforeSignature !== latestSignature) changed.push(question.code);
+  }
+  return { changed, added };
 }
 
 /**
@@ -645,10 +686,13 @@ function sessionConsent(context: PublicContext, id: string, session: string, loc
   );
 }
 
-function failSurveyUpdated(context: PublicContext): never {
+async function failSurveyUpdated(context: PublicContext, previousVersionId?: string): Promise<never> {
+  const diff = previousVersionId ? await respondentInstrumentDiff(previousVersionId, context.version.id) : { changed: [], added: [] };
   fail(409, 'survey_updated', 'Survei baru saja diperbarui. Mohon periksa ulang jawaban Anda.', {
     latest_version_id: context.version.id,
     latest_version_number: context.version.number,
+    changed_question_codes: diff.changed,
+    new_question_codes: diff.added,
   });
 }
 
@@ -872,7 +916,7 @@ async function loadPublicForm(req: AuthedRequest, res: Response, allowRetry: boo
       // Review adalah gerbang final: responden harus memuat ulang dan menyatakan versi terbaru.
       // Form selalu menampilkan versi terbaru agar jawaban dapat dibawa per kode pertanyaan.
       if (allowRetry && owned.version_id !== context.version.id && !intendedVersionMatches(context, req.query.version_id)) {
-        failSurveyUpdated(context);
+        await failSurveyUpdated(context, owned.version_id);
       }
     }
     const consent = owned ?? await requireConsent(context, req, req.query.consent_id);
@@ -990,6 +1034,9 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
       if (!initialWindow.open) failSubmissionClosed(context, initialWindow.reason);
       validateCrossVersionConsent(context, consent);
       const staleIntendedVersion = !intendedVersionMatches(context, req.body?.version_id) && consent.version_id !== context.version.id;
+      // Versi lama harus memicu muat ulang sebelum jawaban lama divalidasi terhadap instrumen baru;
+      // kalau tidak, pertanyaan wajib yang baru ditambahkan keliru menutupi survey_updated.
+      if (staleIntendedVersion) await failSurveyUpdated(context, consent.version_id);
       const answers = await parseAnswers(context, req.body?.answers);
       const hash = payloadHash({
         consent_id: consent.id,
@@ -1020,7 +1067,7 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
         "SELECT id, number FROM survey_versions WHERE survey_id = ? AND status = 'published' ORDER BY number DESC LIMIT 1",
         context.survey.id,
       );
-      if (!latestPublished || latestPublished.id !== context.version.id) failSurveyUpdated(context);
+      if (!latestPublished || latestPublished.id !== context.version.id) await failSurveyUpdated(context, consent.version_id);
       const lockedConsent = await requireConsent(context, req, consent.id, true);
       requireUnusedConsent(context, lockedConsent);
       // Urutan kunci mengikuti publish/close (versi lalu tautan) agar submit serentak tidak deadlock.
@@ -1052,7 +1099,7 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
       const now = nowIso();
       const window = submissionWindow(context, lockedConsent, context.version);
       if (!window.open) failSubmissionClosed(context, window.reason);
-      if (staleIntendedVersion) failSurveyUpdated(context);
+      if (staleIntendedVersion) await failSurveyUpdated(context, consent.version_id);
       await run(
         'INSERT INTO respondents (id, source, external_ref, created_at) VALUES (?, ?, NULL, ?)',
         respondentId,
