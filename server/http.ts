@@ -85,7 +85,6 @@ export interface VersionRow {
   published_at: string | null;
   closed_at: string | null;
   /** Batas akhir masa tenggang kiriman untuk versi closed; NULL berarti tidak ada masa tenggang. */
-  accept_until: string | null;
 }
 
 export interface GrantRow {

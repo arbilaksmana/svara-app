@@ -50,7 +50,6 @@ interface VersionDbRow {
   notice_version: string;
   published_at: string | null;
   closed_at: string | null;
-  accept_until: string | null;
 }
 
 interface QuestionDbRow {
@@ -75,8 +74,6 @@ interface OptionDbRow {
   label: string;
   value: number | null;
 }
-
-export const SUPERSEDED_GRACE_HOURS = 24;
 
 interface OptionInput {
   label: string;
@@ -424,7 +421,6 @@ async function createDraft(surveyId: string, noticeVersion: string): Promise<Ver
     notice_version: noticeVersion,
     published_at: null,
     closed_at: null,
-    accept_until: null,
   };
 }
 
@@ -751,37 +747,86 @@ surveysRouter.post('/surveys/:id/duplicate', async (req: AuthedRequest, res: Res
   }
 });
 
-/** `reason`: 'superseded' saat publish versi baru, 'closed' saat survei ditutup; keduanya boleh di-remap. */
+/** Menutup versi terbit; masa hidup tautan dikelola terpisah menurut aksi survei. */
 async function closePublishedVersions(
   surveyId: string,
   now: string,
-  reason: (typeof CONTINUABLE_CLOSE_REASONS)[number],
+  _reason: (typeof CONTINUABLE_CLOSE_REASONS)[number],
 ): Promise<Array<{ number: number }>> {
-  // Superseded menyisakan masa tenggang 24 jam; penutupan manual berlaku seketika.
-  const acceptUntil = reason === 'superseded'
-    ? new Date(Date.parse(now) + SUPERSEDED_GRACE_HOURS * 60 * 60 * 1000).toISOString()
-    : now;
   return all<{ number: number }>(
-    `WITH closed_versions AS (
-       UPDATE survey_versions SET status = 'closed', closed_at = ?, accept_until = ?
-       WHERE survey_id = ? AND status = 'published'
-       RETURNING id, number
-     ), closed_links AS (
-       UPDATE public_links SET status = 'closed', closed_reason = ?
-       WHERE version_id IN (SELECT id FROM closed_versions) AND status = 'active'
-         AND CASE
-               WHEN expires_at IS NULL THEN true
-               WHEN pg_input_is_valid(expires_at, 'timestamptz') THEN expires_at::timestamptz >= ?::timestamptz
-               ELSE true
-             END
-     )
-     SELECT number FROM closed_versions ORDER BY number`,
+    `UPDATE survey_versions SET status = 'closed', closed_at = ?
+      WHERE survey_id = ? AND status = 'published'
+      RETURNING number`,
     now,
-    acceptUntil,
     surveyId,
-    reason,
+  );
+}
+
+interface PublicLinkCandidate {
+  id: string;
+  status: string;
+  closed_reason: string | null;
+  expires_at: string | null;
+  created_at: string;
+}
+
+function linkExpired(row: PublicLinkCandidate): boolean {
+  return row.expires_at !== null && Date.parse(row.expires_at) < Date.now();
+}
+
+/**
+ * Aktifkan tepat satu tautan kanonik untuk versi yang baru terbit. Token kanonik tidak berubah lintas
+ * publish; baris superseded/closed lama hanya menjadi alias. Arsip dan rotasi tetap memutus token lama.
+ * Mengembalikan token mentah hanya saat tautan baru dibuat.
+ */
+async function activatePublicLinkForVersion(
+  survey: { id: string; title: string },
+  versionId: string,
+  now: string,
+): Promise<string | null> {
+  const rows = await all<PublicLinkCandidate>(
+    'SELECT id, status, closed_reason, expires_at, created_at FROM public_links WHERE survey_id = ? ORDER BY created_at DESC, id DESC',
+    survey.id,
+  );
+  const active = rows.find((row) => row.status === 'active');
+  if (active && !linkExpired(active)) {
+    await run(
+      "UPDATE public_links SET version_id = ?, status = 'active', closed_reason = NULL WHERE id = ?",
+      versionId,
+      active.id,
+    );
+    return null;
+  }
+  if (active) {
+    await run("UPDATE public_links SET status = 'expired' WHERE id = ?", active.id);
+  }
+  const reusable = rows.find((row) =>
+    row.id !== active?.id &&
+    row.status === 'closed' &&
+    CONTINUABLE_CLOSE_REASONS.some((reason) => reason === row.closed_reason) &&
+    !linkExpired(row),
+  );
+  if (reusable) {
+    await run(
+      "UPDATE public_links SET version_id = ?, status = 'active', closed_reason = NULL WHERE id = ?",
+      versionId,
+      reusable.id,
+    );
+    return null;
+  }
+  const publicToken = `pl_${randomBytes(12).toString('base64url')}`;
+  await run(
+    `INSERT INTO public_links (id, survey_id, version_id, token_hash, token_ciphertext, label, status, expires_at, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, 'active', NULL, ?)`,
+    newId('pl'),
+    survey.id,
+    versionId,
+    sha256Hex(publicToken),
+    encryptLinkToken(publicToken),
+    `Tautan umum � ${survey.title}`,
     now,
   );
+  return publicToken;
 }
 
 surveysRouter.post('/surveys/:id/publish', async (req: AuthedRequest, res: Response) => {
@@ -816,28 +861,7 @@ surveysRouter.post('/surveys/:id/publish', async (req: AuthedRequest, res: Respo
       await closePublishedVersions(survey.id, now, 'superseded');
       await run('UPDATE survey_versions SET status = ?, published_at = ? WHERE id = ?', 'published', now, draft.id);
       await run('UPDATE surveys SET status = ?, current_version_id = ?, updated_at = ? WHERE id = ?', 'published', draft.id, now, survey.id);
-      const existing = await get<{ id: string }>(
-        'SELECT id FROM public_links WHERE survey_id = ? AND version_id = ? LIMIT 1',
-        survey.id,
-        draft.id,
-      );
-      if (existing) {
-        // SEC-10: token hanya disimpan sebagai hash. Tautan yang sudah ada dapat dicetak ulang oleh
-        // pemegang izin kelola lewat POST /surveys/:id/public-link/token, bukan dibaca balik di sini.
-        return { draft, publicToken: null };
-      }
-      const publicToken = `pl_${randomBytes(12).toString('base64url')}`;
-      await run(
-        `INSERT INTO public_links (id, survey_id, version_id, token_hash, token_ciphertext, label, status, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'active', NULL, ?)`,
-        newId('pl'),
-        survey.id,
-        draft.id,
-        sha256Hex(publicToken),
-        encryptLinkToken(publicToken),
-        `Tautan umum · ${survey.title}`,
-        now,
-      );
+      const publicToken = await activatePublicLinkForVersion(survey, draft.id, now);
       return { draft, publicToken };
     });
     await audit(req, 'Publikasi versi', `${survey.id} · v${draft.number}`, 'berhasil');
@@ -866,8 +890,7 @@ surveysRouter.post('/surveys/:id/close', async (req: AuthedRequest, res: Respons
       const now = nowIso();
       const closedVersions = await closePublishedVersions(survey.id, now, 'closed');
       if (closedVersions.length === 0) fail(409, 'no_published_version', 'Tidak ada versi terbit untuk ditutup.');
-      // Versi yang sebelumnya superseded bisa masih berada dalam masa tenggang; tutup manual memutus semuanya.
-      await run('UPDATE survey_versions SET accept_until = ? WHERE survey_id = ? AND closed_at IS NOT NULL', now, survey.id);
+      await run("UPDATE public_links SET status = 'closed', closed_reason = 'closed' WHERE survey_id = ? AND status = 'active'", survey.id);
       await run('UPDATE surveys SET status = ?, updated_at = ? WHERE id = ?', 'closed', now, survey.id);
       return closedVersions;
     });
@@ -890,8 +913,6 @@ surveysRouter.post('/surveys/:id/archive', async (req: AuthedRequest, res: Respo
         now,
         survey.id,
       );
-      // Arsip juga menghentikan masa tenggang versi yang sudah superseded sebelumnya.
-      await run('UPDATE survey_versions SET accept_until = ? WHERE survey_id = ? AND closed_at IS NOT NULL', now, survey.id);
       // Tautan terbuka, dan tautan tertutup yang masih boleh di-remap (superseded/closed), ditandai
       // 'archived' agar terbit ulang tidak menghidupkannya. revoked/expired/used adalah keputusan
       // eksplisit pengelola atau hasil kedaluwarsa dan tidak boleh ditimpa.
@@ -1143,8 +1164,11 @@ surveysRouter.post('/surveys/:id/public-link/token', async (req: AuthedRequest, 
         latestVersionId,
       );
       const created = latestLink ?? await get<{ id: string }>(
-        'SELECT id FROM public_links WHERE survey_id = ? ORDER BY created_at ASC, id ASC LIMIT 1',
+        `SELECT id FROM public_links
+          WHERE survey_id = ? AND status = 'closed' AND closed_reason IN (${CONTINUABLE_CLOSE_REASONS.map(() => '?').join(', ')})
+          ORDER BY created_at DESC, id DESC LIMIT 1`,
         survey.id,
+        ...CONTINUABLE_CLOSE_REASONS,
       );
       const now = nowIso();
       if (created) {
