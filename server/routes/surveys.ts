@@ -36,7 +36,7 @@ import { summaryFor } from '../summary.ts';
 import { allocateQuestionCodes } from '../question-codes.ts';
 import { CONTINUABLE_CLOSE_REASONS, requirePublishableNotice } from './public.ts';
 import { encryptLinkToken } from '../link-token-crypto.ts';
-import { SURVEY_FIELD_LIMIT } from '../../src/lib/survey-field-limits.ts';
+import { SURVEY_FIELD_LIMIT } from '../survey-field-limits.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 

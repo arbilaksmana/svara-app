@@ -1,6 +1,7 @@
 /**
- * Batas panjang input survei yang divalidasi server dan dicegah lebih awal di UI.
- * Modul ini murni konstanta sehingga aman dipakai klien dan server.
+ * Batas panjang input survei yang dicegah lebih awal di UI.
+ * Nilai ini sengaja diduplikasi untuk server di server/survey-field-limits.ts karena server dan src tidak saling mengimpor;
+ * uji ui-workspace memastikan keduanya tetap identik.
  */
 export const SURVEY_FIELD_LIMIT = {
   title: 200,

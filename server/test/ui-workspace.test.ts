@@ -1,5 +1,7 @@
 import { test, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
@@ -16,6 +18,8 @@ import { DataTable } from '../../src/components/data-table.tsx';
 import { TooltipProvider } from '../../src/components/ui/tooltip.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import * as store from '../../src/lib/store.ts';
+import { SURVEY_FIELD_LIMIT as CLIENT_SURVEY_FIELD_LIMIT } from '../../src/lib/survey-field-limits.ts';
+import { SURVEY_FIELD_LIMIT as SERVER_SURVEY_FIELD_LIMIT } from '../survey-field-limits.ts';
 import { ApiError, type BootstrapData, type DataRequest } from '../../src/lib/api.ts';
 import type { AccessGrant, Account, OrgAuditRow, OrgInvitation, OrgMember, OrgProfile, PublicLink, Survey, SurveyVersion } from '../../src/lib/types.ts';
 import { safeLoginNext } from '../../src/lib/routes.ts';
@@ -116,6 +120,27 @@ function inputTags(html: string, ariaLabel: string): string[] {
 }
 
 const ISO_DATE = /\d{4}-\d{2}-\d{2}/;
+
+test('GAP-7A: batas isian server dan klien tetap identik', () => {
+  assert.deepStrictEqual(SERVER_SURVEY_FIELD_LIMIT, CLIENT_SURVEY_FIELD_LIMIT);
+});
+
+test('GAP-7B: file server non-tes tidak mengimpor dari src', () => {
+  const serverToSrcReference = /['"](?:\.\.\/)+src\//;
+  const offenders: string[] = [];
+  const walk = (directory: string): void => {
+    for (const entry of readdirSync(directory, { withFileTypes: true })) {
+      const path = join(directory, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== 'test') walk(path);
+      } else if (/\.(?:ts|mts|js|mjs)$/.test(entry.name) && serverToSrcReference.test(readFileSync(path, 'utf8'))) {
+        offenders.push(path);
+      }
+    }
+  };
+  walk(join(process.cwd(), 'server'));
+  assert.deepEqual(offenders, []);
+});
 
 /* ---------- UIX-18: organisasi (dijalankan pertama agar store organisasi masih kosong) ---------- */
 
