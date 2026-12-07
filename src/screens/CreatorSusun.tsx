@@ -973,7 +973,7 @@ export function SusunPage({ id }: { id: string }) {
             })}
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-n200 bg-n50 p-3">
               <span className="text-body-sm font-bold text-ink-muted">Tambah pertanyaan:</span>
-              {TYPE_OPTIONS.map((type) => <CreatorButton key={type.value} variant="ghost" className="min-h-10 px-3" onClick={() => addQuestion(section.key, type.value)}><PlusIcon className="size-4" /> {type.label}</CreatorButton>)}
+              {TYPE_OPTIONS.map((type) => <CreatorButton key={type.value} variant="primary" className="min-h-10 px-3" onClick={() => addQuestion(section.key, type.value)}><PlusIcon className="size-4" /> {type.label}</CreatorButton>)}
             </div>
           </section>
         ))}
@@ -981,7 +981,7 @@ export function SusunPage({ id }: { id: string }) {
           <div data-susun-empty className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-n200 bg-n50 p-6 text-center">
             <p className="text-body font-bold text-ink">Mulai dengan pertanyaan pertama</p>
             <div className="flex flex-wrap justify-center gap-2">
-              {TYPE_OPTIONS.map((type) => <CreatorButton key={type.value} variant="secondary" className="min-h-10 px-3" onClick={() => addQuestion('Bagian 1', type.value)}><PlusIcon className="size-4" /> {type.label}</CreatorButton>)}
+              {TYPE_OPTIONS.map((type) => <CreatorButton key={type.value} variant="primary" className="min-h-10 px-3" onClick={() => addQuestion('Bagian 1', type.value)}><PlusIcon className="size-4" /> {type.label}</CreatorButton>)}
             </div>
           </div>
         ) : <div className="flex justify-center"><CreatorButton variant="secondary" onClick={addSection}><PlusIcon className="size-4" /> Tambah bagian</CreatorButton></div>}

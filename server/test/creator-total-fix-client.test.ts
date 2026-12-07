@@ -860,3 +860,15 @@ test('CFB-02: editor skala membatasi rentang standar maksimal sepuluh titik', ()
   assert.match(panel, />9</, 'rentang 0 berakhir maksimal di 9');
   assert.doesNotMatch(panel, />10</, 'rentang 0 tidak menawarkan titik kesebelas');
 });
+
+test('CFB-03: tombol tambah Skala, Pilihan, dan Isian memakai varian primer yang konsisten', async (t) => {
+  await hydrateSusun(t.mock);
+  const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
+  const addAt = html.indexOf('Tambah pertanyaan:');
+  assert.ok(addAt >= 0);
+  const row = html.slice(addAt, html.indexOf('</div>', addAt));
+  assert.equal((row.match(/data-variant="default"/g) ?? []).length, 3, 'ketiga tipe memakai tombol primer proyek');
+  assert.doesNotMatch(row, /data-variant="ghost"|data-variant="outline"/);
+  const susun = source('src/screens/CreatorSusun.tsx');
+  assert.match(susun, /Tambah pertanyaan:[\s\S]{0,500}variant="primary"/);
+});
