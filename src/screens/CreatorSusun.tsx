@@ -258,6 +258,17 @@ function moveItem<T>(items: T[], from: number, to: number): T[] {
   return next;
 }
 
+export function dragShiftDirection(keys: string[], dragKey: string, overKey: string, key: string): 'up' | 'down' | null {
+  if (key === dragKey) return null;
+  const dragIndex = keys.indexOf(dragKey);
+  const overIndex = keys.indexOf(overKey);
+  const keyIndex = keys.indexOf(key);
+  if (dragIndex < 0 || overIndex < 0 || keyIndex < 0) return null;
+  if (dragIndex < overIndex && keyIndex > dragIndex && keyIndex <= overIndex) return 'up';
+  if (dragIndex > overIndex && keyIndex >= overIndex && keyIndex < dragIndex) return 'down';
+  return null;
+}
+
 function useAutoHeightTextarea(value: string, enabled = true) {
   const ref = useRef<HTMLTextAreaElement | null>(null);
   useEffect(() => {
@@ -502,6 +513,8 @@ export function SusunPage({ id }: { id: string }) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dragSectionKey, setDragSectionKey] = useState<string | null>(null);
+  const [dragOverKey, setDragOverKey] = useState<string | null>(null);
+  const [dragOverSectionKey, setDragOverSectionKey] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   const focusAfterConfirmRef = useRef<string | null>(null);
   const pendingFocusRef = useRef<PendingFocusTarget | null>(null);
@@ -830,9 +843,9 @@ export function SusunPage({ id }: { id: string }) {
         </section>
 
         {sections.map((section, sectionIndex) => (
-          <section key={section.questions[0]?.key ?? section.key} aria-label={`Bagian ${sectionIndex + 1}`} className="flex flex-col gap-4" onDragOver={(event) => { if (dragSectionKey) event.preventDefault(); }} onDrop={() => { if (dragSectionKey) moveSectionTo(dragSectionKey, sectionIndex); setDragSectionKey(null); }}>
+          <section key={section.questions[0]?.key ?? section.key} aria-label={`Bagian ${sectionIndex + 1}`} className={cn('flex flex-col gap-4 rounded-lg transition-[transform,box-shadow,border-color] duration-200 ease-out', dragSectionKey === section.key && 'relative z-10 shadow-overlay motion-safe:scale-[1.01]', dragSectionKey && dragOverSectionKey && dragShiftDirection(sections.map((item) => item.key), dragSectionKey, dragOverSectionKey, section.key) === 'up' && 'motion-safe:-translate-y-4', dragSectionKey && dragOverSectionKey && dragShiftDirection(sections.map((item) => item.key), dragSectionKey, dragOverSectionKey, section.key) === 'down' && 'motion-safe:translate-y-4')} onDragOver={(event) => { if (!dragSectionKey) return; event.preventDefault(); setDragOverSectionKey(section.key); }} onDrop={() => { if (dragSectionKey) moveSectionTo(dragSectionKey, sectionIndex); setDragSectionKey(null); setDragOverSectionKey(null); }}>
             <div className="flex items-center gap-1">
-              <span draggable aria-hidden="true" onDragStart={() => setDragSectionKey(section.key)} onDragEnd={() => setDragSectionKey(null)} className="hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
+              <span draggable aria-hidden="true" onDragStart={() => setDragSectionKey(section.key)} onDragEnd={() => { setDragSectionKey(null); setDragOverSectionKey(null); }} className="hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 border-b-2 border-ink px-1 pb-2">
                   <span className="shrink-0 text-caption font-bold uppercase tracking-wide text-action">Bagian {sectionIndex + 1}</span>
@@ -879,8 +892,9 @@ export function SusunPage({ id }: { id: string }) {
             {section.questions.map((question) => {
               const questionIndex = draft.questions.findIndex((item) => item.key === question.key);
               const isSelected = selectedKey === question.key;
+              const questionShift = dragKey && dragOverKey ? dragShiftDirection(draft.questions.map((item) => item.key), dragKey, dragOverKey, question.key) : null;
               return (
-                <article key={question.key} data-question-key={question.key} onClick={() => setSelectedKey(question.key)} onFocusCapture={() => setSelectedKey(question.key)} onDragOver={(event) => { if (dragKey) event.preventDefault(); }} onDrop={() => {
+                <article key={question.key} data-question-key={question.key} onClick={() => setSelectedKey(question.key)} onFocusCapture={() => setSelectedKey(question.key)} onDragOver={(event) => { if (!dragKey) return; event.preventDefault(); setDragOverKey(question.key); }} onDrop={() => {
                   if (!dragKey || dragKey === question.key) return;
                   mutate((current) => {
                     const from = current.questions.findIndex((item) => item.key === dragKey);
@@ -891,9 +905,10 @@ export function SusunPage({ id }: { id: string }) {
                     return { ...current, questions };
                   });
                   setDragKey(null);
-                }} className={cn('rounded-lg border bg-n0 p-4 transition sm:p-5', isSelected ? 'border-action ring-2 ring-action/20' : 'border-n200 hover:border-control-border')}>
+                  setDragOverKey(null);
+                }} className={cn('rounded-lg border bg-n0 p-4 transition-[transform,box-shadow,border-color] duration-200 ease-out sm:p-5', isSelected ? 'border-action ring-2 ring-action/20' : 'border-n200 hover:border-control-border', dragKey === question.key && 'relative z-10 shadow-overlay motion-safe:scale-[1.01]', questionShift === 'up' && 'motion-safe:-translate-y-4', questionShift === 'down' && 'motion-safe:translate-y-4')}>
                   <div className="flex items-start gap-2">
-                    <span draggable aria-hidden="true" onDragStart={() => setDragKey(question.key)} onDragEnd={() => setDragKey(null)} className="mt-1 hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
+                    <span draggable aria-hidden="true" onDragStart={() => setDragKey(question.key)} onDragEnd={() => { setDragKey(null); setDragOverKey(null); }} className="mt-1 hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start gap-1 text-body font-bold text-ink">
                         <span>{questionIndex + 1}.</span>

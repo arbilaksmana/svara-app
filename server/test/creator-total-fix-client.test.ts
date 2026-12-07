@@ -872,3 +872,20 @@ test('CFB-03: tombol tambah Skala, Pilihan, dan Isian memakai varian primer yang
   const susun = source('src/screens/CreatorSusun.tsx');
   assert.match(susun, /Tambah pertanyaan:[\s\S]{0,500}variant="primary"/);
 });
+
+test('CFB-04: drag kartu dan bagian mengangkat item serta menggeser kartu lain dengan gerak yang bisa dikurangi', () => {
+  const shift = member<(keys: string[], dragKey: string, overKey: string, key: string) => 'up' | 'down' | null>(SusunModule, 'dragShiftDirection');
+  assert.equal(typeof shift, 'function', 'helper arah geser drag harus tersedia');
+  if (typeof shift === 'function') {
+    const keys = ['a', 'b', 'c', 'd'];
+    assert.equal(shift(keys, 'b', 'd', 'c'), 'up');
+    assert.equal(shift(keys, 'd', 'a', 'b'), 'down');
+    assert.equal(shift(keys, 'b', 'd', 'b'), null);
+  }
+  const susun = source('src/screens/CreatorSusun.tsx');
+  assert.match(susun, /motion-safe:scale-\[1\.01\]/);
+  assert.match(susun, /shadow-overlay/);
+  assert.match(susun, /motion-safe:-translate-y-4|motion-safe:translate-y-4/);
+  assert.match(susun, /transition-\[transform,box-shadow,border-color\]/);
+  assert.match(susun, /Naikkan pertanyaan/);
+});
