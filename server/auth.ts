@@ -9,6 +9,7 @@ import { sessionCookieName } from './session-cookie-name.ts';
 import { newId } from './http.ts';
 
 const DEV_SECRET = 'svara-development-only-better-auth-secret-32bytes';
+const CURRENT_CONSENT_VERSION = '2026-11-19';
 const SESSION_HOURS = (() => {
   const value = Number(process.env.SESSION_TTL_HOURS ?? 8);
   return Number.isFinite(value) && value >= 1 && value <= 168 ? value : 8;
@@ -329,7 +330,12 @@ export const auth = betterAuth({
         headers?: HeadersInit;
       };
       if (ctx.path === '/sign-up/email' || ctx.path === '/reset-password') {
-        const body = ctx.body as { password?: unknown; newPassword?: unknown } | undefined;
+        const body = ctx.body as {
+          password?: unknown;
+          newPassword?: unknown;
+          consent_version?: unknown;
+          consent_accepted_at?: unknown;
+        } | undefined;
         const candidate = typeof body?.password === 'string' ? body.password : typeof body?.newPassword === 'string' ? body.newPassword : '';
         const { passwordPolicyError } = await import('./password.ts');
         const passwordError = passwordPolicyError(candidate);
@@ -337,6 +343,15 @@ export const auth = betterAuth({
           throw APIError.from('UNPROCESSABLE_ENTITY', {
             code: 'weak_password',
             message: passwordError,
+          });
+        }
+        if (
+          ctx.path === '/sign-up/email'
+          && (body?.consent_version !== CURRENT_CONSENT_VERSION || typeof body?.consent_accepted_at !== 'string')
+        ) {
+          throw APIError.from('UNPROCESSABLE_ENTITY', {
+            code: 'terms_required',
+            message: 'Persetujuan kebijakan privasi dan ketentuan layanan wajib dicentang.',
           });
         }
       }
