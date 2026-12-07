@@ -24,6 +24,7 @@ import {
 } from '../guardian-evidence.ts';
 import { orgPrivacyFileExists, orgPrivacyHash, readOrgPrivacyFile } from '../org-privacy.ts';
 import { createDataRequest, normalizeTrackingCode, trackingCodeHash, validTrackingCodeShape } from '../data-requests.ts';
+import { enqueueResponseNotification } from '../email-events.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
@@ -1157,6 +1158,9 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
         now,
         responseId,
       );
+      // Antrean ditulis dalam transaksi respons: notifikasi tidak pernah menunjuk respons yang rollback,
+      // dan restart API tidak menghilangkan email yang sudah dijanjikan.
+      await enqueueResponseNotification({ surveyId: context.survey.id, responseId, submittedAt: now });
       return { receipt: await receiptFor(responseId), created: true };
     });
     await auditPublic('Kirim respons', auditObject, 'berhasil', {

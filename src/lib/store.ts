@@ -63,6 +63,7 @@ export interface SettingsState {
   allowIndividual: boolean;
   /** `tidak` | `wajib_upload`; hanya survei organisasi boleh `wajib_upload`. */
   consentRequired: ConsentRequired;
+  responseNotifications?: boolean;
   savedAt: string | null;
 }
 
@@ -298,6 +299,7 @@ function hydrate(data: api.BootstrapData): void {
         allowResults: value.allowResults,
         allowIndividual: value.allowIndividual,
         consentRequired: value.consentRequired,
+        responseNotifications: value.responseNotifications ?? true,
         savedAt: data.serverTime,
       },
     ]),
@@ -443,8 +445,9 @@ export async function createInvitation(
   surveyId: string,
   label: string,
   expiresAt: string,
+  recipientEmail?: string,
 ): Promise<{ code: string; token: string }> {
-  const result = await api.createInvitation(surveyId, label, expiresAt);
+  const result = await api.createInvitation(surveyId, label, expiresAt, recipientEmail);
   await refreshAfterWrite();
   return { code: result.invitation.code, token: result.token };
 }
@@ -490,8 +493,9 @@ export async function saveSettings(
   allowResults: boolean,
   allowIndividual: boolean,
   consentRequired: ConsentRequired,
+  responseNotifications = true,
 ): Promise<void> {
-  await api.saveSettings(surveyId, allowResults, allowIndividual, consentRequired);
+  await api.saveSettings(surveyId, allowResults, allowIndividual, consentRequired, responseNotifications);
   await refreshAfterWrite();
 }
 

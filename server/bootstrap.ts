@@ -86,6 +86,10 @@ interface InvitationRow {
   revoked_at: string | null;
   token_hash: string;
   token_ciphertext?: string | null;
+  recipient_email: string | null;
+  email_status: string | null;
+  email_sent_at: string | null;
+  email_error: string | null;
 }
 
 interface PublicLinkRow {
@@ -193,7 +197,7 @@ export interface BootstrapPayload {
   invitations: unknown[];
   publicLinks: unknown[];
   assignments: unknown[];
-  settings: Record<string, { allowResults: boolean; allowIndividual: boolean; consentRequired: string }>;
+  settings: Record<string, { allowResults: boolean; allowIndividual: boolean; consentRequired: string; responseNotifications: boolean }>;
   grants: unknown[];
   accounts: unknown[];
   organizations: OrganizationRow[];
@@ -288,7 +292,17 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
   const invitations = manageableSurveyIds.length
     ? (
         await all<InvitationRow>(
-          `SELECT * FROM invitations WHERE survey_id IN (${placeholders(manageableSurveyIds)}) ORDER BY created_at DESC`,
+          `SELECT invitations.*, eo.status AS email_status, eo.sent_at AS email_sent_at, eo.last_error AS email_error
+             FROM invitations
+             LEFT JOIN LATERAL (
+               SELECT status, sent_at, last_error, created_at
+                 FROM email_outbox
+                WHERE invitation_id = invitations.id
+                ORDER BY created_at DESC, id DESC
+                LIMIT 1
+             ) eo ON true
+            WHERE survey_id IN (${placeholders(manageableSurveyIds)})
+            ORDER BY invitations.created_at DESC`,
           ...manageableSurveyIds,
         )
       ).map((row) => {
@@ -375,7 +389,7 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
 
   const surveyConsentRequired = new Map(surveys.map((survey) => [survey.id, survey.consent_required]));
   const settingsRows = surveyIds.length
-    ? await all<{ survey_id: string; allow_results: number; allow_individual: number }>(
+    ? await all<{ survey_id: string; allow_results: number; allow_individual: number; response_notifications: number }>(
         `SELECT * FROM survey_settings WHERE survey_id IN (${placeholders(surveyIds)})`,
         ...surveyIds,
       )
@@ -387,6 +401,7 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
         allowResults: boolean(row.allow_results),
         allowIndividual: boolean(row.allow_individual),
         consentRequired: surveyConsentRequired.get(row.survey_id) ?? 'tidak',
+        responseNotifications: boolean(row.response_notifications ?? 1),
       },
     ]),
   );
