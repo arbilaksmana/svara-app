@@ -577,8 +577,8 @@ test('Upgrade main → kini: survei yang ditutup/diarsipkan main dan permintaan 
         id, survey.id, version.number, version.status, version.published_at, version.closed_at,
       );
       await run(
-        `INSERT INTO questions (id, version_id, code, ord, type, required, section, section_key, label, hint, group_code, dimension_code, direction)
-         VALUES (?, ?, 'TU1', 1, 'likert', 1, 'Layanan', 'sec_layanan', ?, NULL, NULL, NULL, NULL)`,
+        `INSERT INTO questions (id, version_id, code, ord, type, required, section, label, hint, group_code, dimension_code, direction)
+         VALUES (?, ?, 'TU1', 1, 'likert', 1, 'Layanan', ?, NULL, NULL, NULL, NULL)`,
         `q_${id}`, id, version.number === 1 ? 'Pelayanan cepat dan jelas' : 'Pelayanan cepat, jelas, dan ramah',
       );
       await run(

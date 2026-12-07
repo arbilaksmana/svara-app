@@ -1217,5 +1217,8 @@ test('RT-RENDER-01: renderer bersama meng-escape teks lama dan mempertahankan HT
   const rich = renderToStaticMarkup(createElement(RichText, { value: '<p>Satu <strong>tebal</strong> <a href="https://contoh.test" target="_blank" rel="noopener noreferrer">tautan</a></p>' }));
   assert.match(rich, /<strong>tebal<\/strong>/);
   assert.match(rich, /rel="noopener noreferrer"/);
+  const hostile = renderToStaticMarkup(createElement(RichText, { value: '<p onclick="x()"><strong>aman</strong><script>alert(1)</script><a href="javascript:alert(1)">jahat</a></p>' }));
+  assert.match(hostile, /<strong>aman<\/strong>/);
+  assert.doesNotMatch(hostile, /script|onclick|javascript:/);
 });
 

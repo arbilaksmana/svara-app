@@ -1,4 +1,23 @@
+import sanitizeHtml from 'sanitize-html';
+
 const RICH_TAG = /<\/?(?:p|br|strong|em|u|a|ul|ol|li)\b/i;
+
+/** Pertahanan kedua di sisi render: data lama yang kebetulan memuat tag tidak boleh menjadi HTML mentah. */
+const LIMITED_HTML_OPTIONS: sanitizeHtml.IOptions = {
+  allowedTags: ['p', 'br', 'strong', 'em', 'u', 'a', 'ul', 'ol', 'li'],
+  allowedAttributes: { a: ['href', 'target', 'rel'] },
+  allowedSchemes: ['http', 'https', 'mailto'],
+  allowedSchemesByTag: { a: ['http', 'https', 'mailto'] },
+  allowProtocolRelative: false,
+  disallowedTagsMode: 'discard',
+  transformTags: {
+    a: (tagName, attribs) => ({
+      tagName,
+      attribs: attribs.href ? { ...attribs, target: '_blank', rel: 'noopener noreferrer' } : {},
+    }),
+  },
+  nestingLimit: 24,
+};
 
 export function escapeHtml(value: string): string {
   return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
@@ -8,7 +27,7 @@ export function escapeHtml(value: string): string {
 export function richTextHtml(value: string | null | undefined): string {
   const text = value ?? '';
   if (!text.trim()) return '';
-  if (RICH_TAG.test(text)) return text;
+  if (RICH_TAG.test(text)) return sanitizeHtml(text, LIMITED_HTML_OPTIONS);
   return escapeHtml(text).split(/\r?\n/).map((line) => line || '<br>').join('<br>');
 }
 
