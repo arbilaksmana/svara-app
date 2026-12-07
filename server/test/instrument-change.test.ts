@@ -200,6 +200,7 @@ test('Hitungan lintas versi hanya mencakup instrumen berbeda dan tidak menghitun
   f.payload.questions[0]!.label = 'Instrumen kedua';
   await f.save();
   const second = (await f.publish()).data;
+  assert.equal(second.version.number, 2);
   await submit(f.issued!.publicLink.token, 'historis-2');
   await submit(f.issued!.publicLink.token, 'historis-3');
   const other = await fixture();
