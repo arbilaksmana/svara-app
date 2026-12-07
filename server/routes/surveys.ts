@@ -823,7 +823,7 @@ async function activatePublicLinkForVersion(
     versionId,
     sha256Hex(publicToken),
     encryptLinkToken(publicToken),
-    `Tautan umum · ${survey.title}`,
+    `Tautan umum Â· ${survey.title}`,
     now,
   );
   return publicToken;
@@ -906,7 +906,7 @@ surveysRouter.post('/surveys/:id/versions/:versionId/restore', async (req: Authe
       await run('UPDATE surveys SET updated_at = ?, current_version_id = ? WHERE id = ?', now, target.id, survey.id);
       return target;
     });
-    await audit(req, 'Kembalikan versi ke draf', `${survey.id} · v${source.number}`, 'berhasil', { draft_version_id: draft.id });
+    await audit(req, 'Kembalikan versi ke draf', `${survey.id} Â· v${source.number}`, 'berhasil', { draft_version_id: draft.id });
     res.json({ data: await detailFor(survey.id) });
   } catch (error) {
     sendError(res, error);
