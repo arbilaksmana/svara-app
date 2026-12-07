@@ -406,6 +406,18 @@ test('AUDIT-11: pembaruan pengaturan parsial mempertahankan field yang tidak dik
   assert.deepEqual(stored, { allowResults: false, allowIndividual: false, consentRequired: 'wajib_upload' });
 });
 
+test('GAP-6: cetak ulang token tautan umum dibatasi 30 per jam per akun', async () => {
+  const creator = await session('creator.a@svara.local');
+  const survey = await createPublished(creator, 'Survei batas cetak ulang token');
+  for (let attempt = 1; attempt <= 30; attempt += 1) {
+    const response = await request(`/surveys/${survey.id}/public-link/token`, 'POST', undefined, { Cookie: creator });
+    assert.equal(response.status, 201, `percobaan ${attempt}: ${response.text}`);
+  }
+  const limited = await request(`/surveys/${survey.id}/public-link/token`, 'POST', undefined, { Cookie: creator });
+  assert.equal(limited.status, 429, limited.text);
+  assert.equal(limited.json.code, 'rate_limited');
+});
+
 test('AUDIT-M-01: pembuatan survei dibatasi 30 per jam per akun dan berbagi ember dengan duplikat', async () => {
   const creator = await session('creator.a@svara.local');
   for (let index = 1; index <= 30; index += 1) {

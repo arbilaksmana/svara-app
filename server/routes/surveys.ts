@@ -1091,6 +1091,9 @@ surveysRouter.put('/surveys/:id/settings', async (req: AuthedRequest, res: Respo
 surveysRouter.post('/surveys/:id/public-link/token', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    if (!rateLimit({ key: `link-token:${req.account.id}`, limit: 30, windowMs: 60 * 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak token tautan umum dicetak ulang dalam satu jam. Coba lagi nanti.');
+    }
     const survey = await requireManageSurvey(req.account, req.params.id);
     const latest = await get<{ id: string }>(
       `SELECT id FROM survey_versions WHERE survey_id = ? AND status = 'published' ORDER BY number DESC LIMIT 1`,
