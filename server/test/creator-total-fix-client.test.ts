@@ -434,9 +434,9 @@ test('CTF-23: rentang skala dibangun ulang tanpa kehilangan label ujung dan labe
   assert.deepEqual(normalized.options.map((option) => [option.label, option.value]), [['Rendah', 1], ['', 2], ['Tinggi', 3]]);
   assert.equal(normalized.dropped, 0);
   const tooLong = normalize(Array.from({ length: 12 }, (_, index) => ({ key: `x${index}`, label: `L${index}`, value: index })));
-  assert.equal(tooLong.options.length, 11, 'rentang 0 sampai 10 memuat maksimal 11 titik');
-  assert.deepEqual([tooLong.options[0]?.value, tooLong.options.at(-1)?.value], [0, 10]);
-  assert.equal(tooLong.dropped, 1);
+  assert.equal(tooLong.options.length, 10, 'rentang 0 sampai 9 memuat maksimal 10 titik');
+  assert.deepEqual([tooLong.options[0]?.value, tooLong.options.at(-1)?.value], [0, 9]);
+  assert.equal(tooLong.dropped, 2);
 });
 
 test('CTF-24: panel rentang skala memakai select, label ujung, dan tidak menawarkan edit per titik', () => {
@@ -452,7 +452,7 @@ test('CTF-24: panel rentang skala memakai select, label ujung, dan tidak menawar
   assert.equal([...html.matchAll(/maxLength="300"/g)].length, 2, 'kedua label ujung memakai batas label opsi');
   assert.match(html, /Label titik tengah dari versi sebelumnya tetap tampil ke responden\./);
   assert.doesNotMatch(html, /Sesuaikan ke rentang/, 'rentang standar tidak memerlukan tindakan normalisasi');
-  const zeroQuestion = { key: 'q0', options: Array.from({ length: 11 }, (_, index) => ({ key: `z${index}`, value: index, label: '' })) };
+  const zeroQuestion = { key: 'q0', options: Array.from({ length: 10 }, (_, index) => ({ key: `z${index}`, value: index, label: '' })) };
   const zero = render(createElement(Panel, { question: zeroQuestion, questionIndex: 0, onRangeChange: () => undefined, onEndpointLabelChange: () => undefined, onNormalize: () => undefined }), '/creator/surveys/s_demo1/susun');
   assert.notEqual(zero.indexOf('>0<'), -1, 'nilai awal 0 harus tampil di Select, tidak boleh diperlakukan falsy');
   const one = render(createElement(Panel, { question, questionIndex: 0, onRangeChange: () => undefined, onEndpointLabelChange: () => undefined, onNormalize: () => undefined }), '/creator/surveys/s_demo1/susun');
@@ -804,4 +804,59 @@ test('CFB-01: tombol kembali chrome berupa ikon 44px dengan nama dan tooltip yan
   assert.match(around, /size-11/);
   assert.doesNotMatch(html, />← Survei</, 'teks kembali lama tidak lagi menjadi label visual');
   assert.match(source('src/screens/creator-workspace.tsx'), /TooltipContent>\{label\}<\/TooltipContent>|Kembali ke daftar survei/, 'tooltip ikon memakai nama aksi yang sama');
+});
+
+test('CFB-02: skala tampil sebagai satu deret titik bergaris dengan angka dan label ujung di luar deret', () => {
+  const html = render(createElement(QuestionChoiceOptions, {
+    type: 'likert',
+    name: 'q-skala-dots',
+    interactive: true,
+    selectedId: 'b',
+    options: [
+      { id: 'a', label: 'Tidak setuju', value: 1 },
+      { id: 'b', label: '', value: 2 },
+      { id: 'c', label: '', value: 3 },
+      { id: 'd', label: '', value: 4 },
+      { id: 'e', label: 'Sangat setuju', value: 5 },
+    ],
+  }), '/p/token');
+  assert.match(html, /grid-template-columns:repeat\(5,minmax\(0,1fr\)\)/, 'jumlah kolom mengikuti titik dan boleh menyusut di lebar 320px');
+  assert.match(html, /data-likert-connector="true"/, 'titik dihubungkan satu garis horizontal');
+  assert.equal((html.match(/data-likert-dot="true"/g) ?? []).length, 5, 'setiap titik dirender sebagai dot');
+  assert.ok(html.indexOf('data-likert-dot="true"') < html.indexOf('>1</span>'), 'angka berada setelah/dot di atas angka');
+  assert.match(html, /aria-label="1, Tidak setuju"/);
+  assert.match(html, /aria-label="2"/);
+  assert.match(html, /aria-label="5, Sangat setuju"/);
+  assert.match(html, /min-h-\[44px\]/, 'area klik titik memenuhi minimum 24px dan target sentuh proyek');
+  assert.match(html, /bg-action/, 'titik terpilih terisi');
+  assert.match(html, /ring-2/, 'titik terpilih punya ring, bukan hanya warna');
+  assert.match(html, /has-\[:focus-visible\]:ring/, 'fokus keyboard terlihat');
+  const connectorAt = html.indexOf('data-likert-connector="true"');
+  const startLabelAt = html.indexOf('Tidak setuju');
+  assert.ok(connectorAt >= 0 && startLabelAt > connectorAt, 'label ujung berada di luar deret titik');
+});
+
+test('CFB-02: editor skala membatasi rentang standar maksimal sepuluh titik', () => {
+  const rangeFor = member<(options: Array<{ value: number | null }>) => { kind: 'standard'; start: number; end: number } | { kind: 'nonstandard' }>(SusunModule, 'scaleRangeForOptions');
+  const normalize = member<(options: Array<{ key: string; label: string; value: number | null }>) => { options: Array<{ value: number | null }>; dropped: number }>(SusunModule, 'normalizedScaleOptions');
+  assert.equal(typeof rangeFor, 'function');
+  assert.equal(typeof normalize, 'function');
+  if (typeof rangeFor !== 'function' || typeof normalize !== 'function') return;
+  assert.deepEqual(rangeFor(Array.from({ length: 10 }, (_, index) => ({ value: index + 1 }))), { kind: 'standard', start: 1, end: 10 });
+  assert.deepEqual(rangeFor(Array.from({ length: 10 }, (_, index) => ({ value: index }))), { kind: 'standard', start: 0, end: 9 });
+  assert.equal(rangeFor(Array.from({ length: 11 }, (_, index) => ({ value: index }))).kind, 'nonstandard', '0 sampai 10 adalah skala lama tidak standar');
+  const normalized = normalize(Array.from({ length: 12 }, (_, index) => ({ key: `x${index}`, label: '', value: index })));
+  assert.equal(normalized.options.length, 10, 'normalisasi maksimal sepuluh titik');
+  assert.deepEqual([normalized.options[0]?.value, normalized.options.at(-1)?.value], [0, 9]);
+  assert.equal(normalized.dropped, 2);
+  const Panel = member<(props: { question: { key: string; options: Array<{ key: string; label: string; value: number | null }> }; questionIndex: number; onRangeChange: (start: number, end: number) => void; onEndpointLabelChange: (end: 'start' | 'end', value: string) => void; onNormalize: () => void }) => ReactNode>(SusunModule, 'ScaleRangeEditor');
+  const panel = render(createElement(Panel, {
+    question: { key: 'q', options: Array.from({ length: 10 }, (_, index) => ({ key: `o${index}`, label: '', value: index })) },
+    questionIndex: 0,
+    onRangeChange: () => undefined,
+    onEndpointLabelChange: () => undefined,
+    onNormalize: () => undefined,
+  }), '/creator/surveys/s_demo1/susun');
+  assert.match(panel, />9</, 'rentang 0 berakhir maksimal di 9');
+  assert.doesNotMatch(panel, />10</, 'rentang 0 tidak menawarkan titik kesebelas');
 });

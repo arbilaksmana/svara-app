@@ -114,52 +114,115 @@ export function QuestionChoiceOptions({
   ariaInvalid?: boolean;
 }) {
   const isLikert = type === 'likert';
+
+  if (isLikert) {
+    const columns = `repeat(${options.length},minmax(0,1fr))`;
+    const centerInset = `${100 / (options.length * 2)}%`;
+    return (
+      <div className="w-full">
+        <div className="relative">
+          {options.length > 1 && (
+            <span
+              aria-hidden="true"
+              data-likert-connector="true"
+              className="absolute top-[11px] h-0.5 bg-n200"
+              style={{ left: centerInset, right: centerInset }}
+            />
+          )}
+          <div className="relative grid" style={{ gridTemplateColumns: columns }}>
+            {options.map((option, index) => {
+              const selected = selectedId === option.id;
+              const inputId = `${name}-${option.id}`;
+              const scaleName = `${option.value ?? index + 1}${option.label.trim() ? `, ${option.label.trim()}` : ''}`;
+              const content = (
+                <>
+                  {interactive && (
+                    <Radio
+                      id={inputId}
+                      name={name}
+                      value={option.id}
+                      checked={selected}
+                      aria-label={scaleName}
+                      aria-required={ariaRequired || undefined}
+                      aria-invalid={ariaInvalid || undefined}
+                      className="peer sr-only"
+                      onChange={() => onSelect?.(option.id)}
+                    />
+                  )}
+                  <span aria-hidden="true" className="grid h-6 place-items-center">
+                    <span
+                      data-likert-dot="true"
+                      className={cn(
+                        'size-3 rounded-full border-2 border-n700 bg-n0 transition-[background-color,border-color,box-shadow]',
+                        selected && 'border-action bg-action ring-2 ring-action/35',
+                      )}
+                    />
+                  </span>
+                  <span className="font-mono text-caption font-bold text-n700">{option.value ?? index + 1}</span>
+                </>
+              );
+              const itemClass = 'relative z-10 flex min-h-[44px] min-w-0 flex-col items-center rounded-md px-0.5 pt-0 pb-1 has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-action/70';
+              return interactive ? (
+                <label key={option.id} htmlFor={inputId} className={cn(itemClass, 'cursor-pointer')}>
+                  {content}
+                </label>
+              ) : (
+                <div key={option.id} className={itemClass}>
+                  {content}
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        {options.some((option) => option.label.trim()) && (
+          <div className="mt-1 grid gap-x-1" style={{ gridTemplateColumns: columns }}>
+            {options.map((option, index) => (
+              <span
+                key={`${option.id}-label`}
+                className={cn(
+                  'min-w-0 wrap-break-word text-caption text-ink-muted',
+                  index === 0 ? 'text-left' : index === options.length - 1 ? 'text-right' : 'text-center',
+                )}
+              >
+                {renderOptionLabel ? renderOptionLabel(option, index) : option.label}
+              </span>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  }
+
   return (
-    <div className={isLikert ? 'grid grid-cols-[repeat(auto-fit,minmax(min(100%,5.5rem),1fr))] gap-1.5' : 'flex flex-col gap-2'}>
+    <div className="flex flex-col gap-2">
       {options.map((option, index) => {
         const selected = selectedId === option.id;
         const inputId = `${name}-${option.id}`;
         const tileClass = cn(
-          'flex min-h-[44px] min-w-0 rounded-lg border text-body-sm text-ink',
-          isLikert ? 'flex-col items-center gap-1 px-1.5 py-1.5 text-center' : 'items-center gap-3 px-3 py-2',
+          'flex min-h-[44px] min-w-0 items-center gap-3 rounded-lg border px-3 py-2 text-body-sm text-ink',
           interactive && 'cursor-pointer has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-action',
           selected ? 'border-action bg-action-soft' : 'border-n200 bg-n50',
           interactive && !selected && 'hover:border-action-subtle hover:bg-action-soft/40',
         );
-        const scaleName = isLikert
-          ? `${option.value ?? index + 1}${option.label.trim() ? `, ${option.label.trim()}` : ''}`
-          : undefined;
         const control = interactive ? (
           <Radio
             id={inputId}
             name={name}
             value={option.id}
             checked={selected}
-            aria-label={scaleName}
             aria-required={ariaRequired || undefined}
             aria-invalid={ariaInvalid || undefined}
-            className={isLikert && option.value !== null ? 'peer sr-only' : undefined}
             onChange={() => onSelect?.(option.id)}
           />
         ) : (
-          <span aria-hidden="true" className={isLikert ? 'sr-only' : 'size-4.5 shrink-0 rounded-full border-2 border-n400'} />
+          <span aria-hidden="true" className="size-4.5 shrink-0 rounded-full border-2 border-n400" />
         );
         const content = (
           <>
             {control}
-            {isLikert && option.value !== null && (
-              <span className={cn(
-                'grid min-h-6 min-w-6 max-w-full place-items-center rounded-full bg-n0 px-1 wrap-break-word font-mono text-caption font-bold text-n700',
-                selected && 'bg-action text-white',
-              )}>
-                {option.value}
-              </span>
-            )}
-            {(!isLikert || renderOptionLabel || option.label.trim()) && (
-              <span className={cn('min-w-0 wrap-break-word', isLikert ? 'w-full text-caption' : 'flex-1')}>
-                {renderOptionLabel ? renderOptionLabel(option, index) : option.label}
-              </span>
-            )}
+            <span className="min-w-0 flex-1 wrap-break-word">
+              {renderOptionLabel ? renderOptionLabel(option, index) : option.label}
+            </span>
             {renderOptionSuffix?.(option, index)}
           </>
         );

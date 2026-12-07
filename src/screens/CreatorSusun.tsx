@@ -136,13 +136,13 @@ export function nonSequentialOptionValues(question: EditQuestion): Array<number 
   return values.every((value, index) => value === index + 1) ? null : values;
 }
 
-/** Rentang skala standar editor: nilai bulat berurutan, awal 0/1, akhir 2..10, maksimal 11 titik. */
+/** Rentang skala standar editor: nilai bulat berurutan, awal 0/1, akhir 2..10, maksimal 10 titik. */
 export function scaleRangeForOptions(options: Array<{ value: number | null }>): { kind: 'standard'; start: number; end: number } | { kind: 'nonstandard' } {
-  if (options.length < 2 || options.length > 11) return { kind: 'nonstandard' };
+  if (options.length < 2 || options.length > 10) return { kind: 'nonstandard' };
   const first = options[0]?.value;
   if (first !== 0 && first !== 1) return { kind: 'nonstandard' };
   const end = first + options.length - 1;
-  if (end < 2 || end > 10) return { kind: 'nonstandard' };
+  if (end < 2 || end > (first === 0 ? 9 : 10)) return { kind: 'nonstandard' };
   const sequential = options.every((option, index) => option.value === first + index);
   return sequential ? { kind: 'standard', start: first, end } : { kind: 'nonstandard' };
 }
@@ -175,9 +175,9 @@ export function scaleOptionsForRange(options: EditOption[], start: number, end: 
 /** Normalisasi eksplisit skala lama tanpa mengubah urutan/label; titik di luar kapasitas rentang dibuang. */
 export function normalizedScaleOptions(options: EditOption[]): { options: EditOption[]; dropped: number; start: number; end: number } {
   let start = options[0]?.value === 0 && options.length >= 3 ? 0 : 1;
-  const capacity = start === 0 ? 11 : 10;
+  const capacity = 10;
   if (start === 0 && Math.min(options.length, capacity) < 3) start = 1;
-  const kept = options.slice(0, start === 0 ? 11 : 10);
+  const kept = options.slice(0, capacity);
   const end = start + kept.length - 1;
   return {
     options: kept.map((option, index) => ({ ...option, value: start + index })),
@@ -468,7 +468,7 @@ export function ScaleRangeEditor({ question, questionIndex, onRangeChange, onEnd
           <Select value={String(range.end)} onValueChange={(value) => onRangeChange(range.start, Number(value))}>
             <SelectTrigger aria-label="Nilai akhir skala" className="w-24"><SelectValue>{range.end}</SelectValue></SelectTrigger>
             <SelectContent>
-              {Array.from({ length: 9 }, (_, index) => index + 2).map((value) => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
+              {Array.from({ length: range.start === 0 ? 8 : 9 }, (_, index) => index + 2).map((value) => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
