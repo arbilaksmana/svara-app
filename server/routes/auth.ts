@@ -5,10 +5,12 @@ import { get, nowIso, run, withTx } from '../db.ts';
 import type { AuthedRequest } from '../security.ts';
 import {
   PASSWORD_MAX_LENGTH,
+  rateLimitRefund,
   clientIp,
   passwordPolicyError,
   rateLimit,
   requireAuth,
+  secureCookie,
 } from '../security.ts';
 import { buildBootstrap } from '../bootstrap.ts';
 import { ApiError, newId, sendError } from '../http.ts';
@@ -40,11 +42,16 @@ function headersForAuth(req: AuthedRequest): Headers {
   return headers;
 }
 
-function copySetCookies(res: Response, headers: Headers | undefined): void {
+function copySetCookies(req: AuthedRequest, res: Response, headers: Headers | undefined): void {
   if (!headers) return;
   const withGetSetCookie = headers as Headers & { getSetCookie?: () => string[] };
+  const secure = secureCookie(req);
   const cookies = withGetSetCookie.getSetCookie?.() ?? [];
-  for (const cookie of cookies) res.append('Set-Cookie', cookie);
+  for (const original of cookies) {
+    let cookie = original.replace(/;\s*Secure(?=;|$)/gi, '');
+    if (secure) cookie += '; Secure';
+    res.append('Set-Cookie', cookie);
+  }
 }
 
 function iso(value: unknown): string | null {
@@ -132,12 +139,22 @@ authRouter.post('/auth/login', async (req: AuthedRequest, res: Response) => {
     if (!validEmail(email) || password.length > PASSWORD_MAX_LENGTH) {
       throw new ApiError(422, 'validation_error', 'Email atau kata sandi tidak valid.');
     }
-    const result = await auth.api.signInEmail({
-      body: { email, password },
-      headers: headersForAuth(req),
-      returnHeaders: true,
-    });
-    copySetCookies(res, result.headers);
+    const broadKey = `login-ip:${clientIp(req)}`;
+    if (!rateLimit({ key: broadKey, limit: 200, windowMs: 15 * 60 * 1000 })) {
+      throw new ApiError(429, 'rate_limited', LOGIN_RATE_LIMITED);
+    }
+    let result;
+    try {
+      result = await auth.api.signInEmail({
+        body: { email, password },
+        headers: headersForAuth(req),
+        returnHeaders: true,
+      });
+    } catch (cause) {
+      throw cause;
+    }
+    rateLimitRefund(broadKey);
+    copySetCookies(req, res, result.headers);
     const user = result.response.user;
     const session = await get<{ expires_at: Date | string }>('SELECT expires_at FROM session WHERE token = ?', result.response.token);
     await auditAuth(user.id, 'Masuk', 'berhasil', user.id);
@@ -243,7 +260,7 @@ authRouter.post('/auth/logout', async (req: AuthedRequest, res: Response) => {
       headers: headersForAuth(req),
       returnHeaders: true,
     });
-    copySetCookies(res, result.headers);
+    copySetCookies(req, res, result.headers);
     if (req.account) await auditAuth(req.account.id, 'Keluar', 'berhasil', req.account.id);
     res.json({ data: { ok: true, success: result.response.success } });
   } catch (error) {
@@ -264,7 +281,7 @@ authRouter.post('/auth/change-password', requireAuth, async (req: AuthedRequest,
       headers: headersForAuth(req),
       returnHeaders: true,
     });
-    copySetCookies(res, result.headers);
+    copySetCookies(req, res, result.headers);
     const account = req.account;
     if (!account) throw new ApiError(401, 'unauthenticated', 'Sesi tidak ditemukan.');
     await auditAuth(account.id, 'Ganti kata sandi', 'berhasil', account.id);
