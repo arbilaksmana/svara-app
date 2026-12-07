@@ -701,7 +701,7 @@ test('AC03: tautan umum, kedaluwarsa, pencabutan, dan kode undangan', async () =
   const cookie = await session('creator.a@svara.local');
   const resolve = await call('/public/invitations/resolve', { method: 'POST', body: { code: 'UND-01-AKTIF' } });
   assert.equal(resolve.status, 200);
-  // SEC-09: token undangan hanya tersimpan sebagai hash; penukaran kode mengembalikan URL formulir
+  // SEC-09: token undangan disimpan sebagai hash untuk pencocokan dan ciphertext untuk pengelola; penukaran kode mengembalikan URL formulir
   // berisi ID undangan, bukan token mentah.
   const resolvedInvite = (resolve.json as { data: { token?: string; url: string } }).data;
   assert.equal(resolvedInvite.token, undefined);

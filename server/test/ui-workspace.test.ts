@@ -450,7 +450,7 @@ test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bu
   assert.ok(share.includes(`min="${localInputDate(0)}"`), 'input kedaluwarsa menolak tanggal lampau');
   assert.ok(!share.includes('value="2026-12-31"'), 'default tidak boleh literal tetap');
   assert.match(share, /Ganti tautan/, 'satu tautan umum menawarkan aksi ganti tautan');
-  const invitation = row(share, 'UND-TANGGAL');
+  const invitation = row(share, 'Kelas XI');
   assert.doesNotMatch(invitation, ISO_DATE, 'Tabel undangan tidak boleh menampilkan tanggal ISO');
   assert.match(invitation, /12 November 2026 pukul 09\.15 WIB/);
   // Batas waktu diisi tanggal saja; server menyimpannya sebagai akhir hari UTC. Tabel harus

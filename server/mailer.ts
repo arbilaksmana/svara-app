@@ -1,5 +1,7 @@
 import nodemailer from 'nodemailer';
 
+export const INVITATION_URL_PLACEHOLDER = '{{INVITATION_URL}}';
+
 /** Pesan lengkap yang disimpan antrean dan diserahkan ke driver pengirim. */
 export interface EmailMessage {
   to: string;
@@ -202,12 +204,13 @@ export function invitationEmail(input: {
   surveyTitle: string;
   label: string;
   invitationId: string;
+  invitationUrl?: string;
   code: string;
   expiresAt: string | null;
   env?: NodeJS.ProcessEnv;
 }): { subject: string; text: string; html: string } {
   const env = input.env ?? process.env;
-  const url = absoluteAppUrl(`/s/${input.invitationId}`, env);
+  const url = input.invitationUrl ?? absoluteAppUrl(`/s/${input.invitationId}`, env);
   const subject = `Undangan survei: ${input.surveyTitle}`.slice(0, 200);
   const expiry = input.expiresAt ? `Tautan ini berlaku sampai ${jakartaTime(input.expiresAt)}.` : 'Tautan ini tidak memiliki batas waktu.';
   const text = `Halo,

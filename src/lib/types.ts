@@ -126,8 +126,8 @@ export interface Invitation {
   revoked_at: string | null;
   /** Hash token hanya untuk kontrak; tidak pernah dirender pada UI (PRD §9.1). */
   token_hash: string;
-  /** Token tautan undangan. Hanya tersedia pada respons penerbitan. */
-  token?: string;
+  /** Token tautan undangan aktif. Hanya tersedia bagi pengelola survei yang berhak. */
+  token?: string | null;
   /** Alamat penerima bila undangan khusus diminta dikirim lewat email. */
   recipient_email?: string | null;
   /** Status terakhir antrean email undangan; null berarti tidak ada email. */

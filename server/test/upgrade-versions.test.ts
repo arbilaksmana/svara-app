@@ -545,6 +545,7 @@ test('B1: 019 tidak gagal karena expires_at tak terurai pada tautan aktif', asyn
       MIGRATION_032,
       MIGRATION_033,
       MIGRATION_034,
+      '035_invitation_token_ciphertext.sql',
       MIGRATION_037,
     ],
     'migrasi 019-037 tetap berjalan',

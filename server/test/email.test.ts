@@ -245,7 +245,7 @@ test('respons baru mengantrekan notifikasi ringkas ke pemilik dan menghormati pe
   await run('UPDATE survey_settings SET response_notifications = 1 WHERE survey_id = ?', 's_demo2');
 });
 
-test('undangan dengan email mengantrekan tautan ber-ID, statusnya tampil di bootstrap, dan token mentah tidak disimpan', async () => {
+test('undangan dengan email menyimpan placeholder, mendekripsi tautan asli saat kirim, dan tidak menyimpan token mentah', async () => {
   const cookie = await login('creator.a@svara.local');
   const created = await request('/surveys/s_demo2/invitations', {
     method: 'POST',
@@ -266,7 +266,7 @@ test('undangan dengan email mengantrekan tautan ber-ID, statusnya tampil di boot
   );
   assert.equal(queued?.recipient_email, 'peserta.undangan@example.org');
   assert.equal(queued?.status, 'queued');
-  assert.ok(queued?.text_body.includes(`/s/${payload.invitation.id}`), 'email memakai tautan ber-ID undangan');
+  assert.ok(queued?.text_body.includes('{{INVITATION_URL}}'), 'body antrean memakai placeholder tautan');
   assert.ok(!queued?.text_body.includes(payload.token), 'teks email tidak memuat token mentah');
   assert.ok(!queued?.html_body.includes(payload.token), 'HTML email tidak memuat token mentah');
 
@@ -276,12 +276,54 @@ test('undangan dengan email mengantrekan tautan ber-ID, statusnya tampil di boot
   const row = invitations.find((invitation) => invitation.id === payload.invitation.id);
   assert.equal(row?.email_status, 'queued');
   assert.equal(row?.recipient_email, 'peserta.undangan@example.org');
+  assert.equal(row?.token, payload.token, 'bootstrap pengelola membuka ciphertext token undangan');
 
   const sent: EmailMessage[] = [];
   const outcome = await processEmailOutbox({ sender: fakeSender((mail) => { sent.push(mail); }), batchSize: 20 });
   assert.ok(outcome.sent >= 1);
-  assert.ok(sent.some((mail) => mail.to === 'peserta.undangan@example.org'));
+  const invitationMail = sent.find((mail) => mail.to === 'peserta.undangan@example.org');
+  assert.ok(invitationMail);
+  assert.ok(invitationMail.text.includes(`/s/${payload.token}`), 'email terkirim memakai tautan token asli');
+  assert.ok(invitationMail.html.includes(`/s/${payload.token}`), 'HTML terkirim memakai tautan token asli');
   const bootAfter = await request('/bootstrap', { cookie });
   const invitationsAfter = (bootAfter.json.data as { invitations: Array<Record<string, unknown>> }).invitations;
   assert.equal(invitationsAfter.find((invitation) => invitation.id === payload.invitation.id)?.email_status, 'sent');
+});
+
+test('kunci token salah membuat email undangan retry dan tetap terkirim setelah konfigurasi diperbaiki', async () => {
+  const cookie = await login('creator.a@svara.local');
+  const recipient = `kunci-salah-${Date.now()}@example.org`;
+  const created = await request('/surveys/s_demo2/invitations', {
+    method: 'POST',
+    cookie,
+    body: { label: 'Peserta kunci salah', expires_at: '2099-01-01', recipient_email: recipient },
+  });
+  assert.equal(created.status, 201, created.text);
+  const payload = created.json.data as { token: string; invitation: { id: string } };
+
+  const originalKey = process.env.PUBLIC_LINK_TOKEN_KEY;
+  process.env.PUBLIC_LINK_TOKEN_KEY = Buffer.alloc(32, 7).toString('base64');
+  try {
+    await processEmailOutbox({ sender: fakeSender(() => {}), batchSize: 100 });
+  } finally {
+    if (originalKey === undefined) delete process.env.PUBLIC_LINK_TOKEN_KEY;
+    else process.env.PUBLIC_LINK_TOKEN_KEY = originalKey;
+  }
+
+  const retried = await get<{ status: string; last_error: string | null; next_attempt_at: string | null }>(
+    'SELECT status, last_error, next_attempt_at FROM email_outbox WHERE invitation_id = ?',
+    payload.invitation.id,
+  );
+  assert.equal(retried?.status, 'queued', 'kunci salah bukan kegagalan permanen');
+  assert.match(retried?.last_error ?? '', /kunci konfigurasi/u);
+  assert.ok(retried?.next_attempt_at, 'percobaan berikutnya tetap dijadwalkan');
+
+  const sent: EmailMessage[] = [];
+  const future = new Date(Date.now() + 2 * 60_000);
+  await processEmailOutbox({ sender: fakeSender((mail) => { sent.push(mail); }), now: future, batchSize: 100 });
+  const mail = sent.find((item) => item.to === recipient);
+  assert.ok(mail);
+  assert.ok(mail.text.includes(`/s/${payload.token}`));
+  const finished = await get<{ status: string }>('SELECT status FROM email_outbox WHERE invitation_id = ?', payload.invitation.id);
+  assert.equal(finished?.status, 'sent');
 });

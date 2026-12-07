@@ -4,7 +4,7 @@ import type { Response } from 'express';
 import { all, get, nowIso, run, withTx } from '../db.ts';
 import { rateLimit, type AuthedRequest } from '../security.ts';
 import { enqueueEmail } from '../email-queue.ts';
-import { invitationEmail, recipientEmailOrNull } from '../mailer.ts';
+import { INVITATION_URL_PLACEHOLDER, invitationEmail, recipientEmailOrNull } from '../mailer.ts';
 import type { AuditActor } from '../http.ts';
 import {
   accessibleSurveys,
@@ -1036,6 +1036,10 @@ surveysRouter.post('/surveys/:id/invitations', async (req: AuthedRequest, res: R
     // SEC-09: 4 byte = 32 bit; kode 3 byte (24 bit) dapat brute force dalam hitungan jam.
     const code = `UND-${randomBytes(4).toString('hex').toUpperCase()}`;
     const token = randomBytes(18).toString('base64url');
+    const tokenCiphertext = encryptLinkToken(token);
+    if (recipientEmail && !tokenCiphertext) {
+      fail(503, 'email_token_unavailable', 'Email undangan memerlukan PUBLIC_LINK_TOKEN_KEY agar tautan dapat dibuka aman saat pengiriman.');
+    }
     await withTx(async () => {
       await run(
         'INSERT INTO assignments (id, survey_id, version_id, label, participant_ref) VALUES (?, ?, ?, ?, ?)',
@@ -1046,22 +1050,23 @@ surveysRouter.post('/surveys/:id/invitations', async (req: AuthedRequest, res: R
         `lokal-${randomBytes(3).toString('hex')}`,
       );
       await run(
-        `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, status, expires_at, used_at, revoked_at, created_at, recipient_email)
-         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, NULL, NULL, ?, ?)`,
+        `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, token_ciphertext, status, expires_at, used_at, revoked_at, created_at, recipient_email)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, NULL, NULL, ?, ?)`,
         invitationId,
         assignmentId,
         survey.id,
         published.id,
         code,
         sha256Hex(token),
+        tokenCiphertext,
         expiresAt,
         nowIso(),
         recipientEmail,
       );
       if (recipientEmail) {
-        // Email memakai tautan ber-ID undangan. Token mentah tetap hanya ada di respons HTTPS ini,
-        // sehingga antrean email tidak menjadi penyimpanan token kedua (SEC-10).
-        const content = invitationEmail({ surveyTitle: survey.title, label, invitationId, code, expiresAt });
+        // Body antrean memakai placeholder URL. Worker membuka token_ciphertext tepat sebelum
+        // pengiriman, jadi token mentah tidak pernah disimpan di email_outbox.
+        const content = invitationEmail({ surveyTitle: survey.title, label, invitationId, invitationUrl: INVITATION_URL_PLACEHOLDER, code, expiresAt });
         await enqueueEmail({
           kind: 'invitation',
           recipientEmail,
@@ -1074,7 +1079,7 @@ surveysRouter.post('/surveys/:id/invitations', async (req: AuthedRequest, res: R
       }
     });
     // Kode undangan ditukar menjadi URL formulir lewat resolver publik; audit hanya memuat ID. Token
-    // mentah hanya ada di respons ini (SEC-10), karena basis data menyimpan hash saja.
+    // mentah juga keluar di respons ini; di basis data hanya hash untuk pencocokan dan ciphertext untuk pengelola.
     await audit(req, 'Buat undangan', `${survey.id} · ${invitationId}`, 'berhasil');
     res.status(201).json({
       data: {
@@ -1109,7 +1114,7 @@ surveysRouter.post('/invitations/:id/revoke', async (req: AuthedRequest, res: Re
     // Undangan terpakai tetap 'used' (sama dengan undangan organisasi). Guard di WHERE menutup
     // balapan dengan kiriman yang mengunci baris undangan dan menandainya used di transaksinya.
     const revoked = await run(
-      `UPDATE invitations SET status = 'revoked', revoked_at = ?
+      `UPDATE invitations SET status = 'revoked', revoked_at = ?, token_ciphertext = NULL
         WHERE id = ? AND status <> 'used' AND used_at IS NULL
           AND NOT EXISTS (SELECT 1 FROM responses r WHERE r.assignment_id = invitations.assignment_id)`,
       nowIso(),
@@ -1118,6 +1123,64 @@ surveysRouter.post('/invitations/:id/revoke', async (req: AuthedRequest, res: Re
     if (revoked === 0) fail(409, 'invitation_used', 'Undangan sudah dipakai dan tidak dapat dicabut.');
     await audit(req, 'Cabut undangan', `${invitation.survey_id} · ${invitation.id}`, 'berhasil');
     res.json({ data: { ok: true } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+surveysRouter.post('/invitations/:id/reissue', async (req: AuthedRequest, res: Response) => {
+  try {
+    if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    const invitation = await get<{ id: string; survey_id: string; assignment_id: string; expires_at: string | null }>(
+      'SELECT id, survey_id, assignment_id, expires_at FROM invitations WHERE id = ?',
+      req.params.id,
+    );
+    if (!invitation) fail(404, 'invitation_not_found', 'Undangan tidak ditemukan.');
+    await requireManageSurvey(req.account, invitation.survey_id);
+    const assignment = await get<{ id: string; survey_id: string; version_id: string }>(
+      'SELECT id, survey_id, version_id FROM assignments WHERE id = ?',
+      invitation.assignment_id,
+    );
+    if (!assignment) fail(404, 'assignment_not_found', 'Penugasan undangan tidak ditemukan.');
+    const expiresAt = req.body?.expires_at === undefined ? invitation.expires_at : invitationExpiresAt(req.body.expires_at);
+    const nextId = newId('inv');
+    const code = `UND-${randomBytes(4).toString('hex').toUpperCase()}`;
+    const token = randomBytes(18).toString('base64url');
+    const outcome = await withTx(async () => {
+      const locked = await get<{ id: string }>('SELECT id FROM assignments WHERE id = ? FOR UPDATE', assignment.id);
+      if (!locked) return 'missing';
+      const existingResponse = await get<{ id: string }>('SELECT id FROM responses WHERE assignment_id = ? LIMIT 1', assignment.id);
+      if (existingResponse) return 'submitted';
+      await run(
+        "UPDATE invitations SET status = 'revoked', revoked_at = ?, token_ciphertext = NULL WHERE assignment_id = ? AND status = 'active'",
+        nowIso(),
+        assignment.id,
+      );
+      await run(
+        `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, token_ciphertext, status, expires_at, used_at, revoked_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, NULL, NULL, ?)`,
+        nextId,
+        assignment.id,
+        assignment.survey_id,
+        assignment.version_id,
+        code,
+        sha256Hex(token),
+        encryptLinkToken(token),
+        expiresAt,
+        nowIso(),
+      );
+      return 'created';
+    });
+    if (outcome === 'missing') fail(404, 'assignment_not_found', 'Penugasan undangan tidak ditemukan.');
+    if (outcome === 'submitted') fail(409, 'already_submitted', 'Penugasan ini sudah memiliki respons final.');
+    await audit(req, 'Terbitkan ulang undangan', `${invitation.survey_id} · ${nextId}`, 'berhasil');
+    res.status(201).json({
+      data: {
+        invitation: { id: nextId, code, assignment_id: assignment.id, version_id: assignment.version_id, status: 'active', expires_at: expiresAt },
+        token,
+        url: `/s/${token}`,
+      },
+    });
   } catch (error) {
     sendError(res, error);
   }

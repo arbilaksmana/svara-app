@@ -7,10 +7,13 @@ import { demoSeedEnabled } from './seed-policy.ts';
 import { placeholderSecretsProblem } from './placeholder-secrets.ts';
 import { abortRunningExports } from './routes/surveys.ts';
 import { shutdownForceExitMs } from './shutdown-policy.ts';
+import { storageConfigurationProblem } from './storage.ts';
 import { startEmailWorker, stopEmailWorker } from './email-queue.ts';
 
 const placeholderSecrets = placeholderSecretsProblem(process.env);
 if (placeholderSecrets) throw new Error(placeholderSecrets);
+const storageProblem = storageConfigurationProblem(process.env);
+if (storageProblem) throw new Error(storageProblem);
 const demoSeed = demoSeedEnabled();
 const httpsWarning = productionWithoutHttpsWarning();
 if (httpsWarning) console.warn(httpsWarning);

@@ -136,13 +136,13 @@ export function nonSequentialOptionValues(question: EditQuestion): Array<number 
   return values.every((value, index) => value === index + 1) ? null : values;
 }
 
-/** Rentang skala standar editor: nilai bulat berurutan, awal 0/1, akhir 2..10, maksimal 11 titik. */
+/** Rentang skala standar editor: nilai bulat berurutan, awal 0/1, akhir 2..10, maksimal 10 titik. */
 export function scaleRangeForOptions(options: Array<{ value: number | null }>): { kind: 'standard'; start: number; end: number } | { kind: 'nonstandard' } {
-  if (options.length < 2 || options.length > 11) return { kind: 'nonstandard' };
+  if (options.length < 2 || options.length > 10) return { kind: 'nonstandard' };
   const first = options[0]?.value;
   if (first !== 0 && first !== 1) return { kind: 'nonstandard' };
   const end = first + options.length - 1;
-  if (end < 2 || end > 10) return { kind: 'nonstandard' };
+  if (end < 2 || end > (first === 0 ? 9 : 10)) return { kind: 'nonstandard' };
   const sequential = options.every((option, index) => option.value === first + index);
   return sequential ? { kind: 'standard', start: first, end } : { kind: 'nonstandard' };
 }
@@ -175,9 +175,9 @@ export function scaleOptionsForRange(options: EditOption[], start: number, end: 
 /** Normalisasi eksplisit skala lama tanpa mengubah urutan/label; titik di luar kapasitas rentang dibuang. */
 export function normalizedScaleOptions(options: EditOption[]): { options: EditOption[]; dropped: number; start: number; end: number } {
   let start = options[0]?.value === 0 && options.length >= 3 ? 0 : 1;
-  const capacity = start === 0 ? 11 : 10;
+  const capacity = 10;
   if (start === 0 && Math.min(options.length, capacity) < 3) start = 1;
-  const kept = options.slice(0, start === 0 ? 11 : 10);
+  const kept = options.slice(0, capacity);
   const end = start + kept.length - 1;
   return {
     options: kept.map((option, index) => ({ ...option, value: start + index })),
@@ -256,6 +256,17 @@ function moveItem<T>(items: T[], from: number, to: number): T[] {
   const [item] = next.splice(from, 1);
   next.splice(to, 0, item);
   return next;
+}
+
+export function dragShiftDirection(keys: string[], dragKey: string, overKey: string, key: string): 'up' | 'down' | null {
+  if (key === dragKey) return null;
+  const dragIndex = keys.indexOf(dragKey);
+  const overIndex = keys.indexOf(overKey);
+  const keyIndex = keys.indexOf(key);
+  if (dragIndex < 0 || overIndex < 0 || keyIndex < 0) return null;
+  if (dragIndex < overIndex && keyIndex > dragIndex && keyIndex <= overIndex) return 'up';
+  if (dragIndex > overIndex && keyIndex >= overIndex && keyIndex < dragIndex) return 'down';
+  return null;
 }
 
 function useAutoHeightTextarea(value: string, enabled = true) {
@@ -468,7 +479,7 @@ export function ScaleRangeEditor({ question, questionIndex, onRangeChange, onEnd
           <Select value={String(range.end)} onValueChange={(value) => onRangeChange(range.start, Number(value))}>
             <SelectTrigger aria-label="Nilai akhir skala" className="w-24"><SelectValue>{range.end}</SelectValue></SelectTrigger>
             <SelectContent>
-              {Array.from({ length: 9 }, (_, index) => index + 2).map((value) => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
+              {Array.from({ length: range.start === 0 ? 8 : 9 }, (_, index) => index + 2).map((value) => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
@@ -502,6 +513,8 @@ export function SusunPage({ id }: { id: string }) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dragSectionKey, setDragSectionKey] = useState<string | null>(null);
+  const [dragOverKey, setDragOverKey] = useState<string | null>(null);
+  const [dragOverSectionKey, setDragOverSectionKey] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   const focusAfterConfirmRef = useRef<string | null>(null);
   const pendingFocusRef = useRef<PendingFocusTarget | null>(null);
@@ -830,9 +843,9 @@ export function SusunPage({ id }: { id: string }) {
         </section>
 
         {sections.map((section, sectionIndex) => (
-          <section key={section.questions[0]?.key ?? section.key} aria-label={`Bagian ${sectionIndex + 1}`} className="flex flex-col gap-4" onDragOver={(event) => { if (dragSectionKey) event.preventDefault(); }} onDrop={() => { if (dragSectionKey) moveSectionTo(dragSectionKey, sectionIndex); setDragSectionKey(null); }}>
+          <section key={section.questions[0]?.key ?? section.key} aria-label={`Bagian ${sectionIndex + 1}`} className={cn('flex flex-col gap-4 rounded-lg transition-[transform,box-shadow,border-color] duration-200 ease-out', dragSectionKey === section.key && 'relative z-10 shadow-overlay motion-safe:scale-[1.01]', dragSectionKey && dragOverSectionKey && dragShiftDirection(sections.map((item) => item.key), dragSectionKey, dragOverSectionKey, section.key) === 'up' && 'motion-safe:-translate-y-4', dragSectionKey && dragOverSectionKey && dragShiftDirection(sections.map((item) => item.key), dragSectionKey, dragOverSectionKey, section.key) === 'down' && 'motion-safe:translate-y-4')} onDragOver={(event) => { if (!dragSectionKey) return; event.preventDefault(); setDragOverSectionKey(section.key); }} onDrop={() => { if (dragSectionKey) moveSectionTo(dragSectionKey, sectionIndex); setDragSectionKey(null); setDragOverSectionKey(null); }}>
             <div className="flex items-center gap-1">
-              <span draggable aria-hidden="true" onDragStart={() => setDragSectionKey(section.key)} onDragEnd={() => setDragSectionKey(null)} className="hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
+              <span draggable aria-hidden="true" onDragStart={() => setDragSectionKey(section.key)} onDragEnd={() => { setDragSectionKey(null); setDragOverSectionKey(null); }} className="hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 border-b-2 border-ink px-1 pb-2">
                   <span className="shrink-0 text-caption font-bold uppercase tracking-wide text-action">Bagian {sectionIndex + 1}</span>
@@ -879,8 +892,9 @@ export function SusunPage({ id }: { id: string }) {
             {section.questions.map((question) => {
               const questionIndex = draft.questions.findIndex((item) => item.key === question.key);
               const isSelected = selectedKey === question.key;
+              const questionShift = dragKey && dragOverKey ? dragShiftDirection(draft.questions.map((item) => item.key), dragKey, dragOverKey, question.key) : null;
               return (
-                <article key={question.key} data-question-key={question.key} onClick={() => setSelectedKey(question.key)} onFocusCapture={() => setSelectedKey(question.key)} onDragOver={(event) => { if (dragKey) event.preventDefault(); }} onDrop={() => {
+                <article key={question.key} data-question-key={question.key} onClick={() => setSelectedKey(question.key)} onFocusCapture={() => setSelectedKey(question.key)} onDragOver={(event) => { if (!dragKey) return; event.preventDefault(); setDragOverKey(question.key); }} onDrop={() => {
                   if (!dragKey || dragKey === question.key) return;
                   mutate((current) => {
                     const from = current.questions.findIndex((item) => item.key === dragKey);
@@ -891,9 +905,10 @@ export function SusunPage({ id }: { id: string }) {
                     return { ...current, questions };
                   });
                   setDragKey(null);
-                }} className={cn('rounded-lg border bg-n0 p-4 transition sm:p-5', isSelected ? 'border-action ring-2 ring-action/20' : 'border-n200 hover:border-control-border')}>
+                  setDragOverKey(null);
+                }} className={cn('rounded-lg border bg-n0 p-4 transition-[transform,box-shadow,border-color] duration-200 ease-out sm:p-5', isSelected ? 'border-action ring-2 ring-action/20' : 'border-n200 hover:border-control-border', dragKey === question.key && 'relative z-10 shadow-overlay motion-safe:scale-[1.01]', questionShift === 'up' && 'motion-safe:-translate-y-4', questionShift === 'down' && 'motion-safe:translate-y-4')}>
                   <div className="flex items-start gap-2">
-                    <span draggable aria-hidden="true" onDragStart={() => setDragKey(question.key)} onDragEnd={() => setDragKey(null)} className="mt-1 hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
+                    <span draggable aria-hidden="true" onDragStart={() => setDragKey(question.key)} onDragEnd={() => { setDragKey(null); setDragOverKey(null); }} className="mt-1 hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start gap-1 text-body font-bold text-ink">
                         <span>{questionIndex + 1}.</span>
@@ -973,7 +988,7 @@ export function SusunPage({ id }: { id: string }) {
             })}
             <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-n200 bg-n50 p-3">
               <span className="text-body-sm font-bold text-ink-muted">Tambah pertanyaan:</span>
-              {TYPE_OPTIONS.map((type) => <CreatorButton key={type.value} variant="ghost" className="min-h-10 px-3" onClick={() => addQuestion(section.key, type.value)}><PlusIcon className="size-4" /> {type.label}</CreatorButton>)}
+              {TYPE_OPTIONS.map((type) => <CreatorButton key={type.value} variant="primary" className="min-h-10 px-3" onClick={() => addQuestion(section.key, type.value)}><PlusIcon className="size-4" /> {type.label}</CreatorButton>)}
             </div>
           </section>
         ))}
@@ -981,7 +996,7 @@ export function SusunPage({ id }: { id: string }) {
           <div data-susun-empty className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-n200 bg-n50 p-6 text-center">
             <p className="text-body font-bold text-ink">Mulai dengan pertanyaan pertama</p>
             <div className="flex flex-wrap justify-center gap-2">
-              {TYPE_OPTIONS.map((type) => <CreatorButton key={type.value} variant="secondary" className="min-h-10 px-3" onClick={() => addQuestion('Bagian 1', type.value)}><PlusIcon className="size-4" /> {type.label}</CreatorButton>)}
+              {TYPE_OPTIONS.map((type) => <CreatorButton key={type.value} variant="primary" className="min-h-10 px-3" onClick={() => addQuestion('Bagian 1', type.value)}><PlusIcon className="size-4" /> {type.label}</CreatorButton>)}
             </div>
           </div>
         ) : <div className="flex justify-center"><CreatorButton variant="secondary" onClick={addSection}><PlusIcon className="size-4" /> Tambah bagian</CreatorButton></div>}

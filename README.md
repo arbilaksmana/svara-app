@@ -203,9 +203,9 @@ Kebutuhan bukti persetujuan milik survei (`surveys.consent_required`): `tidak` (
 
 Survei `wajib_upload` meminta responden mengunggah berkas bukti pada pengantar. `POST /public/surveys/:token/consent` menerima `guardian_evidence_file` (base64) hanya untuk survei itu, dengan batas 5 MB dan jenis JPG, PNG, WebP, atau PDF; survei `tidak` menolak berkas dengan `422 invalid_evidence`, dan survei `wajib_upload` tanpa bukti ditolak `422 guardian_evidence_required` ("Untuk survei ini, persetujuan perlu disertai bukti pendukung."). Panjang base64 diperiksa sebelum dekode dan isi berkas dicocokkan dengan penanda berkasnya, bukan hanya nama atau MIME kiriman. Validasi gagal menghasilkan `422 invalid_evidence` tanpa satu berkas pun ditulis.
 
-PDF kebijakan privasi organisasi disimpan berversi di `ORG_PRIVACY_DIR` (default `./var/org-privacy`, volume Compose `svara_org_privacy`) dengan nama `<document_id>.pdf`; hash SHA-256, versi, ukuran, waktu, aktor, dan status berkas diverifikasi server. Berkas lama tidak ditimpa.
+PDF kebijakan privasi organisasi disimpan berversi lewat adapter penyimpanan — driver `local` menulis ke `ORG_PRIVACY_DIR` (default `./var/org-privacy`, volume Compose `svara_org_privacy`) dengan nama `<org_id>/<document_id>.pdf`, driver `s3` menulis key yang sama di bucket privat; hash SHA-256, versi, ukuran, waktu, aktor, dan status berkas diverifikasi server. Versi lama tidak pernah ditimpa (create-only di kedua driver).
 
-Berkas disimpan di direktori `GUARDIAN_EVIDENCE_DIR` (default `./var/guardian-evidence`, diabaikan git dan Docker build) dengan nama acak `<consent_id>.bin` dan mode `0600`; nama asli hanya dicatat di `consent_records.guardian_evidence_file`. Di Docker Compose, direktori itu adalah volume bernama `svara_guardian_evidence`, sehingga berkas bertahan saat image API dibangun ulang; pada deployment lain, pasang direktori itu sebagai volume persisten. Tidak ada URL publik untuk berkas: unduhan memakai `GET /org/guardian-evidence/:consentId/file`, yang memeriksa sesi `org_admin` dan organisasi pemilik survei (organisasi lain menerima `404`).
+Berkas disimpan lewat adapter penyimpanan — driver `local` menulis ke `GUARDIAN_EVIDENCE_DIR` (default `./var/guardian-evidence`, diabaikan git dan Docker build) dengan nama acak `<consent_id>.bin` dan mode `0600`, driver `s3` menulis key `guardian-evidence/<consent_id>.bin` di bucket privat; nama asli hanya dicatat di `consent_records.guardian_evidence_file`. Di Docker Compose, direktori itu adalah volume bernama `svara_guardian_evidence`, sehingga berkas bertahan saat image API dibangun ulang; pada deployment driver `local` lain, pasang direktori itu sebagai volume persisten. Tidak ada URL publik untuk berkas: unduhan memakai `GET /org/guardian-evidence/:consentId/file`, yang memeriksa sesi `org_admin` dan organisasi pemilik survei (organisasi lain menerima `404`).
 
 Status per catatan persetujuan: `self_attested` saat dicatat, lalu `verified` atau `rejected` setelah `org_admin` meninjau. Antrean ada di `/admin/org/evidence` (`GET /org/guardian-evidence?status=self_attested|verified|rejected|all`) dan keputusan dikirim lewat `PATCH /org/guardian-evidence/:consentId` dengan `{ "decision": "verified" | "rejected", "note": "..." }`. Setiap keputusan menulis `audit_logs` dengan aksi `Verifikasi bukti wali` dan outcome `berhasil` atau `ditolak`. Teks bebas `guardian_evidence_ref` tetap tersimpan sebagai catatan pendamping dan di UI disebut **Catatan tambahan (opsional)**; kolom itu tidak lagi menjadi bukti utama.
 
@@ -333,8 +333,16 @@ Semua konfigurasi dibaca dari environment. Contoh ada di `.env.example`; jangan 
 | `SMTP_PASS` | kosong | Kata sandi/API key SMTP. Jangan commit nilainya |
 | `SMTP_FROM` | kosong | Alamat pengirim terverifikasi, mis. `Svara <survei@domain.example>` |
 | `EMAIL_DAILY_LIMIT` | `100` | Batas percobaan kirim email per hari UTC. Kelebihan antrean ditunda ke hari UTC berikutnya |
-| `ORG_PRIVACY_DIR` | `./var/org-privacy` | Direktori PDF kebijakan privasi organisasi berversi. Gunakan volume persisten; unduhan publik/admin membaca metadata aktif dan memverifikasi hash |
-| `GUARDIAN_EVIDENCE_DIR` | `./var/guardian-evidence` | Direktori penyimpanan berkas bukti wali. Gunakan volume persisten di deployment; berkas tidak disimpan di basis data dan tidak disajikan lewat URL publik |
+| `STORAGE_DRIVER` | `local` | Driver penyimpanan berkas (bukti wali + PDF kebijakan privasi): `local` = disk (dev/tes), `s3` = object storage S3-compatible (Cloudflare R2/AWS S3/MinIO). Produksi dengan `s3` tetapi konfigurasi tidak lengkap menolak start dengan pesan jelas tanpa mencetak rahasia. Lihat [Object storage produksi](#object-storage-produksi) |
+| `S3_ENDPOINT` | kosong | Endpoint S3-compatible, mis. `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` (R2) atau `https://s3.<region>.amazonaws.com` (AWS). Wajib untuk driver `s3`; tidak boleh memuat kredensial |
+| `S3_REGION` | kosong | Region signing (`auto` untuk R2, region endpoint untuk AWS, region server untuk MinIO). Wajib untuk driver `s3` |
+| `S3_BUCKET` | kosong | Nama bucket **privat**. Wajib untuk driver `s3`. Tidak ada URL publik/presigned: berkas selalu dialirkan lewat API dengan otorisasi yang ada |
+| `S3_ACCESS_KEY_ID` | kosong | Access key S3. Wajib untuk driver `s3`; tidak pernah dilog |
+| `S3_SECRET_ACCESS_KEY` | kosong | Secret key S3. Wajib untuk driver `s3`; tidak pernah dilog |
+| `S3_FORCE_PATH_STYLE` | `false` | `1`/`true` memaksa path-style (`endpoint/bucket/key`), wajib untuk kebanyakan MinIO; R2 dan AWS S3 memakai virtual-hosted style (`false`) |
+| `ORG_PRIVACY_DIR` | `./var/org-privacy` | Direktori PDF kebijakan privasi organisasi berversi untuk driver `local`. Gunakan volume persisten; unduhan publik/admin membaca metadata aktif dan memverifikasi hash. Pada driver `s3` hanya dibaca `pnpm storage:migrate` sebagai sumber |
+| `GUARDIAN_EVIDENCE_DIR` | `./var/guardian-evidence` | Direktori penyimpanan berkas bukti wali untuk driver `local`. Gunakan volume persisten di deployment; berkas tidak disimpan di basis data dan tidak disajikan lewat URL publik. Pada driver `s3` hanya dibaca `pnpm storage:migrate` sebagai sumber |
+| `PUBLIC_LINK_TOKEN_KEY` | kosong | Kunci AES-256 (32 byte, base64; buat dengan `openssl rand -base64 32`) untuk menyimpan token tautan umum terenkripsi agar pengelola survei dapat menampilkan tautannya lagi. Kosong di produksi = tautan umum hanya tampil sekali saat diterbitkan. Mengganti kunci membuat tautan lama tidak dapat ditampilkan lagi (tetap berfungsi) |
 | `DATA_REQUEST_RETENTION_DAYS` | `365` | Masa simpan permintaan data dalam hari (bilangan bulat >= 1) untuk `pnpm retention:data-requests`; nilai tidak valid menghentikan skrip dengan exit code 1 |
 | `EXPORT_BATCH_SIZE` | `500` | Jumlah respons per batch saat ekspor CSV di-stream; hanya dapat menurunkan dari 500 dan dipakai test untuk memaksa banyak batch. Biarkan kosong di deployment |
 | `SEED_DEMO` | `0` | Harus `1` untuk memuat data demo; ditolak saat `NODE_ENV=production` |
@@ -354,6 +362,41 @@ pnpm integration:issue -- --consumer modul-13-becraft --survey s_demo1
 `--consumer` wajib (1-120 karakter), dan tepat satu dari `--organization` atau `--survey` wajib dipilih. `--expires` opsional: tanggal `YYYY-MM-DD` berarti akhir hari UTC, sedangkan tanggal-waktu harus memakai zona waktu; bila diisi, nilainya harus di masa depan. Script memeriksa organisasi/survei yang dirujuk, membuat token acak kriptografis, dan hanya menyimpan SHA-256 token beserta cakupan, kedaluwarsa, dan consumer. Token mentah dicetak sekali — salin langsung ke secret manager konsumen; tidak ada cara membaca atau memutar ulang nilainya kemudian.
 
 Token tak dikenal/absen ditolak `401`, token kedaluwarsa atau bercakupan tidak sah ditolak `403`, dan survei di luar cakupan tetap disamarkan sebagai `404` seperti survei yang tidak ada. Penolakan dan keberhasilan dicatat ke audit dengan nama consumer sebagai actor tanpa token maupun hash. Kedua endpoint baca integrasi dibatasi 120 permintaan per 10 menit per token. Kontrak persis keempat endpoint, termasuk format `survey-data` schema_version 2 long per pertanyaan dan penyertaan teks bebas, ada di [docs/integration-api.md](docs/integration-api.md).
+
+### Object storage produksi
+
+Berkas bukti wali dan PDF kebijakan privasi organisasi disimpan lewat adapter penyimpanan (`server/storage.ts`) dengan dua driver. Driver `local` (default) menulis ke `GUARDIAN_EVIDENCE_DIR`/`ORG_PRIVACY_DIR` dengan izin `0700`/`0600` seperti sebelumnya dan cocok untuk dev serta tes. Driver `s3` menulis ke bucket S3-compatible mana pun — Cloudflare R2, AWS S3, atau MinIO — lewat endpoint kustom, region, dan path-style opsional. Antarmuka adapter `put`/`get` (stream)/`delete`/`exists`; unggahan PDF privasi tetap create-only (`If-None-Match: *`, setara flag `wx` di disk) sehingga versi dokumen tidak pernah tertimpa.
+
+**Bucket wajib privat.** API tidak pernah menerbitkan URL publik maupun presigned ke responden: setiap berkas dialirkan lewat route yang sudah ada dengan otorisasi yang sama (unduhan bukti wali memakai sesi `org_admin` organisasi pemilik; PDF privasi lewat metadata + verifikasi hash). Kredensial hanya dibaca dari `S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY` dan tidak pernah dilog; pesan kesalahan konfigurasi hanya menyebut nama variabel yang kurang.
+
+Contoh konfigurasi produksi:
+
+```bash
+# Cloudflare R2
+STORAGE_DRIVER=s3
+S3_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+S3_REGION=auto
+S3_BUCKET=svara-private
+S3_FORCE_PATH_STYLE=false
+
+# AWS S3
+S3_ENDPOINT=https://s3.ap-southeast-1.amazonaws.com
+S3_REGION=ap-southeast-1
+S3_FORCE_PATH_STYLE=false
+
+# MinIO (self-hosted; path-style wajib untuk kebanyakan deployment)
+S3_ENDPOINT=https://minio.internal.example.com:9000
+S3_REGION=us-east-1
+S3_FORCE_PATH_STYLE=true
+```
+
+Start gagal cepat bila `STORAGE_DRIVER=s3` tanpa salah satu variabel wajib — API tidak pernah berjalan setengah terkonfigurasi. Untuk instalasi yang sudah memiliki berkas di disk, salin sekali ke bucket dengan:
+
+```bash
+STORAGE_DRIVER=s3 S3_ENDPOINT=... S3_REGION=... S3_BUCKET=...   S3_ACCESS_KEY_ID=... S3_SECRET_ACCESS_KEY=... pnpm storage:migrate
+```
+
+Skrip membaca `GUARDIAN_EVIDENCE_DIR` dan `ORG_PRIVACY_DIR`, menyalin ke key yang sama dengan yang dipakai runtime (`guardian-evidence/<consent_id>.bin`, `org-privacy/<org_id>/<document_id>.pdf`), melaporkan `copied`/`skipped`/`failed`/`bytes`, dan keluar nonzero bila ada kegagalan. Key deterministik dan objek yang sudah ada tidak ditimpa, jadi skrip idempoten dan aman dijalankan ulang; **sumber lokal tidak pernah dihapus** — bersihkan manual setelah verifikasi. Volume Compose `svara_guardian_evidence`/`svara_org_privacy` tetap relevan untuk deployment driver `local`. Image API tidak memuat pnpm; di deployment container jalankan skrip yang sama dengan `docker run --rm --env-file <env> -v <volume-lokal>:/app/var svara-api tsx server/scripts/storage-migrate.ts`.
 
 ### Bootstrap admin
 
@@ -439,7 +482,7 @@ Jika Docker Desktop tidak berjalan, semua login mengembalikan `500` karena API k
 
 API mengirim email lewat antrean persisten `email_outbox` dan kuota `email_daily_usage`. Worker berjalan di proses API, mengklaim baris dalam transaksi, mencoba ulang dengan backoff hingga lima kali, dan mengambil kembali klaim kedaluwarsa setelah restart. Kuota dihitung per percobaan pada hari UTC; saat `EMAIL_DAILY_LIMIT` tercapai, antrean dijadwalkan ulang ke 00:00 UTC berikutnya. Tanpa konfigurasi SMTP di luar production driver log/no-op dipakai dan email tidak dikirim; di production konfigurasi yang belum lengkap membuat worker menahan antrean. Log tidak memuat isi email, token, atau kredensial SMTP.
 
-Email dipakai untuk notifikasi respons baru ke pemilik survei (bawaan aktif, dapat dimatikan per survei di Pengaturan, tanpa isi jawaban teks bebas) dan undangan khusus bila creator mengisi email penerima. Tautan undangan email memakai ID undangan; token mentah tetap hanya keluar pada respons pembuatan undangan dan tidak disimpan di antrean. `enqueueEmail` di `server/email-queue.ts` adalah fungsi generik untuk migrasi Better Auth berikutnya. Origin valid pertama dari `APP_ORIGIN` dipakai untuk tautan absolut.
+Email dipakai untuk notifikasi respons baru ke pemilik survei (bawaan aktif, dapat dimatikan per survei di Pengaturan, tanpa isi jawaban teks bebas) dan undangan khusus bila creator mengisi email penerima. Tautan undangan email memakai token undangan asli; body antrean hanya memuat placeholder dan worker membuka `token_ciphertext` tepat sebelum pengiriman, sehingga token mentah tidak disimpan di antrean. Karena itu email undangan memerlukan `PUBLIC_LINK_TOKEN_KEY` di produksi. `enqueueEmail` di `server/email-queue.ts` adalah fungsi generik untuk migrasi Better Auth berikutnya. Origin valid pertama dari `APP_ORIGIN` dipakai untuk tautan absolut.
 
 ## Deployment
 

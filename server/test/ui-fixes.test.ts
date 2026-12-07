@@ -78,7 +78,9 @@ function row(html: string, text: string): string {
 }
 
 function button(html: string, label: string): string {
-  const match = new RegExp(`<button\\b([^>]*)>\\s*${label}\\s*</button>`).exec(html);
+  const visible = new RegExp(`<button\\b([^>]*)>\\s*${label}\\s*</button>`).exec(html);
+  const iconOnly = new RegExp(`<button\\b(?=[^>]*aria-label="${label}")([^>]*)>`).exec(html);
+  const match = visible ?? iconOnly;
   assert.ok(match, `Tombol "${label}" harus dirender`);
   return match[1]!;
 }

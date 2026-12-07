@@ -1,6 +1,7 @@
 import { get, nowIso, run, withTx } from './db.ts';
 import { newId } from './http.ts';
-import { createMailSender, mailerConfig, recipientEmailOrNull, type MailSender } from './mailer.ts';
+import { decryptLinkToken } from './link-token-crypto.ts';
+import { absoluteAppUrl, createMailSender, INVITATION_URL_PLACEHOLDER, mailerConfig, recipientEmailOrNull, type MailSender } from './mailer.ts';
 
 export type EmailOutboxStatus = 'queued' | 'sending' | 'sent' | 'logged' | 'failed';
 
@@ -41,6 +42,8 @@ interface OutboxRow {
   html_body: string;
   attempts: number;
   max_attempts: number;
+  kind: string;
+  invitation_id: string | null;
 }
 
 const CLAIM_MS = 2 * 60 * 1000;
@@ -106,7 +109,7 @@ async function claimNext(now: Date, dailyLimit: number): Promise<Claim> {
   const iso = now.toISOString();
   return withTx(async () => {
     const row = await get<OutboxRow>(
-      `SELECT id, recipient_email, subject, text_body, html_body, attempts, max_attempts
+      `SELECT id, recipient_email, subject, text_body, html_body, attempts, max_attempts, kind, invitation_id
          FROM email_outbox
         WHERE (status = 'queued' AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?)
            OR (status = 'sending' AND claim_expires_at IS NOT NULL AND claim_expires_at <= ?)
@@ -151,6 +154,29 @@ function sanitizeError(error: unknown): string {
   return clean || 'pengiriman gagal';
 }
 
+class PermanentEmailError extends Error {}
+
+/** Token undangan tidak disimpan dalam body antrean; buka ciphertext tepat sebelum SMTP send. */
+async function materializeEmail(row: OutboxRow): Promise<{ subject: string; text: string; html: string }> {
+  if (row.kind !== 'invitation') return { subject: row.subject, text: row.text_body, html: row.html_body };
+  if (!row.invitation_id) throw new PermanentEmailError('Undangan email tidak memiliki referensi undangan.');
+  const invitation = await get<{ status: string; token_ciphertext: string | null }>(
+    'SELECT status, token_ciphertext FROM invitations WHERE id = ?',
+    row.invitation_id,
+  );
+  if (!invitation || invitation.status !== 'active' || !invitation.token_ciphertext) {
+    throw new PermanentEmailError('Undangan tidak aktif atau tidak memiliki tautan tersimpan.');
+  }
+  const token = decryptLinkToken(invitation.token_ciphertext);
+  if (!token) throw new Error('Tautan undangan tidak dapat dibuka dengan kunci konfigurasi saat ini.');
+  const url = absoluteAppUrl(`/s/${token}`);
+  return {
+    subject: row.subject,
+    text: row.text_body.replaceAll(INVITATION_URL_PLACEHOLDER, url),
+    html: row.html_body.replaceAll(INVITATION_URL_PLACEHOLDER, url),
+  };
+}
+
 async function finishSuccess(row: OutboxRow, mode: 'smtp' | 'log', now: Date): Promise<void> {
   const iso = now.toISOString();
   await run(
@@ -166,7 +192,7 @@ async function finishSuccess(row: OutboxRow, mode: 'smtp' | 'log', now: Date): P
 
 async function finishFailure(row: OutboxRow, error: unknown, now: Date): Promise<'retried' | 'failed'> {
   const iso = now.toISOString();
-  const terminal = row.attempts >= row.max_attempts;
+  const terminal = row.attempts >= row.max_attempts || error instanceof PermanentEmailError;
   await run(
     `UPDATE email_outbox
         SET status = ?, next_attempt_at = ?, claim_expires_at = NULL, last_error = ?, updated_at = ?
@@ -198,11 +224,12 @@ export async function processEmailOutbox(options: ProcessEmailOptions = {}): Pro
       }
       outcome.processed += 1;
       try {
+        const content = await materializeEmail(claim.row);
         const result = await sender.send({
           to: claim.row.recipient_email,
-          subject: claim.row.subject,
-          text: claim.row.text_body,
-          html: claim.row.html_body,
+          subject: content.subject,
+          text: content.text,
+          html: content.html,
         });
         await finishSuccess(claim.row, result.mode, now);
         if (result.mode === 'log') outcome.logged += 1;

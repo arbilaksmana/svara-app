@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { ArrowLeft } from 'runeicons-react/icons/ArrowLeft';
 import { Check } from 'runeicons-react/icons/Check';
 import { Eye } from 'runeicons-react/icons/Eye';
 import { X } from 'runeicons-react/icons/X';
@@ -15,7 +16,7 @@ import { withIconClass } from '../components/rune-icon';
 import { useToast } from '../components/Toast';
 import { QuestionChoiceOptions, QuestionHint, RequiredMark, SurveySectionHeader, groupQuestionsBySection } from '../components/survey-render';
 import { RespondentIntroPreview, ShortTextAnswer } from './Respondent';
-import { CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog, CreatorFormDialog } from './creator-ui';
+import { CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog, CreatorFormDialog, IconActionLink } from './creator-ui';
 import { ApiError, previewSurveyChange, type SurveyPayload } from '../lib/api';
 import { draftVersionFor, editorVersionFor, findSurvey, optionsFor, publishedVersionFor, questionsFor } from '../lib/fixtures/surveys';
 import { absoluteRespondentUrl, rememberPublicLinkToken } from '../lib/public-link-token';
@@ -30,6 +31,7 @@ import type { QuestionType, SurveyVersion } from '../lib/types';
 const EyeIcon = withIconClass(Eye);
 const CheckIcon = withIconClass(Check);
 const XIcon = withIconClass(X);
+const BackIcon = withIconClass(ArrowLeft);
 
 export const QUESTION_TYPE_CONFIG = {
   likert: {
@@ -427,10 +429,10 @@ export function SurveyWorkspaceChrome({
 
   return (
     <TooltipProvider>
-      <div data-survey-workspace="chrome" className="sticky top-0 z-20 -mx-4 bg-canvas px-4 lg:-mx-6 lg:px-6">
-        <div className="mx-auto max-w-6xl">
+      <div data-survey-workspace="chrome" className="sticky top-0 z-20 bg-canvas">
+        <div className="w-full">
           <div data-survey-workspace="header" className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2">
-            <CreatorActionLink to={ROUTES.creator} variant="ghost" className="-ms-2 shrink-0 px-2">← Survei</CreatorActionLink>
+            <IconActionLink to={ROUTES.creator} label="Kembali ke daftar survei" icon={BackIcon} className="-ms-2 shrink-0" />
             <div className="min-w-28 flex-1 sm:max-w-sm" data-survey-workspace="title">
               {onTitleChange ? (
                 <Input
@@ -445,7 +447,15 @@ export function SurveyWorkspaceChrome({
               )}
             </div>
             <div className="flex h-10 items-center gap-1" data-survey-workspace="version-chips">
-              {versionChips.map((chip) => <span key={chip} className="rounded-full border border-n200 bg-n100 px-2 py-1 text-caption font-bold text-n700">{chip}</span>)}
+              {versionChips.map((chip) => {
+                const published = chip.startsWith('Terbit');
+                return (
+                  <span key={chip} className={cn('inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-caption font-bold', published ? 'border-success/30 bg-success-soft text-success-text' : 'border-analytic-text/30 bg-warning-soft text-analytic-text')}>
+                    <span aria-hidden="true" className={cn('size-1.5 rounded-full', published ? 'bg-success-fill' : 'bg-analytic-icon')} />
+                    {chip}
+                  </span>
+                );
+              })}
             </div>
             <div className="ms-auto flex min-h-10 items-center gap-1.5" data-survey-workspace="actions">
               <div role="status" aria-live="polite" data-survey-workspace="save-indicator" className="flex w-28 items-center gap-1.5 whitespace-nowrap text-caption text-ink-muted">
