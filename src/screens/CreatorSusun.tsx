@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { ArrowDown } from 'runeicons-react/icons/ArrowDown';
 import { ArrowUp } from 'runeicons-react/icons/ArrowUp';
 import { Copy } from 'runeicons-react/icons/Copy';
@@ -23,6 +24,7 @@ import { ApiError } from '../lib/api';
 import { canManageAs, saveDraftWithDetail, useStore } from '../lib/store';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../lib/editor-sync';
 import { createSerialSaver } from '../lib/serial-saver';
+import { NavigationGuardProvider } from '../lib/navigation-guard';
 import { SURVEY_FIELD_LIMIT } from '../lib/survey-field-limits';
 import { cn } from '../lib/utils';
 import {
@@ -61,6 +63,64 @@ function nextKey(prefix: string) {
 
 export function withPositionalValues<T extends { value: number | null }>(options: T[]): T[] {
   return options.map((option, index) => ({ ...option, value: index + 1 }));
+}
+
+/**
+ * Memindahkan opsi tanpa mengubah makna jawaban lama. Bila seluruh nilai masih posisional
+ * 1..n, nilai dihitung ulang mengikuti posisi baru; bila ada nilai legacy yang tidak beraturan,
+ * nilai tetap melekat pada labelnya dan tidak dinormalisasi diam-diam.
+ */
+export function moveOptionPreservingValueSemantics<T extends { value: number | null }>(options: T[], from: number, to: number): T[] {
+  if (from < 0 || from >= options.length || to < 0 || to >= options.length || from === to) return [...options];
+  const moved = moveItem(options, from, to);
+  const positional = options.every((option, index) => option.value === index + 1);
+  return positional ? withPositionalValues(moved) : moved;
+}
+
+export function retryDelayForAttempt(attempt: number): number {
+  return Math.min(15000, 1000 * 2 ** Math.max(0, attempt));
+}
+
+export function SaveFailureBanner({ state, message, onRetry }: { state: 'error' | 'conflict'; message: string; onRetry: () => void }) {
+  return (
+    <CreatorBanner tone={state === 'conflict' ? 'warning' : 'danger'} title={state === 'conflict' ? 'Perubahan belum disimpan' : 'Penyimpanan gagal'}>
+      {message}
+      <div className="mt-2 flex flex-wrap gap-2">
+        {state === 'error' ? <CreatorButton variant="secondary" onClick={onRetry}>Coba lagi</CreatorButton> : null}
+        {state === 'conflict' ? <CreatorButton variant="secondary" onClick={() => window.location.reload()}>Muat ulang</CreatorButton> : null}
+      </div>
+    </CreatorBanner>
+  );
+}
+
+export function sectionNameChangeFor(value: string, ownKey: string, keys: string[], preferred: number): { renameTo: string | null; draft: string | null; conflictIndex: number | null } {
+  const conflictIndex = sectionNameConflict(value, ownKey, keys);
+  if (conflictIndex !== null) return { renameTo: null, draft: value, conflictIndex };
+  const trimmed = value.trim();
+  if (!trimmed) return { renameTo: unusedSectionKey(keys.filter((key) => key !== ownKey), preferred), draft: null, conflictIndex: null };
+  if (value !== trimmed) return { renameTo: null, draft: value, conflictIndex: null };
+  return { renameTo: trimmed, draft: null, conflictIndex: null };
+}
+
+export function sectionNameCommitFor(value: string, ownKey: string, keys: string[], preferred: number): { renameTo: string | null; draft: string | null; conflictIndex: number | null } {
+  const conflictIndex = sectionNameConflict(value, ownKey, keys);
+  if (conflictIndex !== null) return { renameTo: null, draft: value, conflictIndex };
+  const trimmed = value.trim();
+  return { renameTo: trimmed || unusedSectionKey(keys.filter((key) => key !== ownKey), preferred), draft: null, conflictIndex: null };
+}
+
+export function pruneSectionNameDrafts(drafts: Record<string, string>, keys: string[]): Record<string, string> {
+  return Object.fromEntries(Object.entries(drafts).filter(([key]) => keys.includes(key)));
+}
+
+export type PendingFocusTarget =
+  | { kind: 'question'; key: string }
+  | { kind: 'section'; index: number };
+
+export function focusTargetSelector(target: PendingFocusTarget): string {
+  return target.kind === 'question'
+    ? `[data-question-key="${target.key}"] textarea[aria-label^="Label pertanyaan"]`
+    : `textarea[aria-label="Nama bagian ${target.index + 1}"]`;
 }
 
 
@@ -142,14 +202,14 @@ function useAutoHeightTextarea(value: string, enabled = true) {
   return ref;
 }
 
-function InlineInput({ value, onChange, placeholder, className, ariaLabel, multiline = false, invalid = false, describedBy, maxLength }: {
-  value: string; onChange: (value: string) => void; placeholder: string; className?: string; ariaLabel: string; multiline?: boolean; invalid?: boolean; describedBy?: string; maxLength?: number;
+function InlineInput({ value, onChange, onBlur, placeholder, className, ariaLabel, multiline = false, invalid = false, describedBy, maxLength }: {
+  value: string; onChange: (value: string) => void; onBlur?: (value: string) => void; placeholder: string; className?: string; ariaLabel: string; multiline?: boolean; invalid?: boolean; describedBy?: string; maxLength?: number;
 }) {
   const ref = useAutoHeightTextarea(value, multiline);
   const cls = cn('h-auto w-full min-w-0 border-0 bg-transparent p-0 text-inherit shadow-none outline-none placeholder:text-n400', className);
   return multiline
-    ? <Textarea ref={ref} value={value} maxLength={maxLength} aria-label={ariaLabel} aria-invalid={invalid || undefined} aria-describedby={describedBy} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cn(cls, 'min-h-0 resize-none overflow-hidden [field-sizing:content]')} rows={1} />
-    : <Input value={value} maxLength={maxLength} aria-label={ariaLabel} aria-invalid={invalid || undefined} aria-describedby={describedBy} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} className={cls} />;
+    ? <Textarea ref={ref} value={value} maxLength={maxLength} aria-label={ariaLabel} aria-invalid={invalid || undefined} aria-describedby={describedBy} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} onBlur={(event) => onBlur?.(event.target.value)} className={cn(cls, 'min-h-0 resize-none overflow-hidden [field-sizing:content]')} rows={1} />
+    : <Input value={value} maxLength={maxLength} aria-label={ariaLabel} aria-invalid={invalid || undefined} aria-describedby={describedBy} placeholder={placeholder} onChange={(event) => onChange(event.target.value)} onBlur={(event) => onBlur?.(event.target.value)} className={cls} />;
 }
 
 function InlineLabelInput({ value, onChange, placeholder, ariaLabel, required }: {
@@ -225,7 +285,29 @@ function IconButton({ label, icon: Icon, onClick, disabled, danger = false }: { 
   );
 }
 
+export function OptionEditControls({ questionIndex, optionIndex, canDelete, canMoveUp, canMoveDown, onMoveUp, onMoveDown, onDelete }: {
+  questionIndex: number;
+  optionIndex: number;
+  canDelete: boolean;
+  canMoveUp: boolean;
+  canMoveDown: boolean;
+  onMoveUp: () => void;
+  onMoveDown: () => void;
+  onDelete: () => void;
+}) {
+  const number = optionIndex + 1;
+  const questionNumber = questionIndex + 1;
+  return (
+    <span className="flex items-center gap-0.5" onClick={(event) => event.stopPropagation()}>
+      <IconButton label={`Naikkan opsi ${number} pertanyaan ${questionNumber}`} icon={UpIcon} disabled={!canMoveUp} onClick={onMoveUp} />
+      <IconButton label={`Turunkan opsi ${number} pertanyaan ${questionNumber}`} icon={DownIcon} disabled={!canMoveDown} onClick={onMoveDown} />
+      <IconButton label={`Hapus opsi ${number} pertanyaan ${questionNumber}`} icon={XIcon} disabled={!canDelete} danger onClick={onDelete} />
+    </span>
+  );
+}
+
 export function SusunPage({ id }: { id: string }) {
+  const router = useRouter();
   const { revision, session } = useStore();
   void revision;
   const survey = findSurvey(id);
@@ -233,15 +315,19 @@ export function SusunPage({ id }: { id: string }) {
   const [draft, setDraft] = useState<EditDraft>(() => loadDraft(id));
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
+  const [retryAttempt, setRetryAttempt] = useState(0);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dragSectionKey, setDragSectionKey] = useState<string | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
   const focusAfterConfirmRef = useRef<string | null>(null);
+  const pendingFocusRef = useRef<PendingFocusTarget | null>(null);
   const [sectionNameDrafts, setSectionNameDrafts] = useState<Record<string, string>>({});
   const draftRef = useRef(draft);
+  const saveStateRef = useRef(saveState);
   const baseUpdatedAtRef = useRef<string | null>(survey?.updated_at ?? null);
   draftRef.current = draft;
+  saveStateRef.current = saveState;
   const setDraftSynced = useCallback((recipe: (current: EditDraft) => EditDraft) => {
     const next = recipe(draftRef.current);
     draftRef.current = next;
@@ -282,6 +368,7 @@ export function SusunPage({ id }: { id: string }) {
   }));
 
   const persist = useCallback(async (): Promise<boolean> => {
+    if (saveStateRef.current === 'conflict') return false;
     setSaveState('saving');
     try {
       await saver.flush(() => draftRef.current);
@@ -289,11 +376,13 @@ export function SusunPage({ id }: { id: string }) {
       baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current;
       setSaveState('saved');
       setSaveMessage(null);
+      setRetryAttempt(0);
       return true;
     } catch (error) {
       if (error instanceof ApiError && error.status === 409) {
         setSaveState('conflict');
         setSaveMessage(error.message);
+        setRetryAttempt(0);
       } else {
         setSaveState('error');
         setSaveMessage(saveErrorMessage(error));
@@ -308,6 +397,50 @@ export function SusunPage({ id }: { id: string }) {
     return () => window.clearTimeout(timer);
   }, [draft, saveState, canManage, persist]);
 
+  useEffect(() => {
+    if (!canManage || saveState !== 'error' || !saver.hasUnsaved()) return;
+    const timer = window.setTimeout(() => {
+      setRetryAttempt((current) => current + 1);
+      void persist();
+    }, retryDelayForAttempt(retryAttempt));
+    return () => window.clearTimeout(timer);
+  }, [canManage, saveState, retryAttempt, saver, persist]);
+
+  useEffect(() => {
+    const flushPendingSave = () => {
+      if (!saver.hasUnsaved() || saveStateRef.current === 'conflict') return;
+      void saver.flush(() => draftRef.current).catch(() => undefined);
+    };
+    window.addEventListener('pagehide', flushPendingSave);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingSave);
+      flushPendingSave();
+    };
+  }, [saver]);
+
+  useEffect(() => {
+    const target = pendingFocusRef.current;
+    if (!target) return;
+    if (target.kind === 'question' && selectedKey !== target.key) return;
+    const element = document.querySelector<HTMLElement>(focusTargetSelector(target));
+    if (!element) return;
+    element.focus();
+    pendingFocusRef.current = null;
+  }, [draft, selectedKey]);
+
+  const retrySave = useCallback(() => {
+    setRetryAttempt(0);
+    void persist();
+  }, [persist]);
+
+  const navigateAfterFlush = useCallback((href: string) => {
+    if (saveStateRef.current === 'conflict') {
+      if (window.confirm('Perubahan belum disimpan karena konflik versi. Tinggalkan halaman dan abaikan perubahan lokal?')) router.push(href);
+      return;
+    }
+    void persist().then((saved) => { if (saved) router.push(href); });
+  }, [persist, router]);
+
   if (!survey || !canManage) return <Shell kind="creator" title="Ruang kerja survei"><MissingSurvey /></Shell>;
 
   const sections = groupQuestionsBySection(draft.questions);
@@ -315,6 +448,12 @@ export function SusunPage({ id }: { id: string }) {
 
   function renameSection(oldKey: string, name: string) {
     mutate((current) => ({ ...current, questions: current.questions.map((question) => question.section === oldKey ? { ...question, section: name } : question) }));
+    const nextKeys = sectionKeys.map((key) => key === oldKey ? name : key);
+    setSectionNameDrafts((current) => {
+      const next = { ...current };
+      delete next[oldKey];
+      return pruneSectionNameDrafts(next, nextKeys);
+    });
   }
   function moveQuestion(key: string, delta: -1 | 1) {
     mutate((current) => {
@@ -326,6 +465,22 @@ export function SusunPage({ id }: { id: string }) {
       if (neighbor) questions[target] = { ...questions[target], section: neighbor.section };
       return { ...current, questions };
     });
+  }
+  function moveOption(questionKey: string, optionIndex: number, delta: -1 | 1) {
+    mutate((current) => ({
+      ...current,
+      questions: current.questions.map((question) => question.key === questionKey
+        ? { ...question, options: moveOptionPreservingValueSemantics(question.options, optionIndex, optionIndex + delta) }
+        : question),
+    }));
+  }
+  function deleteOption(questionKey: string, optionKey: string) {
+    mutate((current) => ({
+      ...current,
+      questions: current.questions.map((question) => question.key === questionKey
+        ? { ...question, options: withPositionalValues(question.options.filter((option) => option.key !== optionKey)) }
+        : question),
+    }));
   }
   function moveSection(key: string, delta: -1 | 1) {
     mutate((current) => {
@@ -367,11 +522,13 @@ export function SusunPage({ id }: { id: string }) {
       questions.splice(index + 1, 0, question);
       return { ...current, questions };
     });
+    pendingFocusRef.current = { kind: 'question', key: question.key };
     setSelectedKey(question.key);
   }
   function addSection() {
     const question = defaultQuestion(unusedSectionKey(sectionKeys, sections.length + 1), 'likert');
     mutate((current) => ({ ...current, questions: [...current.questions, question] }));
+    pendingFocusRef.current = { kind: 'section', index: sections.length };
     setSelectedKey(question.key);
   }
   function deleteSection(key: string) {
@@ -416,6 +573,7 @@ export function SusunPage({ id }: { id: string }) {
   }
 
   return (
+    <NavigationGuardProvider dirty={saver.hasUnsaved()} message="Perubahan survei belum disimpan. Perubahan akan disimpan dulu sebelum berpindah halaman." navigate={navigateAfterFlush}>
     <Shell kind="creator" title="Ruang kerja survei">
       <SurveyWorkspaceChrome
         id={id}
@@ -427,7 +585,7 @@ export function SusunPage({ id }: { id: string }) {
         onServerChange={() => { baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current; }}
         onTitleChange={(value) => mutate((current) => ({ ...current, title: value }))}
       />
-      {saveMessage && <div className="mt-4"><CreatorBanner tone={saveState === 'conflict' ? 'warning' : 'danger'} title={saveState === 'conflict' ? 'Perubahan belum disimpan' : 'Penyimpanan gagal'}>{saveMessage}{saveState === 'conflict' && <div className="mt-2"><CreatorButton variant="secondary" onClick={() => window.location.reload()}>Muat ulang</CreatorButton></div>}</CreatorBanner></div>}
+      {saveMessage && (saveState === 'conflict' || saveState === 'error') && <div className="mt-4"><SaveFailureBanner state={saveState} message={saveMessage} onRetry={retrySave} /></div>}
       {survey.status === 'archived' && (
         <div className="mt-4">
           <CreatorBanner tone="warning" title="Survei diarsipkan">
@@ -445,9 +603,9 @@ export function SusunPage({ id }: { id: string }) {
         </section>
 
         {sections.map((section, sectionIndex) => (
-          <section key={section.key} aria-label={`Bagian ${sectionIndex + 1}`} className="flex flex-col gap-4" onDragOver={(event) => { if (dragSectionKey) event.preventDefault(); }} onDrop={() => { if (dragSectionKey) moveSectionTo(dragSectionKey, sectionIndex); setDragSectionKey(null); }}>
+          <section key={section.questions[0]?.key ?? section.key} aria-label={`Bagian ${sectionIndex + 1}`} className="flex flex-col gap-4" onDragOver={(event) => { if (dragSectionKey) event.preventDefault(); }} onDrop={() => { if (dragSectionKey) moveSectionTo(dragSectionKey, sectionIndex); setDragSectionKey(null); }}>
             <div className="flex items-center gap-1">
-              <span draggable aria-label={`Seret bagian ${sectionIndex + 1}`} onDragStart={() => setDragSectionKey(section.key)} onDragEnd={() => setDragSectionKey(null)} className="hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
+              <span draggable aria-hidden="true" onDragStart={() => setDragSectionKey(section.key)} onDragEnd={() => setDragSectionKey(null)} className="hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 border-b-2 border-ink px-1 pb-2">
                   <span className="shrink-0 text-caption font-bold uppercase tracking-wide text-action">Bagian {sectionIndex + 1}</span>
@@ -457,16 +615,23 @@ export function SusunPage({ id }: { id: string }) {
                     placeholder="Nama bagian"
                     multiline
                     maxLength={SURVEY_FIELD_LIMIT.section}
-                    invalid={sectionNameDrafts[section.key] !== undefined}
-                    describedBy={sectionNameDrafts[section.key] !== undefined ? `nama-bagian-galat-${sectionIndex + 1}` : undefined}
+                    invalid={sectionNameDrafts[section.key] !== undefined && sectionNameConflict(sectionNameDrafts[section.key], section.key, sectionKeys) !== null}
+                    describedBy={sectionNameDrafts[section.key] !== undefined && sectionNameConflict(sectionNameDrafts[section.key], section.key, sectionKeys) !== null ? `nama-bagian-galat-${sectionIndex + 1}` : undefined}
                     onChange={(value) => {
-                      const others = sectionKeys.filter((key) => key !== section.key);
-                      if (sectionNameConflict(value, section.key, sectionKeys) !== null) {
-                        setSectionNameDrafts((current) => ({ ...current, [section.key]: value }));
+                      const result = sectionNameChangeFor(value, section.key, sectionKeys, sectionIndex + 1);
+                      if (result.draft !== null) {
+                        setSectionNameDrafts((current) => ({ ...current, [section.key]: result.draft ?? value }));
                         return;
                       }
                       setSectionNameDrafts((current) => { const next = { ...current }; delete next[section.key]; return next; });
-                      renameSection(section.key, value.trim() ? value : unusedSectionKey(others, sectionIndex + 1));
+                      if (result.renameTo !== null && result.renameTo !== section.key) renameSection(section.key, result.renameTo);
+                    }}
+                    onBlur={(value) => {
+                      if (sectionNameDrafts[section.key] === undefined) return;
+                      const result = sectionNameCommitFor(value, section.key, sectionKeys, sectionIndex + 1);
+                      if (result.conflictIndex !== null) return;
+                      setSectionNameDrafts((current) => { const next = { ...current }; delete next[section.key]; return next; });
+                      if (result.renameTo !== null && result.renameTo !== section.key) renameSection(section.key, result.renameTo);
                     }}
                     className="min-w-0 flex-1 text-h3 font-bold text-ink md:text-h3"
                   />
@@ -488,7 +653,7 @@ export function SusunPage({ id }: { id: string }) {
               const questionIndex = draft.questions.findIndex((item) => item.key === question.key);
               const isSelected = selectedKey === question.key;
               return (
-                <article key={question.key} data-question-key={question.key} onClick={() => setSelectedKey(question.key)} onDragOver={(event) => { if (dragKey) event.preventDefault(); }} onDrop={() => {
+                <article key={question.key} data-question-key={question.key} onClick={() => setSelectedKey(question.key)} onFocusCapture={() => setSelectedKey(question.key)} onDragOver={(event) => { if (dragKey) event.preventDefault(); }} onDrop={() => {
                   if (!dragKey || dragKey === question.key) return;
                   mutate((current) => {
                     const from = current.questions.findIndex((item) => item.key === dragKey);
@@ -501,7 +666,7 @@ export function SusunPage({ id }: { id: string }) {
                   setDragKey(null);
                 }} className={cn('rounded-lg border bg-n0 p-4 transition sm:p-5', isSelected ? 'border-action ring-2 ring-action/20' : 'border-n200 hover:border-control-border')}>
                   <div className="flex items-start gap-2">
-                    <span draggable aria-label={`Seret pertanyaan ${questionIndex + 1}`} onDragStart={() => setDragKey(question.key)} onDragEnd={() => setDragKey(null)} className="mt-1 hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
+                    <span draggable aria-hidden="true" onDragStart={() => setDragKey(question.key)} onDragEnd={() => setDragKey(null)} className="mt-1 hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start gap-1 text-body font-bold text-ink">
                         <span>{questionIndex + 1}.</span>
@@ -511,8 +676,17 @@ export function SusunPage({ id }: { id: string }) {
                       {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${questionIndex + 1}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
                         <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={(option, optionIndex) => (
                           <InlineOptionInput value={option.label} align={QUESTION_TYPE_CONFIG[question.type].optionAlign} ariaLabel={`Label opsi ${optionIndex + 1} pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />
-                        )} renderOptionSuffix={(option, optionIndex) => isSelected && question.options.length > 2 ? (
-                          <button type="button" aria-label={`Hapus opsi ${optionIndex + 1} pertanyaan ${questionIndex + 1}`} className="rounded p-1 text-n400 hover:text-danger" onClick={(event) => { event.stopPropagation(); mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues(item.options.filter((candidate) => candidate.key !== option.id)) } : item) })); }}><XIcon className="size-3.5" /></button>
+                        )} renderOptionSuffix={(option, optionIndex) => isSelected ? (
+                          <OptionEditControls
+                            questionIndex={questionIndex}
+                            optionIndex={optionIndex}
+                            canDelete={question.options.length > 2}
+                            canMoveUp={optionIndex > 0}
+                            canMoveDown={optionIndex < question.options.length - 1}
+                            onMoveUp={() => moveOption(question.key, optionIndex, -1)}
+                            onMoveDown={() => moveOption(question.key, optionIndex, 1)}
+                            onDelete={() => deleteOption(question.key, option.id)}
+                          />
                         ) : null} />
                       )}
                       {isSelected && question.type !== 'short_text' && <div className="mt-2"><CreatorButton variant="ghost" className="min-h-10 px-3" onClick={() => mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues([...item.options, { key: nextKey('o'), label: `Opsi ${item.options.length + 1}`, value: 0 }]) } : item) }))}><PlusIcon className="size-4" /> Tambah opsi</CreatorButton></div>}
@@ -604,5 +778,6 @@ export function SusunPage({ id }: { id: string }) {
       />
 
     </Shell>
+    </NavigationGuardProvider>
   );
 }

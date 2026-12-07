@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { Check } from 'runeicons-react/icons/Check';
 import { Eye } from 'runeicons-react/icons/Eye';
 import { X } from 'runeicons-react/icons/X';
@@ -18,6 +19,7 @@ import { CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog, 
 import { ApiError, previewSurveyChange, type SurveyPayload } from '../lib/api';
 import { draftVersionFor, editorVersionFor, findSurvey, optionsFor, publishedVersionFor, questionsFor } from '../lib/fixtures/surveys';
 import { absoluteRespondentUrl, rememberPublicLinkToken } from '../lib/public-link-token';
+import { useNavigationGuard } from '../lib/navigation-guard';
 import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
 import { StateLink } from '../lib/state';
 import { archiveSurvey, canManageAs, closeVersion, duplicateVersion, publishVersion, surveyNoticeOf, surveyProfileOf, useStore } from '../lib/store';
@@ -274,6 +276,24 @@ function saveIndicator(saveState: SaveState): { text: string; dotClass: string }
   };
 }
 
+export function PublishChecklist({ problems }: { problems: string[] }) {
+  if (problems.length === 0) return <ul className="mt-2 flex flex-col gap-2 text-body-sm"><li className="flex items-center gap-2 text-success"><CheckIcon className="size-4" /> Siap diterbitkan</li></ul>;
+  return (
+    <div className="mt-2">
+      <p className="text-body-sm font-bold text-ink">{problems.length} masalah perlu diperbaiki</p>
+      <ul className="mt-2 flex max-h-56 flex-col gap-2 overflow-y-auto pe-1 text-body-sm">
+        {problems.map((problem) => <li key={problem} className="flex items-start gap-2 text-danger"><XIcon className="mt-0.5 size-4" /> {problem}</li>)}
+      </ul>
+    </div>
+  );
+}
+
+export function publishSubmitDisabled(publishInfo: { errors: string[]; affected: number; changed: boolean } | null, problemCount: number, acknowledged: boolean): boolean {
+  if (!publishInfo) return true;
+  const errorCount = publishInfo.errors.length || problemCount;
+  return errorCount > 0 || Boolean(publishInfo.changed && publishInfo.affected > 0 && !acknowledged);
+}
+
 export function SurveyWorkspaceChrome({
   id,
   activeTab,
@@ -293,6 +313,8 @@ export function SurveyWorkspaceChrome({
   getBaseUpdatedAt?: () => string | null;
   onServerChange?: () => void;
 }) {
+  const router = useRouter();
+  const navigationGuard = useNavigationGuard();
   const { revision, session } = useStore();
   void revision;
   const notify = useToast();
@@ -319,6 +341,7 @@ export function SurveyWorkspaceChrome({
     setPublishOpen(true);
     setAcknowledged(false);
     setPublishToken(null);
+    setPublishInfo(null);
     const errors = draftProblems(effectiveDraft);
     try {
       const preview = await previewSurveyChange(id, payloadFor(effectiveDraft, getBaseUpdatedAt?.() ?? survey?.updated_at ?? null));
@@ -380,6 +403,27 @@ export function SurveyWorkspaceChrome({
   const publishDisabled = !canManage || !draftVersion;
   const publishDisabledReason = !canManage ? 'Hanya pengelola survei yang dapat menerbitkan.' : 'Tidak ada draf untuk diterbitkan.';
   const publishLabel = published ? 'Terbitkan perubahan' : 'Terbitkan';
+  const navigateWorkspace = (href: string) => {
+    if (navigationGuard?.navigate) navigationGuard.navigate(href);
+    else router.push(href);
+  };
+  const duplicateWorkspace = () => {
+    void (async () => {
+      if (persist) {
+        const saved = await persist();
+        if (!saved) {
+          notify('Simpan draf terlebih dahulu sebelum menduplikat survei.', 'danger');
+          return;
+        }
+      }
+      try {
+        const next = await duplicateVersion(id);
+        navigateWorkspace(ROUTES.creatorSusun(next));
+      } catch (error: unknown) {
+        notify(error instanceof Error ? error.message : 'Survei gagal diduplikat.', 'danger');
+      }
+    })();
+  };
 
   return (
     <TooltipProvider>
@@ -397,7 +441,7 @@ export function SurveyWorkspaceChrome({
                   className="h-10 border-transparent bg-transparent px-2 text-body font-bold shadow-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-body"
                 />
               ) : (
-                <span className="flex h-10 items-center truncate px-2 text-body font-bold text-ink">{effectiveDraft.title || 'Tanpa judul'}</span>
+                <span title={effectiveDraft.title || 'Tanpa judul'} className="flex h-10 items-center truncate px-2 text-body font-bold text-ink">{effectiveDraft.title || 'Tanpa judul'}</span>
               )}
             </div>
             <div className="flex h-10 items-center gap-1" data-survey-workspace="version-chips">
@@ -420,21 +464,30 @@ export function SurveyWorkspaceChrome({
                   </Tooltip>
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <span className="inline-flex">
-                        <CreatorButton data-survey-workspace="publish-button" disabled={publishDisabled} onClick={() => void openPublish()}>
-                          <span className="sm:hidden">Terbitkan</span>
-                          <span className="hidden sm:inline">{publishLabel}</span>
-                        </CreatorButton>
-                      </span>
+                      <CreatorButton
+                        data-survey-workspace="publish-button"
+                        aria-disabled={publishDisabled || undefined}
+                        className={publishDisabled ? 'cursor-not-allowed opacity-50' : undefined}
+                        onClick={(event) => {
+                          if (publishDisabled) {
+                            event.preventDefault();
+                            return;
+                          }
+                          void openPublish();
+                        }}
+                      >
+                        <span className="sm:hidden">Terbitkan</span>
+                        <span className="hidden sm:inline">{publishLabel}</span>
+                      </CreatorButton>
                     </TooltipTrigger>
                     <TooltipContent>{publishDisabled ? publishDisabledReason : publishLabel}</TooltipContent>
                   </Tooltip>
                   <DropdownMenu>
                     <DropdownMenuTrigger asChild><Button variant="outline" size="icon" className="size-11" aria-label="Menu survei">⋯</Button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
-                      <DropdownMenuItem onSelect={() => { window.location.href = ROUTES.creatorSettings(id); }}>Pengaturan</DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => { window.location.href = ROUTES.creatorHistory(id); }}>Riwayat versi</DropdownMenuItem>
-                      <DropdownMenuItem onSelect={() => void duplicateVersion(id).then((next) => { window.location.href = ROUTES.creatorSusun(next); }).catch((error: unknown) => notify(error instanceof Error ? error.message : 'Survei gagal diduplikat.', 'danger'))}>Duplikat survei</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => navigateWorkspace(ROUTES.creatorSettings(id))}>Pengaturan</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={() => navigateWorkspace(ROUTES.creatorHistory(id))}>Riwayat versi</DropdownMenuItem>
+                      <DropdownMenuItem onSelect={duplicateWorkspace}>Duplikat survei</DropdownMenuItem>
                       {survey.status === 'published' && <DropdownMenuItem onSelect={() => setSurveyAction('close')}>Tutup survei</DropdownMenuItem>}
                       {survey.status !== 'archived' && <DropdownMenuItem onSelect={() => setSurveyAction('archive')}>Arsipkan</DropdownMenuItem>}
                     </DropdownMenuContent>
@@ -473,15 +526,13 @@ export function SurveyWorkspaceChrome({
         ) : (
           <div className="flex flex-col gap-4">
             <div><h3 className="text-body font-bold text-ink">Checklist kesiapan</h3>
-              <ul className="mt-2 flex flex-col gap-2 text-body-sm">
-                {(publishInfo?.errors.length ? publishInfo.errors : problems).length === 0 ? <li className="flex items-center gap-2 text-success"><CheckIcon className="size-4" /> Siap diterbitkan</li> : (publishInfo?.errors.length ? publishInfo.errors : problems).slice(0, 8).map((problem) => <li key={problem} className="flex items-start gap-2 text-danger"><XIcon className="mt-0.5 size-4" /> {problem}</li>)}
-              </ul>
+              <PublishChecklist problems={publishInfo?.errors.length ? publishInfo.errors : problems} />
             </div>
             {publishInfo?.changed && publishInfo.affected > 0 && <CreatorBanner tone="warning" title="Perubahan instrumen memengaruhi respons lama">{publishInfo.affected} respons pada versi sebelumnya tidak sepenuhnya sebanding dengan versi baru.</CreatorBanner>}
             {publishInfo?.changed && publishInfo.affected > 0 && <label className="flex min-h-11 items-center gap-2 text-body-sm"><Checkbox checked={acknowledged} onCheckedChange={(value) => setAcknowledged(value === true)} />Saya memahami perubahan instrumen ini.</label>}
             <DialogFooter>
               <CreatorButton variant="secondary" onClick={() => setPublishOpen(false)}>Batal</CreatorButton>
-              <CreatorButton loading={publishing} disabled={(publishInfo?.errors.length ? publishInfo.errors.length : problems.length) > 0 || Boolean(publishInfo?.changed && publishInfo.affected > 0 && !acknowledged)} onClick={() => void doPublish()}>Terbitkan</CreatorButton>
+              <CreatorButton loading={publishing} disabled={publishSubmitDisabled(publishInfo, problems.length, acknowledged)} onClick={() => void doPublish()}>Terbitkan</CreatorButton>
             </DialogFooter>
           </div>
         )}
