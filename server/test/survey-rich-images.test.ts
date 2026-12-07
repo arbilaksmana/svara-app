@@ -117,3 +117,27 @@ test('diff survey_updated menandai kode pertanyaan saat gambar/format tampilan b
   assert.deepEqual(stale.json.details.changed_question_codes,['Q01']); assert.deepEqual(stale.json.details.new_question_codes,[]);
 });
 
+
+test('editor gambar Susun tidak merender gambar kedua di samping kanvas', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { SurveyImageEditor } = await import('../../src/screens/survey-image-editor.tsx');
+  const image = {
+    id: 'img_ui', version_id: 'v_ui', owner_type: 'section' as const, owner_key: 'Bagian 1',
+    mime_type: 'image/png' as const, size_bytes: 10, width: 320, height: 180, alt_text: null, sha256: 'x',
+  };
+  const html = renderToStaticMarkup(createElement(SurveyImageEditor, {
+    surveyId: 's_ui', image, ownerType: 'section', ownerKey: 'Bagian 1', onBeforeUpload: async () => true,
+  }));
+  assert.equal((html.match(/<img\b/g) ?? []).length, 0, 'gambar sudah dirender sekali oleh kanvas');
+  assert.match(html, /Teks alternatif/);
+});
+
+test('gambar instrumen tidak meregang di wadah flex sehingga kanvas Susun dan responden sama ukurannya', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { SurveyImageFigure } = await import('../../src/components/SurveyImage.tsx');
+  const html = renderToStaticMarkup(createElement(SurveyImageFigure, { image: { width: 400, height: 200, alt_text: null }, src: '/x.png', className: 'max-h-72 w-auto' }));
+  assert.match(html, /class="[^"]*\bself-start\b/);
+  assert.match(html, /width="400"/);
+});

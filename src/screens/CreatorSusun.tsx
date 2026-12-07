@@ -566,6 +566,10 @@ export function SusunPage({ id }: { id: string }) {
     } : question),
   }));
 
+  const syncServerUpdatedAt = useCallback(() => {
+    baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current;
+  }, [id]);
+
   const persist = useCallback(async (): Promise<boolean> => {
     if (saveStateRef.current === 'conflict') return false;
     setSaveState('saving');
@@ -831,7 +835,7 @@ export function SusunPage({ id }: { id: string }) {
         saveState={saveState}
         persist={persist}
         getBaseUpdatedAt={() => baseUpdatedAtRef.current}
-        onServerChange={() => { baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current; }}
+        onServerChange={syncServerUpdatedAt}
         onTitleChange={(value) => mutate((current) => ({ ...current, title: value }))}
       />
       {saveMessage && (saveState === 'conflict' || saveState === 'error') && <div className="mt-4"><SaveFailureBanner state={saveState} message={saveMessage} onRetry={retrySave} /></div>}
@@ -904,7 +908,7 @@ export function SusunPage({ id }: { id: string }) {
               return (
                 <div className="px-1">
                   {image ? <SurveyImageFigure image={image} src={managerSurveyImageUrl(id, image.id)} className="max-h-72 w-auto" /> : null}
-                  <SurveyImageEditor surveyId={id} image={image} ownerType="section" ownerKey={sectionKey ?? ''} onBeforeUpload={persist} />
+                  <SurveyImageEditor surveyId={id} image={image} ownerType="section" ownerKey={sectionKey ?? ''} onBeforeUpload={persist} onServerChange={syncServerUpdatedAt} />
                 </div>
               );
             })()}
@@ -939,7 +943,7 @@ export function SusunPage({ id }: { id: string }) {
                         const image = imageFor('question', question.code);
                         return image ? <SurveyImageFigure image={image} src={managerSurveyImageUrl(id, image.id)} className="mb-3 max-h-72 w-auto" /> : null;
                       })()}
-                      {isSelected ? <SurveyImageEditor surveyId={id} image={imageFor('question', question.code)} ownerType="question" ownerKey={question.code} onBeforeUpload={persist} /> : null}
+                      {isSelected ? <SurveyImageEditor surveyId={id} image={imageFor('question', question.code)} ownerType="question" ownerKey={question.code} onBeforeUpload={persist} onServerChange={syncServerUpdatedAt} /> : null}
                       {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${questionIndex + 1}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
                         <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={question.type === 'single_choice' ? (option, optionIndex) => (
                           <InlineOptionInput value={option.label} align={QUESTION_TYPE_CONFIG[question.type].optionAlign} ariaLabel={`Label opsi ${optionIndex + 1} pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />

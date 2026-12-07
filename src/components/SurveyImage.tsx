@@ -11,7 +11,7 @@ export function SurveyImageFigure({ image, src, className }: { image: Pick<Surve
       alt={image.alt_text ?? ''}
       loading="lazy"
       decoding="async"
-      className={cn('h-auto max-w-full rounded-md outline -outline-offset-1 outline-black/10', className)}
+      className={cn('h-auto max-w-full self-start rounded-md outline -outline-offset-1 outline-black/10', className)}
     />
   );
 }

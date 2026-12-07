@@ -5,9 +5,7 @@ import { Image as ImageIcon } from 'runeicons-react/icons/Image';
 import { Trash2 } from 'runeicons-react/icons/Trash2';
 import { withIconClass } from '../components/rune-icon';
 import { Input } from '../components/ui/input';
-import { SurveyImageFigure } from '../components/SurveyImage';
 import { CreatorButton } from './creator-ui';
-import { managerSurveyImageUrl } from '../lib/api';
 import { deleteImage, updateImageAlt, uploadImage } from '../lib/store';
 import type { SurveyImage } from '../lib/types';
 
@@ -32,6 +30,7 @@ export function SurveyImageEditor({
   ownerKey,
   disabled = false,
   onBeforeUpload,
+  onServerChange,
 }: {
   surveyId: string;
   image: SurveyImage | undefined;
@@ -39,6 +38,7 @@ export function SurveyImageEditor({
   ownerKey: string;
   disabled?: boolean;
   onBeforeUpload?: () => Promise<boolean>;
+  onServerChange?: () => void;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState(false);
@@ -64,6 +64,7 @@ export function SurveyImageEditor({
         owner_key: ownerKey,
         file_base64: await fileToBase64(file),
       });
+      onServerChange?.();
       setMessage(image ? 'Gambar diganti.' : 'Gambar ditambahkan.');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Gambar gagal diunggah.');
@@ -79,6 +80,7 @@ export function SurveyImageEditor({
     setMessage(null);
     try {
       await deleteImage(surveyId, image.id);
+      onServerChange?.();
       setMessage('Gambar dihapus.');
     } catch (error) {
       setMessage(error instanceof Error ? error.message : 'Gambar gagal dihapus.');
@@ -99,7 +101,6 @@ export function SurveyImageEditor({
       />
       {image ? (
         <div className="flex flex-col gap-3">
-          <SurveyImageFigure image={image} src={managerSurveyImageUrl(surveyId, image.id)} className="max-h-72 w-auto" />
           <label className="flex flex-col gap-1 text-caption text-n600">
             <span className="font-bold">Teks alternatif <span className="font-normal text-ink-muted">(opsional)</span></span>
             <Input
@@ -109,7 +110,7 @@ export function SurveyImageEditor({
               placeholder="Kosongkan bila gambar hanya dekoratif"
               onBlur={(event) => {
                 const next = event.target.value.trim();
-                if (next !== (image.alt_text ?? '')) void updateImageAlt(surveyId, image.id, next || null).catch((error) => setMessage(error instanceof Error ? error.message : 'Teks alternatif gagal disimpan.'));
+                if (next !== (image.alt_text ?? '')) void updateImageAlt(surveyId, image.id, next || null).then(() => onServerChange?.()).catch((error) => setMessage(error instanceof Error ? error.message : 'Teks alternatif gagal disimpan.'));
               }}
             />
           </label>
