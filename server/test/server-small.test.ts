@@ -331,7 +331,7 @@ test('NR-07: survei tertutup tanpa ?version memakai versi terakhir yang pernah t
   assert.equal(csvText.trim().split('\r\n').length, 4, 'header + 3 respons gabungan');
   const codebook = await fetch(`${base}/surveys/${survey.id}/export?format=codebook`, { headers: { Cookie: creatorA } });
   assert.equal(codebook.status, 200);
-  assert.match(codebook.headers.get('content-disposition') ?? '', new RegExp(`kodebook-${survey.id}-semua-versi\.csv`));
+  assert.match(codebook.headers.get('content-disposition') ?? '', new RegExp(`kodebook-${survey.id}-semua-versi\\.csv`));
   await codebook.arrayBuffer();
 
   const v1 = await request(`/surveys/${survey.id}/summary?version=${survey.first.version.id}`, { cookie: creatorA });
