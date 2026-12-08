@@ -182,38 +182,48 @@ export function RegisterPage() {
                   )}
                 </Field>
 
-                {inviteOpen ? (
-                  <div id="register-invite-panel">
-                    <Field
-                      id="register-invite"
-                      label="Kode undangan organisasi"
-                      hint="Opsional. Isi bila admin organisasi memberi kode agar akun Anda masuk ke organisasi tersebut."
-                    >
-                      {(aria) => (
-                        <TextInput
-                          {...aria}
-                          autoComplete="off"
-                          value={inviteCode}
-                          onChange={(event) => setInviteCode(event.target.value.toUpperCase())}
-                          placeholder="ORG-XXXX"
-                        />
-                      )}
-                    </Field>
-                  </div>
-                ) : (
+                <div className="flex flex-col">
                   <button
                     type="button"
                     aria-expanded={inviteOpen}
                     aria-controls="register-invite-panel"
-                    className="inline-flex min-h-[24px] cursor-pointer items-center self-start text-body-sm font-bold text-ink underline decoration-1 underline-offset-4"
+                    className="inline-flex min-h-[24px] cursor-pointer items-center gap-1.5 self-start text-body-sm font-bold text-ink underline decoration-1 underline-offset-4"
                     onClick={() => {
-                      setInviteOpen(true);
-                      window.setTimeout(() => document.getElementById('register-invite')?.focus(), 0);
+                      const next = !inviteOpen;
+                      setInviteOpen(next);
+                      if (next) window.setTimeout(() => document.getElementById('register-invite')?.focus(), 320);
                     }}
                   >
+                    <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" className={inviteOpen ? 'rotate-180 transition-transform duration-300' : 'transition-transform duration-300'}>
+                      <path d="m6 9 6 6 6-6" />
+                    </svg>
                     Punya kode undangan organisasi?
                   </button>
-                )}
+                  <div
+                    id="register-invite-panel"
+                    className={`grid transition-[grid-template-rows] duration-300 ${inviteOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
+                  >
+                    <div className="overflow-hidden">
+                      <div className="pt-3">
+                        <Field
+                          id="register-invite"
+                          label="Kode undangan organisasi"
+                          hint="Opsional. Isi bila admin organisasi memberi kode agar akun Anda masuk ke organisasi tersebut."
+                        >
+                          {(aria) => (
+                            <TextInput
+                              {...aria}
+                              autoComplete="off"
+                              value={inviteCode}
+                              onChange={(event) => setInviteCode(event.target.value.toUpperCase())}
+                              placeholder="ORG-XXXX"
+                            />
+                          )}
+                        </Field>
+                      </div>
+                    </div>
+                  </div>
+                </div>
 
                 <div className="flex flex-col gap-1">
                   <Checkbox
