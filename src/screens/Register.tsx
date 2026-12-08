@@ -63,16 +63,16 @@ export function RegisterPage() {
     <Shell kind="public" title="Buat akun" chromeless>
       <div className="grid flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)]">
         <div className="relative z-10 flex flex-col bg-n0 lg:rounded-tr-lg lg:rounded-br-lg">
-          <div className="flex flex-1 flex-col justify-center px-5 pb-12 pt-6 sm:px-8 lg:px-14">
+          <div className="relative flex flex-1 flex-col justify-center px-5 pb-12 pt-6 sm:px-8 lg:px-14">
+            <Link href={ROUTES.home} className="absolute left-5 top-5 inline-flex min-h-[44px] items-center gap-2 text-body font-bold text-ink sm:left-8 lg:left-14">
+              <BrandMark className="size-6" />
+              <span>Svara</span>
+            </Link>
             <div className="mx-auto flex w-full max-w-[380px] flex-col gap-7">
-              <div className="flex justify-center">
-                <Link href={ROUTES.home} className="inline-flex min-h-[44px] items-center gap-2.5 text-h3 font-bold text-ink">
-                  <BrandMark className="size-8" />
-                  <span>Svara</span>
-                </Link>
+              <div className="flex flex-col gap-2 text-center">
+                <h1 className="text-h2 font-bold text-ink">Buat akun</h1>
+                <p className="text-body-sm text-ink-muted">Masukkan data Anda untuk membuat akun baru</p>
               </div>
-
-              <h1 className="text-center text-h2 font-bold text-ink">Buat akun</h1>
 
               {summary.length > 0 && <ErrorSummary ref={summaryRef} title="Periksa data akun" errors={summary} />}
               {error && (
@@ -226,10 +226,17 @@ export function RegisterPage() {
                   Buat akun
                 </Button>
                 {googleSignInEnabled && (
-                  <Button type="button" variant="secondary" block className="text-ink" disabled={busy} onClick={() => void beginGoogleSignIn()}>
-                    <GoogleLogo size={18} />
-                    Daftar dengan Google
-                  </Button>
+                  <>
+                    <div className="flex items-center gap-3" aria-hidden="true">
+                      <span className="h-px flex-1 bg-n200" />
+                      <span className="text-caption text-ink-muted">Atau lanjutkan dengan</span>
+                      <span className="h-px flex-1 bg-n200" />
+                    </div>
+                    <Button type="button" variant="secondary" block className="text-ink" disabled={busy} onClick={() => void beginGoogleSignIn()}>
+                      <GoogleLogo size={18} />
+                      Daftar dengan Google
+                    </Button>
+                  </>
                 )}
               </form>
 

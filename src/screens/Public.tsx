@@ -64,14 +64,12 @@ export function LoginPage() {
     <Shell kind="public" title="Masuk ke workspace" chromeless>
       <div className="grid flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)]">
         <div className="relative z-10 flex min-w-0 flex-col bg-n0 lg:rounded-tr-lg lg:rounded-br-lg">
-          <div className="flex flex-1 flex-col justify-center px-5 pb-12 pt-6 sm:px-8 lg:px-14">
+          <div className="relative flex flex-1 flex-col justify-center px-5 pb-12 pt-6 sm:px-8 lg:px-14">
+            <Link href={ROUTES.home} className="absolute left-5 top-5 inline-flex min-h-[44px] items-center gap-2 text-body font-bold text-ink sm:left-8 lg:left-14">
+              <BrandMark className="size-6" />
+              <span>Svara</span>
+            </Link>
             <div className="mx-auto flex w-full max-w-[360px] flex-col gap-7">
-              <div className="flex justify-center">
-                <Link href={ROUTES.home} className="inline-flex min-h-[44px] items-center gap-2.5 text-h3 font-bold text-ink">
-                  <BrandMark className="size-8" />
-                  <span>Svara</span>
-                </Link>
-              </div>
               <StateView
         routeId="login"
         state={state}
@@ -80,7 +78,10 @@ export function LoginPage() {
         conflictTo={ROUTES.creator}
       >
               <div className="flex flex-col gap-5">
-            <h1 className="text-center text-h2 font-bold text-ink wrap-break-word">Masuk ke workspace</h1>
+            <div className="flex flex-col gap-2 text-center">
+              <h1 className="text-h2 font-bold text-ink wrap-break-word">Masuk ke workspace</h1>
+              <p className="text-body-sm text-ink-muted">Masukkan email Anda untuk masuk ke akun Anda</p>
+            </div>
             {state === 'success' && <SuccessBanner title="Berhasil masuk">Sesi Anda aktif pada peramban ini.</SuccessBanner>}
             {emailVerified && (
               <p role="status" className="rounded-md border border-success-soft bg-success-soft p-4 text-body-sm font-bold text-success">
@@ -153,7 +154,16 @@ export function LoginPage() {
               {submitted && !email && (
                 <p id="login-email-error" role="alert" className="text-caption font-bold text-danger">Email wajib diisi.</p>
               )}
-              <Field id="login-password" label="Kata sandi" required>
+              <Field
+                id="login-password"
+                label="Kata sandi"
+                required
+                labelExtra={
+                  <Link href={ROUTES.forgotPassword} className="inline-flex items-center text-caption font-bold text-ink">
+                    Lupa kata sandi?
+                  </Link>
+                }
+              >
                 {(aria) => (
                   <TextInput
                     {...aria}
@@ -173,16 +183,19 @@ export function LoginPage() {
 
               <Button type="submit" block disabled={busy || state === 'loading'} loading={busy || state === 'loading'}>Masuk</Button>
               {googleSignInEnabled && (
-                <Button type="button" variant="secondary" block className="text-ink" disabled={busy || state === 'loading'} onClick={() => void beginGoogleSignIn()}>
-                  <GoogleLogo size={18} />
-                  Masuk dengan Google
-                </Button>
+                <>
+                  <div className="flex items-center gap-3" aria-hidden="true">
+                    <span className="h-px flex-1 bg-n200" />
+                    <span className="text-caption text-ink-muted">Atau lanjutkan dengan</span>
+                    <span className="h-px flex-1 bg-n200" />
+                  </div>
+                  <Button type="button" variant="secondary" block className="text-ink" disabled={busy || state === 'loading'} onClick={() => void beginGoogleSignIn()}>
+                    <GoogleLogo size={18} />
+                    Masuk dengan Google
+                  </Button>
+                </>
               )}
             </form>
-
-            <div className="flex flex-col items-center gap-2 text-center text-body-sm text-ink-muted">
-              <PlainLink to={ROUTES.forgotPassword} className="min-h-[44px] text-ink hover:text-ink">Lupa kata sandi?</PlainLink>
-            </div>
 
             <p className="text-center text-body-sm text-ink-muted">
               Belum punya akun? <PlainLink to={ROUTES.register} className="min-h-[44px] text-ink hover:text-ink">Daftar</PlainLink>
