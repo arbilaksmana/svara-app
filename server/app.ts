@@ -61,7 +61,7 @@ function betterAuthRateLimitMessage(path: string): string {
   if (path.includes('/sign-in')) return 'Terlalu banyak percobaan masuk. Coba lagi beberapa menit lagi.';
   if (path.includes('/sign-up')) return 'Terlalu banyak percobaan pendaftaran. Coba lagi beberapa menit lagi.';
   if (path.includes('/reset-password') || path.includes('/request-password-reset')) {
-    return 'Terlalu banyak percobaan atur ulang kata sandi. Coba lagi beberapa menit lagi.';
+    return 'Batas permintaan atur ulang kata sandi tercapai (maksimal 5 kali dalam 15 menit). Tunggu beberapa menit sebelum mencoba lagi.';
   }
   if (path.includes('/verify-email') || path.includes('/send-verification-email')) {
     return 'Terlalu banyak percobaan kirim verifikasi email. Coba lagi beberapa menit lagi.';
