@@ -384,10 +384,12 @@ export function UnsentAttemptChoiceView({
           Draf isian untuk survei ini tersimpan di perangkat ini dan belum terkirim. Lanjutkan isian itu, atau mulai
           sebagai responden baru untuk menghapusnya.
         </p>
-        <div className="flex flex-wrap gap-3">
-          <Button className="font-medium" onClick={onResume}>Lanjutkan isian sebelumnya</Button>
-          <Button variant="secondary" className="font-medium text-ink" onClick={onRequestRestart}>
+        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
+          <Button variant="secondary" className="w-full px-4! py-2! text-sm! font-medium! text-ink! sm:w-auto sm:min-h-9!" onClick={onRequestRestart}>
             Mulai sebagai responden baru
+          </Button>
+          <Button className="w-full px-4! py-2! text-sm! font-medium! sm:w-auto sm:min-h-9!" onClick={onResume}>
+            Lanjutkan isian sebelumnya
           </Button>
         </div>
       </Card>
@@ -682,31 +684,38 @@ export function IntroView({
               <UnsentAttemptChoice
                 token={token}
                 onChoose={(choice) => {
-                  if (choice === 'restart') notify('Isian sebelumnya dihapus dari tab ini.');
+                  if (choice === 'restart') {
+                    notify('Isian sebelumnya dihapus dari tab ini.');
+                    onChoose(choice);
+                    return;
+                  }
+                  if (readConsent(token)) {
+                    markFlowEntry(token);
+                    notify('Isian sebelumnya masih tersimpan. Silakan lanjutkan pengisian.', 'info');
+                    router.push(ROUTES.respondentForm(token));
+                    return;
+                  }
+                  notify('Isian sebelumnya tersimpan. Setujui pemberitahuan untuk melanjutkan.', 'info');
                   onChoose(choice);
                 }}
               />
             ) : (
               <section aria-labelledby="survey-consent-title" className="overflow-hidden rounded-2xl border border-n200 bg-n0">
-                <div className="flex flex-col gap-4 p-5 sm:p-7">
+                <div className="flex flex-col gap-3 p-5 sm:p-6">
                   <h2 id="survey-consent-title" className="text-h3 font-bold text-ink">Persetujuan</h2>
-                  <div className="grid gap-2.5">
-                    <div className="rounded-xl border border-n200 bg-n0 px-3.5 py-2 transition-colors hover:border-n300 has-[:checked]:border-action has-[:checked]:bg-action-soft/45">
-                      <Checkbox
-                        id="consent-kelayakan"
-                        label={consentEligibilityLabel(Boolean(invitation))}
-                        checked={eligibility}
-                        onChange={setEligibility}
-                      />
-                    </div>
-                    <div className="rounded-xl border border-n200 bg-n0 px-3.5 py-2 transition-colors hover:border-n300 has-[:checked]:border-action has-[:checked]:bg-action-soft/45">
-                      <Checkbox
-                        id="consent-utama"
-                        label={CONSENT_MAIN_LABEL}
-                        checked={consent}
-                        onChange={setConsent}
-                      />
-                    </div>
+                  <div className="flex flex-col gap-1">
+                    <Checkbox
+                      id="consent-kelayakan"
+                      label={consentEligibilityLabel(Boolean(invitation))}
+                      checked={eligibility}
+                      onChange={setEligibility}
+                    />
+                    <Checkbox
+                      id="consent-utama"
+                      label={CONSENT_MAIN_LABEL}
+                      checked={consent}
+                      onChange={setConsent}
+                    />
                   </div>
                   {guardianRequired && (
                     <section aria-labelledby="guardian-evidence-title" className="flex flex-col gap-4 rounded-xl border border-n200 bg-n50 p-4 sm:p-5">
@@ -781,16 +790,16 @@ export function IntroView({
                     </section>
                   )}
                 </div>
-                <div className="flex flex-col gap-3 border-t border-n200 bg-n50 px-5 py-4 sm:px-7">
+                <div className="flex flex-col gap-3 border-t border-n200 bg-n50 px-5 py-3 sm:px-6">
                   {consentError && <Banner tone="danger" title="Persetujuan gagal dicatat">{consentError}</Banner>}
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-end">
                     {!consentComplete && (
-                      <p id="consent-next-action" role="status" className="min-w-0 flex-1 text-body-sm text-ink-muted">
+                      <p id="consent-next-action" role="status" className="min-w-0 flex-1 text-caption text-ink-muted">
                         {nextConsentAction}
                       </p>
                     )}
                     <Button
-                      className="w-full shrink-0 font-medium sm:w-auto"
+                      className="w-full shrink-0 px-4! py-2! text-sm! font-medium! sm:w-auto sm:min-h-9!"
                       disabled={!consentComplete || blocked || busy}
                       aria-describedby={!consentComplete ? 'consent-next-action' : undefined}
                       loading={busy}
@@ -1537,7 +1546,15 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                 Kunci yang sama dan isi sama mengembalikan bukti lama. Kunci sama dengan isi berubah ditolak.
               </Banner>
             )}
-            {retryError && <Banner tone="danger" title="Bukti gagal dipulihkan">{retryError}</Banner>}
+            {retryError && (
+              <Banner tone="danger" title="Bukti belum terverifikasi di server">
+                <p>{retryError}</p>
+                <p className="mt-1">
+                  Simpan ID bukti dan kunci pengiriman Anda, lalu hubungi pengelola survei melalui kanal resmi:{' '}
+                  <ContactChannel contact={ctx.profile.data_request_contact} empty="kontak pengelola belum ditetapkan." />
+                </p>
+              </Banner>
+            )}
 
             <Card className="flex flex-col gap-4">
               <SectionTitle>Ringkasan bukti</SectionTitle>
@@ -1572,7 +1589,7 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                     </summary>
                     <div className="mt-3 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
                       <p className="text-caption text-ink-muted">
-                        Periksa ulang status pengiriman ke server menggunakan kunci pengiriman di atas. Tidak akan membuat jawaban ganda.
+                        Mengecek ulang ke server bahwa jawaban Anda benar-benar tersimpan. Bila tidak ditemukan di server, jawaban belum tercatat—simpan ID bukti di atas dan hubungi pengelola survei atau kirim ulang dari formulir.
                       </p>
                       <Button
                         variant="secondary"
@@ -1643,11 +1660,11 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
               </p>
               {isDemoSurveyToken(token) && (
                 <nav aria-label="Navigasi bukti pengiriman" className="flex flex-wrap items-center justify-between gap-2">
-                  <PlainLink to={link(ROUTES.respondentIntro(token))} className="min-h-11! gap-2 font-medium! text-ink! underline! decoration-1 underline-offset-4 sm:min-h-9!">
+                  <PlainLink to={link(ROUTES.respondentIntro(token))} className="min-h-11! gap-2 font-medium! text-ink! no-underline! hover:underline! sm:min-h-9!">
                     <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
                     Coba isi lagi
                   </PlainLink>
-                  <PlainLink to={link(ROUTES.home)} className="min-h-11! gap-2 font-medium! text-ink! underline! decoration-1 underline-offset-4 sm:min-h-9!">
+                  <PlainLink to={link(ROUTES.home)} className="min-h-11! gap-2 font-medium! text-ink! no-underline! hover:underline! sm:min-h-9!">
                     Kembali ke beranda
                     <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
                   </PlainLink>

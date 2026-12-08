@@ -647,10 +647,10 @@ export function Shell({
           <div className={`mx-auto flex w-full max-w-[720px] flex-col gap-2 border-t border-n200 text-caption text-ink-muted sm:flex-row sm:items-center sm:justify-between ${bottomInset ? 'pt-5 pb-24 lg:pb-6' : 'py-5'}`}>
             <p>Diselenggarakan dengan <span className="font-medium text-ink">Svara</span></p>
             <nav aria-label="Tautan kebijakan" className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <Link href={effectivePrivacyHref} className="inline-flex min-h-[44px] items-center font-medium text-ink-muted no-underline hover:text-ink hover:underline sm:min-h-0">
+              <Link href={effectivePrivacyHref} className="inline-flex min-h-[44px] items-center font-medium text-ink-muted underline decoration-1 underline-offset-4 hover:text-ink sm:min-h-0">
                 Kebijakan privasi
               </Link>
-              <Link href={ROUTES.terms} className="inline-flex min-h-[44px] items-center font-medium text-ink-muted no-underline hover:text-ink hover:underline sm:min-h-0">
+              <Link href={ROUTES.terms} className="inline-flex min-h-[44px] items-center font-medium text-ink-muted underline decoration-1 underline-offset-4 hover:text-ink sm:min-h-0">
                 Ketentuan layanan
               </Link>
             </nav>
