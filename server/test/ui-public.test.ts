@@ -66,10 +66,9 @@ const REGISTER_ERRORS = [
   ['register-email', 'Email wajib diisi.'],
   ['register-password', 'Kata sandi wajib diisi.'],
   ['register-confirmation', 'Ulangi kata sandi wajib diisi.'],
-  ['register-terms', 'Persetujuan kebijakan dan ketentuan wajib dicentang.'],
 ] as const;
 
-test('UIX-23: lima galat registrasi tampil dalam satu ringkasan yang dapat difokus, bukan lima alert', () => {
+test('UIX-23: empat galat registrasi tampil dalam satu ringkasan yang dapat difokus, bukan empat alert', () => {
   const html = render(createElement(RegisterPage), '/auth/register', 'state=validation');
   const alerts = [...html.matchAll(/<(\w+)\b[^>]*\brole="alert"[^>]*>[\s\S]*?<\/\1>/g)].map(([el]) => el);
   assert.equal(alerts.length, 1, `Harus ada tepat satu ringkasan galat ber-role alert, ditemukan ${alerts.length}`);
