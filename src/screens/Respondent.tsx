@@ -1676,6 +1676,25 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                             </button>
                           </dd>
                         </div>
+                        <div className="grid gap-1 py-2.5 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-center">
+                          <dt className="text-caption text-ink-muted">Kunci pengiriman</dt>
+                          <dd className="flex flex-wrap items-center gap-2 wrap-anywhere">
+                            <Code>{receipt.idempotency_key}</Code>
+                            <button
+                              type="button"
+                              tabIndex={summaryOpen ? 0 : -1}
+                              aria-label="Salin kunci pengiriman"
+                              onClick={() => {
+                                void navigator.clipboard.writeText(receipt.idempotency_key)
+                                  .then(() => notify('Kunci pengiriman disalin ke papan klip.'))
+                                  .catch(() => notify(`Salin kunci pengiriman: ${receipt.idempotency_key}`, 'info'));
+                              }}
+                              className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-n100 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                            >
+                              <CopyIcon aria-hidden="true" className="size-4" />
+                            </button>
+                          </dd>
+                        </div>
                         <div className="grid gap-1 py-2.5 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
                           <dt className="text-caption text-ink-muted">Waktu server</dt>
                           <dd className="font-medium text-ink">{formatWIB(receipt.submitted_at)}</dd>
@@ -1684,20 +1703,16 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                           <dt className="text-caption text-ink-muted">Status</dt>
                           <dd className="font-medium text-ink">{RECEIPT_STATUS_LABEL[receipt.status] ?? receipt.status}</dd>
                         </div>
-                        <div className="grid gap-1 py-2.5 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
+                        <div className="grid gap-1 py-2.5 last:pb-0 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
                           <dt className="text-caption text-ink-muted">Versi survei</dt>
                           <dd className="font-medium text-ink">{receipt.version_number}</dd>
-                        </div>
-                        <div className="grid gap-1 py-2.5 last:pb-0 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
-                          <dt className="text-caption text-ink-muted">Kunci pengiriman</dt>
-                          <dd className="wrap-anywhere"><Code>{receipt.idempotency_key}</Code></dd>
                         </div>
                       </dl>
                       <div className="flex flex-col items-start gap-3 border-t border-n200 pt-4 sm:flex-row sm:items-center sm:justify-between">
                         <div className="flex flex-col gap-1">
                           <p className="text-body-sm font-medium text-ink">Pastikan bukti tercatat di server</p>
                           <p className="text-caption text-ink-muted">
-                            Mengecek ulang ke server bahwa jawaban Anda benar-benar tersimpan. Bila tidak ditemukan di server, jawaban belum tercatat—simpan ID bukti di atas dan hubungi pengelola survei atau kirim ulang dari formulir.
+                            Mengecek ulang ke server bahwa jawaban Anda benar-benar tersimpan. Bila tidak ditemukan di server, jawaban belum tercatat—simpan ID bukti dan kunci pengiriman di atas untuk memulihkan bukti, atau hubungi pengelola survei.
                           </p>
                         </div>
                         <Button
