@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
+import { motion, useReducedMotion } from 'motion/react';
 import { ArrowLeft as ArrowLeftRune } from 'runeicons-react/icons/ArrowLeft';
 import { ArrowRight as ArrowRightRune } from 'runeicons-react/icons/ArrowRight';
 import { ChevronDown as ChevronDownRune } from 'runeicons-react/icons/ChevronDown';
@@ -1477,15 +1478,55 @@ export function ReceiptPage({ token }: { token: string }) {
   return <ReceiptView key={token} token={token} ctx={ctx} stored={stored} />;
 }
 
+/** Ilustrasi lencana sukses dengan centang SVG yang tergambar halus saat halaman bukti dibuka. */
+function ReceiptSuccessIllustration() {
+  const reduced = useReducedMotion();
+  return (
+    <div className="relative mx-auto flex size-20 items-center justify-center" aria-hidden="true">
+      <motion.span
+        initial={reduced ? false : { scale: 0.85, opacity: 0 }}
+        animate={{ scale: 1, opacity: 1 }}
+        transition={{ duration: 0.35, ease: 'easeOut' }}
+        className="absolute inset-0 rounded-full bg-success-soft ring-8 ring-success-soft/45"
+      />
+      <svg viewBox="0 0 48 48" fill="none" className="relative size-11 text-success">
+        <motion.circle
+          cx="24"
+          cy="24"
+          r="20"
+          stroke="currentColor"
+          strokeWidth="2.5"
+          strokeOpacity="0.25"
+          initial={reduced ? false : { scale: 0.9, opacity: 0 }}
+          animate={{ scale: 1, opacity: 1 }}
+          transition={{ duration: 0.3, ease: 'easeOut' }}
+        />
+        <motion.path
+          d="M15 24.5L21.5 31L33.5 18"
+          stroke="currentColor"
+          strokeWidth="3.2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          initial={reduced ? false : { pathLength: 0, opacity: 0 }}
+          animate={{ pathLength: 1, opacity: 1 }}
+          transition={{ duration: 0.4, ease: 'easeOut', delay: 0.12 }}
+        />
+      </svg>
+    </div>
+  );
+}
+
 /** Halaman bukti untuk satu token; `stored` adalah bukti token ini yang tersimpan di tab, bila ada. */
 export function ReceiptView({ token, ctx, stored }: { token: string; ctx: PublicContextData; stored: StoredReceipt | null }) {
   const notify = useToast();
+  const reduced = useReducedMotion();
   const { state, link } = useScreenState('respondent-receipt');
   const [receipt, setReceipt] = useState<ReceiptData | null>(stored?.receipt ?? null);
   const [storedKey, setStoredKey] = useState(stored?.key ?? '');
   const [retried, setRetried] = useState(false);
   const [busy, setBusy] = useState(false);
   const [retryError, setRetryError] = useState<string | null>(null);
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [recoverId, setRecoverId] = useState('');
   const [recoverKey, setRecoverKey] = useState('');
   const [recoverChecked, setRecoverChecked] = useState(false);
@@ -1521,18 +1562,55 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
   return (
     <Shell kind="respondent" title="Bukti pengiriman" hideHeading privacyHref={privacyRouteForContext(ctx)}>
       <div className="flex flex-col gap-5 sm:gap-6">
-        <section aria-labelledby="receipt-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h1 id="receipt-title" className="text-h1 font-bold text-ink">Bukti pengiriman</h1>
-            <Badge tone={receipt ? 'success' : 'neutral'}>{receipt ? 'Terkirim' : 'Belum ada bukti'}</Badge>
-          </div>
-          <p className="mt-2 max-w-[58ch] text-body text-ink-muted">
-            {receipt
-              ? 'Terima kasih, jawaban final Anda sudah tercatat dan tidak dapat diubah lagi.'
-              : 'ID bukti dan waktu server ditampilkan setelah transaksi final.'}
-          </p>
-          <p className="mt-4 border-t border-n200 pt-4 wrap-break-word text-body-sm font-medium text-ink">{ctx.survey.title}</p>
-        </section>
+        {receipt ? (
+          <motion.section
+            aria-labelledby="receipt-title"
+            initial={reduced ? { opacity: 0 } : { opacity: 0, y: 12 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.3, ease: 'easeOut' }}
+            className="flex flex-col items-center rounded-2xl border border-n200 bg-n0 px-5 py-8 text-center sm:px-8 sm:py-10"
+          >
+            <ReceiptSuccessIllustration />
+            <motion.h1
+              id="receipt-title"
+              initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3, ease: 'easeOut', delay: 0.1 }}
+              className="mt-5 text-h1 font-bold text-ink"
+            >
+              Jawaban Anda berhasil dikirim
+            </motion.h1>
+            <motion.p
+              initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3, ease: 'easeOut', delay: 0.2 }}
+              className="mt-2 max-w-[46ch] text-body text-ink-muted"
+            >
+              Terima kasih telah mengisi <span className="font-medium text-ink">{ctx.survey.title}</span>. Jawaban final sudah tercatat dan tidak dapat diubah lagi.
+            </motion.p>
+            <motion.p
+              initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.3, ease: 'easeOut', delay: 0.28 }}
+              className="mt-4 inline-flex items-center gap-2 rounded-full bg-success-soft px-3.5 py-1 text-caption font-semibold text-success"
+            >
+              <span>Terkirim</span>
+              <span aria-hidden="true">·</span>
+              <span>{formatWIB(receipt.submitted_at)}</span>
+            </motion.p>
+          </motion.section>
+        ) : (
+          <section aria-labelledby="receipt-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h1 id="receipt-title" className="text-h1 font-bold text-ink">Bukti pengiriman</h1>
+              <Badge tone="neutral">Belum ada bukti</Badge>
+            </div>
+            <p className="mt-2 max-w-[58ch] text-body text-ink-muted">
+              ID bukti dan waktu server ditampilkan setelah transaksi final.
+            </p>
+            <p className="mt-4 border-t border-n200 pt-4 wrap-break-word text-body-sm font-medium text-ink">{ctx.survey.title}</p>
+          </section>
+        )}
 
         <StateView
           routeId="respondent-receipt"
@@ -1556,111 +1634,131 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
               </Banner>
             )}
 
-            <Card className="flex flex-col gap-4">
-              <SectionTitle>Ringkasan bukti</SectionTitle>
-              {receipt ? (
-                <>
-                  <dl className="divide-y divide-n100 text-body-sm">
-                    <div className="grid gap-1 py-2.5 first:pt-0 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-center">
-                      <dt className="text-caption text-ink-muted">ID bukti</dt>
-                      <dd className="flex flex-wrap items-center gap-2 wrap-anywhere">
-                        <Code>{receipt.response_id}</Code>
-                        <button
-                          type="button"
-                          aria-label="Salin ID bukti"
-                          onClick={() => {
-                            void navigator.clipboard.writeText(receipt.response_id)
-                              .then(() => notify('ID bukti disalin ke papan klip.'))
-                              .catch(() => notify(`Salin ID bukti: ${receipt.response_id}`, 'info'));
-                          }}
-                          className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-n100 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+            {receipt ? (
+              <section aria-label="Ringkasan bukti" className="overflow-hidden rounded-2xl border border-n200 bg-n0">
+                <button
+                  type="button"
+                  aria-expanded={summaryOpen}
+                  aria-controls="receipt-summary-panel"
+                  onClick={() => setSummaryOpen((prev) => !prev)}
+                  className="flex min-h-14 w-full cursor-pointer items-center justify-between gap-3 px-5 py-4 text-left text-body-sm font-semibold text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus sm:px-6"
+                >
+                  <span>Ringkasan bukti</span>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className={`size-4 shrink-0 text-ink-muted transition-transform duration-200 motion-reduce:transition-none ${summaryOpen ? 'rotate-180' : ''}`}
+                  />
+                </button>
+                <div
+                  id="receipt-summary-panel"
+                  aria-hidden={!summaryOpen}
+                  className={`grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none ${summaryOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr] invisible'}`}
+                >
+                  <div className="overflow-hidden">
+                    <div className="flex flex-col gap-4 border-t border-n200 px-5 py-4 sm:px-6">
+                      <dl className="divide-y divide-n100 text-body-sm">
+                        <div className="grid gap-1 py-2.5 first:pt-0 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-center">
+                          <dt className="text-caption text-ink-muted">ID bukti</dt>
+                          <dd className="flex flex-wrap items-center gap-2 wrap-anywhere">
+                            <Code>{receipt.response_id}</Code>
+                            <button
+                              type="button"
+                              tabIndex={summaryOpen ? 0 : -1}
+                              aria-label="Salin ID bukti"
+                              onClick={() => {
+                                void navigator.clipboard.writeText(receipt.response_id)
+                                  .then(() => notify('ID bukti disalin ke papan klip.'))
+                                  .catch(() => notify(`Salin ID bukti: ${receipt.response_id}`, 'info'));
+                              }}
+                              className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-n100 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                            >
+                              <CopyIcon aria-hidden="true" className="size-4" />
+                            </button>
+                          </dd>
+                        </div>
+                        <div className="grid gap-1 py-2.5 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
+                          <dt className="text-caption text-ink-muted">Waktu server</dt>
+                          <dd className="font-medium text-ink">{formatWIB(receipt.submitted_at)}</dd>
+                        </div>
+                        <div className="grid gap-1 py-2.5 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
+                          <dt className="text-caption text-ink-muted">Status</dt>
+                          <dd className="font-medium text-ink">{RECEIPT_STATUS_LABEL[receipt.status] ?? receipt.status}</dd>
+                        </div>
+                        <div className="grid gap-1 py-2.5 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
+                          <dt className="text-caption text-ink-muted">Versi survei</dt>
+                          <dd className="font-medium text-ink">{receipt.version_number}</dd>
+                        </div>
+                        <div className="grid gap-1 py-2.5 last:pb-0 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
+                          <dt className="text-caption text-ink-muted">Kunci pengiriman</dt>
+                          <dd className="wrap-anywhere"><Code>{receipt.idempotency_key}</Code></dd>
+                        </div>
+                      </dl>
+                      <div className="flex flex-col items-start gap-3 border-t border-n200 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex flex-col gap-1">
+                          <p className="text-body-sm font-medium text-ink">Pastikan bukti tercatat di server</p>
+                          <p className="text-caption text-ink-muted">
+                            Mengecek ulang ke server bahwa jawaban Anda benar-benar tersimpan. Bila tidak ditemukan di server, jawaban belum tercatat—simpan ID bukti di atas dan hubungi pengelola survei atau kirim ulang dari formulir.
+                          </p>
+                        </div>
+                        <Button
+                          variant="secondary"
+                          tabIndex={summaryOpen ? 0 : -1}
+                          className="shrink-0 px-3! py-1.5! text-sm! font-medium! text-ink! sm:min-h-9!"
+                          onClick={() => recover(receipt.response_id, storedKey)}
+                          disabled={state === 'loading' || busy}
+                          loading={busy}
                         >
-                          <CopyIcon aria-hidden="true" className="size-4" />
-                        </button>
-                      </dd>
-                    </div>
-                    <div className="grid gap-1 py-2.5 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
-                      <dt className="text-caption text-ink-muted">Waktu server</dt>
-                      <dd className="font-medium text-ink">{formatWIB(receipt.submitted_at)}</dd>
-                    </div>
-                    <div className="grid gap-1 py-2.5 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
-                      <dt className="text-caption text-ink-muted">Status</dt>
-                      <dd className="font-medium text-ink">{RECEIPT_STATUS_LABEL[receipt.status] ?? receipt.status}</dd>
-                    </div>
-                    <div className="grid gap-1 py-2.5 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
-                      <dt className="text-caption text-ink-muted">Versi survei</dt>
-                      <dd className="font-medium text-ink">{receipt.version_number}</dd>
-                    </div>
-                    <div className="grid gap-1 py-2.5 last:pb-0 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
-                      <dt className="text-caption text-ink-muted">Kunci pengiriman</dt>
-                      <dd className="wrap-anywhere"><Code>{receipt.idempotency_key}</Code></dd>
-                    </div>
-                  </dl>
-                  <details className="group border-t border-n200 pt-3">
-                    <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 text-body-sm font-medium text-ink [&::-webkit-details-marker]:hidden">
-                      Pastikan bukti tercatat di server
-                      <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-ink-muted transition-transform duration-200 group-open:rotate-180" />
-                    </summary>
-                    <div className="mt-3 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-                      <p className="text-caption text-ink-muted">
-                        Mengecek ulang ke server bahwa jawaban Anda benar-benar tersimpan. Bila tidak ditemukan di server, jawaban belum tercatat—simpan ID bukti di atas dan hubungi pengelola survei atau kirim ulang dari formulir.
-                      </p>
-                      <Button
-                        variant="secondary"
-                        className="shrink-0 px-3! py-1.5! text-sm! font-medium! text-ink! sm:min-h-9!"
-                        onClick={() => recover(receipt.response_id, storedKey)}
-                        disabled={state === 'loading' || busy}
-                        loading={busy}
-                      >
-                        {retried ? 'Tercatat di server' : 'Pulihkan bukti'}
-                      </Button>
-                    </div>
-                    {retried && (
-                      <div className="mt-3">
+                          {retried ? 'Tercatat di server' : 'Pulihkan bukti'}
+                        </Button>
+                      </div>
+                      {retried && (
                         <Banner tone="success" title="Pengiriman terverifikasi">
                           Bukti <Code>{receipt.response_id}</Code> sudah tercatat di server tanpa membuat respons kedua.
                         </Banner>
-                      </div>
-                    )}
-                  </details>
-                </>
-              ) : (
-                <p className="text-body-sm text-ink-muted">
-                  Bukti untuk tautan ini tidak tersimpan di tab ini. Bila jawaban sudah terkirim dan Anda mencatat ID bukti
-                  serta kunci pengiriman, pulihkan bukti di bawah.
-                </p>
-              )}
-            </Card>
-
-            {!receipt && (
-              <Card className="flex flex-col gap-3">
-                <SectionTitle>Pulihkan bukti</SectionTitle>
-                <p className="text-body-sm text-ink-muted">
-                  Pemulihan hanya berhasil di browser yang sama dengan yang dipakai saat mengirim, sebelum browser itu ditutup.
-                  Pemulihan tidak membuat respons baru.
-                </p>
-                <form className="flex flex-col gap-3" noValidate onSubmit={onRecover}>
-                  <Field id="receipt-response-id" label="ID bukti" required error={recoverChecked && !recoverId.trim() ? 'Isi ID bukti.' : undefined}>
-                    {(aria) => (
-                      <TextInput {...aria} value={recoverId} onChange={(e) => setRecoverId(e.target.value)} autoComplete="off" spellCheck={false} />
-                    )}
-                  </Field>
-                  <Field id="receipt-key" label="Kunci pengiriman" required error={recoverChecked && !recoverKey.trim() ? 'Isi kunci pengiriman.' : undefined}>
-                    {(aria) => (
-                      <TextInput {...aria} value={recoverKey} onChange={(e) => setRecoverKey(e.target.value)} autoComplete="off" spellCheck={false} />
-                    )}
-                  </Field>
-                  <div className="flex sm:justify-end">
-                    <Button type="submit" variant="secondary" className="px-3! py-1.5! text-sm! font-medium! text-ink! sm:min-h-9!" loading={busy}>
-                      Pulihkan bukti
-                    </Button>
+                      )}
+                    </div>
                   </div>
-                </form>
-                <p className="text-caption text-ink-muted">
-                  Bila pemulihan gagal, hubungi pengelola survei melalui kanal resmi organisasi:{' '}
-                  <ContactChannel contact={ctx.profile.data_request_contact} empty="kontak pengendali belum ditetapkan." />
-                </p>
-              </Card>
+                </div>
+              </section>
+            ) : (
+              <>
+                <Card className="flex flex-col gap-4">
+                  <SectionTitle>Ringkasan bukti</SectionTitle>
+                  <p className="text-body-sm text-ink-muted">
+                    Bukti untuk tautan ini tidak tersimpan di tab ini. Bila jawaban sudah terkirim dan Anda mencatat ID bukti
+                    serta kunci pengiriman, pulihkan bukti di bawah.
+                  </p>
+                </Card>
+
+                <Card className="flex flex-col gap-3">
+                  <SectionTitle>Pulihkan bukti</SectionTitle>
+                  <p className="text-body-sm text-ink-muted">
+                    Pemulihan hanya berhasil di browser yang sama dengan yang dipakai saat mengirim, sebelum browser itu ditutup.
+                    Pemulihan tidak membuat respons baru.
+                  </p>
+                  <form className="flex flex-col gap-3" noValidate onSubmit={onRecover}>
+                    <Field id="receipt-response-id" label="ID bukti" required error={recoverChecked && !recoverId.trim() ? 'Isi ID bukti.' : undefined}>
+                      {(aria) => (
+                        <TextInput {...aria} value={recoverId} onChange={(e) => setRecoverId(e.target.value)} autoComplete="off" spellCheck={false} />
+                      )}
+                    </Field>
+                    <Field id="receipt-key" label="Kunci pengiriman" required error={recoverChecked && !recoverKey.trim() ? 'Isi kunci pengiriman.' : undefined}>
+                      {(aria) => (
+                        <TextInput {...aria} value={recoverKey} onChange={(e) => setRecoverKey(e.target.value)} autoComplete="off" spellCheck={false} />
+                      )}
+                    </Field>
+                    <div className="flex sm:justify-end">
+                      <Button type="submit" variant="secondary" className="px-3! py-1.5! text-sm! font-medium! text-ink! sm:min-h-9!" loading={busy}>
+                        Pulihkan bukti
+                      </Button>
+                    </div>
+                  </form>
+                  <p className="text-caption text-ink-muted">
+                    Bila pemulihan gagal, hubungi pengelola survei melalui kanal resmi organisasi:{' '}
+                    <ContactChannel contact={ctx.profile.data_request_contact} empty="kontak pengendali belum ditetapkan." />
+                  </p>
+                </Card>
+              </>
             )}
 
             {isDemoSurveyToken(token) ? (
