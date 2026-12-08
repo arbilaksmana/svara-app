@@ -76,7 +76,7 @@ trap 'rm -f "$tmp_output"' EXIT INT TERM
 while IFS= read -r line || [ -n "$line" ]; do
   case $line in
     POSTGRES_ADMIN_PASSWORD=*) printf 'POSTGRES_ADMIN_PASSWORD=%s\n' "$postgres_admin_password" ;;
-    POSTGRES_PASSWORD=*) printf 'POSTGRES_PASSWORD=%s\n' "$postgres_password" ;;
+    APP_DB_PASSWORD=*) printf 'APP_DB_PASSWORD=%s\n' "$postgres_password" ;;
     DATABASE_URL=*) printf 'DATABASE_URL=%s\n' "$database_url" ;;
     BETTER_AUTH_SECRET=*) printf 'BETTER_AUTH_SECRET=%s\n' "$better_auth_secret" ;;
     PUBLIC_LINK_TOKEN_KEY=*) printf 'PUBLIC_LINK_TOKEN_KEY=%s\n' "$public_link_token_key" ;;

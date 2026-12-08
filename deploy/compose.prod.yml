@@ -15,9 +15,9 @@ services:
       # APP_DB_* adalah role aplikasi non-superuser yang dibuat docker/postgres/init/01-app-role.sh.
       POSTGRES_USER: postgres
       POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:-}
-      APP_DB_USER: ${POSTGRES_USER:-svara}
-      APP_DB_PASSWORD: ${POSTGRES_PASSWORD:-}
-      APP_DB_NAME: ${POSTGRES_DB:-svara}
+      APP_DB_USER: ${APP_DB_USER:-svara}
+      APP_DB_PASSWORD: ${APP_DB_PASSWORD:-}
+      APP_DB_NAME: ${APP_DB_NAME:-svara}
       TZ: ${TZ:-UTC}
     volumes:
       - svara_pgdata:/var/lib/postgresql/data

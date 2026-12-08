@@ -192,7 +192,7 @@ BACKUP_S3_BUCKET=svara-backups
 BOOTSTRAP_ADMIN_EMAIL=admin@example.com
 ```
 
-Pastikan `DATABASE_URL` tetap cocok dengan `POSTGRES_USER`, `POSTGRES_PASSWORD`, dan `POSTGRES_DB`. Script generator sudah menyamakannya; bila mengganti manual, password di URL harus di-URL-encode.
+Pastikan `DATABASE_URL` tetap cocok dengan `APP_DB_USER`, `APP_DB_PASSWORD`, dan `APP_DB_NAME`. Script generator sudah menyamakannya; bila mengganti manual, password di URL harus di-URL-encode.
 
 Konfirmasi permission:
 
