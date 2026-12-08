@@ -4,6 +4,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 
 import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
 import { hashPassword } from '../security.ts';
+import { insertCredentialAccount } from '../account-store.ts';
 import { all, get, run } from '../db.ts';
 
 const PORT = '3193';
@@ -27,11 +28,13 @@ before(async () => {
   await run(
     "INSERT INTO profiles (id, organization_name, organization_type, policy_url, terms_url, notice_version) VALUES ('p_kp03', 'Organisasi KP-03', 'organization', 'https://contoh.local/privasi', 'https://contoh.local/ketentuan', '1')",
   );
-  await run(
-    "INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at) VALUES ('u_kp03', 'owner.kp03@svara.local', 'Pemilik KP-03', 'creator', 'active', ?, ?)",
-    await hashPassword(PASSWORD),
-    now,
-  );
+  await insertCredentialAccount({
+    id: 'u_kp03',
+    email: 'owner.kp03@svara.local',
+    displayName: 'Pemilik KP-03',
+    role: 'creator',
+    passwordHash: await hashPassword(PASSWORD),
+  });
   await run(
     "INSERT INTO surveys (id, owner_id, profile_id, title, purpose, object_label, instructions, status, created_at, updated_at) VALUES ('s_kp03', 'u_kp03', 'p_kp03', 'Survei KP-03', 'Tujuan', 'Karyawan', '', 'published', ?, ?)",
     now,

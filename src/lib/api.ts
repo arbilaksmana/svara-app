@@ -137,6 +137,14 @@ export interface BootstrapData {
   serverTime: string;
 }
 
+export interface AuthConfig {
+  googleSignInEnabled: boolean;
+}
+
+export async function getAuthConfig(): Promise<AuthConfig> {
+  return call<AuthConfig>('/auth/config');
+}
+
 export async function bootstrap(): Promise<BootstrapData> {
   return call<BootstrapData>('/bootstrap');
 }
@@ -216,6 +224,47 @@ export async function logout(): Promise<void> {
 /** Ganti sandi mandiri; server mencabut semua sesi lain dan mempertahankan sesi yang dipakai. */
 export async function changePassword(input: { current_password: string; new_password: string }): Promise<{ ok: boolean }> {
   return call<{ ok: boolean }>('/auth/change-password', { method: 'POST', body: input });
+}
+
+
+async function authRequest<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/json', 'X-Svara-Client': 'web' });
+  let response: Response;
+  try {
+    response = await fetch(`/api/auth${path}`, { method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify(body) });
+  } catch {
+    throw new ApiError(0, { code: 'network_error', error: 'Server tidak dapat dijangkau. Periksa koneksi lalu coba lagi.' });
+  }
+  const payload = await response.json().catch(() => null) as { error?: string; message?: string; code?: string } | null;
+  if (!response.ok) {
+    throw new ApiError(response.status, {
+      code: payload?.code ?? `http_${response.status}`,
+      error: payload?.error ?? payload?.message ?? 'Permintaan autentikasi tidak dapat diselesaikan.',
+    });
+  }
+  return payload as T;
+}
+
+/** Memulai OAuth Google; Better Auth mengembalikan URL persetujuan yang kemudian diikuti browser. */
+export async function beginGoogleSignIn(): Promise<void> {
+  const result = await authRequest<{ url?: string }>('/sign-in/social', {
+    provider: 'google',
+    callbackURL: '/creator',
+  });
+  if (!result.url) throw new ApiError(500, { code: 'oauth_unavailable', error: 'Login Google belum tersedia.' });
+  window.location.assign(result.url);
+}
+
+export async function requestPasswordReset(email: string): Promise<{ status?: boolean; message?: string }> {
+  return authRequest('/request-password-reset', { email, redirectTo: '/auth/reset-password' });
+}
+
+export async function resetPassword(token: string, newPassword: string): Promise<{ status?: boolean }> {
+  return authRequest('/reset-password', { token, newPassword });
+}
+
+export async function resendVerificationEmail(email: string): Promise<{ status?: boolean; message?: string }> {
+  return authRequest('/send-verification-email', { email, callbackURL: '/auth/login?verified=1' });
 }
 
 export interface SurveyDetail {

@@ -2,6 +2,7 @@ import { app } from './app.ts';
 import { closePool } from './db.ts';
 import { migrate } from './migrate.ts';
 import { productionWithoutHttpsWarning } from './security.ts';
+import { betterAuthConfigurationProblem } from './auth.ts';
 import { seedDemoIfEmpty } from './seed-data.ts';
 import { demoSeedEnabled } from './seed-policy.ts';
 import { placeholderSecretsProblem } from './placeholder-secrets.ts';
@@ -14,7 +15,11 @@ const placeholderSecrets = placeholderSecretsProblem(process.env);
 if (placeholderSecrets) throw new Error(placeholderSecrets);
 const storageProblem = storageConfigurationProblem(process.env);
 if (storageProblem) throw new Error(storageProblem);
+// Larangan seed produksi dievaluasi sebelum validasi auth agar operator melihat kesalahan deployment
+// yang paling berbahaya lebih dulu, termasuk pada env produksi yang belum lengkap.
 const demoSeed = demoSeedEnabled();
+const authProblem = betterAuthConfigurationProblem(process.env);
+if (authProblem) throw new Error(authProblem);
 const httpsWarning = productionWithoutHttpsWarning();
 if (httpsWarning) console.warn(httpsWarning);
 const forceExitMs = shutdownForceExitMs();

@@ -64,10 +64,12 @@ const VERSIONS = [
   '035_invitation_token_ciphertext.sql',
   '037_email_outbox.sql',
   '038_survey_rich_text_images.sql',
+  '040_better_auth.sql',
+  '041_auth_email_redaction.sql',
 ];
 
-test('migrasi membuat 35 tabel aplikasi dan mencatat versi', async () => {
-  assert.equal(await tableCount(), 35);
+test('migrasi membuat 38 tabel aplikasi dan mencatat versi', async () => {
+  assert.equal(await tableCount(), 38);
   const versions = await appliedVersions();
   assert.deepEqual(versions, VERSIONS);
 });
@@ -76,7 +78,7 @@ test('migrasi kedua idempoten dan tidak menerapkan ulang', async () => {
   const { migrate } = await import('../migrate.ts');
   const applied = await migrate();
   assert.deepEqual(applied, []);
-  assert.equal(await tableCount(), 35);
+  assert.equal(await tableCount(), 38);
   assert.deepEqual(await appliedVersions(), VERSIONS);
 });
 
@@ -100,7 +102,8 @@ test('upgrade path 001 → terbaru mempertahankan data dan menambah indeks opera
   assert.deepEqual(await migrate(), [
     ...VERSIONS.slice(1),
   ]);
-  assert.equal(await indexExists('ix_sessions_expires'), true);
+  assert.equal(await indexExists('ix_sessions_expires'), false, 'tabel sessions legacy dihapus oleh 040');
+  assert.equal(await indexExists('session_token_uidx'), true, 'sesi Better Auth memakai indeks token baru');
   assert.equal(await indexExists('ix_audit_actor_at'), true);
   assert.equal(await indexExists('ux_public_links_survey_version'), true);
   for (const name of HOT_PATH_INDEXES) assert.equal(await indexExists(name), true, `${name} dibuat oleh 017`);
@@ -280,11 +283,11 @@ test('foreign key dan unique constraint ditegakkan Postgres', async () => {
       (error: unknown) => typeof error === 'object' && error !== null && 'code' in error && error.code === '23503',
     );
     await client.query(
-      "INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at) VALUES ('u_dup', 'dup@example.org', 'Dup', 'creator', 'active', 'scrypt$x$y', '2026-11-01T00:00:00Z')",
+      "INSERT INTO accounts (id, email, display_name, role, status, created_at) VALUES ('u_dup', 'dup@example.org', 'Dup', 'creator', 'active', '2026-11-01T00:00:00Z')",
     );
     await assert.rejects(
       client.query(
-        "INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at) VALUES ('u_dup2', 'dup@example.org', 'Dup 2', 'creator', 'active', 'scrypt$x$y', '2026-11-01T00:00:00Z')",
+        "INSERT INTO accounts (id, email, display_name, role, status, created_at) VALUES ('u_dup2', 'dup@example.org', 'Dup 2', 'creator', 'active', '2026-11-01T00:00:00Z')",
       ),
       (error: unknown) => typeof error === 'object' && error !== null && 'code' in error && error.code === '23505',
     );
@@ -611,7 +614,7 @@ test('model terbaru tidak memiliki kolom masa tenggang accept_until', async () =
       "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'survey_versions' AND column_name = 'accept_until'",
     );
     assert.deepEqual(columns.rows, [], 'masa tenggang 24 jam dihapus atas keputusan owner');
-    assert.equal((await appliedVersions()).at(-1), '038_survey_rich_text_images.sql');
+    assert.equal((await appliedVersions()).at(-1), '041_auth_email_redaction.sql');
   } finally {
     await client.end();
   }
@@ -643,7 +646,7 @@ test('033: satu tautan aktif per survei dan tautan aktif lama menjadi alias supe
     await client.end();
   }
 
-  assert.deepEqual(await migrate(), ['033_single_public_link_per_survey.sql', '034_consent_required_context.sql', '035_invitation_token_ciphertext.sql', '037_email_outbox.sql', '038_survey_rich_text_images.sql']);
+  assert.deepEqual(await migrate(), ['033_single_public_link_per_survey.sql', '034_consent_required_context.sql', '035_invitation_token_ciphertext.sql', '037_email_outbox.sql', '038_survey_rich_text_images.sql', '040_better_auth.sql', '041_auth_email_redaction.sql']);
   assert.equal(await indexExists('ux_public_links_one_active_survey'), true);
   const verify = new Client({ connectionString: databaseUrl });
   await verify.connect();
@@ -660,6 +663,49 @@ test('033: satu tautan aktif per survei dan tautan aktif lama menjadi alias supe
       (error: unknown) => typeof error === 'object' && error !== null && 'code' in error && error.code === '23505',
       'indeks parsial menolak tautan aktif kedua',
     );
+  } finally {
+    await verify.end();
+  }
+});
+
+test('041: email autentikasi lama berpindah kind dan body terminal bertoken diredaksi', async () => {
+  const { migrate, resetSchema } = await import('../migrate.ts');
+  await resetSchema();
+  await migrate({ to: '040' });
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    await client.query(`
+      INSERT INTO email_outbox (id, kind, recipient_email, subject, text_body, html_body, status, created_at, updated_at)
+      VALUES
+        ('em_auth_sent', 'generic', 'sent@example.org', 'Verifikasi email akun Svara', 'buka token=secret-sent', '<p>token=secret-sent</p>', 'sent', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z'),
+        ('em_auth_logged', 'generic', 'logged@example.org', 'Atur ulang kata sandi Svara', 'buka token=secret-logged', '<p>token=secret-logged</p>', 'logged', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z'),
+        ('em_auth_failed', 'generic', 'failed@example.org', 'Atur ulang kata sandi Svara', 'buka token=secret-failed', '<p>token=secret-failed</p>', 'failed', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z'),
+        ('em_auth_queued', 'generic', 'queued@example.org', 'Verifikasi email akun Svara', 'buka token=secret-queued', '<p>token=secret-queued</p>', 'queued', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z'),
+        ('em_generic_sent', 'generic', 'generic@example.org', 'Pemberitahuan umum', 'token=generic-yang-boleh-tersimpan', '<p>token=generic</p>', 'sent', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')
+    `);
+  } finally {
+    await client.end();
+  }
+
+  assert.deepEqual(await migrate(), ['041_auth_email_redaction.sql']);
+  const verify = new Client({ connectionString: databaseUrl });
+  await verify.connect();
+  try {
+    const rows = await verify.query<{ id: string; kind: string; text_body: string; html_body: string }>(
+      'SELECT id, kind, text_body, html_body FROM email_outbox ORDER BY id',
+    );
+    const byId = new Map(rows.rows.map((row) => [row.id, row]));
+    for (const id of ['em_auth_sent', 'em_auth_logged', 'em_auth_failed']) {
+      assert.equal(byId.get(id)?.kind, 'auth');
+      assert.equal(byId.get(id)?.text_body.includes('token='), false, `${id} tidak boleh menyimpan token setelah terminal`);
+      assert.equal(byId.get(id)?.html_body.includes('token='), false);
+      assert.match(byId.get(id)?.text_body ?? '', /dihapus setelah pemrosesan/);
+    }
+    assert.equal(byId.get('em_auth_queued')?.kind, 'auth');
+    assert.ok(byId.get('em_auth_queued')?.text_body.includes('token=secret-queued'), 'antrean queued harus mempertahankan isi agar bisa dikirim');
+    assert.equal(byId.get('em_generic_sent')?.kind, 'generic');
+    assert.ok(byId.get('em_generic_sent')?.text_body.includes('token=generic'), 'email non-auth tidak boleh ikut diredaksi');
   } finally {
     await verify.end();
   }

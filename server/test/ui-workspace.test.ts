@@ -1221,4 +1221,3 @@ test('RT-RENDER-01: renderer bersama meng-escape teks lama dan mempertahankan HT
   assert.match(hostile, /<strong>aman<\/strong>/);
   assert.doesNotMatch(hostile, /script|onclick|javascript:/);
 });
-

@@ -22,7 +22,9 @@ process.env.SEED_PASSWORD = 'SvaraDemo123!';
 
 const { app } = await import('../app.ts');
 const { seedDemoIfEmpty } = await import('../seed-data.ts');
-const { get, run } = await import('../db.ts');
+const { run } = await import('../db.ts');
+const { hashPassword } = await import('../security.ts');
+const { insertCredentialAccount } = await import('../account-store.ts');
 
 const ORG_TOKEN = 'orgvis-org-token-0123456789abcdefghijklmn';
 const SURVEY_TOKEN = 'orgvis-survey-token-0123456789abcdefghij';
@@ -91,15 +93,15 @@ before(async () => {
   await insertTokenScope(ORG_TOKEN, CONSUMER_ORG, { organizationId: 'org_smk' });
   await insertTokenScope(SURVEY_TOKEN, CONSUMER_SURVEY, { surveyId: 's_demo1' });
 
-  // org_perpus tidak punya org_admin pada seed; salin hash password seed agar login memakai kredensial uji yang sama.
-  const source = await get<{ password_hash: string }>('SELECT password_hash FROM accounts WHERE id = ?', 'u_orgadmin');
-  assert.ok(source);
-  await run(
-    `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id)
-     VALUES ('u_orgadmin_perpus', 'orgadmin.perpus@svara.local', 'Admin Perpustakaan', 'org_admin', 'active', ?, ?, 'org_perpus')`,
-    source.password_hash,
-    new Date().toISOString(),
-  );
+  // org_perpus tidak punya org_admin pada seed; kredensial uji ditulis di tabel Better Auth.
+  await insertCredentialAccount({
+    id: 'u_orgadmin_perpus',
+    email: 'orgadmin.perpus@svara.local',
+    displayName: 'Admin Perpustakaan',
+    role: 'org_admin',
+    organizationId: 'org_perpus',
+    passwordHash: await hashPassword('SvaraDemo123!'),
+  });
 
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');

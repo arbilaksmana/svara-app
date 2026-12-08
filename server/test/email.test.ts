@@ -142,10 +142,58 @@ test('enqueueEmail menyimpan antrean persisten dan worker mengirimnya sekali', a
   assert.deepEqual([done?.status, done?.attempts, Boolean(done?.sent_at)], ['sent', 1, true]);
 });
 
+test('email auth mengirim tautan lengkap tetapi body diredaksi setelah sent atau gagal permanen', async () => {
+  const token = 'token-auth-rahasia-1234567890';
+  const url = `http://127.0.0.1:3000/api/auth/verify-email?token=${token}&callbackURL=%2F`;
+  const sentId = await enqueueEmail({
+    kind: 'auth',
+    recipientEmail: 'auth-success@example.org',
+    subject: 'Verifikasi email akun Svara',
+    text: `Buka tautan verifikasi: ${url}`,
+    html: `<p><a href="${url}">Verifikasi email</a></p>`,
+  });
+  const sent: EmailMessage[] = [];
+  const success = await processEmailOutbox({ sender: fakeSender((mail) => { sent.push(mail); }), batchSize: 1 });
+  assert.equal(success.sent, 1);
+  assert.ok(sent[0]?.text.includes(token), 'sender tetap menerima tautan lengkap');
+  const sentRow = await get<{ status: string; kind: string; text_body: string; html_body: string }>(
+    'SELECT status, kind, text_body, html_body FROM email_outbox WHERE id = ?',
+    sentId,
+  );
+  assert.deepEqual([sentRow?.status, sentRow?.kind], ['sent', 'auth']);
+  assert.equal(sentRow?.text_body.includes(token), false, 'text_body terkirim tidak boleh menyimpan token');
+  assert.equal(sentRow?.html_body.includes(token), false, 'html_body terkirim tidak boleh menyimpan token');
+  assert.match(sentRow?.text_body ?? '', /dihapus setelah pemrosesan/);
+
+  const failedId = await enqueueEmail({
+    kind: 'auth',
+    recipientEmail: 'auth-failed@example.org',
+    subject: 'Atur ulang kata sandi Svara',
+    text: `Buka tautan atur ulang: ${url}`,
+    html: `<p><a href="${url}">Atur ulang</a></p>`,
+    maxAttempts: 1,
+  });
+  const failed = await processEmailOutbox({ sender: fakeSender(() => { throw new Error('SMTP down'); }), batchSize: 1 });
+  assert.equal(failed.failed, 1);
+  const failedRow = await get<{ status: string; text_body: string; html_body: string }>(
+    'SELECT status, text_body, html_body FROM email_outbox WHERE id = ?',
+    failedId,
+  );
+  assert.equal(failedRow?.status, 'failed');
+  assert.equal(failedRow?.text_body.includes(token), false, 'text_body gagal permanen tidak boleh menyimpan token');
+  assert.equal(failedRow?.html_body.includes(token), false, 'html_body gagal permanen tidak boleh menyimpan token');
+  const withToken = await get<{ count: number }>(
+    "SELECT count(*)::int AS count FROM email_outbox WHERE kind = 'auth' AND (text_body LIKE '%token=%' OR html_body LIKE '%token=%')",
+  );
+  assert.equal(withToken?.count, 0, 'tidak ada body email auth terminal/queued yang diproses menyimpan token=');
+});
+
 test('batas harian menunda antrean berikutnya ke hari UTC berikutnya tanpa menghilangkannya', async () => {
   const first = await enqueueEmail({ recipientEmail: 'kuota1@example.org', subject: 'Kuota 1', text: 'Satu', html: '<p>Satu</p>' });
   const second = await enqueueEmail({ recipientEmail: 'kuota2@example.org', subject: 'Kuota 2', text: 'Dua', html: '<p>Dua</p>' });
+
   const now = new Date('2099-12-08T10:00:00.000Z');
+
   const outcome = await processEmailOutbox({ sender: fakeSender(() => {}), now, dailyLimit: 1, batchSize: 10 });
   assert.equal(outcome.sent, 1);
   assert.equal(outcome.deferred, 1);
@@ -158,7 +206,9 @@ test('batas harian menunda antrean berikutnya ke hari UTC berikutnya tanpa mengh
   const deferred = rows.find((row) => row.status === 'queued');
   assert.equal(deferred?.status, 'queued');
   assert.equal(deferred?.attempts, 0);
+
   assert.ok(deferred?.next_attempt_at?.startsWith('2099-12-09T00:00:00'), `ditunda ke hari berikutnya: ${deferred?.next_attempt_at}`);
+
 });
 
 test('retry memakai backoff, membersihkan galat setelah berhasil, dan tidak membocorkan rahasia SMTP', async () => {

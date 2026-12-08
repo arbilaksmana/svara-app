@@ -1,5 +1,6 @@
 import { get, nowIso, run, withTx } from './db.ts';
 import { hashPassword, sha256 } from './security.ts';
+import { insertCredentialAccount } from './account-store.ts';
 import { demoSeedEnabled } from './seed-policy.ts';
 import { encryptLinkToken } from './link-token-crypto.ts';
 
@@ -70,17 +71,15 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
       ['u_nonaktif', 'suspended@svara.local', 'Bayu Setiawan', 'creator', 'suspended', SEED_PASSWORD, null],
     ];
     for (const [id, email, name, role, status, password, organizationId] of accounts) {
-      await run(
-        'INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      await insertCredentialAccount({
         id,
         email,
-        name,
-        role,
-        status,
-        await hashPassword(password),
-        createdAt,
+        displayName: name,
+        role: role as 'super_admin' | 'org_admin' | 'creator',
+        status: status as 'active' | 'suspended',
         organizationId,
-      );
+        passwordHash: await hashPassword(password),
+      });
     }
 
     await run(

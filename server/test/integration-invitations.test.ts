@@ -87,6 +87,18 @@ function createInvitation(surveyId: string, body: Record<string, unknown>): Prom
   return request(`/integration/v1/surveys/${surveyId}/invitations`, { method: 'POST', body, csrfHeader: false });
 }
 
+async function managerCookie(): Promise<string> {
+  const result = await request('/auth/login', {
+    method: 'POST',
+    auth: null,
+    body: { email: 'creator.a@svara.local', password: process.env.SEED_PASSWORD },
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.json));
+  const cookie = result.headers.getSetCookie().find((value) => value.startsWith('svara_session='));
+  assert.ok(cookie, 'cookie sesi Better Auth tidak ada');
+  return cookie.split(';')[0]!;
+}
+
 /** Bentuk respons diperiksa di perbatasan HTTP sebelum field-nya dipakai. */
 function invitationData(raw: unknown): InvitationData {
   assert.ok(raw && typeof raw === 'object');
@@ -318,19 +330,11 @@ test('POST layanan menolak permintaan tanpa kredensial atau dengan bearer salah'
 });
 
 test('POST pengelola tetap menolak tanpa header x-svara-client (403 csrf_header_required)', async () => {
-  const sessionToken = 'sesi-csrf-manager-m13';
-  const now = new Date();
-  await run(
-    'INSERT INTO sessions (token_hash, account_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
-    tokenHash(sessionToken),
-    'u_creator_a',
-    now.toISOString(),
-    new Date(now.getTime() + 3_600_000).toISOString(),
-  );
+  const cookie = await managerCookie();
   const blocked = await request('/surveys/s_demo1/invitations', {
     method: 'POST',
     auth: null,
-    cookie: `svara_session=${sessionToken}`,
+    cookie,
     csrfHeader: false,
     body: { label: 'Regresi CSRF pengelola' },
   });
@@ -743,16 +747,7 @@ test('undangan layanan menyimpan ciphertext dan reissue mengosongkan ciphertext 
 });
 
 test('reissue pengelola menangani undangan lama tanpa ciphertext tanpa mengarang token lama', async () => {
-  const sessionToken = 'sesi-reissue-manager-m13';
-  const now = new Date();
-  await run(
-    'INSERT INTO sessions (token_hash, account_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
-    tokenHash(sessionToken),
-    'u_creator_a',
-    now.toISOString(),
-    new Date(now.getTime() + 3_600_000).toISOString(),
-  );
-  const cookie = `svara_session=${sessionToken}`;
+  const cookie = await managerCookie();
   const created = await request('/surveys/s_demo1/invitations', {
     method: 'POST',
     auth: null,

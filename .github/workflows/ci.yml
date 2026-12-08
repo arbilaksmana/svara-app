@@ -159,6 +159,7 @@ jobs:
             -e HOST=0.0.0.0 \
             -e DATABASE_URL=postgres://svara:svara_ci_password@127.0.0.1:5432/svara_smoke \
             -e APP_ORIGIN=http://127.0.0.1:3000 \
+            -e BETTER_AUTH_SECRET="$(openssl rand -base64 32)" \
             svara-api-ci
           ok=0
           for i in $(seq 1 30); do

@@ -7,6 +7,7 @@ import { ORGANIZATION_TYPE_SET, ORGANIZATION_TYPES } from '../organization-types
 import { noticeVersionForNewOrganization, provisionNoticesForNewOrganization } from '../notice-provisioning.ts';
 import type { AuthedRequest } from '../security.ts';
 import { hashPassword, passwordPolicyError, redactAuditRow, requireRole, revokeSessionsOnStatusChange } from '../security.ts';
+import { insertCredentialAccount } from '../account-store.ts';
 import { integrationEventsPage, normalizeIntegrationEvent, type IntegrationEventRecord } from '../integration-events-page.ts';
 import { statsChartSql, statsRange } from '../stats-chart.ts';
 import {
@@ -44,7 +45,7 @@ interface GrantInput {
 }
 
 /**
- * BR-06: `expires_at` masa lalu ditolak — super admin yang ingin mencabut grant menghapus barisnya.
+ * BR-06: `expires_at` masa lalu ditolak â€” super admin yang ingin mencabut grant menghapus barisnya.
  * Nilai tak-terurai atau tanpa zona waktu ditolak agar kedaluwarsa tidak ambigu antar zona.
  */
 function grantExpiry(raw: unknown, allowPast = false): string | null {
@@ -418,17 +419,14 @@ adminRouter.post('/admin/organizations', async (req: AuthedRequest, res: Respons
         noticeVersion,
         createdAt,
       );
-      await run(
-        `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at,
-                               consent_version, consent_accepted_at, organization_id)
-         VALUES (?, ?, ?, 'org_admin', 'active', ?, ?, NULL, NULL, ?)`,
-        accountId,
-        adminEmail,
-        adminName,
-        await hashPassword(adminPassword),
-        createdAt,
+      await insertCredentialAccount({
+        id: accountId,
+        email: adminEmail,
+        displayName: adminName,
+        role: 'org_admin',
         organizationId,
-      );
+        passwordHash: await hashPassword(adminPassword),
+      });
       // Tanpa notice, survei publik organisasi baru gagal notice_version_unavailable; provisioning
       // berjalan dalam transaksi yang sama agar organisasi tanpa notice tidak pernah terlihat.
       return provisionNoticesForNewOrganization(organizationId, noticeVersion, noticeProfile);
@@ -690,7 +688,7 @@ async function replaceGrants(accountId: string, grants: GrantInput[], grantedBy:
  * `grantedBy` adalah super admin pemanggil: pemberi grant tidak dapat dipalsukan lewat payload.
  * `storedFor` memetakan survey_id ke baris grant yang tersimpan. Replace semantics menulis ulang
  * seluruh baris, jadi baris yang dikirim identik dengan yang tersimpan mewarisi purpose NULL
- * warisan (pra-migrasi 021) dan granted_by aslinya — data lama tidak mengunci akun dan provenance
+ * warisan (pra-migrasi 021) dan granted_by aslinya â€” data lama tidak mengunci akun dan provenance
  * tidak tertimpa setiap kali izin akun disentuh. `survey_id` NULL hanya diterima bila memang sudah
  * tersimpan: grant tanpa survei tidak memberi akses apa pun, jadi baris baru semacam itu ditolak.
  */

@@ -1,32 +1,15 @@
-import { createHash, randomBytes, scrypt, timingSafeEqual, type BinaryLike } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
-import { promisify } from 'node:util';
 import type { NextFunction, Request, Response } from 'express';
-import { all, get, nowIso, run } from './db.ts';
+import { auth } from './auth.ts';
+import { all, run } from './db.ts';
+import { hashPassword, passwordPolicyError, verifyPassword, PASSWORD_MAX_LENGTH } from './password.ts';
 import { productionWithoutHttpsWarning as httpsWarningFor, secureCookieEnabled } from './security-headers.ts';
+import { sessionCookieName } from './session-cookie-name.ts';
 
-/** Nama cookie dibatasi karakter token sederhana agar aman dipakai di header dan mudah dikenali operator. */
-const SESSION_COOKIE_NAME_PATTERN = /^[A-Za-z0-9_-]{1,64}$/u;
-
-/**
- * Nama cookie sesi. Default tetap `svara_session`; instance lokal paralel wajib memakai nama unik
- * karena browser tidak memisahkan cookie berdasarkan port.
- */
-export function sessionCookieName(env: { SESSION_COOKIE_NAME?: string | undefined } = process.env): string {
-  const value = env.SESSION_COOKIE_NAME?.trim();
-  if (!value) return 'svara_session';
-  if (!SESSION_COOKIE_NAME_PATTERN.test(value)) {
-    throw new Error('SESSION_COOKIE_NAME hanya boleh berisi 1-64 karakter huruf ASCII, angka, garis bawah, atau strip.');
-  }
-  return value;
-}
+export { hashPassword, passwordPolicyError, verifyPassword, PASSWORD_MAX_LENGTH, sessionCookieName };
 
 export const SESSION_COOKIE = sessionCookieName();
-const SESSION_HOURS = (() => {
-  const value = Number(process.env.SESSION_TTL_HOURS ?? 8);
-  return Number.isFinite(value) && value >= 1 && value <= 168 ? value : 8;
-})();
-const SESSION_MS = SESSION_HOURS * 60 * 60 * 1000;
 
 export interface AccountRow {
   id: string;
@@ -40,45 +23,12 @@ export interface AccountRow {
 export interface AuthedRequest extends Request<Record<string, string>> {
   account?: AccountRow;
   actorId?: string;
+  /** Token sesi Better Auth mentah (tanpa tanda tangan cookie) untuk operasi yang harus mengecualikan sesi aktif. */
+  authSessionToken?: string;
 }
 
 export function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
-}
-
-/**
- * scrypt async berjalan di threadpool libuv sehingga hashing tidak memblokir event loop.
- * Parameter bawaan dan format `scrypt$<salt>$<hash>` sama dengan versi sinkron lama.
- */
-const scryptAsync = promisify(scrypt) as (password: BinaryLike, salt: BinaryLike, keylen: number) => Promise<Buffer>;
-
-export async function hashPassword(password: string): Promise<string> {
-  const salt = randomBytes(16).toString('hex');
-  const hash = (await scryptAsync(password, salt, 64)).toString('hex');
-  return `scrypt$${salt}$${hash}`;
-}
-
-export async function verifyPassword(password: string, stored: string): Promise<boolean> {
-  const [scheme, salt, hash] = stored.split('$');
-  if (scheme !== 'scrypt' || !salt || !hash) return false;
-  const candidate = await scryptAsync(password, salt, 64);
-  const expected = Buffer.from(hash, 'hex');
-  return candidate.length === expected.length && timingSafeEqual(candidate, expected);
-}
-
-/** Batas atas panjang sandi; login menolak sandi lebih panjang sebelum hashing. */
-export const PASSWORD_MAX_LENGTH = 256;
-
-/** Aturan sandi akun baru dan bootstrap; pesan dipakai langsung oleh API/UI. */
-export function passwordPolicyError(password: string): string | null {
-  if (password.length < 12 || password.length > PASSWORD_MAX_LENGTH) {
-    return 'Kata sandi harus 12-256 karakter.';
-  }
-  const classes = [/[a-z]/, /[A-Z]/, /[0-9]/, /[^A-Za-z0-9]/].filter((pattern) => pattern.test(password)).length;
-  if (classes < 3) {
-    return 'Kata sandi harus memakai minimal 3 dari: huruf kecil, huruf besar, angka, simbol.';
-  }
-  return null;
 }
 
 export function parseCookies(header: string | undefined): Record<string, string> {
@@ -91,7 +41,6 @@ export function parseCookies(header: string | undefined): Record<string, string>
     try {
       value = decodeURIComponent(part.slice(index + 1).trim());
     } catch {
-      // Percent-encoding rusak (URIError): abaikan cookie ini seolah tidak dikirim.
       continue;
     }
     out[part.slice(0, index).trim()] = value;
@@ -106,11 +55,6 @@ const INVITATION_TOKEN = /^[A-Za-z0-9_-]{24}$/u;
 /** `newId('inv')`: ID undangan adalah referensi, bukan kredensial. */
 const INVITATION_ID = /^inv_[0-9a-f]{16}$/u;
 
-/**
- * SEC-10: token pada path `/s/:token` ditukar menjadi hash sebelum lookup, dan SQL hanya membandingkan
- * `token_hash`. Bentuk nilai menentukan pembacaan: token bertaut hash, atau ID undangan hasil penukaran
- * kode (SEC-09) yang bukan kredensial. Nilai lain tidak pernah menyentuh basis data.
- */
 export function publicTokenShape(token: string): 'link' | 'invitation' | 'invitation_id' | null {
   if (LINK_TOKEN.test(token)) return 'link';
   if (INVITATION_TOKEN.test(token)) return 'invitation';
@@ -118,39 +62,20 @@ export function publicTokenShape(token: string): 'link' | 'invitation' | 'invita
   return null;
 }
 
-export async function createSession(accountId: string): Promise<{ token: string; expiresAt: string }> {
-  const token = randomBytes(32).toString('base64url');
-  const expiresAt = new Date(Date.now() + SESSION_MS).toISOString();
-  await run(
-    'INSERT INTO sessions (token_hash, account_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
-    sha256(token),
-    accountId,
-    nowIso(),
-    expiresAt,
-  );
-  return { token, expiresAt };
-}
-
-export async function destroySession(token: string): Promise<void> {
-  await run('DELETE FROM sessions WHERE token_hash = ?', sha256(token));
-}
-
 /**
- * Perubahan status akun selain aktif→aktif menghapus semua sesinya: saat ditangguhkan, dan saat
- * diaktifkan kembali agar sesi yang tersisa dari sebelum aturan ini tidak hidup lagi.
+ * Perubahan status akun selain aktifâ†’aktif mencabut semua sesi Better Auth akun itu.
  * Panggil di transaksi yang sama dengan UPDATE status.
  */
 export async function revokeSessionsOnStatusChange(accountId: string, previous: string, next: string): Promise<void> {
   if (previous === 'active' && next === 'active') return;
-  await run('DELETE FROM sessions WHERE account_id = ?', accountId);
+  await run('DELETE FROM session WHERE user_id = ?', accountId);
 }
 
-/**
- * `COOKIE_SECURE=1` selalu memberi `Secure`. Tanpanya: HTTPS terpercaya (`req.secure`, membaca
- * X-Forwarded-Proto hanya dari proxy yang dipercaya lewat TRUST_PROXY) atau produksi yang seluruh
- * APP_ORIGIN-nya https. `COOKIE_SECURE=0` mematikan paksaan default produksi itu.
- * Dipakai cookie sesi dan cookie responden.
- */
+/** Mencabut seluruh sesi Better Auth milik akun, misalnya saat status berubah atau admin menonaktifkan akun. */
+export async function revokeBetterAuthSessions(accountId: string): Promise<void> {
+  await run('DELETE FROM session WHERE user_id = ?', accountId);
+}
+
 export function secureCookie(req: Request): boolean {
   return secureCookieEnabled(process.env, req.secure);
 }
@@ -160,48 +85,44 @@ export function productionWithoutHttpsWarning(): string | null {
   return httpsWarningFor(process.env);
 }
 
-export function sessionCookie(token: string, secure: boolean): string {
-  const attrs = [
-    `${SESSION_COOKIE}=${encodeURIComponent(token)}`,
-    'Path=/',
-    'HttpOnly',
-    'SameSite=Lax',
-    `Max-Age=${Math.floor(SESSION_MS / 1000)}`,
-  ];
-  if (secure) attrs.push('Secure');
-  return attrs.join('; ');
+function requestHeadersForAuth(req: AuthedRequest): Headers {
+  const headers = new Headers();
+  if (req.headers.cookie) headers.set('cookie', req.headers.cookie);
+  if (req.headers['user-agent']) headers.set('user-agent', req.headers['user-agent']);
+  headers.set('x-forwarded-for', clientIp(req));
+  return headers;
 }
 
-export function clearSessionCookie(): string {
-  return `${SESSION_COOKIE}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`;
-}
-
-/** Pasang akun aktif dari cookie sesi; token mentah tidak pernah disimpan di basis data. */
+/** Pasang akun aktif dari cookie sesi Better Auth; token mentah tidak pernah disimpan apa adanya di kode Svara. */
 export async function attachSession(req: AuthedRequest, _res: Response, next: NextFunction): Promise<void> {
-  const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
-  if (!token) return next();
-  const row = await get<AccountRow & { expires_at: string }>(
-    `SELECT a.id, a.email, a.display_name, a.role, a.status, a.organization_id, s.expires_at
-       FROM sessions s JOIN accounts a ON a.id = s.account_id
-      WHERE s.token_hash = ?`,
-    sha256(token),
-  );
-  if (!row) return next();
-  if (new Date(row.expires_at).getTime() < Date.now()) {
-    await destroySession(token);
-    return next();
+  try {
+    if (!req.headers.cookie) return next();
+    const result = await auth.api.getSession({ headers: requestHeadersForAuth(req) });
+    if (!result?.user || !result.session) return next();
+    const user = result.user as typeof result.user & {
+      display_name?: string;
+      role?: AccountRow['role'];
+      status?: AccountRow['status'];
+      organization_id?: string | null;
+    };
+    const role = user.role;
+    const status = user.status;
+    if (role !== 'super_admin' && role !== 'org_admin' && role !== 'creator') return next();
+    if (status !== 'active') return next();
+    req.account = {
+      id: user.id,
+      email: user.email,
+      display_name: user.name,
+      role,
+      status,
+      organization_id: user.organization_id ?? null,
+    };
+    req.actorId = user.id;
+    req.authSessionToken = result.session.token;
+    next();
+  } catch (error) {
+    next(error);
   }
-  if (row.status !== 'active') return next();
-  req.account = {
-    id: row.id,
-    email: row.email,
-    display_name: row.display_name,
-    role: row.role,
-    status: row.status,
-    organization_id: row.organization_id,
-  };
-  req.actorId = row.id;
-  next();
 }
 
 export function requireAuth(req: AuthedRequest, res: Response, next: NextFunction): void {

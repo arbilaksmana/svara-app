@@ -10,6 +10,7 @@ const { app } = await import('../app.ts');
 const { run } = await import('../db.ts');
 const { seedDemoIfEmpty } = await import('../seed-data.ts');
 const { hashPassword } = await import('../security.ts');
+const { insertCredentialAccount } = await import('../account-store.ts');
 
 /*
  * Seed: s_demo1, s_demo2, s_demo4 milik org_smk; s_demo3 draf tanpa versi milik org_perpus.
@@ -196,11 +197,14 @@ test('statistik organisasi: data organisasi lain tidak ikut terhitung', async ()
 
   // Tambah data org_perpus: dua respons baru, anggota baru, dan bukti wali self_attested.
   await insertResponse('r_foreign_extra', 's_demo3', 'v_demo3_1', wibDaysAgo(0, 10, 0));
-  await run(
-    `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id)
-     VALUES ('u_perpus_extra', 'perpus.extra@svara.local', 'Anggota Perpus', 'creator', 'active', ?, '2026-11-20T01:00:00Z', 'org_perpus')`,
-    await hashPassword('SvaraDemo123!'),
-  );
+  await insertCredentialAccount({
+    id: 'u_perpus_extra',
+    email: 'perpus.extra@svara.local',
+    displayName: 'Anggota Perpus',
+    role: 'creator',
+    organizationId: 'org_perpus',
+    passwordHash: await hashPassword('SvaraDemo123!'),
+  });
   await run(
     `INSERT INTO consent_records (id, survey_id, version_id, notice_version, basis, status, recorded_at, respondent_click, guardian_evidence_status, guardian_evidence_ref)
      VALUES ('c_perpus_extra', 's_demo3', 'v_demo3_1', '1.0', 'Persetujuan diri', 'granted', '2026-11-20T01:00:00Z', 1, 'self_attested', NULL)`,
@@ -254,11 +258,14 @@ test('statistik organisasi: peran di luar org_admin ditolak', async () => {
   const anonymous = await fetch(`${base}/org/stats`, { headers: { 'X-Svara-Client': 'web' } });
   assert.equal(anonymous.status, 401);
   // org_admin tanpa organisasi tetap ditolak: lingkup tidak bisa ditentukan.
-  await run(
-    `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id)
-     VALUES ('u_orgadmin_bebas', 'orgadmin.bebas@svara.local', 'Admin Bebas', 'org_admin', 'active', ?, '2026-11-20T01:00:00Z', NULL)`,
-    await hashPassword('SvaraDemo123!'),
-  );
+  await insertCredentialAccount({
+    id: 'u_orgadmin_bebas',
+    email: 'orgadmin.bebas@svara.local',
+    displayName: 'Admin Bebas',
+    role: 'org_admin',
+    organizationId: null,
+    passwordHash: await hashPassword('SvaraDemo123!'),
+  });
   const orgless = await stats(await login('orgadmin.bebas@svara.local'));
   assert.equal(orgless.status, 403);
 });

@@ -8,6 +8,8 @@ import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
 import { app } from '../app.ts';
 import { get, run } from '../db.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
+import { hashPassword } from '../security.ts';
+import { insertCredentialAccount } from '../account-store.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
@@ -126,14 +128,14 @@ before(async () => {
   await insertScope(TOKEN_ORG, 'modul-13-discovery-org', { organizationId: 'org_smk' });
   await insertScope(TOKEN_SURVEY, 'modul-13-discovery-survey', { surveyId: 's_demo1' });
   await insertScope(TOKEN_OUTSIDE, 'modul-13-discovery-outside', { organizationId: 'org_perpus' });
-  const source = await get<{ password_hash: string }>('SELECT password_hash FROM accounts WHERE id = ?', 'u_orgadmin');
-  assert.ok(source);
-  await run(
-    `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id)
-     VALUES ('u_orgadmin_perpus', 'orgadmin.perpus@svara.local', 'Admin Perpustakaan', 'org_admin', 'active', ?, ?, 'org_perpus')`,
-    source.password_hash,
-    new Date().toISOString(),
-  );
+  await insertCredentialAccount({
+    id: 'u_orgadmin_perpus',
+    email: 'orgadmin.perpus@svara.local',
+    displayName: 'Admin Perpustakaan',
+    role: 'org_admin',
+    organizationId: 'org_perpus',
+    passwordHash: await hashPassword('SvaraDemo123!'),
+  });
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
   const address = server.address();

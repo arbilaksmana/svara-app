@@ -23,11 +23,11 @@ const router = {
   prefetch: unexpectedNavigation, bfcacheId: 'test',
 };
 
-function render(node: ReactNode, pathname = '/'): string {
+function render(node: ReactNode, pathname = '/', search = ''): string {
   return renderToStaticMarkup(
     createElement(AppRouterContext.Provider, { value: router },
       createElement(PathnameContext.Provider, { value: pathname },
-        createElement(SearchParamsContext.Provider, { value: new URLSearchParams() },
+        createElement(SearchParamsContext.Provider, { value: new URLSearchParams(search) },
           createElement(ToastProvider, null, node)))),
   );
 }
@@ -321,4 +321,22 @@ test('AUDIT-04/09: judul alert tidak dipotong dan tombol tutup memakai bahasa In
     assert.match(source, /sr-only">Tutup</);
     assert.doesNotMatch(source, /sr-only">Close</);
   }
+});
+
+
+test('AUTH-UX-01: halaman masuk menampilkan sukses verifikasi dan galat token dengan aksi kirim ulang', () => {
+  const success = render(createElement(LoginPage), '/auth/login', 'verified=1');
+  assert.match(success, /role="status"[^>]*>Email terverifikasi\. Silakan masuk\.</u);
+  const invalid = render(createElement(LoginPage), '/auth/login', 'verified=1&error=INVALID_TOKEN');
+  assert.match(invalid, /Tautan verifikasi tidak berlaku/);
+  assert.match(invalid, /kedaluwarsa atau tidak valid/);
+  assert.match(invalid, /Kirim ulang verifikasi email/);
+  assert.match(invalid, /href="\/auth\/resend-verification"/);
+});
+
+test('AUTH-GOOGLE-01: SSR login/daftar menyembunyikan tombol Google sampai status server menyatakan aktif', () => {
+  const login = render(createElement(LoginPage), '/auth/login');
+  const register = render(createElement(RegisterPage), '/auth/register');
+  assert.doesNotMatch(login, /Masuk dengan Google/);
+  assert.doesNotMatch(register, /Daftar dengan Google/);
 });

@@ -3,7 +3,6 @@
 import { useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
 import { BrandMark } from '../components/Brand';
 import { Shell } from '../components/Shell';
 import {
@@ -18,12 +17,12 @@ import {
 import { useScreenState } from '../lib/state';
 import { useToast } from '../components/Toast';
 import { register } from '../lib/store';
-import { ApiError } from '../lib/api';
+import { ApiError, beginGoogleSignIn } from '../lib/api';
 import { ROUTES } from '../lib/routes';
+import { useGoogleSignInEnabled } from '../lib/auth-config';
 
 export function RegisterPage() {
   const { state } = useScreenState('register');
-  const router = useRouter();
   const notify = useToast();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -35,7 +34,9 @@ export function RegisterPage() {
   const [submitted, setSubmitted] = useState(state === 'validation');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [registeredEmail, setRegisteredEmail] = useState<string | null>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
+  const googleSignInEnabled = useGoogleSignInEnabled();
 
   const messages = {
     name: name.trim().length < 2 ? 'Nama minimal 2 karakter.' : undefined,
@@ -79,6 +80,12 @@ export function RegisterPage() {
                 </Banner>
               )}
 
+              {registeredEmail && (
+                <Banner tone="success" title="Periksa email Anda">
+                  Akun dibuat untuk {registeredEmail}. Buka tautan verifikasi di email sebelum masuk. Tautan memiliki batas waktu.
+                </Banner>
+              )}
+
               <form
                 className="flex flex-col gap-4"
                 noValidate
@@ -102,8 +109,8 @@ export function RegisterPage() {
                     invite_code: inviteCode.trim() || undefined,
                   })
                     .then(() => {
-                      notify('Akun dibuat. Selamat datang di Svara.');
-                      router.push(ROUTES.creator);
+                      setRegisteredEmail(email.trim().toLowerCase());
+                      notify('Akun dibuat. Periksa email untuk verifikasi.');
                     })
                     .catch((cause: unknown) => {
                       setError(
@@ -217,6 +224,11 @@ export function RegisterPage() {
                 <Button type="submit" block loading={busy} disabled={busy || state === 'loading'}>
                   Buat akun
                 </Button>
+                {googleSignInEnabled && (
+                  <Button type="button" variant="secondary" block disabled={busy} onClick={() => void beginGoogleSignIn()}>
+                    Daftar dengan Google
+                  </Button>
+                )}
               </form>
 
               <p className="text-center text-body-sm text-ink-muted">

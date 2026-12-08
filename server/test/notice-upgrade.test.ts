@@ -12,6 +12,7 @@ import { app } from '../app.ts';
 import { migrate, resetSchema } from '../migrate.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
 import { hashPassword } from '../security.ts';
+import { insertCredentialAccount } from '../account-store.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
@@ -453,11 +454,13 @@ const NOTICE_TEXT_COLUMNS = [
 
 test('instalasi tanpa seed sebelum bootstrap: galat onboarding menyebut organisasi dan notice platform, bukan survei', async () => {
   await resetTestDatabase();
-  await sql(
-    `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at)
-     VALUES ('u_root', 'root@yayasan.example.org', 'Root', 'super_admin', 'active', $1, '2026-11-22T00:00:00.000Z')`,
-    [await hashPassword(PASSWORD)],
-  );
+  await insertCredentialAccount({
+    id: 'u_root',
+    email: 'root@yayasan.example.org',
+    displayName: 'Root',
+    role: 'super_admin',
+    passwordHash: await hashPassword(PASSWORD),
+  });
   const admin = await login('root@yayasan.example.org');
   const body = uiOrganizationInput('Yayasan Tanpa Profil', 'admin.tanpa.profil@example.org');
   const response = await request('/admin/organizations', 'POST', body, { Cookie: admin });
