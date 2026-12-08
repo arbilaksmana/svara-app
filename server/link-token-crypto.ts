@@ -3,7 +3,8 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
 /**
  * Token tautan umum disimpan terenkripsi (AES-256-GCM) agar pengelola survei bisa melihat tautannya
  * lagi tanpa menerbitkan ulang. Pencocokan `/s/:token` tetap memakai `token_hash`; ciphertext hanya
- * dibuka untuk payload pengelola. Undangan individual memakai jalur yang sama atas keputusan owner.
+ * dibuka untuk payload pengelola, pengiriman email undangan, dan penukaran kode undangan yang sah.
+ * ID undangan tidak pernah menjadi fallback publik. Undangan individual memakai jalur yang sama atas keputusan owner.
  *
  * Kunci: `PUBLIC_LINK_TOKEN_KEY` (32 byte, base64). Tanpa kunci di produksi, ciphertext tidak ditulis
  * dan tautan kembali hanya tampil sekali saat diterbitkan. Di luar produksi dipakai kunci pengembangan.

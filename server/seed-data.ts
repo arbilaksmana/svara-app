@@ -412,7 +412,8 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
     ];
     // SEC-10: hash dipakai untuk pencocokan; ciphertext hanya untuk undangan aktif. Token seed berbentuk sama dengan token yang diterbitkan
     // aplikasi (base64url 24 karakter untuk undangan, `pl_` + 16 untuk tautan umum) agar `/s/:token`
-    // menerimanya; nilainya konstanta demo yang ditulis di kode seed, bukan salinan dari basis data.
+    // menerimanya. ID `inv_...` pada seed hanya referensi internal/demo UI, bukan jalur publik; nilai token
+    // adalah konstanta demo yang ditulis di kode seed, bukan salinan dari basis data.
     for (const [id, assignment, survey, version, token, code, status, expires, used, revoked] of invitations) {
       await run(
         `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, token_ciphertext, status, expires_at, used_at, revoked_at, created_at)

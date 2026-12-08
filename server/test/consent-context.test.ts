@@ -14,8 +14,8 @@ const { seedDemoIfEmpty } = await import('../seed-data.ts');
 
 const PUBLIC_LINK = 'pl_demoTautanUmum1A';
 const INVITATION = 'undanganDemo01AAAAAAAAAA';
-const OTHER_INVITATION = 'undanganKonteks01AAAAAAAA';
-/** ID undangan konteks lain: referensi yang dapat dibuka pembaca publik (SEC-09), bukan token. */
+const OTHER_INVITATION = 'undanganKonteks01AAAAAAA';
+/** ID internal undangan konteks lain; jalur publiknya tetap token panjang `OTHER_INVITATION`. */
 const OTHER_INVITATION_ID = 'inv_0a1b2c3d4e5f6071';
 let server: Server | undefined;
 let base: string;
@@ -33,8 +33,8 @@ before(async () => {
      SELECT 'a_sec08', survey_id, version_id, 'Uji konteks', 'sec08' FROM invitations WHERE token_hash = ?`,
     sha256Hex(INVITATION),
   );
-  // SEC-09: token yang benar-benar dapat dibuka adalah ID undangan berbentuk `newId`; baris ini yang
-  // dipakai sebagai konteks "lain" pada uji pemisahan konteks.
+  // Baris ini menjadi konteks undangan "lain" pada uji pemisahan konteks. Klien memakai token
+  // panjangnya; ID hanya referensi internal di basis data.
   await run(
     `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, status, expires_at, created_at)
      SELECT ?, id, survey_id, version_id, 'UND-SEC08', ?, 'active', ?, ? FROM assignments WHERE id = 'a_sec08'`,
@@ -117,7 +117,7 @@ test('SEC-08/BF-02: consent hanya membuka formulir dan pengiriman pada konteks p
   const otherContexts = [
     { token: INVITATION, id: consent.id, cookie: consent.cookie },
     { token: PUBLIC_LINK, id: invitationConsent.id, cookie: consent.cookie },
-    { token: OTHER_INVITATION_ID, id: invitationConsent.id, cookie: consent.cookie },
+    { token: OTHER_INVITATION, id: invitationConsent.id, cookie: consent.cookie },
     { token: INVITATION, id: consent.id, cookie: otherSession.cookie },
   ];
   for (const [index, { token, id, cookie }] of otherContexts.entries()) {

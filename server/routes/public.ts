@@ -27,6 +27,7 @@ import { createDataRequest, normalizeTrackingCode, trackingCodeHash, validTracki
 import { enqueueResponseNotification } from '../email-events.ts';
 import { imagesForVersion, publicImageShape, type SurveyImageRow } from '../survey-images.ts';
 import { objectStorage, pipeStoredObject } from '../storage.ts';
+import { decryptLinkToken } from '../link-token-crypto.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
@@ -379,11 +380,10 @@ function invitationExpired(expiresAt: string | null): boolean {
 }
 
 // SEC-10: path token tidak pernah dibandingkan dengan kolom token; hanya hash yang dicari. ID undangan
-// hasil penukaran kode (SEC-09) adalah referensi, bukan kredensial, dan dibaca lewat kuncinya.
+// adalah referensi internal, bukan kredensial publik: bentuk `inv_...` sengaja jatuh ke 404 generik
+// yang sama dengan token tak dikenal alih-alih dibaca lewat primary key.
 async function invitationForToken(token: string): Promise<InvitationRow | undefined> {
-  const shape = publicTokenShape(token);
-  if (shape === 'invitation_id') return get<InvitationRow>('SELECT * FROM invitations WHERE id = ?', token);
-  if (shape !== 'invitation') return undefined;
+  if (publicTokenShape(token) !== 'invitation') return undefined;
   return get<InvitationRow>('SELECT * FROM invitations WHERE token_hash = ?', sha256Hex(token));
 }
 
@@ -988,8 +988,8 @@ publicRouter.post('/public/invitations/resolve', async (req: AuthedRequest, res:
     }
     const code = asString(req.body?.code ?? '', 'code', 80).toUpperCase();
     if (!code) fail(422, 'validation_error', 'Kode undangan wajib diisi.');
-    const invitation = await get<{ id: string; status: string; expires_at: string | null; survey_id: string }>(
-      'SELECT id, status, expires_at, survey_id FROM invitations WHERE code = ?',
+    const invitation = await get<{ id: string; status: string; expires_at: string | null; survey_id: string; token_ciphertext: string | null }>(
+      'SELECT id, status, expires_at, survey_id, token_ciphertext FROM invitations WHERE code = ?',
       code,
     );
     if (!invitation) fail(404, 'invitation_not_found', 'Kode undangan tidak dikenal.');
@@ -997,11 +997,16 @@ publicRouter.post('/public/invitations/resolve', async (req: AuthedRequest, res:
     if (invitationExpired(invitation.expires_at)) {
       fail(409, 'invitation_expired', 'Undangan ini sudah kedaluwarsa.');
     }
-    // SEC-09: token hanya disimpan sebagai hash, jadi penukaran kode mengembalikan URL formulir yang
-    // menyelesaikan token di server; token undangan mentah tidak pernah menyeberang ke klien.
+    // SEC-09/SEC-10: ID undangan bukan kredensial publik. Penukaran kode membuka ciphertext dan
+    // mengembalikan URL bertoken panjang; undangan lama tanpa ciphertext gagal tertutup dan harus
+    // diterbitkan ulang oleh pengelola. Token tidak pernah dicatat ke audit.
+    const token = decryptLinkToken(invitation.token_ciphertext);
+    if (!token || publicTokenShape(token) !== 'invitation') {
+      fail(409, 'invitation_unavailable', 'Tautan undangan tidak tersedia. Minta pengelola menerbitkan ulang undangan.');
+    }
     await auditPublic('Tukar kode undangan', `${invitation.survey_id} · ${invitation.id}`, 'berhasil');
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ data: { url: `/s/${invitation.id}` } });
+    res.json({ data: { url: `/s/${token}` } });
   } catch (error) {
     sendError(res, error);
   }

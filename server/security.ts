@@ -52,13 +52,9 @@ export function parseCookies(header: string | undefined): Record<string, string>
 const LINK_TOKEN = /^pl_[A-Za-z0-9_-]{16}$/u;
 /** Token undangan: 18 byte base64url (24 karakter). */
 const INVITATION_TOKEN = /^[A-Za-z0-9_-]{24}$/u;
-/** `newId('inv')`: ID undangan adalah referensi, bukan kredensial. */
-const INVITATION_ID = /^inv_[0-9a-f]{16}$/u;
-
-export function publicTokenShape(token: string): 'link' | 'invitation' | 'invitation_id' | null {
+export function publicTokenShape(token: string): 'link' | 'invitation' | null {
   if (LINK_TOKEN.test(token)) return 'link';
   if (INVITATION_TOKEN.test(token)) return 'invitation';
-  if (INVITATION_ID.test(token)) return 'invitation_id';
   return null;
 }
 
