@@ -171,7 +171,7 @@ export function LoginPage() {
                   </Button>
                   {forgotCooldown > 0 && (
                     <p role="status" aria-live="polite" className="text-center text-caption text-ink-muted">
-                      Tautan baru dapat dikirim ulang dalam {forgotCooldown} detik.
+                      Tautan baru dapat dikirim ulang dalam {forgotCooldown} detik (maksimal 5 kali dalam 15 menit).
                     </p>
                   )}
                 </form>
