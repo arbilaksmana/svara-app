@@ -241,20 +241,32 @@ interface FieldProps {
   labelClassName?: string;
   /** Galat diumumkan sebagai alert. Matikan bila formulir sudah memakai ErrorSummary agar tidak ada banyak alert serentak. */
   announceError?: boolean;
+  /** Elemen kecil di ujung kanan baris label, mis. tautan "Lupa kata sandi?". */
+  labelExtra?: ReactNode;
   children: (aria: { 'aria-describedby': string | undefined; 'aria-invalid': boolean; 'aria-required': true | undefined; id: string }) => ReactNode;
 }
 
-export function Field({ id, label, hint, error, required, labelClassName, announceError = true, children }: FieldProps) {
+export function Field({ id, label, hint, error, required, labelClassName, announceError = true, labelExtra, children }: FieldProps) {
   const describedBy = [hint ? `${id}-hint` : null, error ? `${id}-error` : null]
     .filter(Boolean)
     .join(' ') || undefined;
+  const labelEl = (
+    <label htmlFor={id} className={cn('text-body-sm font-bold text-ink', labelClassName)}>
+      {label}
+      {required && <span className="text-danger"> *</span>}
+      {required && <span className="sr-only"> (wajib)</span>}
+    </label>
+  );
   return (
     <div className="flex min-w-0 flex-col gap-1">
-      <label htmlFor={id} className={cn('text-body-sm font-bold text-ink', labelClassName)}>
-        {label}
-        {required && <span className="text-danger"> *</span>}
-        {required && <span className="sr-only"> (wajib)</span>}
-      </label>
+      {labelExtra ? (
+        <div className="flex items-center justify-between gap-3">
+          {labelEl}
+          {labelExtra}
+        </div>
+      ) : (
+        labelEl
+      )}
       {children({ id, 'aria-describedby': describedBy, 'aria-invalid': Boolean(error), 'aria-required': required || undefined })}
       {hint && <p id={`${id}-hint`} className="text-caption text-ink-muted">{hint}</p>}
       {error && <p id={`${id}-error`} role={announceError ? 'alert' : undefined} className="text-caption font-bold text-danger">{error}</p>}
