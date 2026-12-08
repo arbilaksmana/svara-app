@@ -181,7 +181,7 @@ export function LoginPage() {
                 <p id="login-password-error" role="alert" className="text-caption font-bold text-danger">Kata sandi wajib diisi.</p>
               )}
 
-              <Button type="submit" block className="font-normal" disabled={busy || state === 'loading'} loading={busy || state === 'loading'}>Masuk</Button>
+              <Button type="submit" block className="font-medium" disabled={busy || state === 'loading'} loading={busy || state === 'loading'}>Masuk</Button>
               {googleSignInEnabled && (
                 <>
                   <div className="flex items-center gap-3" aria-hidden="true">
@@ -189,7 +189,7 @@ export function LoginPage() {
                     <span className="text-caption text-ink-muted">Atau lanjutkan dengan</span>
                     <span className="h-px flex-1 bg-n200" />
                   </div>
-                  <Button type="button" variant="secondary" block className="font-normal text-ink" disabled={busy || state === 'loading'} onClick={() => void beginGoogleSignIn()}>
+                  <Button type="button" variant="secondary" block className="font-medium text-ink" disabled={busy || state === 'loading'} onClick={() => void beginGoogleSignIn()}>
                     <GoogleLogo size={18} />
                     Masuk dengan Google
                   </Button>

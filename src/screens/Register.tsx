@@ -184,7 +184,7 @@ export function RegisterPage() {
                     type="button"
                     aria-expanded={inviteOpen}
                     aria-controls="register-invite-panel"
-                    className="inline-flex min-h-[24px] cursor-pointer items-center gap-1.5 self-start text-body-sm text-ink underline decoration-1 underline-offset-4"
+                    className="inline-flex min-h-[24px] cursor-pointer items-center gap-1.5 self-start text-body-sm text-ink"
                     onClick={() => {
                       const next = !inviteOpen;
                       setInviteOpen(next);
@@ -222,7 +222,7 @@ export function RegisterPage() {
                   </div>
                 </div>
 
-                <p className="text-center text-caption text-ink-muted">
+                <p className="text-caption text-ink-muted">
                   Dengan melanjutkan, Anda menyetujui{' '}
                   <Link href={ROUTES.privacy} className="text-ink underline decoration-1 underline-offset-4 hover:text-ink">
                     kebijakan privasi
@@ -233,7 +233,7 @@ export function RegisterPage() {
                   </Link>.
                 </p>
 
-                <Button type="submit" block className="font-normal" loading={busy} disabled={busy || state === 'loading'}>
+                <Button type="submit" block className="font-medium" loading={busy} disabled={busy || state === 'loading'}>
                   Buat akun
                 </Button>
                 {googleSignInEnabled && (
@@ -243,7 +243,7 @@ export function RegisterPage() {
                       <span className="text-caption text-ink-muted">Atau lanjutkan dengan</span>
                       <span className="h-px flex-1 bg-n200" />
                     </div>
-                    <Button type="button" variant="secondary" block className="font-normal text-ink" disabled={busy} onClick={() => void beginGoogleSignIn()}>
+                    <Button type="button" variant="secondary" block className="font-medium text-ink" disabled={busy} onClick={() => void beginGoogleSignIn()}>
                       <GoogleLogo size={18} />
                       Daftar dengan Google
                     </Button>
