@@ -5,7 +5,6 @@ import { useRouter } from 'next/navigation';
 import { ArrowLeft as ArrowLeftRune } from 'runeicons-react/icons/ArrowLeft';
 import { ArrowRight as ArrowRightRune } from 'runeicons-react/icons/ArrowRight';
 import { ChevronDown as ChevronDownRune } from 'runeicons-react/icons/ChevronDown';
-import { ChevronRight as ChevronRightRune } from 'runeicons-react/icons/ChevronRight';
 import { ClipboardList as ClipboardListRune } from 'runeicons-react/icons/ClipboardList';
 import { FileText as FileTextRune } from 'runeicons-react/icons/FileText';
 import { Send as SendRune } from 'runeicons-react/icons/Send';
@@ -45,7 +44,7 @@ import { formatBytes, formatWIB } from '../lib/summary';
 import { QuestionChoiceOptions, QuestionHeading, QuestionHint, SurveySectionHeader, groupQuestionsBySection } from '../components/survey-render';
 import { RichText } from '../components/RichText';
 import { SurveyImageFigure } from '../components/SurveyImage';
-import { RECEIPT_STATUS_LABEL } from '../lib/labels';
+import { CONSENT_BASIS_LABEL, RECEIPT_STATUS_LABEL } from '../lib/labels';
 import {
   attemptGateNeeded,
   clearFlowEntry,
@@ -89,7 +88,6 @@ import { isDemoSurveyToken } from '../lib/demo-survey';
 const ArrowLeft = withIconClass(ArrowLeftRune);
 const ArrowRight = withIconClass(ArrowRightRune);
 const ChevronDown = withIconClass(ChevronDownRune);
-const ChevronRight = withIconClass(ChevronRightRune);
 const ClipboardList = withIconClass(ClipboardListRune);
 const FileText = withIconClass(FileTextRune);
 const Send = withIconClass(SendRune);
@@ -162,7 +160,7 @@ export function privacyRouteForContext(ctx: PublicContextData): string {
 
 function RespondentPolicyLinks({ privacyHref }: { privacyHref: string }) {
   return (
-    <nav aria-label="Dokumen legal" className="mt-4 grid gap-2 sm:grid-cols-2">
+    <nav aria-label="Dokumen legal" className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-1 border-t border-n200 pt-3">
       {[
         { label: 'Kebijakan privasi', to: privacyHref, icon: ShieldCheck },
         { label: 'Ketentuan layanan', to: ROUTES.terms, icon: FileText },
@@ -170,13 +168,10 @@ function RespondentPolicyLinks({ privacyHref }: { privacyHref: string }) {
         <PlainLink
           key={label}
           to={to}
-          className="min-h-11! w-full justify-between gap-3 rounded-lg border border-n200 bg-n50 px-3 py-2 no-underline! hover:border-action-subtle hover:bg-action-soft hover:underline!"
+          className="min-h-11! gap-2 text-body-sm font-semibold text-action no-underline! hover:underline!"
         >
-          <span className="flex min-w-0 items-center gap-2">
-            <Icon aria-hidden="true" className="size-4 shrink-0" />
-            {label}
-          </span>
-          <ChevronRight aria-hidden="true" className="size-4 shrink-0" />
+          <Icon aria-hidden="true" className="size-4 shrink-0" />
+          <span>{label}</span>
         </PlainLink>
       ))}
     </nav>
@@ -437,20 +432,20 @@ export function RespondentNoticeSection({ notice, contact, privacyHref }: { noti
         <p className="mt-1 text-caption text-ink-muted">Pemberitahuan versi {notice.version} · berlaku {notice.effective_date}</p>
       </div>
     </div>
-    <dl className="mt-5 grid gap-3 sm:grid-cols-2">
-      <div className="min-w-0 rounded-xl bg-n50 p-4">
+    <dl className="mt-5 grid gap-x-6 gap-y-4 border-t border-n200 pt-4 sm:grid-cols-2">
+      <div className="min-w-0">
         <dt className="text-body-sm font-bold text-ink">Data yang dikumpulkan</dt>
         <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{notice.data_categories}</dd>
       </div>
-      <div className="min-w-0 rounded-xl bg-n50 p-4">
+      <div className="min-w-0">
         <dt className="text-body-sm font-bold text-ink">Untuk apa data digunakan</dt>
         <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{notice.purpose}</dd>
       </div>
-      <div className="min-w-0 rounded-xl bg-n50 p-4 sm:col-span-2">
+      <div className="min-w-0 border-t border-n100 pt-4 sm:col-span-2">
         <dt className="text-body-sm font-bold text-ink">Hak dan kontak Anda</dt>
         <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">
           <p>{notice.rights}</p>
-          <p className="mt-2 wrap-anywhere">
+          <p className="mt-1.5 wrap-anywhere">
             <ContactChannel contact={contact} empty="Hubungi pengelola survei melalui kanal resmi organisasi." />
           </p>
         </dd>
@@ -646,7 +641,7 @@ export function IntroView({
         <section aria-labelledby="survey-intro-title" className="rounded-2xl border border-action-subtle bg-linear-to-br from-action-soft via-n0 to-n0 p-5 sm:p-8">
           <h1 id="survey-intro-title" className="wrap-break-word text-h1 font-bold text-ink">{survey.title}</h1>
           {survey.purpose.trim() && <RichText value={survey.purpose} className="mt-3 max-w-[58ch] text-body text-ink-muted" />}
-          <dl className="mt-5 grid gap-x-6 gap-y-4 border-t border-action-subtle pt-4 text-body-sm sm:grid-cols-2">
+          <dl className="mt-5 grid gap-x-6 gap-y-4 border-t border-action-subtle pt-4 text-body-sm sm:grid-cols-3">
             {organizer && (
               <div className="min-w-0">
                 <dt className="flex items-center gap-2 text-caption font-bold text-ink-muted">
@@ -1190,10 +1185,10 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                     </p>
                   )}
                 </div>
-                <div className="grid grid-cols-2 gap-2 sm:ms-auto sm:flex sm:shrink-0">
+                <div className="flex flex-col-reverse gap-2 sm:ms-auto sm:flex-row sm:shrink-0">
                   <Button
                     variant="secondary"
-                    className="px-3! py-1.5! text-sm! sm:min-h-9!"
+                    className="w-full px-3! py-2! text-sm! sm:w-auto sm:min-h-9!"
                     disabled={blocked}
                     onClick={() => setChecks((count) => count + 1)}
                   >
@@ -1201,7 +1196,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                   </Button>
                   <ActionLink
                     to={ROUTES.respondentReview(token)}
-                    className="px-3! py-1.5! text-sm! sm:min-h-9!"
+                    className="w-full px-3! py-2! text-sm! sm:w-auto sm:min-h-9!"
                     disabled={blocked || emptyRequired.length > 0}
                     disabledReason={blocked ? undefined : reviewHint}
                     onClick={() => markFlowEntry(token)}
@@ -1211,17 +1206,17 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                 </div>
               </div>
 
-              <nav aria-label="Navigasi formulir" className="grid grid-cols-2 items-center gap-3 border-t border-n200 px-5 py-2 sm:px-7">
+              <nav aria-label="Navigasi formulir" className="flex flex-wrap items-center justify-between gap-2 border-t border-n200 px-5 py-2 sm:px-7">
                 <PlainLink
                   to={link(ROUTES.respondentIntro(token))}
-                  className="min-h-11! min-w-0 gap-2 justify-self-start text-start no-underline! hover:underline! sm:min-h-9!"
+                  className="min-h-11! gap-2 text-start no-underline! hover:underline! sm:min-h-9!"
                 >
                   <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
                   <span>Kembali ke pengantar</span>
                 </PlainLink>
                 <PlainLink
                   to={link(ROUTES.home)}
-                  className="min-h-11! min-w-0 gap-2 justify-self-end text-end text-ink-muted! no-underline! hover:text-action! hover:underline! sm:min-h-9!"
+                  className="min-h-11! gap-2 text-end text-ink-muted! no-underline! hover:text-action! hover:underline! sm:min-h-9!"
                 >
                   <span>Tinggalkan formulir</span>
                   <DoorOpen aria-hidden="true" className="size-4 shrink-0" />
@@ -1395,31 +1390,28 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
                 <h2 id="review-answers-title" className="text-h3 font-bold text-ink">Ringkasan jawaban</h2>
                 <p className="text-body-sm font-semibold tabular-nums text-ink-muted">{answeredCount} dari {rows.length} terjawab</p>
               </div>
-              <ol className="mt-4 flex flex-col gap-2.5" role="list">
+              <ol className="mt-4 divide-y divide-n200" role="list">
                 {rows.map(({ q, answer, option }, rowIndex) => (
-                  <li key={q.id} className="flex min-w-0 flex-col gap-2 rounded-xl border border-n200 p-3 sm:px-4">
+                  <li key={q.id} className="flex min-w-0 flex-col gap-2 py-4 first:pt-0 last:pb-0">
                     <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
-                      <span className="inline-flex min-h-6 max-w-full items-center wrap-anywhere rounded-sm bg-n50 px-2 text-caption font-bold text-ink-muted">
+                      <span className="text-caption font-bold text-ink-muted">
                         Pertanyaan {rowIndex + 1}
                       </span>
                       {q.required && !answer ? <Badge tone="danger">Wajib diisi</Badge>
                         : answer ? <Badge tone="success">Terjawab</Badge>
                           : <Badge tone="neutral">Dilewati (opsional)</Badge>}
                     </div>
-                    <h3 className="wrap-anywhere text-body-sm font-bold text-ink">{q.label}</h3>
-                    <dl className="rounded-lg border-s-2 border-n200 bg-n50 px-3 py-2">
-                      <dt className="text-caption font-semibold text-ink-muted">Jawaban Anda</dt>
-                      <dd className="mt-0.5 whitespace-pre-wrap wrap-anywhere text-body-sm text-ink">
-                        {option ? (
-                          <>
-                            {q.type === 'likert' && option.value !== null && (
-                              <><span className="font-mono font-bold text-action">{option.value}</span>{' · '}</>
-                            )}
-                            {option.label}
-                          </>
-                        ) : answer?.text ?? <span className="text-ink-muted">Belum dijawab</span>}
-                      </dd>
-                    </dl>
+                    <h3 className="wrap-anywhere text-body font-semibold text-ink">{q.label}</h3>
+                    <p className="border-s-2 border-action-subtle ps-3 whitespace-pre-wrap wrap-anywhere text-body-sm text-ink">
+                      {option ? (
+                        <>
+                          {q.type === 'likert' && option.value !== null && (
+                            <><span className="font-mono font-bold text-action">{option.value}</span>{' · '}</>
+                          )}
+                          {option.label}
+                        </>
+                      ) : answer?.text ?? <span className="text-ink-muted">Belum dijawab</span>}
+                    </p>
                   </li>
                 ))}
               </ol>
@@ -1446,7 +1438,9 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
                   </div>
                   <div>
                     <dt className="text-caption font-bold text-ink-muted">Dasar persetujuan</dt>
-                    <dd className="mt-1 wrap-break-word text-ink">{consent?.basis ?? 'Belum tercatat'}</dd>
+                    <dd className="mt-1 wrap-break-word text-ink">
+                      {consent?.basis ? (CONSENT_BASIS_LABEL[consent.basis] ?? consent.basis) : 'Belum tercatat'}
+                    </dd>
                   </div>
                 </dl>
                 <dl className="mt-3 border-t border-n200 pt-3">
@@ -1474,12 +1468,12 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
                   </div>
                 )}
               </div>
-              <div className="flex flex-col gap-2 border-t border-n200 bg-n50 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-7">
+              <div className="flex flex-col-reverse gap-2 border-t border-n200 bg-n50 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-7">
                 {!retryOnly && (
                   <ActionLink
                     to={ROUTES.respondentForm(token)}
                     variant="ghost"
-                    className="justify-center px-3! py-1.5! text-sm! text-action! sm:min-h-9!"
+                    className="w-full justify-center px-3! py-2! text-sm! text-action! sm:w-auto sm:min-h-9!"
                     disabled={blocked}
                     onClick={() => markFlowEntry(token)}
                   >
@@ -1488,7 +1482,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
                   </ActionLink>
                 )}
                 <Button
-                  className="px-3! py-1.5! text-sm! sm:ms-auto sm:min-h-9!"
+                  className="w-full px-3! py-2! text-sm! sm:ms-auto sm:w-auto sm:min-h-9!"
                   aria-describedby="review-submit-note"
                   disabled={blocked || emptyCount > 0}
                   loading={submitting}
@@ -1564,132 +1558,144 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
   };
 
   return (
-    <Shell kind="respondent" title="Bukti pengiriman" subtitle="ID bukti dan waktu server ditampilkan setelah transaksi final." privacyHref={privacyRouteForContext(ctx)}>
-      <StateView
-        routeId="respondent-receipt"
-        state={state}
-        conflictTo={ROUTES.respondentReceipt(token)}
-      >
-        <div className="mx-auto flex max-w-[720px] flex-col gap-5">
-          
-          {state === 'success' && <SuccessBanner title="Bukti berhasil dipulihkan">Retry identik mengembalikan bukti yang sama, bukan respons kedua.</SuccessBanner>}
-          {state === 'conflict' && (
-            <Banner tone="warning" title="Retry dengan kunci yang sama">
-              Kunci yang sama dan isi sama mengembalikan bukti lama. Kunci sama dengan isi berubah ditolak.
-            </Banner>
-          )}
-          {retryError && <Banner tone="danger" title="Bukti gagal dipulihkan">{retryError}</Banner>}
+    <Shell kind="respondent" title="Bukti pengiriman" hideHeading privacyHref={privacyRouteForContext(ctx)}>
+      <div className="flex flex-col gap-5 sm:gap-6">
+        <section aria-labelledby="receipt-title" className="rounded-2xl border border-action-subtle bg-linear-to-br from-action-soft via-n0 to-n0 p-5 sm:p-8">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <h1 id="receipt-title" className="text-h1 font-bold text-ink">Bukti pengiriman</h1>
+            <Badge tone={receipt ? 'success' : 'neutral'}>{receipt ? 'Terkirim' : 'Belum ada bukti'}</Badge>
+          </div>
+          <p className="mt-2 max-w-[58ch] text-body text-ink-muted">
+            {receipt
+              ? 'Jawaban final sudah tercatat dan tidak dapat diubah lagi.'
+              : 'ID bukti dan waktu server ditampilkan setelah transaksi final.'}
+          </p>
+          <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-action-subtle pt-4">
+            <ClipboardList aria-hidden="true" className="size-5 shrink-0 text-action" />
+            <p className="min-w-0 wrap-break-word text-body-sm font-semibold text-ink">{ctx.survey.title}</p>
+            <Badge tone="info">Versi {ctx.version.number}</Badge>
+          </div>
+        </section>
 
-          <Card className="flex flex-col gap-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <SectionTitle>Respons final terkunci</SectionTitle>
-              <Badge tone={receipt ? 'success' : 'neutral'}>{receipt ? 'Terkirim' : 'Belum ada bukti'}</Badge>
-            </div>
-            {receipt ? (
-              <>
-                <div className="hidden sm:block [&_table]:table-fixed [&_thead_th:first-child]:w-[32%] [&_tbody_th]:py-2.5 [&_tbody_th]:align-top [&_tbody_td]:py-2.5 [&_tbody_td]:wrap-anywhere">
-                  <Table head={['Informasi', 'Nilai']}>
-                    <tr><Th>ID bukti</Th><Td><Code>{receipt.response_id}</Code></Td></tr>
-                    <tr><Th>Versi</Th><Td>{receipt.version_number}</Td></tr>
-                    <tr><Th>Waktu server</Th><Td>{formatWIB(receipt.submitted_at)}</Td></tr>
-                    <tr><Th>Status</Th><Td>{RECEIPT_STATUS_LABEL[receipt.status] ?? receipt.status}</Td></tr>
-                    <tr><Th>Kunci pengiriman</Th><Td><Code>{receipt.idempotency_key}</Code></Td></tr>
-                  </Table>
-                </div>
-                <dl className="divide-y divide-n100 sm:hidden [&>div]:py-2.5 [&>div:first-child]:pt-0 [&>div:last-child]:pb-0">
-                  <div><dt className="text-caption font-bold text-ink-muted">ID bukti</dt><dd className="mt-1 wrap-anywhere"><Code>{receipt.response_id}</Code></dd></div>
-                  <div><dt className="text-caption font-bold text-ink-muted">Versi</dt><dd className="mt-1">{receipt.version_number}</dd></div>
-                  <div><dt className="text-caption font-bold text-ink-muted">Waktu server</dt><dd className="mt-1">{formatWIB(receipt.submitted_at)}</dd></div>
-                  <div><dt className="text-caption font-bold text-ink-muted">Status</dt><dd className="mt-1">{RECEIPT_STATUS_LABEL[receipt.status] ?? receipt.status}</dd></div>
-                  <div><dt className="text-caption font-bold text-ink-muted">Kunci pengiriman</dt><dd className="mt-1 wrap-anywhere"><Code>{receipt.idempotency_key}</Code></dd></div>
-                </dl>
-              </>
-            ) : (
-              <p className="text-body-sm text-ink-muted">
-                Bukti untuk tautan ini tidak tersimpan di tab ini. Bila jawaban sudah terkirim dan Anda mencatat ID bukti
-                serta kunci pengiriman dari halaman bukti, pulihkan bukti di bawah.
-              </p>
+        <StateView
+          routeId="respondent-receipt"
+          state={state}
+          conflictTo={ROUTES.respondentReceipt(token)}
+        >
+          <div className="flex flex-col gap-5 sm:gap-6">
+            {state === 'success' && <SuccessBanner title="Bukti berhasil dipulihkan">Retry identik mengembalikan bukti yang sama, bukan respons kedua.</SuccessBanner>}
+            {state === 'conflict' && (
+              <Banner tone="warning" title="Retry dengan kunci yang sama">
+                Kunci yang sama dan isi sama mengembalikan bukti lama. Kunci sama dengan isi berubah ditolak.
+              </Banner>
             )}
-            <p className="text-caption text-ink-muted">
-              Token, kredensial, dan isi jawaban tidak ditampilkan pada bukti maupun log audit.
-            </p>
-          </Card>
+            {retryError && <Banner tone="danger" title="Bukti gagal dipulihkan">{retryError}</Banner>}
 
-          {receipt ? (
-            <Card className="flex flex-col gap-3">
-              <div className="flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="flex flex-col gap-2">
-                  <SectionTitle>Pemulihan bukti</SectionTitle>
+            <Card className="flex flex-col gap-4">
+              <SectionTitle>Respons final terkunci</SectionTitle>
+              {receipt ? (
+                <>
+                  <div className="hidden sm:block [&_table]:table-fixed [&_thead_th:first-child]:w-[32%] [&_tbody_th]:py-2.5 [&_tbody_th]:align-top [&_tbody_td]:py-2.5 [&_tbody_td]:wrap-anywhere">
+                    <Table head={['Informasi', 'Nilai']}>
+                      <tr><Th>ID bukti</Th><Td><Code>{receipt.response_id}</Code></Td></tr>
+                      <tr><Th>Versi</Th><Td>{receipt.version_number}</Td></tr>
+                      <tr><Th>Waktu server</Th><Td>{formatWIB(receipt.submitted_at)}</Td></tr>
+                      <tr><Th>Status</Th><Td>{RECEIPT_STATUS_LABEL[receipt.status] ?? receipt.status}</Td></tr>
+                      <tr><Th>Kunci pengiriman</Th><Td><Code>{receipt.idempotency_key}</Code></Td></tr>
+                    </Table>
+                  </div>
+                  <dl className="divide-y divide-n100 sm:hidden [&>div]:py-2.5 [&>div:first-child]:pt-0 [&>div:last-child]:pb-0">
+                    <div><dt className="text-caption font-bold text-ink-muted">ID bukti</dt><dd className="mt-1 wrap-anywhere"><Code>{receipt.response_id}</Code></dd></div>
+                    <div><dt className="text-caption font-bold text-ink-muted">Versi</dt><dd className="mt-1">{receipt.version_number}</dd></div>
+                    <div><dt className="text-caption font-bold text-ink-muted">Waktu server</dt><dd className="mt-1">{formatWIB(receipt.submitted_at)}</dd></div>
+                    <div><dt className="text-caption font-bold text-ink-muted">Status</dt><dd className="mt-1">{RECEIPT_STATUS_LABEL[receipt.status] ?? receipt.status}</dd></div>
+                    <div><dt className="text-caption font-bold text-ink-muted">Kunci pengiriman</dt><dd className="mt-1 wrap-anywhere"><Code>{receipt.idempotency_key}</Code></dd></div>
+                  </dl>
+                  <div className="flex flex-col items-start gap-3 border-t border-n200 pt-4 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex flex-col gap-1">
+                      <p className="text-body-sm font-semibold text-ink">Pemulihan bukti</p>
+                      <p className="text-caption text-ink-muted">
+                        Token, kredensial, dan isi jawaban tidak ditampilkan pada bukti. Anda dapat memuat ulang bukti yang sama dari browser ini.
+                      </p>
+                    </div>
+                    <Button
+                      variant="secondary"
+                      className="shrink-0 px-3! py-1.5! text-sm! sm:min-h-9!"
+                      onClick={() => recover(receipt.response_id, storedKey)}
+                      disabled={state === 'loading' || busy}
+                      loading={busy}
+                    >
+                      {retried ? 'Bukti sama dipulihkan' : 'Pulihkan bukti'}
+                    </Button>
+                  </div>
+                  {retried && (
+                    <Banner tone="success" title="Bukti identik">
+                      <Code>{receipt.response_id}</Code> dikembalikan tanpa membuat respons kedua.
+                    </Banner>
+                  )}
+                </>
+              ) : (
+                <>
                   <p className="text-body-sm text-ink-muted">
-                    Anda bisa membuka kembali bukti yang sama dari browser yang digunakan saat mengirim.
+                    Bukti untuk tautan ini tidak tersimpan di tab ini. Bila jawaban sudah terkirim dan Anda mencatat ID bukti
+                    serta kunci pengiriman dari halaman bukti, pulihkan bukti di bawah.
                   </p>
-                </div>
-                <Button
-                  variant="secondary"
-                  className="shrink-0 px-3! py-1.5! text-sm! sm:min-h-9!"
-                  onClick={() => recover(receipt.response_id, storedKey)}
-                  disabled={state === 'loading' || busy}
-                  loading={busy}
-                >
-                  {retried ? 'Bukti sama dipulihkan' : 'Pulihkan bukti'}
-                </Button>
-              </div>
-              {retried && (
-                <Banner tone="success" title="Bukti identik">
-                  <Code>{receipt.response_id}</Code> dikembalikan tanpa membuat respons kedua.
-                </Banner>
+                  <p className="text-caption text-ink-muted">
+                    Token, kredensial, dan isi jawaban tidak ditampilkan pada bukti maupun log audit.
+                  </p>
+                </>
               )}
             </Card>
-          ) : (
-            <Card className="flex flex-col gap-3">
-              <SectionTitle>Pulihkan bukti</SectionTitle>
-              <p className="text-body-sm text-ink-muted">
-                Pemulihan hanya berhasil di browser yang sama dengan yang dipakai saat mengirim, sebelum browser itu ditutup.
-                Pemulihan tidak membuat respons baru.
-              </p>
-              <form className="flex flex-col gap-3" noValidate onSubmit={onRecover}>
-                <Field id="receipt-response-id" label="ID bukti" required error={recoverChecked && !recoverId.trim() ? 'Isi ID bukti.' : undefined}>
-                  {(aria) => (
-                    <TextInput {...aria} value={recoverId} onChange={(e) => setRecoverId(e.target.value)} autoComplete="off" spellCheck={false} />
-                  )}
-                </Field>
-                <Field id="receipt-key" label="Kunci pengiriman" required error={recoverChecked && !recoverKey.trim() ? 'Isi kunci pengiriman.' : undefined}>
-                  {(aria) => (
-                    <TextInput {...aria} value={recoverKey} onChange={(e) => setRecoverKey(e.target.value)} autoComplete="off" spellCheck={false} />
-                  )}
-                </Field>
-                <div className="flex sm:justify-end">
-                  <Button type="submit" variant="secondary" className="px-3! py-1.5! text-sm! sm:min-h-9!" loading={busy}>
-                    Pulihkan bukti
-                  </Button>
-                </div>
-              </form>
-              <p className="text-caption text-ink-muted">
-                Bila pemulihan gagal, hubungi pengelola survei melalui kanal resmi organisasi:{' '}
-                <ContactChannel contact={ctx.profile.data_request_contact} empty="kontak pengendali belum ditetapkan." />
-              </p>
-            </Card>
-          )}
 
-          <Card className="flex flex-col gap-3">
-            <SectionTitle>Setelah pengiriman</SectionTitle>
-            <p className="text-body-sm text-ink-muted">
-              Jawaban final tidak dapat diubah oleh responden. Permintaan akses, koreksi, penarikan, atau penghapusan tetap diproses pihak berwenang melalui kanal resmi.
-            </p>
-            <nav aria-label="Navigasi bukti pengiriman" className="mt-1 flex flex-wrap items-center justify-between gap-x-4 border-t border-n200 pt-2">
-              <PlainLink to={link(ROUTES.respondentIntro(token))} className="gap-2 no-underline! hover:underline! sm:min-h-9!">
-                <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
-                Kembali ke pengantar
-              </PlainLink>
-              <PlainLink to={link(ROUTES.home)} className="gap-2 no-underline! hover:underline! sm:min-h-9!">
-                Kembali ke beranda
-                <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
-              </PlainLink>
-            </nav>
-          </Card>
-        </div>
-      </StateView>
-      
+            {!receipt && (
+              <Card className="flex flex-col gap-3">
+                <SectionTitle>Pulihkan bukti</SectionTitle>
+                <p className="text-body-sm text-ink-muted">
+                  Pemulihan hanya berhasil di browser yang sama dengan yang dipakai saat mengirim, sebelum browser itu ditutup.
+                  Pemulihan tidak membuat respons baru.
+                </p>
+                <form className="flex flex-col gap-3" noValidate onSubmit={onRecover}>
+                  <Field id="receipt-response-id" label="ID bukti" required error={recoverChecked && !recoverId.trim() ? 'Isi ID bukti.' : undefined}>
+                    {(aria) => (
+                      <TextInput {...aria} value={recoverId} onChange={(e) => setRecoverId(e.target.value)} autoComplete="off" spellCheck={false} />
+                    )}
+                  </Field>
+                  <Field id="receipt-key" label="Kunci pengiriman" required error={recoverChecked && !recoverKey.trim() ? 'Isi kunci pengiriman.' : undefined}>
+                    {(aria) => (
+                      <TextInput {...aria} value={recoverKey} onChange={(e) => setRecoverKey(e.target.value)} autoComplete="off" spellCheck={false} />
+                    )}
+                  </Field>
+                  <div className="flex sm:justify-end">
+                    <Button type="submit" variant="secondary" className="px-3! py-1.5! text-sm! sm:min-h-9!" loading={busy}>
+                      Pulihkan bukti
+                    </Button>
+                  </div>
+                </form>
+                <p className="text-caption text-ink-muted">
+                  Bila pemulihan gagal, hubungi pengelola survei melalui kanal resmi organisasi:{' '}
+                  <ContactChannel contact={ctx.profile.data_request_contact} empty="kontak pengendali belum ditetapkan." />
+                </p>
+              </Card>
+            )}
+
+            <div className="flex flex-col gap-3 rounded-2xl border border-n200 bg-n0 px-5 py-4 sm:px-6">
+              <p className="text-caption text-ink-muted">
+                Jawaban final tidak dapat diubah. Permintaan akses, koreksi, penarikan, atau penghapusan tetap diproses melalui kanal resmi penyelenggara.
+              </p>
+              <nav aria-label="Navigasi bukti pengiriman" className="flex flex-wrap items-center justify-between gap-2 border-t border-n200 pt-2">
+                <PlainLink to={link(ROUTES.respondentIntro(token))} className="min-h-11! gap-2 no-underline! hover:underline! sm:min-h-9!">
+                  <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
+                  Kembali ke pengantar
+                </PlainLink>
+                <PlainLink to={link(ROUTES.home)} className="min-h-11! gap-2 no-underline! hover:underline! sm:min-h-9!">
+                  Kembali ke beranda
+                  <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
+                </PlainLink>
+              </nav>
+            </div>
+          </div>
+        </StateView>
+      </div>
     </Shell>
   );
 }

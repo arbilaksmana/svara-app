@@ -138,24 +138,29 @@ function RespondentHeader({ pathname, hideProgress = false }: { pathname: string
           Svara
         </span>
         {activeIndex >= 0 && !hideProgress && (
-          <ol aria-label="Progres pengisian" className="flex items-center gap-4 text-body-sm">
+          <ol aria-label="Progres pengisian" className="flex items-center gap-3 text-body-sm sm:gap-4">
             {RESPONDENT_STEPS.map(({ label }, index) => {
               const isActive = index === activeIndex;
+              const isDone = index < activeIndex;
               return (
                 <li
                   key={label}
                   aria-current={isActive ? 'step' : undefined}
                   className={isActive
                     ? 'flex items-center gap-2 font-semibold text-action'
-                    : 'hidden items-center gap-2 text-ink-muted sm:flex'}
+                    : isDone
+                      ? 'hidden items-center gap-2 font-medium text-ink sm:flex'
+                      : 'hidden items-center gap-2 text-ink-muted sm:flex'}
                 >
                   <span
                     aria-hidden="true"
                     className={isActive
                       ? 'hidden size-6 place-items-center rounded-full bg-action text-caption font-bold text-n0 sm:grid'
-                      : 'grid size-6 place-items-center rounded-full bg-n100 text-caption font-bold text-n700'}
+                      : isDone
+                        ? 'grid size-6 place-items-center rounded-full bg-success-soft text-caption font-bold text-success'
+                        : 'grid size-6 place-items-center rounded-full bg-n100 text-caption font-bold text-n700'}
                   >
-                    {index + 1}
+                    {isDone ? '✓' : index + 1}
                   </span>
                   <span>
                     {isActive && <span className="sm:hidden">{index + 1} dari {RESPONDENT_STEPS.length} · </span>}
@@ -167,6 +172,14 @@ function RespondentHeader({ pathname, hideProgress = false }: { pathname: string
           </ol>
         )}
       </div>
+      {activeIndex >= 0 && !hideProgress && (
+        <div aria-hidden="true" className="mx-auto h-1 w-full max-w-[720px] overflow-hidden rounded-full bg-n100 sm:hidden">
+          <div
+            className="h-full rounded-full bg-action transition-[width] duration-200"
+            style={{ width: `${((activeIndex + 1) / RESPONDENT_STEPS.length) * 100}%` }}
+          />
+        </div>
+      )}
     </header>
   );
 }
@@ -621,10 +634,14 @@ export function Shell({
 
       {!chromeless && !hideFooter && !fullBleed && (
       <footer className="border-t border-n200 bg-n50">
-        <div className={`mx-auto flex max-w-[1200px] flex-col gap-2 px-4 lg:flex-row lg:items-center lg:justify-between lg:px-6 ${bottomInset ? 'pt-6 pb-24 lg:pb-6' : 'py-6'}`}>
+        <div className={`mx-auto flex flex-col gap-3 px-4 sm:flex-row sm:items-center sm:justify-between lg:px-6 ${kind === 'respondent' ? 'max-w-[720px]' : 'max-w-[1200px]'} ${bottomInset ? 'pt-6 pb-24 lg:pb-6' : 'py-5'}`}>
           <div>
             <p className="text-body-sm font-bold text-ink">Svara</p>
-            <p className="text-caption text-ink-muted">Instrumen berskala dan isian singkat, dikelola per versi.</p>
+            <p className="text-caption text-ink-muted">
+              {kind === 'respondent'
+                ? 'Formulir survei · Data diproses sesuai pemberitahuan penyelenggara.'
+                : 'Instrumen berskala dan isian singkat, dikelola per versi.'}
+            </p>
           </div>
           <PolicyLinks privacyHref={effectivePrivacyHref} />
         </div>
