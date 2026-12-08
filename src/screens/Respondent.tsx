@@ -83,6 +83,7 @@ import {
   type PublicContextData,
   type ReceiptData,
 } from '../lib/api';
+import { isDemoSurveyToken } from '../lib/demo-survey';
 
 /** Batas unggahan bukti pendukung sama dengan server: 5 MB dan empat jenis berkas. */
 const ArrowLeft = withIconClass(ArrowLeftRune);
@@ -637,6 +638,11 @@ export function IntroView({
   return (
     <Shell kind="respondent" title={survey.title} hideHeading hideFooter privacyHref={privacyHref}>
       <div className="flex flex-col gap-5 sm:gap-6">
+        {isDemoSurveyToken(token) && (
+          <Banner tone="info" title="Mode contoh formulir">
+            Ini adalah simulasi alur responden Svara. Jawaban hanya diproses sementara di peramban ini dan tidak disimpan ke server.
+          </Banner>
+        )}
         <section aria-labelledby="survey-intro-title" className="rounded-2xl border border-action-subtle bg-linear-to-br from-action-soft via-n0 to-n0 p-5 sm:p-8">
           <h1 id="survey-intro-title" className="wrap-break-word text-h1 font-bold text-ink">{survey.title}</h1>
           {survey.purpose.trim() && <RichText value={survey.purpose} className="mt-3 max-w-[58ch] text-body text-ink-muted" />}

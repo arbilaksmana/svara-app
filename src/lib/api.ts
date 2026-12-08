@@ -29,6 +29,13 @@ import type {
   SurveyVersion,
 } from './types';
 import { mockResponse } from './mock-preview';
+import {
+  demoCreateConsent,
+  demoPublicContext,
+  demoPublicForm,
+  demoSubmitResponse,
+  isDemoSurveyToken,
+} from './demo-survey';
 
 interface ApiErrorBody {
   error?: string;
@@ -795,6 +802,7 @@ export async function getPublicPolicy(): Promise<PublicPolicyData> {
 }
 
 export async function publicContext(token: string): Promise<PublicContextData> {
+  if (isDemoSurveyToken(token)) return demoPublicContext();
   return call<PublicContextData>(`/public/surveys/${encodeURIComponent(token)}`);
 }
 
@@ -808,6 +816,7 @@ export interface PublicFormData extends PublicContextData {
 }
 
 export async function publicForm(token: string, consentId: string, view: 'form' | 'review', versionId?: string): Promise<PublicFormData> {
+  if (isDemoSurveyToken(token)) return demoPublicForm(consentId);
   const versionQuery = versionId ? `&version_id=${encodeURIComponent(versionId)}` : '';
   return call<PublicFormData>(
     `/public/surveys/${encodeURIComponent(token)}/${view}?consent_id=${encodeURIComponent(consentId)}${versionQuery}`,
@@ -852,6 +861,7 @@ export async function createConsent(
   guardianEvidenceRef: string | null,
   guardianEvidenceFile: File | null = null,
 ): Promise<ConsentRecord> {
+  if (isDemoSurveyToken(token)) return demoCreateConsent();
   const body: Record<string, unknown> = {
     version_id: versionId,
     respondent_click: true,
@@ -888,6 +898,7 @@ export async function submitResponse(
   answers: AnswerPayload[],
   versionId?: string,
 ): Promise<ReceiptData> {
+  if (isDemoSurveyToken(token)) return demoSubmitResponse(idempotencyKey);
   return call<ReceiptData>(`/public/surveys/${encodeURIComponent(token)}/responses`, {
     method: 'POST',
     headers: { 'Idempotency-Key': idempotencyKey },
@@ -896,6 +907,7 @@ export async function submitResponse(
 }
 
 export async function getReceipt(token: string, responseId: string, idempotencyKey: string): Promise<ReceiptData> {
+  if (isDemoSurveyToken(token)) return demoSubmitResponse(idempotencyKey, responseId);
   return call<ReceiptData>(
     `/public/surveys/${encodeURIComponent(token)}/receipt/${encodeURIComponent(responseId)}`,
     { headers: { 'Idempotency-Key': idempotencyKey } },

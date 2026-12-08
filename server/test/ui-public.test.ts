@@ -12,7 +12,15 @@ import { RegisterPage } from '../../src/screens/Register.tsx';
 import * as respondent from '../../src/screens/Respondent.tsx';
 import { refreshBootstrap } from '../../src/lib/store.ts';
 import { ROUTES } from '../../src/lib/routes.ts';
-import type { BootstrapData } from '../../src/lib/api.ts';
+import {
+  createConsent,
+  getReceipt,
+  publicContext,
+  publicForm,
+  submitResponse,
+  type BootstrapData,
+} from '../../src/lib/api.ts';
+import { DEMO_SURVEY_TOKEN } from '../../src/lib/demo-survey.ts';
 
 const unexpectedNavigation = () => { throw new Error('Render tidak boleh melakukan navigasi'); };
 const router = {
@@ -233,4 +241,23 @@ test('Auth: input kata sandi di halaman masuk dan daftar memiliki toggle tampil/
   const registerHtml = render(createElement(RegisterPage), ROUTES.register);
   const registerToggles = registerHtml.match(/<button\b[^>]*\baria-label="Tampilkan kata sandi"[^>]*\baria-pressed="false"[^>]*>/g) ?? [];
   assert.equal(registerToggles.length, 2, 'Halaman daftar harus memiliki toggle untuk kata sandi dan konfirmasi');
+});
+
+test('Landing contoh formulir: token link-umum-demo berjalan client-side tanpa perlu server DB', async () => {
+  const ctx = await publicContext(DEMO_SURVEY_TOKEN);
+  assert.equal(ctx.state, 'active');
+  assert.equal(ctx.canSubmit, true);
+  assert.ok(ctx.questions.length > 0);
+
+  const consent = await createConsent(DEMO_SURVEY_TOKEN, ctx.consent_version, null);
+  assert.ok(consent.consent_id);
+
+  const form = await publicForm(DEMO_SURVEY_TOKEN, consent.consent_id, 'form');
+  assert.equal(form.consent.consent_id, consent.consent_id);
+
+  const receipt = await submitResponse(DEMO_SURVEY_TOKEN, 'idem_demo_1', consent.consent_id, []);
+  assert.equal(receipt.status, 'recorded');
+
+  const fetchedReceipt = await getReceipt(DEMO_SURVEY_TOKEN, receipt.response_id, 'idem_demo_1');
+  assert.equal(fetchedReceipt.response_id, receipt.response_id);
 });
