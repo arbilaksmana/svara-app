@@ -181,6 +181,7 @@ export const auth = betterAuth({
     enabled: true,
     requireEmailVerification: true,
     autoSignIn: false,
+    revokeSessionsOnPasswordReset: true,
     minPasswordLength: 12,
     maxPasswordLength: PASSWORD_MAX_LENGTH,
     resetPasswordTokenExpiresIn: 60 * 60,
@@ -243,15 +244,18 @@ export const auth = betterAuth({
         type: ['super_admin', 'org_admin', 'creator'],
         required: true,
         defaultValue: 'creator',
+        input: false,
       },
       status: {
         type: ['active', 'suspended'],
         required: true,
         defaultValue: 'active',
+        input: false,
       },
       organization_id: {
         type: 'string',
         required: false,
+        input: false,
       },
       consent_version: {
         type: 'string',
@@ -370,6 +374,15 @@ export const auth = betterAuth({
         body?: { email?: unknown };
         headers?: HeadersInit;
       };
+      if (ctx.path === '/update-user') {
+        const body = ctx.body as Record<string, unknown> | undefined;
+        if (body && ['consent_version', 'consent_accepted_at'].some((field) => field in body)) {
+          throw APIError.from('BAD_REQUEST', {
+            code: 'field_not_allowed',
+            message: 'Kolom persetujuan tidak dapat diubah lewat endpoint ini.',
+          });
+        }
+      }
       if (ctx.path === '/change-password') {
         throw APIError.from('NOT_FOUND', {
           code: 'endpoint_disabled',

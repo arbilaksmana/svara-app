@@ -207,6 +207,8 @@ test('lupa sandi memakai email_outbox, token berkedaluwarsa satu kali, dan sandi
   });
   assert.equal(known.status, 200, known.text);
 
+  const existing = sessionCookie(await login('reset@example.test', PASSWORD));
+  assert.equal((await request('/api/v1/auth/me', { cookie: existing })).status, 200);
   const mail = await waitForAuthEmail(process.env.TEST_DATABASE_URL!, 'reset@example.test', 'Atur ulang');
   const token = resetTokenFromEmail(mail.text_body);
   const weak = await request('/api/auth/reset-password', { body: { token, newPassword: 'pendek' } });
@@ -217,6 +219,40 @@ test('lupa sandi memakai email_outbox, token berkedaluwarsa satu kali, dan sandi
   assert.equal(replay.status, 400, 'token reset hanya berlaku sekali');
   assert.equal((await login('reset@example.test', PASSWORD)).status, 401);
   assert.equal((await login('reset@example.test', NEW_PASSWORD)).status, 200);
+  assert.equal((await request('/api/v1/auth/me', { cookie: existing })).status, 401, 'reset sandi mencabut sesi lama');
+});
+
+test('update-user native tidak dapat mengubah peran, status, organisasi, atau consent', async () => {
+  await insertCredentialAccount({
+    id: 'u_escalate',
+    email: 'escalate@example.test',
+    displayName: 'Eskalasi',
+    role: 'creator',
+    passwordHash: await hashPassword(PASSWORD),
+  });
+  const cookie = sessionCookie(await login('escalate@example.test', PASSWORD));
+  const attempt = (body: Record<string, unknown>) => fetch(`${origin}/api/auth/update-user`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Svara-Client': 'web', Origin: origin, Cookie: cookie },
+    body: JSON.stringify(body),
+  });
+  for (const body of [{ role: 'super_admin' }, { status: 'suspended' }, { organization_id: 'org_tidak_ada' }]) {
+    const privileged = await attempt(body);
+    assert.notEqual(privileged.status, 200, `kolom privilese ditolak: ${JSON.stringify(body)}`);
+  }
+  const consent = await attempt({ consent_version: 'palsu', consent_accepted_at: '2026-01-01T00:00:00.000Z' });
+  assert.notEqual(consent.status, 200, 'kolom persetujuan ditolak');
+  const harmless = await attempt({ name: 'Nama Baru' });
+  assert.equal(harmless.status, 200, 'pembaruan profil biasa tetap jalan');
+  const row = await get<{ role: string; status: string; organization_id: string | null; consent_version: string | null }>(
+    'SELECT role, status, organization_id, consent_version FROM accounts WHERE id = ?',
+    'u_escalate',
+  );
+  assert.equal(row?.role, 'creator');
+  assert.equal(row?.status, 'active');
+  assert.equal(row?.organization_id, null);
+  assert.notEqual(row?.consent_version, 'palsu');
+  assert.equal((await request('/api/v1/admin/accounts', { cookie })).status, 403);
 });
 
 test('akun suspended ditolak login dan sesi aktifnya tidak lagi dipercaya', async () => {
