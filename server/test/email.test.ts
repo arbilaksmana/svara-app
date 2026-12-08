@@ -145,7 +145,7 @@ test('enqueueEmail menyimpan antrean persisten dan worker mengirimnya sekali', a
 test('batas harian menunda antrean berikutnya ke hari UTC berikutnya tanpa menghilangkannya', async () => {
   const first = await enqueueEmail({ recipientEmail: 'kuota1@example.org', subject: 'Kuota 1', text: 'Satu', html: '<p>Satu</p>' });
   const second = await enqueueEmail({ recipientEmail: 'kuota2@example.org', subject: 'Kuota 2', text: 'Dua', html: '<p>Dua</p>' });
-  const now = new Date('2026-12-08T10:00:00.000Z');
+  const now = new Date('2099-12-08T10:00:00.000Z');
   const outcome = await processEmailOutbox({ sender: fakeSender(() => {}), now, dailyLimit: 1, batchSize: 10 });
   assert.equal(outcome.sent, 1);
   assert.equal(outcome.deferred, 1);
@@ -158,7 +158,7 @@ test('batas harian menunda antrean berikutnya ke hari UTC berikutnya tanpa mengh
   const deferred = rows.find((row) => row.status === 'queued');
   assert.equal(deferred?.status, 'queued');
   assert.equal(deferred?.attempts, 0);
-  assert.ok(deferred?.next_attempt_at?.startsWith('2026-12-09T00:00:00'), `ditunda ke hari berikutnya: ${deferred?.next_attempt_at}`);
+  assert.ok(deferred?.next_attempt_at?.startsWith('2099-12-09T00:00:00'), `ditunda ke hari berikutnya: ${deferred?.next_attempt_at}`);
 });
 
 test('retry memakai backoff, membersihkan galat setelah berhasil, dan tidak membocorkan rahasia SMTP', async () => {
