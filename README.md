@@ -620,7 +620,7 @@ Angka dan keterbatasan tiap skrip ada di `docs/test-evidence/`.
 ## Batasan yang disengaja
 
 - Integrasi ke sistem lain (pengumpulan data lintas layanan) disimulasikan; tidak ada jaringan lintas layanan nyata.
-- Tidak ada email, SMS, atau verifikasi identitas responden.
+- Tidak ada SMS atau verifikasi identitas responden. Email transaksional ada (antrean `email_outbox` + SMTP); pengiriman produksi bergantung pada konfigurasi SMTP.
 - Retensi, kontak pengendali, dan transfer lintas negara tetap `null` sampai pengendali menetapkannya.
 - Teks kebijakan adalah template sintetis, bukan nasihat hukum.
 - Rate limit disimpan di proses; deployment multi-instance memerlukan penyimpanan bersama. Entri kedaluwarsa disapu bertahap paling sering sekali per menit: tiap panggilan memeriksa paling banyak 64 entri untuk sapuan dan 64 entri untuk mencari ruang, jadi biaya per permintaan tidak bergantung pada jumlah kunci. Tiap jenis kunci (awalan seperti `login`, `login-ip`, `consent`, `submit`) menyimpan paling banyak 50.000 kunci aktif, dan kunci lebih dari 128 karakter disimpan sebagai hash. Bila satu jenis penuh, kunci baru menggantikan entri kedaluwarsa atau entri tertua yang belum mencapai batasnya di antara 64 entri tertua; bucket yang sudah menolak tidak pernah dilepas, dan bila 64 entri itu semuanya menolak, kunci baru jenis itu ikut ditolak `429` sampai ada yang kedaluwarsa.
