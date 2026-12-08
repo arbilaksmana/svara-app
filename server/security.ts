@@ -18,6 +18,7 @@ export interface AccountRow {
   role: 'super_admin' | 'org_admin' | 'creator';
   status: 'active' | 'suspended';
   organization_id: string | null;
+  invite_onboarding_dismissed_at?: string | null;
 }
 
 export interface AuthedRequest extends Request<Record<string, string>> {
@@ -100,6 +101,7 @@ export async function attachSession(req: AuthedRequest, _res: Response, next: Ne
       role?: AccountRow['role'];
       status?: AccountRow['status'];
       organization_id?: string | null;
+      invite_onboarding_dismissed_at?: string | null;
     };
     const role = user.role;
     const status = user.status;
@@ -112,6 +114,7 @@ export async function attachSession(req: AuthedRequest, _res: Response, next: Ne
       role,
       status,
       organization_id: user.organization_id ?? null,
+      invite_onboarding_dismissed_at: user.invite_onboarding_dismissed_at ?? null,
     };
     req.actorId = user.id;
     req.authSessionToken = result.session.token;
