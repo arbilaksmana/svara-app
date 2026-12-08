@@ -137,6 +137,14 @@ export interface BootstrapData {
   serverTime: string;
 }
 
+export interface AuthConfig {
+  googleSignInEnabled: boolean;
+}
+
+export async function getAuthConfig(): Promise<AuthConfig> {
+  return call<AuthConfig>('/auth/config');
+}
+
 export async function bootstrap(): Promise<BootstrapData> {
   return call<BootstrapData>('/bootstrap');
 }

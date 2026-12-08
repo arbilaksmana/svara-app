@@ -45,15 +45,25 @@ function secureCookies(env: NodeJS.ProcessEnv = process.env): boolean {
 }
 
 /** Validasi start produksi; pesan sengaja hanya memuat nama variabel, tidak pernah nilainya. */
+export function googleCredentialsProblem(env: NodeJS.ProcessEnv = process.env): string | null {
+  const hasId = Boolean(env.GOOGLE_CLIENT_ID?.trim());
+  const hasSecret = Boolean(env.GOOGLE_CLIENT_SECRET?.trim());
+  return hasId === hasSecret
+    ? null
+    : 'Google OAuth belum lengkap: isi GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET keduanya, atau kosongkan keduanya.';
+}
+
 export function betterAuthConfigurationProblem(env: NodeJS.ProcessEnv = process.env): string | null {
+  const googleProblem = googleCredentialsProblem(env);
+  if (googleProblem) return googleProblem;
   if (env.NODE_ENV !== 'production') return null;
   const missing: string[] = [];
   if (!env.BETTER_AUTH_SECRET?.trim()) missing.push('BETTER_AUTH_SECRET');
   if (!env.BETTER_AUTH_URL?.trim() && !firstAppOrigin(env)) missing.push('BETTER_AUTH_URL atau APP_ORIGIN');
-  if (!env.GOOGLE_CLIENT_ID?.trim()) missing.push('GOOGLE_CLIENT_ID');
-  if (!env.GOOGLE_CLIENT_SECRET?.trim()) missing.push('GOOGLE_CLIENT_SECRET');
   if (missing.length > 0) return `Konfigurasi Better Auth produksi belum lengkap: ${missing.join(', ')}.`;
-  if ((env.BETTER_AUTH_SECRET ?? '').length < 32) return 'BETTER_AUTH_SECRET produksi wajib minimal 32 karakter.';
+  const secret = env.BETTER_AUTH_SECRET?.trim() ?? '';
+  if (secret.length < 32) return 'BETTER_AUTH_SECRET produksi wajib minimal 32 karakter.';
+  if (secret === DEV_SECRET) return 'BETTER_AUTH_SECRET produksi tidak boleh memakai nilai development.';
   return null;
 }
 
@@ -150,8 +160,16 @@ function generatedId(model: string): string {
   return `ba_ver_${suffix}`;
 }
 
-const googleClientId = process.env.GOOGLE_CLIENT_ID?.trim() || 'development-google-client-id';
-const googleClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() || 'development-google-client-secret';
+const configuredGoogleClientId = process.env.GOOGLE_CLIENT_ID?.trim() ?? '';
+const configuredGoogleClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() ?? '';
+const googleEnabled = Boolean(configuredGoogleClientId && configuredGoogleClientSecret)
+  || (process.env.NODE_ENV !== 'production' && !configuredGoogleClientId && !configuredGoogleClientSecret);
+const googleClientId = configuredGoogleClientId || 'development-google-client-id';
+const googleClientSecret = configuredGoogleClientSecret || 'development-google-client-secret';
+
+export function googleSignInEnabled(): boolean {
+  return googleEnabled;
+}
 
 export const auth = betterAuth({
   appName: 'Svara',
@@ -185,13 +203,15 @@ export const auth = betterAuth({
       queueAuthEmail({ to: user.email, ...content });
     },
   },
-  socialProviders: {
-    google: {
-      clientId: googleClientId,
-      clientSecret: googleClientSecret,
-      requireEmailVerification: true,
+  ...(googleEnabled ? {
+    socialProviders: {
+      google: {
+        clientId: googleClientId,
+        clientSecret: googleClientSecret,
+        requireEmailVerification: true,
+      },
     },
-  },
+  } : {}),
   account: {
     fields: {
       accountId: 'account_id',

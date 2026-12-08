@@ -19,6 +19,7 @@ import { useToast } from '../components/Toast';
 import { register } from '../lib/store';
 import { ApiError, beginGoogleSignIn } from '../lib/api';
 import { ROUTES } from '../lib/routes';
+import { useGoogleSignInEnabled } from '../lib/auth-config';
 
 export function RegisterPage() {
   const { state } = useScreenState('register');
@@ -35,6 +36,7 @@ export function RegisterPage() {
   const [error, setError] = useState<string | null>(null);
   const [registeredEmail, setRegisteredEmail] = useState<string | null>(null);
   const summaryRef = useRef<HTMLDivElement>(null);
+  const googleSignInEnabled = useGoogleSignInEnabled();
 
   const messages = {
     name: name.trim().length < 2 ? 'Nama minimal 2 karakter.' : undefined,
@@ -222,9 +224,11 @@ export function RegisterPage() {
                 <Button type="submit" block loading={busy} disabled={busy || state === 'loading'}>
                   Buat akun
                 </Button>
-                <Button type="button" variant="secondary" block disabled={busy} onClick={() => void beginGoogleSignIn()}>
-                  Daftar dengan Google
-                </Button>
+                {googleSignInEnabled && (
+                  <Button type="button" variant="secondary" block disabled={busy} onClick={() => void beginGoogleSignIn()}>
+                    Daftar dengan Google
+                  </Button>
+                )}
               </form>
 
               <p className="text-center text-body-sm text-ink-muted">

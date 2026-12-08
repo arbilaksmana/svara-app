@@ -333,3 +333,10 @@ test('AUTH-UX-01: halaman masuk menampilkan sukses verifikasi dan galat token de
   assert.match(invalid, /Kirim ulang verifikasi email/);
   assert.match(invalid, /href="\/auth\/resend-verification"/);
 });
+
+test('AUTH-GOOGLE-01: SSR login/daftar menyembunyikan tombol Google sampai status server menyatakan aktif', () => {
+  const login = render(createElement(LoginPage), '/auth/login');
+  const register = render(createElement(RegisterPage), '/auth/register');
+  assert.doesNotMatch(login, /Masuk dengan Google/);
+  assert.doesNotMatch(register, /Daftar dengan Google/);
+});

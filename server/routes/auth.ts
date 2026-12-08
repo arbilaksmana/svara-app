@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import type { Response } from 'express';
-import { auth } from '../auth.ts';
+import { auth, googleSignInEnabled } from '../auth.ts';
 import { get, nowIso, run, withTx } from '../db.ts';
 import type { AuthedRequest } from '../security.ts';
 import {
@@ -118,6 +118,11 @@ async function auditAuth(actor: string, action: string, outcome: 'berhasil' | 'g
     accountId,
   );
 }
+
+authRouter.get('/auth/config', (_req: AuthedRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ data: { googleSignInEnabled: googleSignInEnabled() } });
+});
 
 authRouter.get('/bootstrap', async (req: AuthedRequest, res: Response) => {
   try {

@@ -23,6 +23,7 @@ import { StateView, SuccessBanner, ValidationSummary } from '../components/State
 import { useScreenState } from '../lib/state';
 import { useToast } from '../components/Toast';
 import { signIn, useStore } from '../lib/store';
+import { useGoogleSignInEnabled } from '../lib/auth-config';
 import {
   ApiError,
   getPublicOrganizations,
@@ -53,6 +54,7 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
+  const googleSignInEnabled = useGoogleSignInEnabled();
   const verificationError = searchParams.get('error');
   const emailVerified = searchParams.get('verified') === '1' && !verificationError;
   const formInvalid = !email || !password;
@@ -159,9 +161,11 @@ export function LoginPage() {
               )}
 
               <Button type="submit" block disabled={busy || state === 'loading'} loading={busy || state === 'loading'}>Masuk</Button>
-              <Button type="button" variant="secondary" block disabled={busy || state === 'loading'} onClick={() => void beginGoogleSignIn()}>
-                Masuk dengan Google
-              </Button>
+              {googleSignInEnabled && (
+                <Button type="button" variant="secondary" block disabled={busy || state === 'loading'} onClick={() => void beginGoogleSignIn()}>
+                  Masuk dengan Google
+                </Button>
+              )}
             </form>
 
             <div className="flex flex-col items-center gap-2 text-center text-body-sm text-ink-muted">

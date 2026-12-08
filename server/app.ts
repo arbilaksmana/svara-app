@@ -2,7 +2,7 @@ import express from 'express';
 import { toNodeHandler } from 'better-auth/node';
 import type { NextFunction, Request, Response } from 'express';
 import { attachSession, clientIp, csrfGuard, requireAuth, trustProxySetting } from './security.ts';
-import { auth } from './auth.ts';
+import { auth, googleSignInEnabled } from './auth.ts';
 import type { AuthedRequest } from './security.ts';
 import { authRouter } from './routes/auth.ts';
 import { publicRouter } from './routes/public.ts';
@@ -61,6 +61,13 @@ app.use('/api/auth', (req: Request, _res: Response, next: NextFunction) => {
   req.headers['x-forwarded-for'] = clientIp(req as AuthedRequest);
   next();
 }, betterAuthCsrf);
+app.use('/api/auth/sign-in/social', (_req: Request, res: Response, next: NextFunction) => {
+  if (googleSignInEnabled()) {
+    next();
+    return;
+  }
+  res.status(422).json({ error: 'Login dengan Google tidak aktif pada deployment ini.', code: 'google_signin_disabled' });
+});
 app.all('/api/auth/*splat', toNodeHandler(auth));
 // SEC-04: unggahan bukti wali (base64, maksimal 5 MB) hanya pada rute konsen publik; rute lain tetap 512 KB.
 app.post('/api/v1/public/surveys/:token/consent', express.json({ limit: '8mb' }));
