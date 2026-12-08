@@ -4,6 +4,8 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ButtonHTMLAttributes, InputHTMLAttributes, MouseEvent, ReactNode, Ref, TextareaHTMLAttributes } from 'react';
 import Link from 'next/link';
 import { cn } from '../lib/utils';
+import { Eye } from 'runeicons-react/icons/Eye';
+import { EyeOff } from 'runeicons-react/icons/EyeOff';
 import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
 import { StateLink } from '../lib/state';
@@ -309,6 +311,29 @@ export function ErrorSummary({
 
 export function TextInput(props: InputHTMLAttributes<HTMLInputElement>) {
   return <Input {...props} className={cn('min-h-[52px]', props.className)} />;
+}
+
+export function PasswordInput({ className, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="relative flex items-center">
+      <Input
+        {...props}
+        type={visible ? 'text' : 'password'}
+        className={cn('min-h-[52px] pr-12', className)}
+      />
+      <button
+        type="button"
+        disabled={props.disabled}
+        aria-label={visible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+        aria-pressed={visible}
+        onClick={() => setVisible((prev) => !prev)}
+        className="absolute right-1 inline-flex size-11 cursor-pointer items-center justify-center rounded-md text-ink-muted outline-none transition-colors hover:text-ink focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
+      >
+        {visible ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+      </button>
+    </div>
+  );
 }
 
 export function TextArea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {

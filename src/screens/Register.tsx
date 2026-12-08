@@ -10,6 +10,7 @@ import {
   Button,
   ErrorSummary,
   Field,
+  PasswordInput,
   PlainLink,
   TextInput,
 } from '../components/ui';
@@ -155,9 +156,8 @@ export function RegisterPage() {
                   hint={fieldErrors.password ? undefined : 'Minimal 12 karakter; gunakan minimal 3 dari huruf kecil, huruf besar, angka, atau simbol.'}
                 >
                   {(aria) => (
-                    <TextInput
+                    <PasswordInput
                       {...aria}
-                      type="password"
                       autoComplete="new-password"
                       value={password}
                       onChange={(event) => setPassword(event.target.value)}
@@ -168,9 +168,8 @@ export function RegisterPage() {
 
                 <Field id="register-confirmation" label="Ulangi kata sandi" required error={fieldErrors.confirmation} announceError={false}>
                   {(aria) => (
-                    <TextInput
+                    <PasswordInput
                       {...aria}
-                      type="password"
                       autoComplete="new-password"
                       value={confirmation}
                       onChange={(event) => setConfirmation(event.target.value)}

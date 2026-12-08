@@ -72,7 +72,7 @@ export function OnboardingPage() {
               <div className="flex flex-col gap-2 text-center">
                 <h1 className="text-h2 font-bold text-ink wrap-break-word">Bergabung ke organisasi</h1>
                 <p className="text-body-sm text-ink-muted">
-                  Bila admin organisasi memberi kode undangan, masukkan di sini agar akun Anda tergabung. Jika belum punya, lewati saja—akun personal tetap bisa dipakai penuh.
+                  Masukkan kode undangan dari admin organisasi, atau lewati untuk lanjut dengan akun personal.
                 </p>
               </div>
 

@@ -7,6 +7,7 @@ import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import { HomePage } from '../../src/screens/Landing.tsx';
 import { IntegrationDocsPage } from '../../src/screens/IntegrationDocs.tsx';
+import { LoginPage } from '../../src/screens/Public.tsx';
 import { RegisterPage } from '../../src/screens/Register.tsx';
 import * as respondent from '../../src/screens/Respondent.tsx';
 import { refreshBootstrap } from '../../src/lib/store.ts';
@@ -215,4 +216,14 @@ test('UIX-09: landing tidak merender tabel contoh kosong berlabel "Terbit" untuk
   assert.equal(count(html, /<table\b/g), 0, 'Tabel contoh tidak boleh dirender tanpa versi contoh');
   assert.doesNotMatch(withoutCapabilityMockups(html), />Terbit</, 'Lencana "Terbit" tidak boleh tampil untuk data contoh kosong');
   assert.doesNotMatch(html, /item pada versi aktif/, 'Keterangan jumlah item tidak boleh tampil tanpa versi aktif');
+});
+
+test('Auth: input kata sandi di halaman masuk dan daftar memiliki toggle tampil/sembunyi yang aksesibel', () => {
+  const loginHtml = render(createElement(LoginPage), ROUTES.login);
+  const loginToggles = loginHtml.match(/<button\b[^>]*\baria-label="Tampilkan kata sandi"[^>]*\baria-pressed="false"[^>]*>/g) ?? [];
+  assert.equal(loginToggles.length, 1, 'Halaman masuk harus memiliki tepat satu toggle kata sandi');
+
+  const registerHtml = render(createElement(RegisterPage), ROUTES.register);
+  const registerToggles = registerHtml.match(/<button\b[^>]*\baria-label="Tampilkan kata sandi"[^>]*\baria-pressed="false"[^>]*>/g) ?? [];
+  assert.equal(registerToggles.length, 2, 'Halaman daftar harus memiliki toggle untuk kata sandi dan konfirmasi');
 });

@@ -13,6 +13,7 @@ import {
   ContactChannel,
   EmptyState,
   Field,
+  PasswordInput,
   PlainLink,
   SectionTitle,
   TextArea,
@@ -165,9 +166,8 @@ export function LoginPage() {
                 }
               >
                 {(aria) => (
-                  <TextInput
+                  <PasswordInput
                     {...aria}
-                    type="password"
                     autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
