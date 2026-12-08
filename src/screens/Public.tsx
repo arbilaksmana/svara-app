@@ -63,13 +63,13 @@ export function LoginPage() {
   return (
     <Shell kind="public" title="Masuk ke workspace" chromeless>
       <div className="grid flex-1 lg:h-dvh lg:flex-none lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] lg:overflow-hidden">
-        <div className="relative z-10 flex min-w-0 flex-col bg-n0 lg:overflow-y-auto lg:rounded-tr-lg lg:rounded-br-lg">
-          <div className="relative flex flex-1 flex-col px-5 pb-12 pt-6 sm:px-8 lg:px-14">
+        <div className="relative z-10 flex min-w-0 flex-col bg-n0 lg:overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="relative flex flex-1 flex-col px-5 pb-6 pt-5 lg:pb-3 lg:pt-3 sm:px-8 lg:px-14">
             <Link href={ROUTES.home} className="absolute left-5 top-5 inline-flex min-h-[44px] items-center gap-2 text-body font-bold text-ink sm:left-8 lg:left-14">
               <BrandMark className="size-6" />
               <span>Svara</span>
             </Link>
-            <div className="mx-auto my-auto flex w-full max-w-[360px] flex-col gap-7">
+            <div className="mx-auto my-auto flex w-full max-w-[360px] flex-col gap-4">
               <StateView
         routeId="login"
         state={state}
@@ -114,7 +114,7 @@ export function LoginPage() {
               </Banner>
             )}
             <form
-              className="flex flex-col gap-4"
+              className="flex flex-col gap-3"
               noValidate
               onSubmit={(e) => {
                 e.preventDefault();
@@ -207,7 +207,7 @@ export function LoginPage() {
           </div>
         </div>
 
-        <div aria-hidden="true" className="relative hidden lg:-ml-4 lg:block">
+        <div aria-hidden="true" className="relative hidden lg:block">
           {/* Foto: Declan Sun / Unsplash (lisensi Unsplash). */}
           <img
             src="/login-sky.jpg"
@@ -215,7 +215,7 @@ export function LoginPage() {
             width={1600}
             height={1200}
             decoding="async"
-            className="absolute inset-0 h-full w-full object-cover"
+            className="absolute inset-3 h-[calc(100%-1.5rem)] w-[calc(100%-1.5rem)] rounded-2xl object-cover"
           />
         </div>
       </div>
