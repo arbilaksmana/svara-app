@@ -379,6 +379,23 @@ export async function register(input: api.RegisterInput): Promise<void> {
   await api.register(input);
 }
 
+export async function redeemOrganizationInvite(code: string): Promise<Session> {
+  const result = await api.redeemOrganizationInvite(code);
+  session = mapSession(result.account);
+  if (!session) throw new Error('Akun tidak dikenali.');
+  emit();
+  await refreshAfterWrite();
+  return session;
+}
+
+export async function dismissInviteOnboarding(): Promise<Session> {
+  const result = await api.dismissInviteOnboarding();
+  session = mapSession(result.account);
+  if (!session) throw new Error('Akun tidak dikenali.');
+  emit();
+  return session;
+}
+
 export async function signOut(): Promise<void> {
   try {
     await api.logout();

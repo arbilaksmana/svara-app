@@ -226,6 +226,19 @@ export async function changePassword(input: { current_password: string; new_pass
   return call<{ ok: boolean }>('/auth/change-password', { method: 'POST', body: input });
 }
 
+export async function redeemOrganizationInvite(code: string): Promise<{ account: Account & { email: string } }> {
+  return call<{ account: Account & { email: string } }>('/auth/organization-invite/redeem', {
+    method: 'POST',
+    body: { code },
+  });
+}
+
+export async function dismissInviteOnboarding(): Promise<{ account: Account & { email: string } }> {
+  return call<{ account: Account & { email: string } }>('/auth/organization-invite/dismiss', {
+    method: 'POST',
+  });
+}
+
 
 async function authRequest<T>(path: string, body: Record<string, unknown>): Promise<T> {
   const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/json', 'X-Svara-Client': 'web' });
