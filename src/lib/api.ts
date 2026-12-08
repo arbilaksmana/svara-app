@@ -270,11 +270,21 @@ async function authRequest<T>(path: string, body: Record<string, unknown>): Prom
  * Memakai `callbackURL: '/'` (bukan `newUserCallbackURL`) agar gerbang root `src/app/page.tsx`
  * menentukan tujuan secara seragam dari status akun terbaru di DB: creator baru/lama tanpa
  * organisasi dan belum dismiss ke `/onboarding`, selain itu ke `homeForRole` (termasuk org_admin/admin).
+ *
+ * `next` dibawa sebagai query pada `/` agar gerbang root dapat meneruskannya ke
+ * postLoginDestination; validasi keamanan tetap terjadi di sisi konsumsi lewat safeLoginNext,
+ * jadi nilai mentah tidak berbahaya di sini.
  */
-export async function beginGoogleSignIn(): Promise<void> {
+export function googleSignInCallbackUrl(next?: string | null): string {
+  const trimmed = next?.trim();
+  return trimmed ? `/?next=${encodeURIComponent(trimmed)}` : '/';
+}
+
+export async function beginGoogleSignIn(next?: string | null): Promise<void> {
+  const effectiveNext = next ?? new URLSearchParams(window.location.search).get('next');
   const result = await authRequest<{ url?: string }>('/sign-in/social', {
     provider: 'google',
-    callbackURL: '/',
+    callbackURL: googleSignInCallbackUrl(effectiveNext),
   });
   if (!result.url) throw new ApiError(500, { code: 'oauth_unavailable', error: 'Login Google belum tersedia.' });
   window.location.assign(result.url);

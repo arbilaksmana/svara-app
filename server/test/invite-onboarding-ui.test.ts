@@ -7,6 +7,7 @@ import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import { OnboardingPage } from '../../src/screens/Onboarding.tsx';
 import { postLoginDestination, ROUTES } from '../../src/lib/routes.ts';
+import { googleSignInCallbackUrl } from '../../src/lib/api.ts';
 
 const unexpectedNavigation = () => {
   throw new Error('Render tidak boleh melakukan navigasi');
@@ -188,4 +189,21 @@ test('OnboardingPage: state success menampilkan banner berhasil dan state loadin
   const loadingHtml = render(createElement(OnboardingPage), ROUTES.onboarding, 'state=loading');
   const submitBtn = /<button\b[^>]*type="submit"[^>]*>/.exec(loadingHtml)?.[0] ?? '';
   assert.match(submitBtn, /\bdisabled\b/, 'Tombol Gabung dinonaktifkan saat state=loading');
+});
+
+test('googleSignInCallbackUrl: next dibawa sebagai query gerbang root agar alur Google setara login email', () => {
+  assert.equal(googleSignInCallbackUrl(null), '/');
+  assert.equal(googleSignInCallbackUrl(undefined), '/');
+  assert.equal(googleSignInCallbackUrl(''), '/');
+  assert.equal(googleSignInCallbackUrl('   '), '/');
+  assert.equal(googleSignInCallbackUrl('/creator/surveys/s_demo1/edit'), '/?next=%2Fcreator%2Fsurveys%2Fs_demo1%2Fedit');
+  // nilai jahat tetap ter-encode utuh; penolakan open redirect terjadi di safeLoginNext saat konsumsi
+  assert.equal(googleSignInCallbackUrl('//evil.com'), '/?next=%2F%2Fevil.com');
+  // gerbang root meneruskan next persis seperti login email: creator baru singgah onboarding, lainnya langsung
+  const next = decodeURIComponent(googleSignInCallbackUrl('/creator/org').split('next=')[1]!);
+  assert.equal(postLoginDestination({ role: 'org_admin', organizationId: 'org_sma' }, next), '/creator/org');
+  assert.equal(
+    postLoginDestination({ role: 'creator', organizationId: null, inviteOnboardingDismissedAt: null }, next),
+    '/onboarding?next=%2Fcreator%2Forg',
+  );
 });
