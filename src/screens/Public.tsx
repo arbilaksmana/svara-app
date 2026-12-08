@@ -167,11 +167,7 @@ export function LoginPage() {
                     disabled={forgotBusy || forgotCooldown > 0}
                     loading={forgotBusy}
                   >
-                    {forgotCooldown > 0
-                      ? `Kirim ulang tautan (${forgotCooldown} detik)`
-                      : forgotSent
-                        ? 'Kirim ulang tautan'
-                        : 'Kirim tautan atur ulang'}
+                    Kirim tautan atur ulang
                   </Button>
                   {forgotCooldown > 0 && (
                     <p role="status" aria-live="polite" className="text-center text-caption text-ink-muted">
