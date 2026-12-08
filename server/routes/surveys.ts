@@ -708,6 +708,7 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
 surveysRouter.post('/surveys/:id/duplicate', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    if (req.account.role !== 'creator') fail(403, 'forbidden_role', 'Hanya pembuat survei yang dapat membuat survei.');
     // Duplikat membuat survei baru, jadi dihitung dalam ember yang sama dengan POST /surveys.
     if (!rateLimit({ key: `survey-create:${req.account.id}`, limit: 30, windowMs: 60 * 60 * 1000 })) {
       fail(429, 'rate_limited', 'Terlalu banyak survei dibuat dalam satu jam. Coba lagi nanti.');
