@@ -26,7 +26,7 @@ import { orgPrivacyFileExists, orgPrivacyHash, readOrgPrivacyFile } from '../org
 import { createDataRequest, normalizeTrackingCode, trackingCodeHash, validTrackingCodeShape } from '../data-requests.ts';
 import { enqueueResponseNotification } from '../email-events.ts';
 import { imagesForVersion, publicImageShape, type SurveyImageRow } from '../survey-images.ts';
-import { objectStorage, streamToBuffer } from '../storage.ts';
+import { objectStorage, pipeStoredObject } from '../storage.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
@@ -1490,18 +1490,21 @@ publicRouter.post('/data-requests', async (req: AuthedRequest, res: Response) =>
 publicRouter.get('/public/surveys/:token/images/:imageId', async (req: AuthedRequest, res: Response) => {
   try {
     const token = pathParam(req, 'token');
+    // Formulir dapat memuat banyak gambar sekaligus; 300/10 menit per IP+token menyisakan pemakaian normal.
+    if (!rateLimit({ key: `survey-image-public:${clientIp(req)}:${token}`, limit: 300, windowMs: 10 * 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak permintaan. Coba lagi nanti.');
+    }
     const context = await resolvePublicContext(token);
     if (!accessPathOpen(context)) fail(404, 'image_not_found', 'Gambar tidak ditemukan.');
     const row = (await imagesForVersion(context.version.id)).find((image) => image.id === pathParam(req, 'imageId'));
     if (!row) fail(404, 'image_not_found', 'Gambar tidak ditemukan.');
     const object = await objectStorage().get(row.storage_key);
     if (!object) fail(404, 'image_not_found', 'Berkas gambar tidak ditemukan.');
-    const bytes = await streamToBuffer(object.body);
-    if (bytes.length !== row.size_bytes) fail(409, 'image_mismatch', 'Ukuran berkas gambar tidak cocok dengan metadata.');
+    if (object.size !== null && object.size !== row.size_bytes) fail(409, 'image_mismatch', 'Ukuran berkas gambar tidak cocok dengan metadata.');
     res.setHeader('Content-Type', row.mime_type);
-    res.setHeader('Content-Length', String(bytes.length));
+    res.setHeader('Content-Length', String(row.size_bytes));
     res.setHeader('Cache-Control', 'private, max-age=300');
-    res.end(bytes);
+    await pipeStoredObject(res, object);
   } catch (error) {
     sendError(res, error);
   }
