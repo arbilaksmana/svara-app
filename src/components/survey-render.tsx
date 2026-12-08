@@ -79,8 +79,8 @@ export function SurveySectionHeader({
   className?: string;
 }) {
   return (
-    <div className={cn('flex items-center gap-2 border-b-2 border-ink px-1 pb-2', className)}>
-      <span className="shrink-0 text-caption font-bold uppercase tracking-wide text-action">Bagian {index}</span>
+    <div className={cn('flex flex-wrap items-center gap-2.5 border-b border-n200 pb-3', className)}>
+      <span className="inline-flex shrink-0 items-center rounded-full bg-action-soft px-2.5 py-0.5 text-caption font-semibold text-action">Bagian {index}</span>
       <span className="min-w-0 flex-1 wrap-break-word text-h3 font-bold text-ink">{name}</span>
       {tools}
     </div>

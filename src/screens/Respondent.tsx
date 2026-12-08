@@ -154,7 +154,7 @@ function RespondentPolicyLinks({ privacyHref }: { privacyHref: string }) {
         <PlainLink
           key={label}
           to={to}
-          className="min-h-11! text-body-sm font-medium! text-ink! no-underline! hover:underline!"
+          className="min-h-11! text-body-sm font-medium! text-ink! underline! decoration-1 underline-offset-4 hover:text-action!"
         >
           {label}
         </PlainLink>
@@ -385,8 +385,8 @@ export function UnsentAttemptChoiceView({
           sebagai responden baru untuk menghapusnya.
         </p>
         <div className="flex flex-wrap gap-3">
-          <Button variant="secondary" onClick={onResume}>Lanjutkan isian sebelumnya</Button>
-          <Button variant="secondary" onClick={onRequestRestart}>
+          <Button className="font-medium" onClick={onResume}>Lanjutkan isian sebelumnya</Button>
+          <Button variant="secondary" className="font-medium text-ink" onClick={onRequestRestart}>
             Mulai sebagai responden baru
           </Button>
         </div>
@@ -403,6 +403,48 @@ export function UnsentAttemptChoiceView({
   );
 }
 
+
+function NoticeDetailsAccordion({ notice }: { notice: { module15_usage: string; retention_text: string; recipients: string; child_data_text: string; cross_border_text: string } }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="mt-4 rounded-xl border border-n200">
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls="survey-notice-details"
+        onClick={() => setOpen((prev) => !prev)}
+        className="flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-4 py-3 text-left text-body-sm font-medium text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus"
+      >
+        <span>Lihat rincian penggunaan data</span>
+        <ChevronDown
+          aria-hidden="true"
+          className={`size-4 shrink-0 text-ink-muted transition-transform duration-200 motion-reduce:transition-none ${open ? 'rotate-180' : ''}`}
+        />
+      </button>
+      <div
+        id="survey-notice-details"
+        className={`grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
+      >
+        <div className="overflow-hidden">
+          <dl className="divide-y divide-n200 border-t border-n200 px-4">
+            {[
+              ['Penerusan data ke pihak lain', notice.module15_usage],
+              ['Masa simpan data', notice.retention_text],
+              ['Penerima data', notice.recipients],
+              ['Persetujuan dengan bukti pendukung', notice.child_data_text],
+              ['Transfer lintas negara', notice.cross_border_text],
+            ].map(([term, detail]) => (
+              <div key={term} className="py-3">
+                <dt className="text-body-sm font-semibold text-ink">{term}</dt>
+                <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{detail}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 /** Bagian pemberitahuan penggunaan data pada pengantar responden; dipakai ulang oleh pratinjau creator. */
 export function RespondentNoticeSection({ notice, contact, privacyHref }: { notice: { version: string; effective_date: string; data_categories: string; purpose: string; rights: string; module15_usage: string; retention_text: string; recipients: string; child_data_text: string; cross_border_text: string }; contact: string | null; privacyHref: string }) {
@@ -431,26 +473,7 @@ export function RespondentNoticeSection({ notice, contact, privacyHref }: { noti
         </dd>
       </div>
     </dl>
-    <details className="group mt-4 rounded-xl border border-n200">
-      <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 py-3 text-body-sm font-medium text-ink [&::-webkit-details-marker]:hidden">
-        Lihat rincian penggunaan data
-        <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-ink-muted group-open:rotate-180" />
-      </summary>
-      <dl className="divide-y divide-n200 border-t border-n200 px-4">
-        {[
-          ['Penerusan data ke pihak lain', notice.module15_usage],
-          ['Masa simpan data', notice.retention_text],
-          ['Penerima data', notice.recipients],
-          ['Persetujuan dengan bukti pendukung', notice.child_data_text],
-          ['Transfer lintas negara', notice.cross_border_text],
-        ].map(([term, detail]) => (
-          <div key={term} className="py-3">
-            <dt className="text-body-sm font-bold text-ink">{term}</dt>
-            <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{detail}</dd>
-          </div>
-        ))}
-      </dl>
-    </details>
+    <NoticeDetailsAccordion notice={notice} />
     <RespondentPolicyLinks privacyHref={privacyHref} />
   </section>
   );
@@ -667,8 +690,8 @@ export function IntroView({
               <section aria-labelledby="survey-consent-title" className="overflow-hidden rounded-2xl border border-n200 bg-n0">
                 <div className="flex flex-col gap-4 p-5 sm:p-7">
                   <h2 id="survey-consent-title" className="text-h3 font-bold text-ink">Persetujuan</h2>
-                  <div className="grid gap-2">
-                    <div className="rounded-xl border border-n200 px-3 py-1.5 has-[:checked]:border-action-subtle has-[:checked]:bg-action-soft/45">
+                  <div className="grid gap-2.5">
+                    <div className="rounded-xl border border-n200 bg-n0 px-3.5 py-2 transition-colors hover:border-n300 has-[:checked]:border-action has-[:checked]:bg-action-soft/45">
                       <Checkbox
                         id="consent-kelayakan"
                         label={consentEligibilityLabel(Boolean(invitation))}
@@ -676,7 +699,7 @@ export function IntroView({
                         onChange={setEligibility}
                       />
                     </div>
-                    <div className="rounded-xl border border-n200 px-3 py-1.5 has-[:checked]:border-action-subtle has-[:checked]:bg-action-soft/45">
+                    <div className="rounded-xl border border-n200 bg-n0 px-3.5 py-2 transition-colors hover:border-n300 has-[:checked]:border-action has-[:checked]:bg-action-soft/45">
                       <Checkbox
                         id="consent-utama"
                         label={CONSENT_MAIN_LABEL}
@@ -883,13 +906,13 @@ export function QuestionField({
   const showError = highlightEmpty && empty;
 
   return (
-    <div className={`rounded-2xl border border-n200 bg-n0 ${isLikert ? 'px-4 py-3 sm:px-6 sm:py-4' : 'p-4 sm:p-6'}`}>
+    <div id={`question-${q.id}`} className={`rounded-2xl border border-n200 bg-n0 ${isLikert ? 'px-4 py-4 sm:px-6 sm:py-5' : 'p-4 sm:p-6'}`}>
       <fieldset ref={fieldsetRef} className="min-w-0" aria-describedby={showError && isChoice ? `err-${q.id}` : undefined}>
         <QuestionHeading order={q.order} label={q.label} required={q.required} />
-        <QuestionHint hint={q.hint} className={isLikert ? 'mb-2' : 'mb-3'} />
-        {image && imageSrc ? <SurveyImageFigure image={image} src={imageSrc} className="mb-3 max-h-72 w-auto" /> : null}
+        <QuestionHint hint={q.hint} className="mt-1" />
+        {image && imageSrc ? <SurveyImageFigure image={image} src={imageSrc} className="mt-3 max-h-72 w-auto" /> : null}
         {isChoice ? (
-          <div className={`flex flex-col ${isLikert ? 'gap-1' : 'gap-2'}`}>
+          <div className={`mt-4 flex flex-col ${isLikert ? 'gap-1' : 'gap-2'}`}>
             <QuestionChoiceOptions
               type={q.type as 'likert' | 'single_choice'}
               options={options}
@@ -905,7 +928,7 @@ export function QuestionField({
             {hasSelection && (
               <Button
                 variant="ghost"
-                className={`self-end px-2! text-sm! font-medium! text-ink! ${isLikert ? 'py-1! sm:min-h-8!' : ''}`}
+                className={`self-end px-2! text-sm! font-medium! text-danger! hover:bg-danger-soft! ${isLikert ? 'py-1! sm:min-h-8!' : ''}`}
                 onClick={() => {
                   fieldsetRef.current?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
                   setOption(q.code, null, { questionType: q.type });
@@ -921,15 +944,17 @@ export function QuestionField({
             )}
           </div>
         ) : (
-          <ShortTextAnswer
-            id={`${token}-${q.id}-text`}
-            required={q.required}
-            label={q.label}
-            hint={null}
-            error={showError ? 'Item wajib ini belum diisi.' : undefined}
-            value={value.text}
-            onChange={(text) => setText(q.code, text, q.type)}
-          />
+          <div className="mt-3">
+            <ShortTextAnswer
+              id={`${token}-${q.id}-text`}
+              required={q.required}
+              label={q.label}
+              hint={null}
+              error={showError ? 'Item wajib ini belum diisi.' : undefined}
+              value={value.text}
+              onChange={(text) => setText(q.code, text, q.type)}
+            />
+          </div>
         )}
       </fieldset>
     </div>
@@ -987,7 +1012,6 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   const { draft, setOption, setText } = useDraft(token, ctx?.version.number ?? null, items.map((q) => q.code));
   const [checks, setChecks] = useState(0);
   const checked = checks > 0;
-  const summaryRef = useRef<HTMLDivElement>(null);
   const [consent, setConsent] = useState<ConsentPayload | null>(initialConsent ?? null);
   const [consentReady, setConsentReady] = useState(initialConsent !== undefined);
   // Dibaca sekali saat mount; kedatangan berikutnya (reload/deep link) kembali digerbangi karena tanda alur
@@ -1016,7 +1040,13 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   const emptyRequired = answers.filter(({ q, answer }) => q.required && !answer);
   const answeredCount = answers.filter(({ answer }) => answer !== null).length;
   useEffect(() => {
-    if (checks > 0) summaryRef.current?.focus();
+    if (checks === 0) return;
+    const firstMissing = emptyRequired[0]?.q;
+    if (!firstMissing) return;
+    const target = document.getElementById(`question-${firstMissing.id}`);
+    target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    target?.querySelector<HTMLElement>('input, textarea')?.focus({ preventScroll: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checks]);
 
   if (loading) return <PublicLoading hideFooter />;
@@ -1064,16 +1094,9 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
           </div>
         </section>
         <StateView routeId="respondent-form" state={effectiveState} permissionDetail="Konteks akses untuk tautan ini tidak valid.">
-          <div className="flex flex-col gap-4 sm:gap-5">
+          <div className="flex flex-col gap-8 sm:gap-10">
             {usedInvite && <Banner tone="warning" title="Undangan individual sudah dipakai">Satu undangan hanya menerima satu respons final. Buka tautan bukti bila perlu memeriksa pengiriman sebelumnya.</Banner>}
             {state === 'success' && <SuccessBanner title="Isian tersimpan sementara">Lanjut ke tinjauan sebelum kirim.</SuccessBanner>}
-            {(effectiveState === 'validation' || (checked && emptyRequired.length > 0 && effectiveState === 'default')) && (
-              <div ref={summaryRef} tabIndex={-1}>
-                <Banner tone="danger" title="Pertanyaan wajib belum dijawab">
-                  {emptyRequired.length > 0 ? 'Isi pertanyaan yang ditandai, lalu tinjau jawaban Anda.' : 'Periksa kembali pilihan jawaban Anda.'}
-                </Banner>
-              </div>
-            )}
             {surveyUpdatedAlert && (
               <div role="alert" className="rounded-xl border border-warning bg-warning-soft px-4 py-3 text-body-sm font-semibold text-ink">
                 Survei baru saja diperbarui. Mohon periksa ulang jawaban Anda.
@@ -1165,7 +1188,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
             <div className="flex justify-center">
               <PlainLink
                 to={link(ROUTES.home)}
-                className="min-h-11! text-caption font-medium! text-ink-muted! no-underline! hover:text-ink! hover:underline!"
+                className="min-h-11! text-caption font-medium! text-ink-muted! underline! decoration-1 underline-offset-4 hover:text-ink!"
               >
                 Tinggalkan formulir
               </PlainLink>
@@ -1544,12 +1567,12 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                   </dl>
                   <details className="group border-t border-n200 pt-3">
                     <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 text-body-sm font-medium text-ink [&::-webkit-details-marker]:hidden">
-                      Verifikasi ulang bukti di browser ini
-                      <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-ink-muted group-open:rotate-180" />
+                      Pastikan bukti tercatat di server
+                      <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-ink-muted transition-transform duration-200 group-open:rotate-180" />
                     </summary>
                     <div className="mt-3 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
                       <p className="text-caption text-ink-muted">
-                        Meminta ulang catatan bukti yang sama dari server untuk memastikan pengiriman sudah tercatat tanpa membuat respons ganda.
+                        Periksa ulang status pengiriman ke server menggunakan kunci pengiriman di atas. Tidak akan membuat jawaban ganda.
                       </p>
                       <Button
                         variant="secondary"
@@ -1558,13 +1581,13 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                         disabled={state === 'loading' || busy}
                         loading={busy}
                       >
-                        {retried ? 'Bukti sama dipulihkan' : 'Pulihkan bukti'}
+                        {retried ? 'Tercatat di server' : 'Pulihkan bukti'}
                       </Button>
                     </div>
                     {retried && (
                       <div className="mt-3">
-                        <Banner tone="success" title="Bukti identik">
-                          <Code>{receipt.response_id}</Code> dikembalikan tanpa membuat respons kedua.
+                        <Banner tone="success" title="Pengiriman terverifikasi">
+                          Bukti <Code>{receipt.response_id}</Code> sudah tercatat di server tanpa membuat respons kedua.
                         </Banner>
                       </div>
                     )}
@@ -1614,18 +1637,22 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
 
             <div className="flex flex-col gap-3 px-1">
               <p className="text-caption text-ink-muted">
-                Permintaan akses, koreksi, penarikan, atau penghapusan jawaban diproses melalui kanal resmi penyelenggara.
+                {isDemoSurveyToken(token)
+                  ? 'Mode contoh selesai. Anda dapat kembali ke beranda atau mencoba mengisi ulang contoh ini.'
+                  : 'Pengisian selesai. Anda dapat menutup halaman ini. Permintaan akses, koreksi, penarikan, atau penghapusan diproses melalui kanal resmi penyelenggara.'}
               </p>
-              <nav aria-label="Navigasi bukti pengiriman" className="flex flex-wrap items-center justify-between gap-2">
-                <PlainLink to={link(ROUTES.respondentIntro(token))} className="min-h-11! gap-2 font-medium! text-ink! no-underline! hover:underline! sm:min-h-9!">
-                  <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
-                  Kembali ke pengantar
-                </PlainLink>
-                <PlainLink to={link(ROUTES.home)} className="min-h-11! gap-2 font-medium! text-ink! no-underline! hover:underline! sm:min-h-9!">
-                  Kembali ke beranda
-                  <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
-                </PlainLink>
-              </nav>
+              {isDemoSurveyToken(token) && (
+                <nav aria-label="Navigasi bukti pengiriman" className="flex flex-wrap items-center justify-between gap-2">
+                  <PlainLink to={link(ROUTES.respondentIntro(token))} className="min-h-11! gap-2 font-medium! text-ink! underline! decoration-1 underline-offset-4 sm:min-h-9!">
+                    <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
+                    Coba isi lagi
+                  </PlainLink>
+                  <PlainLink to={link(ROUTES.home)} className="min-h-11! gap-2 font-medium! text-ink! underline! decoration-1 underline-offset-4 sm:min-h-9!">
+                    Kembali ke beranda
+                    <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
+                  </PlainLink>
+                </nav>
+              )}
             </div>
           </div>
         </StateView>
