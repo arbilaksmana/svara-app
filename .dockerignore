@@ -17,3 +17,9 @@ docker-compose.yml
 .env
 .env.*
 !.env.example
+deploy/.env
+deploy/.env.*
+!deploy/.env.example
+deploy/certs/*
+!deploy/certs/.gitkeep
+deploy/backups
