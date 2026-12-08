@@ -40,6 +40,7 @@ import {
 import { ROUTES, homeForRole, safeLoginNext } from '../lib/routes';
 import type { PublicOrgPrivacy } from '../lib/types';
 import { DATA_REQUEST_TYPE_LABEL } from '../lib/labels';
+import { GoogleLogo } from '../components/icons-local';
 
 /* ---------------- Login ---------------- */
 
@@ -100,7 +101,17 @@ export function LoginPage() {
             {state === 'loading' && <Banner tone="neutral" title="Memeriksa kredensial">Tombol masuk dinonaktifkan sementara.</Banner>}
             {state === 'permission-denied' && <Banner tone="danger" title="Peran tidak memadai">Akses workspace memerlukan peran pengelola.</Banner>}
 
-            {authError && <Banner tone="danger" title="Tidak dapat masuk">{authError}</Banner>}
+            {authError && (
+              <Banner tone="danger" title="Tidak dapat masuk">
+                {authError}
+                {authError.includes('belum diverifikasi') && (
+                  <>
+                    {' '}
+                    <PlainLink to={ROUTES.resendVerification} className="text-ink hover:text-ink">Kirim ulang tautan verifikasi</PlainLink>
+                  </>
+                )}
+              </Banner>
+            )}
             <form
               className="flex flex-col gap-4"
               noValidate
@@ -162,19 +173,19 @@ export function LoginPage() {
 
               <Button type="submit" block disabled={busy || state === 'loading'} loading={busy || state === 'loading'}>Masuk</Button>
               {googleSignInEnabled && (
-                <Button type="button" variant="secondary" block disabled={busy || state === 'loading'} onClick={() => void beginGoogleSignIn()}>
+                <Button type="button" variant="secondary" block className="text-ink" disabled={busy || state === 'loading'} onClick={() => void beginGoogleSignIn()}>
+                  <GoogleLogo size={18} />
                   Masuk dengan Google
                 </Button>
               )}
             </form>
 
             <div className="flex flex-col items-center gap-2 text-center text-body-sm text-ink-muted">
-              <PlainLink to={ROUTES.forgotPassword} className="min-h-[44px]">Lupa kata sandi?</PlainLink>
-              <PlainLink to={ROUTES.resendVerification} className="min-h-[44px]">Kirim ulang verifikasi email</PlainLink>
+              <PlainLink to={ROUTES.forgotPassword} className="min-h-[44px] text-ink hover:text-ink">Lupa kata sandi?</PlainLink>
             </div>
 
             <p className="text-center text-body-sm text-ink-muted">
-              Belum punya akun? <PlainLink to={ROUTES.register} className="min-h-[44px]">Daftar</PlainLink>
+              Belum punya akun? <PlainLink to={ROUTES.register} className="min-h-[44px] text-ink hover:text-ink">Daftar</PlainLink>
             </p>
 
               </div>

@@ -20,6 +20,7 @@ import { register } from '../lib/store';
 import { ApiError, beginGoogleSignIn } from '../lib/api';
 import { ROUTES } from '../lib/routes';
 import { useGoogleSignInEnabled } from '../lib/auth-config';
+import { GoogleLogo } from '../components/icons-local';
 
 export function RegisterPage() {
   const { state } = useScreenState('register');
@@ -206,11 +207,11 @@ export function RegisterPage() {
                     label={(
                       <>
                         Saya menyetujui{' '}
-                        <Link href={ROUTES.privacy} className="font-bold text-action underline decoration-1 underline-offset-4 hover:text-action-hover">
+                        <Link href={ROUTES.privacy} className="font-bold text-ink underline decoration-1 underline-offset-4 hover:text-ink">
                           kebijakan privasi
                         </Link>{' '}
                         dan{' '}
-                        <Link href={ROUTES.terms} className="font-bold text-action underline decoration-1 underline-offset-4 hover:text-action-hover">
+                        <Link href={ROUTES.terms} className="font-bold text-ink underline decoration-1 underline-offset-4 hover:text-ink">
                           ketentuan layanan
                         </Link>.
                       </>
@@ -225,14 +226,15 @@ export function RegisterPage() {
                   Buat akun
                 </Button>
                 {googleSignInEnabled && (
-                  <Button type="button" variant="secondary" block disabled={busy} onClick={() => void beginGoogleSignIn()}>
+                  <Button type="button" variant="secondary" block className="text-ink" disabled={busy} onClick={() => void beginGoogleSignIn()}>
+                    <GoogleLogo size={18} />
                     Daftar dengan Google
                   </Button>
                 )}
               </form>
 
               <p className="text-center text-body-sm text-ink-muted">
-                Sudah punya akun? <PlainLink to={ROUTES.login} className="min-h-[44px]">Masuk</PlainLink>
+                Sudah punya akun? <PlainLink to={ROUTES.login} className="min-h-[44px] text-ink hover:text-ink">Masuk</PlainLink>
               </p>
             </div>
           </div>
