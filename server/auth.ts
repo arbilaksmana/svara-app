@@ -1,5 +1,6 @@
 import { betterAuth } from 'better-auth';
-import { APIError, createAuthMiddleware } from 'better-auth/api';
+import { APIError, createAuthMiddleware, getOAuthState } from 'better-auth/api';
+import { verifyJWT } from 'better-auth/crypto';
 import { randomBytes } from 'node:crypto';
 import { pool, get, nowIso, run } from './db.ts';
 import { enqueueEmail } from './email-queue.ts';
@@ -116,18 +117,20 @@ function resetPasswordEmail(url: string): { subject: string; text: string; html:
 
 async function auditAuthEvent(
   actor: string,
-  action: 'Masuk' | 'Keluar',
+  action: string,
   outcome: 'berhasil' | 'gagal',
   accountId: string | null,
+  metadata?: Record<string, unknown>,
 ): Promise<void> {
   await run(
-    'INSERT INTO audit_logs (id, actor, action, object, outcome, at, metadata, account_id) VALUES (?, ?, ?, ?, ?, ?, NULL, ?)',
+    'INSERT INTO audit_logs (id, actor, action, object, outcome, at, metadata, account_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     newId('log'),
     actor.slice(0, 254),
     action,
     'akun',
     outcome,
     nowIso(),
+    metadata ? JSON.stringify(metadata) : null,
     accountId,
   );
 }
@@ -152,6 +155,57 @@ function isGoogleSignIn(context: unknown): boolean {
   return provider === 'google';
 }
 
+function returnedErrorCode(returned: unknown): string | null {
+  const value = returned as {
+    code?: unknown;
+    body?: { code?: unknown };
+    headers?: Headers;
+  } | null | undefined;
+  const direct = value?.body?.code ?? value?.code;
+  if (typeof direct === 'string' && direct) return direct;
+  const location = value?.headers instanceof Headers ? value.headers.get('location') : null;
+  if (!location) return null;
+  try {
+    return new URL(location, 'http://localhost').searchParams.get('error');
+  } catch {
+    return null;
+  }
+}
+
+function endpointFailed(returned: unknown): boolean {
+  const value = returned as {
+    statusCode?: unknown;
+    status?: unknown;
+    body?: { code?: unknown; message?: unknown };
+    headers?: Headers;
+  } | null | undefined;
+  if (returnedErrorCode(returned)) return true;
+  const statusCode = typeof value?.statusCode === 'number' ? value.statusCode : typeof value?.status === 'number' ? value.status : 0;
+  return statusCode >= 400;
+}
+
+function queryValue(ctx: unknown, key: string): string {
+  const query = (ctx as { query?: Record<string, unknown> } | null)?.query;
+  const direct = query?.[key];
+  if (typeof direct === 'string') return direct;
+  const request = (ctx as { request?: Request } | null)?.request;
+  if (!request) return '';
+  try {
+    return new URL(request.url).searchParams.get(key) ?? '';
+  } catch {
+    return '';
+  }
+}
+
+function appendQuery(url: string, key: string, value: string): string {
+  const separator = url.includes('?') ? '&' : '?';
+  return `${url}${separator}${key}=${encodeURIComponent(value)}`;
+}
+
+async function accountForEmail(email: string): Promise<{ id: string; email: string } | undefined> {
+  return get<{ id: string; email: string }>('SELECT id, email FROM accounts WHERE lower(email) = lower(?)', email);
+}
+
 function generatedId(model: string): string {
   const suffix = randomBytes(12).toString('hex');
   if (model === 'user') return `u_${suffix.slice(0, 16)}`;
@@ -160,6 +214,8 @@ function generatedId(model: string): string {
   return `ba_ver_${suffix}`;
 }
 
+const resolvedAuthSecret = authSecret();
+const googleUsersCreatedInRequest = new Set<string>();
 const configuredGoogleClientId = process.env.GOOGLE_CLIENT_ID?.trim() ?? '';
 const configuredGoogleClientSecret = process.env.GOOGLE_CLIENT_SECRET?.trim() ?? '';
 const googleEnabled = Boolean(configuredGoogleClientId && configuredGoogleClientSecret)
@@ -174,7 +230,7 @@ export function googleSignInEnabled(): boolean {
 export const auth = betterAuth({
   appName: 'Svara',
   baseURL: baseUrl(),
-  secret: authSecret(),
+  secret: resolvedAuthSecret,
   database: pool,
   trustedOrigins: trustedOrigins(),
   emailAndPassword: {
@@ -200,6 +256,7 @@ export const auth = betterAuth({
     autoSignInAfterVerification: false,
     expiresIn: 60 * 60,
     sendVerificationEmail: async ({ user, url }) => {
+      await auditAuthEvent(user.email, 'Kirim verifikasi email', 'berhasil', user.id);
       const content = verificationEmail(verificationCallbackUrl(url));
       queueAuthEmail({ to: user.email, ...content });
     },
@@ -345,6 +402,44 @@ export const auth = betterAuth({
             },
           };
         },
+        after: async (user, context) => {
+          if (isGoogleSignIn(context)) googleUsersCreatedInRequest.add(user.id);
+        },
+      },
+      update: {
+        after: async (user, context) => {
+          if (endpointPath(context) === '/verify-email' && user.emailVerified) {
+            await auditAuthEvent(user.email, 'Verifikasi email', 'berhasil', user.id);
+          }
+        },
+      },
+    },
+    verification: {
+      delete: {
+        after: async (verification, context) => {
+          if (endpointPath(context) !== '/reset-password') return;
+          if (!verification.identifier.startsWith('reset-password:')) return;
+          if (new Date(verification.expiresAt).getTime() <= Date.now()) return;
+          await auditAuthEvent(verification.value, 'Reset sandi', 'berhasil', verification.value, { sessionsRevoked: true });
+        },
+      },
+    },
+    account: {
+      create: {
+        after: async (account, context) => {
+          if (account.providerId !== 'google' || !isGoogleSignIn(context)) return;
+          let linkedUserId: string | null = null;
+          try {
+            const state = await getOAuthState() as { link?: { userId?: string } } | null;
+            linkedUserId = typeof state?.link?.userId === 'string' ? state.link.userId : null;
+          } catch {
+            linkedUserId = null;
+          }
+          const createdUserInThisFlow = googleUsersCreatedInRequest.delete(account.userId);
+          if (!createdUserInThisFlow || linkedUserId) {
+            await auditAuthEvent(account.userId, 'Tautkan akun Google', 'berhasil', account.userId, { provider: 'google' });
+          }
+        },
       },
     },
     session: {
@@ -356,7 +451,9 @@ export const auth = betterAuth({
         },
         after: async (session, context) => {
           if (endpointPath(context) !== '/sign-in/email' && !isGoogleSignIn(context)) return;
-          await auditAuthEvent(session.userId, 'Masuk', 'berhasil', session.userId);
+          await auditAuthEvent(session.userId, 'Masuk', 'berhasil', session.userId, {
+            provider: isGoogleSignIn(context) ? 'google' : 'email',
+          });
         },
       },
       delete: {
@@ -374,6 +471,29 @@ export const auth = betterAuth({
         body?: { email?: unknown };
         headers?: HeadersInit;
       };
+      if (ctx.path === '/verify-email') {
+        const token = queryValue(ctx, 'token');
+        const payload = token ? await verifyJWT(token, resolvedAuthSecret) : null;
+        const payloadUserId = typeof payload?.userId === 'string' ? payload.userId : '';
+        const payloadEmail = typeof payload?.email === 'string' ? payload.email : '';
+        const account = payloadUserId
+          ? await get<{ id: string; email: string; email_verified: boolean }>('SELECT id, email, email_verified FROM accounts WHERE id = ?', payloadUserId)
+          : payloadEmail
+            ? await get<{ id: string; email: string; email_verified: boolean }>('SELECT id, email, email_verified FROM accounts WHERE lower(email) = lower(?)', payloadEmail)
+            : undefined;
+        if (account?.email_verified) {
+          await auditAuthEvent(account.email, 'Verifikasi email', 'gagal', account.id, { reason: 'already_verified' });
+          const callbackURL = queryValue(ctx, 'callbackURL');
+          if (callbackURL) {
+            const headers = new Headers({ location: appendQuery(callbackURL, 'error', 'EMAIL_ALREADY_VERIFIED') });
+            throw new APIError('FOUND', undefined, headers);
+          }
+          throw APIError.from('BAD_REQUEST', {
+            code: 'EMAIL_ALREADY_VERIFIED',
+            message: 'Email sudah terverifikasi.',
+          });
+        }
+      }
       if (ctx.path === '/update-user') {
         const body = ctx.body as Record<string, unknown> | undefined;
         if (body && ['consent_version', 'consent_accepted_at'].some((field) => field in body)) {
@@ -433,19 +553,88 @@ export const auth = betterAuth({
     after: createAuthMiddleware(async (input) => {
       const ctx = input as typeof input & {
         path?: string;
-        body?: { email?: unknown };
-        context?: { returned?: unknown };
+        body?: { email?: unknown; provider?: unknown };
+        context?: {
+          returned?: unknown;
+          session?: { user?: { id?: string; email?: string } };
+        };
       };
-      if (ctx.path !== '/sign-in/email') return;
-      const returned = ctx.context?.returned as {
-        code?: string;
-        body?: { code?: string };
-      } | undefined;
-      const code = returned?.body?.code ?? returned?.code;
-      if (!['INVALID_EMAIL_OR_PASSWORD', 'FAILED_TO_CREATE_SESSION', 'EMAIL_NOT_VERIFIED'].includes(code ?? '')) return;
-      const body = ctx.body as { email?: unknown } | undefined;
-      const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase().slice(0, 254) : 'tidak-diketahui';
-      await auditAuthEvent(email || 'tidak-diketahui', 'Masuk', 'gagal', null);
+      const path = ctx.path ?? '';
+      const returned = ctx.context?.returned;
+      const failed = endpointFailed(returned);
+      const errorCode = returnedErrorCode(returned);
+      const errorMetadata = errorCode ? { error: errorCode } : undefined;
+      const bodyEmail = typeof ctx.body?.email === 'string' ? ctx.body.email.trim().toLowerCase().slice(0, 254) : '';
+      const sessionUser = ctx.context?.session?.user;
+      const sessionActor = sessionUser?.email || sessionUser?.id || 'tidak-diketahui';
+      const sessionAccountId = sessionUser?.id ?? null;
+
+      if (path === '/sign-in/email') {
+        if (!['INVALID_EMAIL_OR_PASSWORD', 'FAILED_TO_CREATE_SESSION', 'EMAIL_NOT_VERIFIED'].includes(errorCode ?? '')) return;
+        await auditAuthEvent(bodyEmail || 'tidak-diketahui', 'Masuk', 'gagal', null, { provider: 'email', ...errorMetadata });
+        return;
+      }
+
+      if (path === '/send-verification-email' && failed) {
+        const account = bodyEmail ? await accountForEmail(bodyEmail) : undefined;
+        await auditAuthEvent(bodyEmail || 'tidak-diketahui', 'Kirim verifikasi email', 'gagal', account?.id ?? null, errorMetadata);
+        return;
+      }
+
+      if (path === '/verify-email' && failed) {
+        const token = queryValue(ctx, 'token');
+        const payload = token ? await verifyJWT(token, resolvedAuthSecret) : null;
+        const payloadEmail = typeof payload?.email === 'string' ? payload.email : '';
+        const payloadUserId = typeof payload?.userId === 'string' ? payload.userId : '';
+        const account = payloadUserId
+          ? await get<{ id: string; email: string }>('SELECT id, email FROM accounts WHERE id = ?', payloadUserId)
+          : payloadEmail
+            ? await accountForEmail(payloadEmail)
+            : undefined;
+        await auditAuthEvent(account?.email ?? payloadEmail ?? 'tidak-diketahui', 'Verifikasi email', 'gagal', account?.id ?? null, errorMetadata);
+        return;
+      }
+
+      if (path === '/request-password-reset') {
+        const account = bodyEmail ? await accountForEmail(bodyEmail) : undefined;
+        await auditAuthEvent(bodyEmail || 'tidak-diketahui', 'Minta reset sandi', failed ? 'gagal' : 'berhasil', account?.id ?? null, errorMetadata);
+        return;
+      }
+
+      if (path === '/reset-password' && failed) {
+        await auditAuthEvent('tidak-diketahui', 'Reset sandi', 'gagal', null, errorMetadata);
+        return;
+      }
+
+      if (path === '/update-user') {
+        const body = (ctx as { body?: Record<string, unknown> }).body ?? {};
+        await auditAuthEvent(sessionActor, 'Ubah profil', failed ? 'gagal' : 'berhasil', sessionAccountId, {
+          fields: Object.keys(body).slice(0, 20),
+          ...errorMetadata,
+        });
+        return;
+      }
+
+      if (['/revoke-session', '/revoke-sessions', '/revoke-other-sessions'].includes(path)) {
+        const scope = path === '/revoke-other-sessions' ? 'other' : path === '/revoke-sessions' ? 'all' : 'one';
+        await auditAuthEvent(sessionActor, 'Cabut sesi', failed ? 'gagal' : 'berhasil', sessionAccountId, { scope, ...errorMetadata });
+        return;
+      }
+
+      if (isGoogleSignIn(ctx) && failed) {
+        let linkedUserId: string | null = null;
+        try {
+          const state = await getOAuthState() as { link?: { userId?: string } } | null;
+          linkedUserId = typeof state?.link?.userId === 'string' ? state.link.userId : null;
+        } catch {
+          linkedUserId = null;
+        }
+        if (linkedUserId) {
+          await auditAuthEvent(linkedUserId, 'Tautkan akun Google', 'gagal', linkedUserId, { provider: 'google', ...errorMetadata });
+        } else {
+          await auditAuthEvent('google-oauth', 'Masuk', 'gagal', null, { provider: 'google', ...errorMetadata });
+        }
+      }
     }),
   },
 });

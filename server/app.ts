@@ -57,10 +57,97 @@ function betterAuthCsrf(req: Request, res: Response, next: NextFunction): void {
   }
   next();
 }
+function betterAuthRateLimitMessage(path: string): string {
+  if (path.includes('/sign-in')) return 'Terlalu banyak percobaan masuk. Coba lagi beberapa menit lagi.';
+  if (path.includes('/sign-up')) return 'Terlalu banyak percobaan pendaftaran. Coba lagi beberapa menit lagi.';
+  if (path.includes('/reset-password') || path.includes('/request-password-reset')) {
+    return 'Terlalu banyak percobaan atur ulang kata sandi. Coba lagi beberapa menit lagi.';
+  }
+  if (path.includes('/verify-email') || path.includes('/send-verification-email')) {
+    return 'Terlalu banyak percobaan kirim verifikasi email. Coba lagi beberapa menit lagi.';
+  }
+  return 'Terlalu banyak percobaan autentikasi. Coba lagi beberapa menit lagi.';
+}
+
+const BETTER_AUTH_MESSAGES: Record<string, string> = {
+  INVALID_EMAIL_OR_PASSWORD: 'Email atau kata sandi tidak cocok.',
+  FAILED_TO_CREATE_SESSION: 'Sesi tidak dapat dibuat. Coba lagi.',
+  EMAIL_NOT_VERIFIED: 'Email belum diverifikasi. Buka tautan verifikasi di email Anda atau kirim ulang tautan.',
+  INVALID_TOKEN: 'Tautan tidak berlaku atau sudah digunakan.',
+  TOKEN_EXPIRED: 'Tautan sudah kedaluwarsa. Minta tautan baru.',
+  EMAIL_ALREADY_VERIFIED: 'Email sudah terverifikasi.',
+  EMAIL_MISMATCH: 'Email tidak cocok dengan akun yang sedang masuk.',
+  USER_NOT_FOUND: 'Permintaan autentikasi tidak dapat diselesaikan.',
+  INVALID_EMAIL: 'Alamat email tidak valid.',
+  INVALID_PASSWORD: 'Kata sandi tidak valid.',
+  PASSWORD_TOO_SHORT: 'Kata sandi harus 12-256 karakter.',
+  PASSWORD_TOO_LONG: 'Kata sandi harus 12-256 karakter.',
+  BODY_MUST_BE_AN_OBJECT: 'Isi permintaan autentikasi tidak valid.',
+  EMAIL_CAN_NOT_BE_UPDATED: 'Email tidak dapat diubah lewat endpoint ini.',
+  UNAUTHORIZED: 'Sesi tidak ditemukan atau tidak berlaku.',
+  VALIDATION_ERROR: 'Isi permintaan autentikasi tidak valid.',
+  USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: 'Bila email dapat dipakai, tautan verifikasi akan dikirim.',
+};
+
+const BETTER_AUTH_EXACT_MESSAGES: Record<string, string> = {
+  'No fields to update': 'Tidak ada perubahan profil untuk disimpan.',
+  'If this email exists in our system, check your email for the reset link': 'Bila email terdaftar, tautan atur ulang kata sandi sudah dikirim.',
+};
+
+function localizeBetterAuthPayload(payload: unknown, path: string, status: number): unknown {
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload;
+  const body = { ...(payload as Record<string, unknown>) };
+  if (status === 429 || body.message === 'Too many requests. Please try again later.') {
+    body.message = betterAuthRateLimitMessage(path);
+    return body;
+  }
+  const code = typeof body.code === 'string' ? body.code : '';
+  const message = typeof body.message === 'string' ? body.message : '';
+  const translated = BETTER_AUTH_MESSAGES[code] ?? BETTER_AUTH_EXACT_MESSAGES[message];
+  if (translated) body.message = translated;
+  return body;
+}
+
+function responseChunk(chunk: unknown, encoding?: BufferEncoding): Buffer {
+  if (Buffer.isBuffer(chunk)) return chunk;
+  if (typeof chunk === 'string') return Buffer.from(chunk, encoding);
+  if (chunk instanceof Uint8Array) return Buffer.from(chunk);
+  return Buffer.from(String(chunk), encoding);
+}
+
+function localizeBetterAuthResponses(req: Request, res: Response, next: NextFunction): void {
+  const chunks: Buffer[] = [];
+  const originalWrite = res.write.bind(res) as (chunk: string | Uint8Array, encoding?: BufferEncoding, callback?: (error?: Error | null) => void) => boolean;
+  const originalEnd = res.end.bind(res) as (chunk?: string | Uint8Array | (() => void), encoding?: BufferEncoding | (() => void), callback?: () => void) => Response;
+  res.write = function write(chunk: unknown, encodingOrCallback?: BufferEncoding | ((error?: Error | null) => void), callback?: (error?: Error | null) => void): boolean {
+    if (chunk != null) chunks.push(responseChunk(chunk, typeof encodingOrCallback === 'string' ? encodingOrCallback : undefined));
+    const writeCallback = typeof encodingOrCallback === 'function' ? encodingOrCallback : callback;
+    writeCallback?.();
+    return true;
+  } as typeof res.write;
+  res.end = function end(chunk?: unknown, encodingOrCallback?: BufferEncoding | (() => void), callback?: () => void): Response {
+    if (chunk != null && typeof chunk !== 'function') chunks.push(responseChunk(chunk, typeof encodingOrCallback === 'string' ? encodingOrCallback : undefined));
+    const endCallback = (typeof chunk === 'function' ? chunk : typeof encodingOrCallback === 'function' ? encodingOrCallback : callback) as (() => void) | undefined;
+    const text = Buffer.concat(chunks).toString('utf8');
+    let output = text;
+    if (text && (res.getHeader('content-type') ?? '').toString().includes('application/json')) {
+      try {
+        output = JSON.stringify(localizeBetterAuthPayload(JSON.parse(text), req.originalUrl, res.statusCode));
+      } catch {
+        output = text;
+      }
+    }
+    res.write = originalWrite as typeof res.write;
+    res.end = originalEnd as typeof res.end;
+    return originalEnd(output, 'utf8', endCallback);
+  } as typeof res.end;
+  next();
+}
+
 app.use('/api/auth', (req: Request, _res: Response, next: NextFunction) => {
   req.headers['x-forwarded-for'] = clientIp(req as AuthedRequest);
   next();
-}, betterAuthCsrf);
+}, betterAuthCsrf, localizeBetterAuthResponses);
 app.use('/api/auth/sign-in/social', (_req: Request, res: Response, next: NextFunction) => {
   if (googleSignInEnabled()) {
     next();

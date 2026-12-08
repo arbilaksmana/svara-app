@@ -58,11 +58,12 @@ interface Reply {
   location: string | null;
 }
 
-async function request(path: string, options: { method?: string; body?: unknown; cookie?: string; csrf?: boolean } = {}): Promise<Reply> {
+async function request(path: string, options: { method?: string; body?: unknown; cookie?: string; csrf?: boolean; origin?: boolean } = {}): Promise<Reply> {
   const headers = new Headers({ Accept: 'application/json', 'User-Agent': 'better-auth-flow-test' });
   if (options.csrf !== false) headers.set('X-Svara-Client', 'web');
   if (options.body !== undefined) headers.set('Content-Type', 'application/json');
   if (options.cookie) headers.set('Cookie', options.cookie);
+  if (options.origin) headers.set('Origin', origin);
   const response = await fetch(`${origin}${path}`, {
     method: options.method ?? (options.body === undefined ? 'GET' : 'POST'),
     headers,
@@ -101,6 +102,13 @@ async function auditRows(action?: string): Promise<Array<{ actor: string; action
       WHERE ($1::text IS NULL OR action = $1) AND action IN ('Masuk', 'Keluar', 'Registrasi')
       ORDER BY at, id`,
     action ?? null,
+  );
+}
+
+async function auditActionRows(action: string): Promise<Array<{ actor: string; action: string; outcome: string; account_id: string | null; metadata: string | null }>> {
+  return all(
+    'SELECT actor, action, outcome, account_id, metadata FROM audit_logs WHERE action = ? ORDER BY at, id',
+    action,
   );
 }
 
@@ -188,6 +196,133 @@ test('registrasi email menolak bypass consent, mewajibkan verifikasi, dapat kiri
   const rows = await auditRows('Registrasi');
   assert.equal(rows.length, 1);
   assert.equal(rows[0]?.outcome, 'berhasil');
+});
+
+test('token verifikasi email hanya satu kali pakai dan peristiwa verifikasi diaudit tanpa token', async () => {
+  const email = 'replay-verify@example.test';
+  const registered = await request('/api/v1/auth/register', {
+    body: { name: 'Replay Verify', email, password: PASSWORD, acceptTerms: true },
+  });
+  assert.equal(registered.status, 201, registered.text);
+
+  const mail = await waitForAuthEmail(process.env.TEST_DATABASE_URL!, email, 'Verifikasi email');
+  const token = verificationTokenFromEmail(mail.text_body);
+  const callback = encodeURIComponent('/auth/login?verified=1');
+  const first = await request(`/api/auth/verify-email?token=${encodeURIComponent(token)}&callbackURL=${callback}`);
+  assert.equal(first.status, 302, first.text);
+  assert.equal(first.location, '/auth/login?verified=1');
+
+  const replay = await request(`/api/auth/verify-email?token=${encodeURIComponent(token)}&callbackURL=${callback}`);
+  assert.equal(replay.status, 302, replay.text);
+  assert.notEqual(replay.location, '/auth/login?verified=1', 'token verifikasi tidak boleh sukses saat direplay');
+  assert.match(replay.location ?? '', /error=EMAIL_ALREADY_VERIFIED/u);
+
+  const sent = await auditActionRows('Kirim verifikasi email');
+  assert.ok(sent.some((row) => row.outcome === 'berhasil' && row.actor === email), 'pengiriman verifikasi diaudit');
+  const rows = await auditActionRows('Verifikasi email');
+  assert.deepEqual(rows.map((row) => row.outcome), ['berhasil', 'gagal']);
+  assert.ok(rows.every((row) => !JSON.stringify(row).includes(token)), 'audit tidak boleh memuat token verifikasi');
+});
+
+test('permintaan dan reset sandi diaudit berhasil/gagal tanpa token atau sandi', async () => {
+  await insertCredentialAccount({
+    id: 'u_reset_audit',
+    email: 'reset-audit@example.test',
+    displayName: 'Reset Audit',
+    role: 'creator',
+    passwordHash: await hashPassword(PASSWORD),
+  });
+
+  const invalid = await request('/api/auth/reset-password', { body: { token: 'token-reset-tidak-valid', newPassword: NEW_PASSWORD } });
+  assert.equal(invalid.status, 400, invalid.text);
+  assert.match((invalid.json as { message?: string }).message ?? '', /Tautan tidak berlaku|sudah digunakan/u);
+  const requested = await request('/api/auth/request-password-reset', {
+    body: { email: 'reset-audit@example.test', redirectTo: '/auth/reset-password' },
+  });
+  assert.equal(requested.status, 200, requested.text);
+  const mail = await waitForAuthEmail(process.env.TEST_DATABASE_URL!, 'reset-audit@example.test', 'Atur ulang');
+  const token = resetTokenFromEmail(mail.text_body);
+  const reset = await request('/api/auth/reset-password', { body: { token, newPassword: NEW_PASSWORD } });
+  assert.equal(reset.status, 200, reset.text);
+
+  assert.ok((await auditActionRows('Minta reset sandi')).some((row) => row.outcome === 'berhasil' && row.actor === 'reset-audit@example.test'));
+  const rows = await auditActionRows('Reset sandi');
+  assert.deepEqual(rows.map((row) => row.outcome), ['gagal', 'berhasil']);
+  assert.equal(rows.find((row) => row.outcome === 'berhasil')?.account_id, 'u_reset_audit');
+  for (const row of rows) {
+    assert.ok(!JSON.stringify(row).includes(token), 'audit tidak boleh memuat token reset');
+    assert.ok(!JSON.stringify(row).includes(NEW_PASSWORD), 'audit tidak boleh memuat sandi baru');
+  }
+});
+
+test('update-user dan pencabutan sesi native diaudit tanpa token sesi', async () => {
+  await insertCredentialAccount({
+    id: 'u_profile_audit',
+    email: 'profile-audit@example.test',
+    displayName: 'Profile Audit',
+    role: 'creator',
+    passwordHash: await hashPassword(PASSWORD),
+  });
+  const firstCookie = sessionCookie(await login('profile-audit@example.test', PASSWORD));
+  const secondCookie = sessionCookie(await login('profile-audit@example.test', PASSWORD));
+
+  const empty = await request('/api/auth/update-user', { body: {}, cookie: firstCookie, origin: true });
+  assert.equal(empty.status, 400, empty.text);
+  const changed = await request('/api/auth/update-user', { body: { name: 'Nama Audit Baru' }, cookie: firstCookie, origin: true });
+  assert.equal(changed.status, 200, changed.text);
+  const revoked = await request('/api/auth/revoke-other-sessions', { method: 'POST', cookie: firstCookie, origin: true });
+  assert.equal(revoked.status, 200, revoked.text);
+  assert.equal((await request('/api/v1/auth/me', { cookie: secondCookie })).status, 401);
+
+  assert.deepEqual((await auditActionRows('Ubah profil')).map((row) => row.outcome), ['gagal', 'berhasil']);
+  const revokeRows = await auditActionRows('Cabut sesi');
+  assert.ok(revokeRows.some((row) => row.outcome === 'berhasil' && row.account_id === 'u_profile_audit'));
+  assert.ok(revokeRows.every((row) => !JSON.stringify(row).includes(firstCookie)), 'audit tidak boleh memuat token/cookie sesi');
+});
+
+test('registrasi kompatibilitas untuk email yang sudah ada generik dan tidak membuat akun kedua', async () => {
+  const input = { name: 'Creator Generik', email: 'generik@example.test', password: PASSWORD, acceptTerms: true };
+  const first = await request('/api/v1/auth/register', { body: input });
+  assert.equal(first.status, 201, first.text);
+  const duplicate = await request('/api/v1/auth/register', { body: input });
+  assert.equal(duplicate.status, 201, duplicate.text);
+  assert.equal((duplicate.json as { code?: string }).code, undefined);
+  const firstData = (first.json as { data?: Record<string, unknown> }).data ?? {};
+  const duplicateData = (duplicate.json as { data?: Record<string, unknown> }).data ?? {};
+  assert.deepEqual(Object.keys(duplicateData).sort(), Object.keys(firstData).sort());
+  assert.equal((duplicateData.account as { email?: string }).email, input.email);
+  assert.equal(duplicateData.verificationRequired, true);
+  const count = await get<{ count: number }>('SELECT COUNT(*)::int AS count FROM accounts WHERE email = ?', input.email);
+  assert.equal(count?.count, 1);
+});
+
+test('pesan rate limit autentikasi memakai bahasa Indonesia sesuai konteks', async () => {
+  let resetLimited: Reply | undefined;
+  for (let attempt = 0; attempt < 6; attempt += 1) {
+    resetLimited = await request('/api/auth/request-password-reset', {
+      body: { email: `reset-limit-${attempt}@example.test`, redirectTo: '/auth/reset-password' },
+    });
+  }
+  assert.equal(resetLimited?.status, 429, resetLimited?.text ?? '');
+  assert.match((resetLimited?.json as { message?: string }).message ?? '', /atur ulang kata sandi/u);
+  assert.doesNotMatch((resetLimited?.json as { message?: string }).message ?? '', /Too many requests|percobaan masuk/iu);
+
+  const previousEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = 'development';
+  try {
+    resetRateLimits();
+    let registerLimited: Reply | undefined;
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      registerLimited = await request('/api/v1/auth/register', {
+        body: { name: `Batas Daftar ${attempt}`, email: `register-limit-${attempt}@example.test`, password: PASSWORD, acceptTerms: true },
+      });
+    }
+    assert.equal(registerLimited?.status, 429, registerLimited?.text ?? '');
+    assert.match((registerLimited?.json as { error?: string }).error ?? '', /pendaftaran/u);
+    assert.doesNotMatch((registerLimited?.json as { error?: string }).error ?? '', /percobaan masuk/iu);
+  } finally {
+    process.env.NODE_ENV = previousEnv;
+  }
 });
 
 test('lupa sandi memakai email_outbox, token berkedaluwarsa satu kali, dan sandi baru berlaku', async () => {
@@ -396,6 +531,11 @@ test('Google dengan email tidak terverifikasi ditolak dan tidak membuat akun/ses
   assert.notEqual(callback.location, '/creator', `callback tidak boleh masuk: ${callback.status} ${callback.location}`);
   assert.equal(callback.cookies.some((cookie) => cookie.startsWith('svara_session=')), false, 'tidak ada sesi untuk email Google yang belum terverifikasi');
   assert.equal(await get('SELECT id FROM accounts WHERE email = ?', 'google.unverified@example.test'), undefined);
+  const audit = await get<{ action: string; outcome: string; metadata: string | null }>(
+    "SELECT action, outcome, metadata FROM audit_logs WHERE action = 'Masuk' AND outcome = 'gagal' ORDER BY at DESC, id DESC LIMIT 1",
+  );
+  assert.equal(audit?.action, 'Masuk');
+  assert.match(audit?.metadata ?? '', /"provider":"google"/u, 'kegagalan OAuth Google diaudit dengan provider tanpa token');
 });
 
 test('Google idToken mengikuti penolakan email belum terverifikasi dan audit login Google', async () => {
@@ -439,4 +579,8 @@ test('Google dengan email sama ditautkan ke akun lama, bukan membuat akun kedua'
   );
   assert.deepEqual(providers.map((row) => row.provider_id), ['credential', 'google']);
   assert.equal((await login('linked@example.test')).status, 200, 'sandi lama tetap berlaku setelah penautan Google');
+  const linkAudit = await get<{ action: string; outcome: string; account_id: string }>(
+    "SELECT action, outcome, account_id FROM audit_logs WHERE action = 'Tautkan akun Google' ORDER BY at DESC, id DESC LIMIT 1",
+  );
+  assert.deepEqual(linkAudit, { action: 'Tautkan akun Google', outcome: 'berhasil', account_id: 'u_linked' });
 });

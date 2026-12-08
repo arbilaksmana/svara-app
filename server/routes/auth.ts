@@ -95,7 +95,10 @@ function sendBetterAuthError(res: Response, error: unknown): void {
     return;
   }
   if (rawCode === 'rate_limited' || status === 429) {
-    res.status(429).json({ error: LOGIN_RATE_LIMITED, code: 'rate_limited' });
+    const message = failure.message && failure.message !== 'Too many requests. Please try again later.'
+      ? failure.message
+      : LOGIN_RATE_LIMITED;
+    res.status(429).json({ error: message, code: 'rate_limited' });
     return;
   }
   if (status >= 400 && status < 500) {
@@ -213,6 +216,27 @@ authRouter.post('/auth/register', async (req: AuthedRequest, res: Response) => {
     }
 
     const acceptedAt = nowIso();
+    const existingAccount = await get<{ id: string }>('SELECT id FROM accounts WHERE lower(email) = lower(?)', email);
+    if (existingAccount) {
+      // Better Auth sengaja mengembalikan user sintetis untuk email yang sudah ada. Jalur kompatibilitas
+      // merespons dengan bentuk yang sama tanpa memakai id sintetis itu untuk audit/undangan/database.
+      await hashPassword(password);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(201).json({
+        data: {
+          account: {
+            id: newId('u'),
+            email,
+            display_name: displayName,
+            role: 'creator',
+            status: 'active',
+            organization_id: invitation?.organization_id ?? null,
+          },
+          verificationRequired: true,
+        },
+      });
+      return;
+    }
     const result = await auth.api.signUpEmail({
       body: {
         name: displayName,
