@@ -204,13 +204,13 @@ export function invitationEmail(input: {
   surveyTitle: string;
   label: string;
   invitationId: string;
-  invitationUrl?: string;
+  invitationUrl: string;
   code: string;
   expiresAt: string | null;
   env?: NodeJS.ProcessEnv;
 }): { subject: string; text: string; html: string } {
-  const env = input.env ?? process.env;
-  const url = input.invitationUrl ?? absoluteAppUrl(`/s/${input.invitationId}`, env);
+  // SEC-10: tidak ada fallback ID undangan; pemanggil wajib memberi URL bertoken/placeholder.
+  const url = input.invitationUrl;
   const subject = `Undangan survei: ${input.surveyTitle}`.slice(0, 200);
   const expiry = input.expiresAt ? `Tautan ini berlaku sampai ${jakartaTime(input.expiresAt)}.` : 'Tautan ini tidak memiliki batas waktu.';
   const text = `Halo,

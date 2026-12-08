@@ -1111,8 +1111,8 @@ surveysRouter.post('/surveys/:id/invitations', async (req: AuthedRequest, res: R
         });
       }
     });
-    // Kode undangan ditukar menjadi URL formulir lewat resolver publik; audit hanya memuat ID. Token
-    // mentah juga keluar di respons ini; di basis data hanya hash untuk pencocokan dan ciphertext untuk pengelola.
+    // Kode undangan ditukar resolver publik menjadi URL bertoken panjang; audit hanya memuat ID. Token
+    // mentah juga keluar di respons ini; di basis data hanya hash untuk pencocokan dan ciphertext untuk pengelola/email/resolver.
     await audit(req, 'Buat undangan', `${survey.id} · ${invitationId}`, 'berhasil');
     res.status(201).json({
       data: {

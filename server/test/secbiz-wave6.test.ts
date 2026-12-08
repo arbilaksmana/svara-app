@@ -494,7 +494,7 @@ test('BR-06/SEC-14: grant lintas tenant mencatat pemberi, tujuan, dan kedaluwars
   assert.deepEqual(kept.rows, [{ granted_by: 'u_admin', expires_at: expiredAt }]);
 });
 
-test('SEC-09: kode undangan tidak dapat ditebak dan resolver tidak menyajikan token mentah', async () => {
+test('SEC-09/SEC-10: kode undangan tidak dapat ditebak dan resolver menukarnya dengan URL bertoken panjang', async () => {
   const creator = await session('creator.a@svara.local');
   const created = await call('/surveys/s_demo1/invitations', {
     method: 'POST',
@@ -511,18 +511,20 @@ test('SEC-09: kode undangan tidak dapat ditebak dan resolver tidak menyajikan to
   });
   assert.equal(resolved.status, 200, resolved.text);
   const payload = data<Record<string, unknown>>(resolved);
-  assert.equal(payload.token, undefined, 'resolver tidak mengembalikan token mentah');
+  assert.equal(payload.token, undefined, 'token hanya berada di path URL, bukan field terpisah');
   assert.equal(typeof payload.url, 'string');
-  assert.equal(String(payload.url).includes(invitation.token), false, 'URL tidak memuat token undangan');
+  assert.equal(payload.url, `/s/${invitation.token}`, 'penukaran kode mengembalikan token panjang undangan');
 
-  // Tautan dari resolver tetap membuka formulir undangan lewat ID undangan (tanpa token di URL).
+  // Tautan dari resolver membuka formulir undangan; ID undangan sendiri bukan kredensial publik.
   const target = String(payload.url).replace(/^\/s\//u, '');
-  assert.match(target, /^inv_[0-9a-f]+$/u, 'penukaran kode mengembalikan ID undangan, bukan token');
+  assert.match(target, /^[A-Za-z0-9_-]{24}$/u, 'penukaran kode mengembalikan token panjang');
   const form = await call(`/public/surveys/${target}`);
   assert.equal(form.status, 200, `${target}: ${form.text}`);
   assert.match(form.text, /UND-/u);
-  // ID undangan hasil penukaran kode tetap tunduk pada status: formulir undangan yang sudah terpakai
-  // menolak permintaan baris baru, dan ID acak tidak ditemukan.
+  const byId = await call(`/public/surveys/${invitation.invitation.id}`);
+  assert.equal(byId.status, 404, 'ID undangan tidak boleh membuka formulir');
+  assert.equal(byId.json?.code, 'token_not_found');
+  // Undangan yang sudah terpakai menolak penukaran kode, dan ID acak tidak ditemukan.
   const used = await call('/public/invitations/resolve', { method: 'POST', body: { code: 'UND-02-TERPAKAI' } });
   assert.equal(used.status, 409);
   assert.equal(code(used), 'invitation_inactive');

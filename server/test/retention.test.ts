@@ -1,9 +1,12 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
+import { Readable } from 'node:stream';
 import { closeTestDatabase, resetAndAttachTestDatabase } from './test-db.ts';
 import { all, run } from '../db.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
 import { purgeExpiredResponses, retentionScopes } from '../retention.ts';
+import { guardianEvidenceKey } from '../guardian-evidence.ts';
+import type { ObjectStorage } from '../storage.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
@@ -72,6 +75,61 @@ async function insertConsent(surveyId: string, id: string, recordedAt: string, r
   );
 }
 
+
+type MemoryStorage = ObjectStorage & { objects: Map<string, Buffer>; failures: Set<string> };
+
+/** Object storage in-memory; kegagalan sengaja membawa pesan sensitif untuk membuktikan hanya kode aman yang dicatat. */
+function memoryStorage(failures = new Set<string>()): MemoryStorage {
+  const objects = new Map<string, Buffer>();
+  return {
+    objects,
+    failures,
+    async put(key, body) {
+      if (Buffer.isBuffer(body)) objects.set(key, body);
+      else {
+        const chunks: Buffer[] = [];
+        for await (const chunk of body) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+        objects.set(key, Buffer.concat(chunks));
+      }
+    },
+    async get(key) {
+      const body = objects.get(key);
+      return body ? { body: Readable.from(body), size: body.length, contentType: null } : null;
+    },
+    async delete(key) {
+      if (failures.has(key)) {
+        const error = new Error('rahasia-endpoint-token-path tidak boleh tercatat') as Error & { code: string };
+        error.code = 'EACCES';
+        throw error;
+      }
+      objects.delete(key);
+    },
+    async exists(key) {
+      return objects.has(key);
+    },
+  };
+}
+
+async function insertEvidenceConsent(surveyId: string, id: string, recordedAt: string, responseId: string | null): Promise<void> {
+  await insertConsent(surveyId, id, recordedAt, responseId);
+  await run(
+    `UPDATE consent_records
+        SET consent_required = 'wajib_upload', guardian_evidence_status = 'self_attested',
+            guardian_evidence_file = ?, guardian_evidence_mime = 'image/png', guardian_evidence_size = 8,
+            guardian_evidence_uploaded_at = ?
+      WHERE id = ?`,
+    `bukti-${id}.png`,
+    recordedAt,
+    id,
+  );
+}
+
+async function putEvidence(storage: MemoryStorage, consentId: string): Promise<string> {
+  const key = guardianEvidenceKey(consentId);
+  await storage.put(key, Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
+  return key;
+}
+
 async function ids(table: 'responses' | 'consent_records'): Promise<string[]> {
   return (await all<{ id: string }>(`SELECT id FROM ${table} ORDER BY id`)).map((row) => row.id);
 }
@@ -100,6 +158,7 @@ beforeEach(async () => {
   await run('DELETE FROM responses');
   await run('DELETE FROM consent_records');
   await run("DELETE FROM audit_logs WHERE action = 'Retensi data'");
+  await run('DELETE FROM retention_file_deletions');
 });
 
 test('retentionScopes: NULL dan 0 dilewati, isi positif diambil apa adanya', async () => {
@@ -137,7 +196,7 @@ test('retention_days = 30: respons 40 hari lalu terhapus, 10 hari lalu tetap (ca
   await insertResponse('s_demo1', 'r_10', daysAgo(10));
 
   const result = await purgeExpiredResponses({ dryRun: false, now: NOW });
-  assert.deepEqual(result.scopes, [{ scope: { source: 'organization', id: 'org_smk', days: 30 }, responses: 1, consents: 0 }]);
+  assert.deepEqual(result.scopes, [{ scope: { source: 'organization', id: 'org_smk', days: 30 }, responses: 1, consents: 0, filesTotal: 0, filesDeleted: 0, filesFailed: 0 }]);
   assert.deepEqual(await ids('responses'), ['r_10']);
   assert.deepEqual(
     (await all<{ id: string }>('SELECT id FROM answers ORDER BY id')).map((row) => row.id),
@@ -163,7 +222,7 @@ test('dryRun: hitungan sama dengan run nyata, baris tetap ada, audit bertanda dr
   await insertConsent('s_demo1', 'c_10', daysAgo(10));
 
   const dry = await purgeExpiredResponses({ dryRun: true, now: NOW });
-  assert.deepEqual(dry.scopes, [{ scope: { source: 'organization', id: 'org_smk', days: 30 }, responses: 1, consents: 1 }]);
+  assert.deepEqual(dry.scopes, [{ scope: { source: 'organization', id: 'org_smk', days: 30 }, responses: 1, consents: 1, filesTotal: 0, filesDeleted: 0, filesFailed: 0 }]);
   assert.equal(dry.dryRun, true);
   assert.deepEqual(await ids('responses'), ['r_10', 'r_40']);
   assert.deepEqual(await ids('consent_records'), ['c_10', 'c_40']);
@@ -199,6 +258,9 @@ test('audit per batch tanpa identitas; idempoten pada run kedua', async () => {
     days: 30,
     responses: 1,
     consents: 1,
+    filesTotal: 0,
+    filesDeleted: 0,
+    filesFailed: 0,
     dryRun: false,
   });
   assert.doesNotMatch(JSON.stringify(audits), /r_40|c_40|p_r_40|ans_|q1/, 'audit tidak memuat ID jawaban/responden');
@@ -222,8 +284,90 @@ test('sumber kebijakan mengikuti survei: organisasi pemilik vs platform', async 
 
   const result = await purgeExpiredResponses({ dryRun: false, now: NOW });
   assert.deepEqual(result.scopes, [
-    { scope: { source: 'organization', id: 'org_smk', days: 30 }, responses: 1, consents: 0 },
-    { scope: { source: 'platform', id: 'platform', days: 200 }, responses: 0, consents: 0 },
+    { scope: { source: 'organization', id: 'org_smk', days: 30 }, responses: 1, consents: 0, filesTotal: 0, filesDeleted: 0, filesFailed: 0 },
+    { scope: { source: 'platform', id: 'platform', days: 200 }, responses: 0, consents: 0, filesTotal: 0, filesDeleted: 0, filesFailed: 0 },
   ]);
   assert.deepEqual(await ids('responses'), ['r_plat_100', 'r_plat_40'], '200 hari belum lewat untuk survei platform');
+});
+
+test('retensi menghapus berkas bukti persetujuan dari storage bersama baris yang kedaluwarsa', async () => {
+  await setRetention('organization', 'org_smk', 30);
+  const storage = memoryStorage();
+  await insertResponse('s_demo1', 'r_file_40', daysAgo(40));
+  await insertResponse('s_demo1', 'r_file_10', daysAgo(10));
+  await insertEvidenceConsent('s_demo1', 'c_file40', daysAgo(40), 'r_file_40');
+  await insertEvidenceConsent('s_demo1', 'c_file10', daysAgo(10), 'r_file_10');
+  const expiredKey = await putEvidence(storage, 'c_file40');
+  const keptKey = await putEvidence(storage, 'c_file10');
+
+  const result = await purgeExpiredResponses({ dryRun: false, now: NOW, storage });
+  assert.equal(storage.objects.has(expiredKey), false, 'berkas kedaluwarsa dihapus dari object storage');
+  assert.equal(storage.objects.has(keptKey), true, 'berkas yang belum kedaluwarsa tetap ada');
+  assert.equal(result.scopes[0]?.filesTotal, 1);
+  assert.equal(result.scopes[0]?.filesDeleted, 1);
+  assert.equal(result.scopes[0]?.filesFailed, 0);
+
+  const audits = await retentionAudits();
+  assert.equal(audits.at(-1)?.metadata.filesTotal, 1);
+  assert.equal(audits.at(-1)?.metadata.filesDeleted, 1);
+  assert.equal(audits.at(-1)?.metadata.filesFailed, 0);
+  assert.doesNotMatch(JSON.stringify(audits), /c_file40|guardian-evidence\//, 'audit tidak memuat key atau ID consent');
+});
+
+test('kegagalan object storage tidak memblokir penghapusan baris dan antrean berkas dicoba lagi run berikutnya', async () => {
+  await setRetention('organization', 'org_smk', 30);
+  const key = guardianEvidenceKey('c_retry40');
+  const storage = memoryStorage(new Set([key]));
+  await insertResponse('s_demo1', 'r_retry_40', daysAgo(40));
+  await insertEvidenceConsent('s_demo1', 'c_retry40', daysAgo(40), 'r_retry_40');
+  await putEvidence(storage, 'c_retry40');
+
+  const first = await purgeExpiredResponses({ dryRun: false, now: NOW, storage });
+  assert.equal(first.scopes[0]?.responses, 1, 'baris respons tetap terhapus');
+  assert.equal(first.scopes[0]?.consents, 1, 'baris consent tetap terhapus');
+  assert.equal(first.scopes[0]?.filesDeleted, 0);
+  assert.equal(first.scopes[0]?.filesFailed, 1);
+  assert.equal(storage.objects.has(key), true, 'berkas yang gagal dihapus masih ada');
+  assert.deepEqual(await ids('responses'), []);
+  assert.deepEqual(await ids('consent_records'), []);
+
+  const queued = await all<{ storage_key: string; attempts: number; last_error: string | null }>(
+    'SELECT storage_key, attempts, last_error FROM retention_file_deletions WHERE storage_key = ?',
+    key,
+  );
+  assert.equal(queued.length, 1, 'key masuk antrean retry');
+  assert.equal(queued[0]?.attempts, 1);
+  assert.equal(queued[0]?.last_error, 'EACCES', 'hanya kode galat aman yang disimpan');
+  assert.doesNotMatch(JSON.stringify(queued), /rahasia-endpoint-token-path/, 'pesan galat mentah tidak disimpan');
+
+  storage.failures.delete(key);
+  const second = await purgeExpiredResponses({ dryRun: false, now: NOW, storage });
+  assert.equal(second.scopes[0]?.filesDeleted, 1, 'retry berikutnya menghapus berkas tertunda');
+  assert.equal(second.scopes[0]?.filesFailed, 0);
+  assert.equal(storage.objects.has(key), false);
+  assert.deepEqual(await all('SELECT storage_key FROM retention_file_deletions WHERE storage_key = ?', key), [], 'antrean dibersihkan setelah berhasil');
+
+  const audits = await retentionAudits();
+  assert.equal(audits.length, 2);
+  assert.equal(audits[0]?.metadata.filesDeleted, 0);
+  assert.equal(audits[0]?.metadata.filesFailed, 1);
+  assert.equal(audits[1]?.metadata.filesDeleted, 1);
+  assert.equal(audits[1]?.metadata.filesFailed, 0);
+  assert.doesNotMatch(JSON.stringify(audits), /c_retry40|guardian-evidence\//, 'audit tetap bebas key/ID consent');
+});
+
+test('dryRun menghitung kandidat berkas tetapi tidak menghapus objek maupun mengisi antrean', async () => {
+  await setRetention('organization', 'org_smk', 30);
+  const storage = memoryStorage();
+  await insertResponse('s_demo1', 'r_dry_file', daysAgo(40));
+  await insertEvidenceConsent('s_demo1', 'c_dryfile', daysAgo(40), 'r_dry_file');
+  const key = await putEvidence(storage, 'c_dryfile');
+
+  const dry = await purgeExpiredResponses({ dryRun: true, now: NOW, storage });
+  assert.equal(dry.scopes[0]?.filesTotal, 1);
+  assert.equal(dry.scopes[0]?.filesDeleted, 0);
+  assert.equal(dry.scopes[0]?.filesFailed, 0);
+  assert.equal(storage.objects.has(key), true, 'dryRun tidak menghapus objek');
+  assert.deepEqual(await ids('consent_records'), ['c_dryfile']);
+  assert.deepEqual(await all('SELECT storage_key FROM retention_file_deletions'), [], 'dryRun tidak mengisi antrean retry');
 });

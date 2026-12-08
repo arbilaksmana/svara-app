@@ -885,8 +885,8 @@ export async function getReceipt(token: string, responseId: string, idempotencyK
 }
 
 /**
- * SEC-09: penukaran kode mengembalikan URL formulir berisi ID undangan, bukan token undangan. Token
- * hanya ada sebagai hash di server.
+ * SEC-09/SEC-10: penukaran kode mengembalikan URL formulir bertoken panjang. ID undangan tetap
+ * referensi internal dan tidak diterima sebagai jalur publik.
  */
 export async function resolveInvitationCode(code: string): Promise<{ url: string }> {
   return call<{ url: string }>('/public/invitations/resolve', {
