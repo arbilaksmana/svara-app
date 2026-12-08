@@ -63,9 +63,18 @@ export function LoginPage() {
   const [mode, setMode] = useState<'login' | 'forgot'>(() => (searchParams.get('forgot') === '1' ? 'forgot' : 'login'));
   const [forgotBusy, setForgotBusy] = useState(false);
   const [forgotSent, setForgotSent] = useState(false);
+  const [forgotCooldown, setForgotCooldown] = useState(0);
   const [forgotError, setForgotError] = useState<string | null>(null);
   const [forgotEmailError, setForgotEmailError] = useState<string | null>(null);
   const formInvalid = !email || !password;
+
+  useEffect(() => {
+    if (forgotCooldown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setForgotCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [forgotCooldown]);
 
   return (
     <Shell kind="public" title="Masuk ke workspace" chromeless>
@@ -119,9 +128,13 @@ export function LoginPage() {
                       window.setTimeout(() => document.getElementById('forgot-email')?.focus(), 0);
                       return;
                     }
+                    if (forgotCooldown > 0) return;
                     setForgotBusy(true);
                     void requestPasswordReset(normalized)
-                      .then(() => setForgotSent(true))
+                      .then(() => {
+                        setForgotSent(true);
+                        setForgotCooldown(30);
+                      })
                       .catch((cause: unknown) => {
                         setForgotError(
                           cause instanceof ApiError
@@ -147,9 +160,24 @@ export function LoginPage() {
                       />
                     )}
                   </Field>
-                  <Button type="submit" block className="font-medium" disabled={forgotBusy} loading={forgotBusy}>
-                    Kirim tautan atur ulang
+                  <Button
+                    type="submit"
+                    block
+                    className="font-medium"
+                    disabled={forgotBusy || forgotCooldown > 0}
+                    loading={forgotBusy}
+                  >
+                    {forgotCooldown > 0
+                      ? `Kirim ulang tautan (${forgotCooldown} detik)`
+                      : forgotSent
+                        ? 'Kirim ulang tautan'
+                        : 'Kirim tautan atur ulang'}
                   </Button>
+                  {forgotCooldown > 0 && (
+                    <p role="status" aria-live="polite" className="text-center text-caption text-ink-muted">
+                      Tautan baru dapat dikirim ulang dalam {forgotCooldown} detik.
+                    </p>
+                  )}
                 </form>
 
                 <p className="text-center text-body-sm text-ink-muted">
