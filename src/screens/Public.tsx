@@ -39,6 +39,7 @@ import {
   beginGoogleSignIn,
 } from '../lib/api';
 import { ROUTES, postLoginDestination } from '../lib/routes';
+import { requestPasswordReset } from '../lib/api';
 import type { PublicOrgPrivacy } from '../lib/types';
 import { DATA_REQUEST_TYPE_LABEL } from '../lib/labels';
 import { GoogleLogo } from '../components/icons-local';
@@ -59,6 +60,11 @@ export function LoginPage() {
   const googleSignInEnabled = useGoogleSignInEnabled();
   const verificationError = searchParams.get('error');
   const emailVerified = searchParams.get('verified') === '1' && !verificationError;
+  const [mode, setMode] = useState<'login' | 'forgot'>(() => (searchParams.get('forgot') === '1' ? 'forgot' : 'login'));
+  const [forgotBusy, setForgotBusy] = useState(false);
+  const [forgotSent, setForgotSent] = useState(false);
+  const [forgotError, setForgotError] = useState<string | null>(null);
+  const [forgotEmailError, setForgotEmailError] = useState<string | null>(null);
   const formInvalid = !email || !password;
 
   return (
@@ -79,6 +85,91 @@ export function LoginPage() {
         conflictTo={ROUTES.creator}
       >
               <div className="flex flex-col gap-5">
+            {mode === 'forgot' ? (
+              <>
+                <div className="flex flex-col gap-2 text-center">
+                  <h1 className="text-h2 font-bold text-ink wrap-break-word">Lupa kata sandi</h1>
+                  <p className="text-body-sm text-ink-muted">
+                    Masukkan email akun Anda. Bila terdaftar, tautan atur ulang akan dikirim.
+                  </p>
+                </div>
+
+                {forgotSent && (
+                  <Banner tone="success" title="Permintaan diterima">
+                    Bila email terdaftar, tautan atur ulang sudah dikirim. Tautan memiliki batas waktu.
+                  </Banner>
+                )}
+
+                {forgotError && (
+                  <Banner tone="danger" title="Tidak dapat mengirim tautan">
+                    {forgotError}
+                  </Banner>
+                )}
+
+                <form
+                  className="flex flex-col gap-3"
+                  noValidate
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    setForgotError(null);
+                    setForgotEmailError(null);
+                    const normalized = email.trim().toLowerCase();
+                    if (!normalized) {
+                      setForgotEmailError('Email wajib diisi.');
+                      window.setTimeout(() => document.getElementById('forgot-email')?.focus(), 0);
+                      return;
+                    }
+                    setForgotBusy(true);
+                    void requestPasswordReset(normalized)
+                      .then(() => setForgotSent(true))
+                      .catch((cause: unknown) => {
+                        setForgotError(
+                          cause instanceof ApiError
+                            ? cause.message
+                            : 'Koneksi ke server gagal. Coba lagi beberapa saat lagi.',
+                        );
+                      })
+                      .finally(() => setForgotBusy(false));
+                  }}
+                >
+                  <Field id="forgot-email" label="Email" required error={forgotEmailError ?? undefined}>
+                    {(aria) => (
+                      <TextInput
+                        {...aria}
+                        type="email"
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => {
+                          setEmail(e.target.value);
+                          if (forgotEmailError) setForgotEmailError(null);
+                        }}
+                        placeholder="nama@organisasi.id"
+                      />
+                    )}
+                  </Field>
+                  <Button type="submit" block className="font-medium" disabled={forgotBusy} loading={forgotBusy}>
+                    Kirim tautan atur ulang
+                  </Button>
+                </form>
+
+                <p className="text-center text-body-sm text-ink-muted">
+                  <button
+                    type="button"
+                    className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-sm px-2 font-normal text-ink underline decoration-1 underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    onClick={() => {
+                      setMode('login');
+                      setForgotError(null);
+                      setForgotEmailError(null);
+                      setForgotSent(false);
+                      window.setTimeout(() => document.getElementById('login-email')?.focus(), 0);
+                    }}
+                  >
+                    Kembali ke masuk
+                  </button>
+                </p>
+              </>
+            ) : (
+              <>
             <div className="flex flex-col gap-2 text-center">
               <h1 className="text-h2 font-bold text-ink wrap-break-word">Masuk ke workspace</h1>
               <p className="text-body-sm text-ink-muted">Masukkan email Anda untuk masuk ke akun Anda</p>
@@ -160,9 +251,20 @@ export function LoginPage() {
                 label="Kata sandi"
                 required
                 labelExtra={
-                  <Link href={ROUTES.forgotPassword} className="inline-flex items-center text-caption font-bold text-ink">
+                  <button
+                    type="button"
+                    className="inline-flex min-h-[24px] cursor-pointer items-center rounded-sm text-caption font-bold text-ink underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    onClick={() => {
+                      setMode('forgot');
+                      setAuthError(null);
+                      setForgotError(null);
+                      setForgotEmailError(null);
+                      setForgotSent(false);
+                      window.setTimeout(() => document.getElementById('forgot-email')?.focus(), 0);
+                    }}
+                  >
                     Lupa kata sandi?
-                  </Link>
+                  </button>
                 }
               >
                 {(aria) => (
@@ -200,6 +302,8 @@ export function LoginPage() {
             <p className="text-center text-body-sm text-ink-muted">
               Belum punya akun? <PlainLink to={ROUTES.register} className="min-h-[44px] font-normal text-ink hover:text-ink">Daftar</PlainLink>
             </p>
+              </>
+            )}
 
               </div>
             </StateView>

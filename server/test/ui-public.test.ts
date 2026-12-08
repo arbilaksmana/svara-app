@@ -222,6 +222,13 @@ test('Auth: input kata sandi di halaman masuk dan daftar memiliki toggle tampil/
   const loginHtml = render(createElement(LoginPage), ROUTES.login);
   const loginToggles = loginHtml.match(/<button\b[^>]*\baria-label="Tampilkan kata sandi"[^>]*\baria-pressed="false"[^>]*>/g) ?? [];
   assert.equal(loginToggles.length, 1, 'Halaman masuk harus memiliki tepat satu toggle kata sandi');
+  assert.match(loginHtml, /<button\b[^>]*>Lupa kata sandi\?<\/button>/, 'Lupa kata sandi menjadi tombol inline di section kiri, bukan tautan ke halaman baru');
+
+  const forgotHtml = render(createElement(LoginPage), ROUTES.login, 'forgot=1');
+  assert.match(forgotHtml, /<h1\b[^>]*>Lupa kata sandi<\/h1>/);
+  assert.match(forgotHtml, /id="forgot-email"/);
+  assert.match(forgotHtml, /Kirim tautan atur ulang/);
+  assert.match(forgotHtml, /Kembali ke masuk/);
 
   const registerHtml = render(createElement(RegisterPage), ROUTES.register);
   const registerToggles = registerHtml.match(/<button\b[^>]*\baria-label="Tampilkan kata sandi"[^>]*\baria-pressed="false"[^>]*>/g) ?? [];
