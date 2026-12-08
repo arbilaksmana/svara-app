@@ -700,8 +700,8 @@ export function IntroView({
                 }}
               />
             ) : (
-              <section aria-labelledby="survey-consent-title" className="overflow-hidden rounded-2xl border border-n200 bg-n0">
-                <div className="flex flex-col gap-3 p-5 sm:p-6">
+              <section aria-labelledby="survey-consent-title" className="flex flex-col gap-4 px-1 pt-1">
+                <div className="flex flex-col gap-3">
                   <h2 id="survey-consent-title" className="text-h3 font-bold text-ink">Persetujuan</h2>
                   <div className="flex flex-col gap-1">
                     <Checkbox
@@ -790,7 +790,7 @@ export function IntroView({
                     </section>
                   )}
                 </div>
-                <div className="flex flex-col gap-3 border-t border-n200 bg-n50 px-5 py-3 sm:px-6">
+                <div className="flex flex-col gap-3 border-t border-n200 pt-4">
                   {consentError && <Banner tone="danger" title="Persetujuan gagal dicatat">{consentError}</Banner>}
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-end">
                     {!consentComplete && (
@@ -1616,9 +1616,6 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                   serta kunci pengiriman, pulihkan bukti di bawah.
                 </p>
               )}
-              <p className="border-t border-n100 pt-3 text-caption text-ink-muted">
-                Token, kredensial, dan isi jawaban tidak ditampilkan pada bukti maupun log audit.
-              </p>
             </Card>
 
             {!receipt && (
@@ -1652,25 +1649,22 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
               </Card>
             )}
 
-            <div className="flex flex-col gap-3 px-1">
-              <p className="text-caption text-ink-muted">
-                {isDemoSurveyToken(token)
-                  ? 'Mode contoh selesai. Anda dapat kembali ke beranda atau mencoba mengisi ulang contoh ini.'
-                  : 'Pengisian selesai. Anda dapat menutup halaman ini. Permintaan akses, koreksi, penarikan, atau penghapusan diproses melalui kanal resmi penyelenggara.'}
+            {isDemoSurveyToken(token) ? (
+              <nav aria-label="Navigasi bukti pengiriman" className="flex flex-wrap items-center justify-between gap-2 px-1">
+                <PlainLink to={link(ROUTES.respondentIntro(token))} className="min-h-11! gap-2 font-medium! text-ink! no-underline! hover:underline! sm:min-h-9!">
+                  <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
+                  Coba isi lagi
+                </PlainLink>
+                <PlainLink to={link(ROUTES.home)} className="min-h-11! gap-2 font-medium! text-ink! no-underline! hover:underline! sm:min-h-9!">
+                  Kembali ke beranda
+                  <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
+                </PlainLink>
+              </nav>
+            ) : (
+              <p className="px-1 text-caption text-ink-muted">
+                Pengisian selesai. Anda dapat menutup halaman ini. Permintaan akses, koreksi, penarikan, atau penghapusan diproses melalui kanal resmi penyelenggara.
               </p>
-              {isDemoSurveyToken(token) && (
-                <nav aria-label="Navigasi bukti pengiriman" className="flex flex-wrap items-center justify-between gap-2">
-                  <PlainLink to={link(ROUTES.respondentIntro(token))} className="min-h-11! gap-2 font-medium! text-ink! no-underline! hover:underline! sm:min-h-9!">
-                    <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
-                    Coba isi lagi
-                  </PlainLink>
-                  <PlainLink to={link(ROUTES.home)} className="min-h-11! gap-2 font-medium! text-ink! no-underline! hover:underline! sm:min-h-9!">
-                    Kembali ke beranda
-                    <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
-                  </PlainLink>
-                </nav>
-              )}
-            </div>
+            )}
           </div>
         </StateView>
       </div>
