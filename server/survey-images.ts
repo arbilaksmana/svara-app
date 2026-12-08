@@ -134,6 +134,22 @@ export async function deleteUnreferencedImageObjects(storageKeys: string[]): Pro
   }
 }
 
+/**
+ * Cleanup object yatim adalah best-effort agar respons mutasi tidak bergantung pada outage storage,
+ * tetapi kegagalannya harus terlihat operator. Hanya kode galat dan ID object yang dicatat: pesan
+ * error adapter dapat memuat path lokal, endpoint, atau detail credential chain.
+ */
+export async function cleanupUnreferencedImageObjects(storageKeys: string[]): Promise<void> {
+  try {
+    await deleteUnreferencedImageObjects(storageKeys);
+  } catch (error) {
+    const candidate = error && typeof error === 'object' ? error as { code?: unknown; name?: unknown } : {};
+    const code = typeof candidate.code === 'string' && candidate.code ? candidate.code : typeof candidate.name === 'string' && candidate.name ? candidate.name : 'unknown';
+    const ids = [...new Set(storageKeys)].join(',');
+    console.error(`[survey-images] cleanup object yatim gagal error_code=${code} object_ids=${ids}`);
+  }
+}
+
 export function validateImageUpload(bytes: Buffer): { mimeType: string; width: number; height: number; sha256: string } {
   if (bytes.length === 0) fail(422, 'validation_error', 'Berkas gambar kosong.', { field: 'file' });
   if (bytes.length > SURVEY_IMAGE_MAX_BYTES) fail(422, 'image_too_large', 'Gambar maksimal 5 MB.', { field: 'file', max: SURVEY_IMAGE_MAX_BYTES });

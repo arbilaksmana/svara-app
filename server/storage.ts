@@ -1,4 +1,5 @@
 import { createReadStream, createWriteStream } from 'node:fs';
+import type { ServerResponse } from 'node:http';
 import { mkdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { dirname, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
@@ -154,6 +155,19 @@ export async function streamToBuffer(stream: Readable): Promise<Buffer> {
   const chunks: Buffer[] = [];
   for await (const chunk of stream) chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
   return Buffer.concat(chunks);
+}
+
+/**
+ * Salin object ke respons HTTP tanpa menampung seluruh byte di memori. Galat sebelum header terkirim
+ * dilempar agar route dapat menjawab 500; galat setelah sebagian byte terkirim hanya dapat memutus respons.
+ */
+export async function pipeStoredObject(res: ServerResponse, object: StoredObject): Promise<void> {
+  try {
+    await pipeline(object.body, res);
+  } catch (error) {
+    if (!res.headersSent && !res.destroyed) throw error;
+    if (!res.destroyed) res.destroy(error instanceof Error ? error : new Error(String(error)));
+  }
 }
 
 function assertSafeStorageKey(key: string): { area: StorageArea; parts: string[] } {

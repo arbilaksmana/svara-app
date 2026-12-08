@@ -30,6 +30,7 @@ import { STATUS_LABEL } from '../lib/labels';
 import { useToast } from '../components/Toast';
 import type { SurveyScope } from '../lib/api';
 import {
+  canDuplicateAs,
   canManageAs,
   createSurvey,
   duplicateVersion,
@@ -168,11 +169,12 @@ export function CreatorListPage() {
       cell: ({ row }) => {
         const s = row.original;
         const canManage = canManageAs(session, s);
+        const canDuplicate = canDuplicateAs(session, s);
         return (
           <div className="flex items-center justify-center gap-1">
             {canManage ? <IconActionLink to={link(ROUTES.creatorSusun(s.id))} label="Buka Susun" icon={PencilIcon} /> : anyManageable && <ActionSlot />}
             <IconActionLink to={link(ROUTES.creatorResults(s.id))} label="Lihat hasil" icon={ChartLineIcon} />
-            {canManage ? (
+            {canDuplicate ? (
               <IconActionButton
                 label="Salin survei"
                 icon={CopyIcon}

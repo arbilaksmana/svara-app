@@ -40,8 +40,8 @@ import { CONTINUABLE_CLOSE_REASONS, requirePublishableNotice } from './public.ts
 import { encryptLinkToken } from '../link-token-crypto.ts';
 import { SURVEY_FIELD_LIMIT } from '../survey-field-limits.ts';
 import { sanitizeRichTextInput, sanitizeRichTextOrNull, stripRichText } from '../rich-text.ts';
-import { copySurveyImages, deleteUnreferencedImageObjects, imageObjectKey, imagesForVersion, newImageId, publicImageShape, validateImageUpload, type SurveyImageRow } from '../survey-images.ts';
-import { objectStorage, streamToBuffer } from '../storage.ts';
+import { cleanupUnreferencedImageObjects, copySurveyImages, imageObjectKey, imagesForVersion, newImageId, publicImageShape, validateImageUpload, type SurveyImageRow } from '../survey-images.ts';
+import { objectStorage, pipeStoredObject } from '../storage.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
@@ -708,6 +708,7 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
 surveysRouter.post('/surveys/:id/duplicate', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    if (req.account.role !== 'creator') fail(403, 'forbidden_role', 'Hanya pembuat survei yang dapat membuat survei.');
     // Duplikat membuat survei baru, jadi dihitung dalam ember yang sama dengan POST /surveys.
     if (!rateLimit({ key: `survey-create:${req.account.id}`, limit: 30, windowMs: 60 * 60 * 1000 })) {
       fail(429, 'rate_limited', 'Terlalu banyak survei dibuat dalam satu jam. Coba lagi nanti.');
@@ -939,7 +940,7 @@ surveysRouter.post('/surveys/:id/versions/:versionId/restore', async (req: Authe
       await run('UPDATE surveys SET updated_at = ?, current_version_id = ? WHERE id = ?', now, target.id, survey.id);
       return target;
     });
-    if (replacedImageKeys.length > 0) await deleteUnreferencedImageObjects(replacedImageKeys).catch(() => {});
+    if (replacedImageKeys.length > 0) await cleanupUnreferencedImageObjects(replacedImageKeys);
     await audit(req, 'Kembalikan versi ke draf', `${survey.id} · v${source.number}`, 'berhasil', { draft_version_id: draft.id });
     res.json({ data: await detailFor(survey.id) });
   } catch (error) {
@@ -2011,7 +2012,7 @@ surveysRouter.post('/surveys/:id/images', async (req: AuthedRequest, res: Respon
       await run('UPDATE surveys SET updated_at = ? WHERE id = ?', now, survey.id);
       return { id: imageId, version_id: versionId };
     });
-    if (replacedStorageKey) await deleteUnreferencedImageObjects([replacedStorageKey]).catch(() => {});
+    if (replacedStorageKey) await cleanupUnreferencedImageObjects([replacedStorageKey]);
     await audit(req, 'Unggah gambar survei', survey.id, 'berhasil', { owner_type: input.ownerType, owner_key: input.ownerKey });
     res.status(201).json({ data: { image_id: row.id, version_id: row.version_id, detail: await detailFor(survey.id) } });
   } catch (error) {
@@ -2024,12 +2025,17 @@ surveysRouter.patch('/surveys/:id/images/:imageId', async (req: AuthedRequest, r
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
     const survey = await requireManageSurvey(req.account, req.params.id);
     const altText = typeof req.body?.alt_text === 'string' && req.body.alt_text.trim() ? req.body.alt_text.trim().slice(0, 500) : null;
-    const updated = await run(
-      `UPDATE survey_images SET alt_text = ?, updated_at = ? WHERE id = ? AND survey_id = ?
-       AND version_id IN (SELECT id FROM survey_versions WHERE survey_id = ? AND status = 'draft')`,
-      altText, nowIso(), req.params.imageId, survey.id, survey.id,
-    );
-    if (!updated) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
+    await withTx(async () => {
+      const rows = await all<SurveyImageRow>(
+        `UPDATE survey_images SET alt_text = ?, updated_at = ? WHERE id = ? AND survey_id = ?
+         AND version_id IN (SELECT id FROM survey_versions WHERE survey_id = ? AND status = 'draft')
+         RETURNING *`,
+        altText, nowIso(), req.params.imageId, survey.id, survey.id,
+      );
+      const row = rows[0];
+      if (!row) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
+      await audit(req, 'Ubah gambar survei', survey.id, 'berhasil', { owner_type: row.owner_type, owner_key: row.owner_key });
+    });
     res.json({ data: await detailFor(survey.id) });
   } catch (error) {
     sendError(res, error);
@@ -2051,8 +2057,9 @@ surveysRouter.delete('/surveys/:id/images/:imageId', async (req: AuthedRequest, 
       storageKey = row.storage_key;
       await run('DELETE FROM survey_images WHERE id = ?', row.id);
       await run('UPDATE surveys SET updated_at = ? WHERE id = ?', nowIso(), survey.id);
+      await audit(req, 'Hapus gambar survei', survey.id, 'berhasil', { owner_type: row.owner_type, owner_key: row.owner_key });
     });
-    if (storageKey) await deleteUnreferencedImageObjects([storageKey]).catch(() => {});
+    if (storageKey) await cleanupUnreferencedImageObjects([storageKey]);
     res.json({ data: await detailFor(survey.id) });
   } catch (error) {
     sendError(res, error);
@@ -2062,18 +2069,21 @@ surveysRouter.delete('/surveys/:id/images/:imageId', async (req: AuthedRequest, 
 surveysRouter.get('/surveys/:id/images/:imageId/file', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    // Formulir dapat memuat banyak gambar sekaligus; 300/10 menit per akun menyisakan pemakaian normal.
+    if (!rateLimit({ key: `survey-image-account:${req.account.id}`, limit: 300, windowMs: 10 * 60 * 1000 })) {
+      fail(429, 'rate_limited', 'Terlalu banyak permintaan. Coba lagi nanti.');
+    }
     const survey = await requireSurvey(req.params.id);
     if (!(await canReadSurveyMetadata(req.account, survey))) fail(403, 'forbidden_survey', 'Anda tidak memiliki akses ke survei ini.');
     const row = await get<SurveyImageRow>('SELECT * FROM survey_images WHERE id = ? AND survey_id = ?', req.params.imageId, survey.id);
     if (!row) fail(404, 'image_not_found', 'Gambar tidak ditemukan.');
     const object = await objectStorage().get(row.storage_key);
     if (!object) fail(404, 'image_not_found', 'Berkas gambar tidak ditemukan.');
-    const bytes = await streamToBuffer(object.body);
-    if (bytes.length !== row.size_bytes) fail(409, 'image_mismatch', 'Ukuran berkas gambar tidak cocok dengan metadata.');
+    if (object.size !== null && object.size !== row.size_bytes) fail(409, 'image_mismatch', 'Ukuran berkas gambar tidak cocok dengan metadata.');
     res.setHeader('Content-Type', row.mime_type);
-    res.setHeader('Content-Length', String(bytes.length));
+    res.setHeader('Content-Length', String(row.size_bytes));
     res.setHeader('Cache-Control', 'private, no-store');
-    res.end(bytes);
+    await pipeStoredObject(res, object);
   } catch (error) {
     sendError(res, error);
   }

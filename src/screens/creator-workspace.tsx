@@ -25,7 +25,7 @@ import { absoluteRespondentUrl, rememberPublicLinkToken } from '../lib/public-li
 import { useNavigationGuard } from '../lib/navigation-guard';
 import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
 import { StateLink } from '../lib/state';
-import { archiveSurvey, canManageAs, closeVersion, duplicateVersion, publishVersion, surveyNoticeOf, surveyProfileOf, useStore } from '../lib/store';
+import { archiveSurvey, canDuplicateAs, canManageAs, closeVersion, duplicateVersion, publishVersion, surveyNoticeOf, surveyProfileOf, useStore } from '../lib/store';
 import { SURVEY_FIELD_LIMIT } from '../lib/survey-field-limits';
 import { cn } from '../lib/utils';
 import type { QuestionType, SurveyVersion } from '../lib/types';
@@ -332,6 +332,7 @@ export function SurveyWorkspaceChrome({
   const notify = useToast();
   const survey = findSurvey(id);
   const canManage = canManageAs(session, survey);
+  const canDuplicate = canDuplicateAs(session, survey);
   const effectiveDraft = draft ?? loadDraft(id);
   const published = publishedVersionFor(id);
   const draftVersion = draftVersionFor(id);
@@ -507,7 +508,7 @@ export function SurveyWorkspaceChrome({
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem onSelect={() => navigateWorkspace(ROUTES.creatorSettings(id))}>Pengaturan</DropdownMenuItem>
                       <DropdownMenuItem onSelect={() => navigateWorkspace(ROUTES.creatorHistory(id))}>Riwayat versi</DropdownMenuItem>
-                      <DropdownMenuItem onSelect={duplicateWorkspace}>Duplikat survei</DropdownMenuItem>
+                      {canDuplicate && <DropdownMenuItem onSelect={duplicateWorkspace}>Duplikat survei</DropdownMenuItem>}
                       {survey.status === 'published' && <DropdownMenuItem onSelect={() => setSurveyAction('close')}>Tutup survei</DropdownMenuItem>}
                       {survey.status !== 'archived' && <DropdownMenuItem onSelect={() => setSurveyAction('archive')}>Arsipkan</DropdownMenuItem>}
                     </DropdownMenuContent>

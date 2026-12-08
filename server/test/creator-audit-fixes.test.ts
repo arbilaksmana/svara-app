@@ -239,6 +239,21 @@ test('AUDIT-02: salin survei membawa kebutuhan bukti dan pengaturan hasil sumber
   assert.deepEqual(settings, { allowResults: true, allowIndividual: true, consentRequired: 'wajib_upload', responseNotifications: true });
 });
 
+
+test('AUDIT-02b: duplikat survei hanya boleh dilakukan creator seperti pembuatan survei', async () => {
+  for (const email of ['orgadmin@svara.local', 'admin@svara.local']) {
+    const cookie = await session(email);
+    const result = await request('/surveys/s_demo1/duplicate', 'POST', undefined, { Cookie: cookie });
+    assert.equal(result.status, 403, `${email}: ${result.text}`);
+    assert.equal(result.json.code, 'forbidden_role');
+    assert.equal(result.json.error, 'Hanya pembuat survei yang dapat membuat survei.');
+  }
+
+  const creator = await session('creator.a@svara.local');
+  const created = await request('/surveys/s_demo1/duplicate', 'POST', undefined, { Cookie: creator });
+  assert.equal(created.status, 201, created.text);
+});
+
 test('AUDIT-03: simpan tanpa perubahan pertanyaan tidak membangkitkan status draf pada survei tertutup', async () => {
   const creator = await session('creator.a@svara.local');
   const survey = await createPublished(creator, 'Survei siklus tertutup uji audit');

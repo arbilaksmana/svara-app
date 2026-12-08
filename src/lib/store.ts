@@ -759,6 +759,17 @@ export function canManageAs(
   );
 }
 
+/**
+ * Duplikat membuat survei baru, jadi mengikuti invariant POST /surveys: hanya creator.
+ * Pengelolaan sumber tetap disyaratkan lewat canManageAs.
+ */
+export function canDuplicateAs(
+  session: Session | null,
+  survey: Pick<Survey, 'owner_id' | 'organization_id'> | null | undefined,
+): boolean {
+  return session?.serverRole === 'creator' && canManageAs(session, survey);
+}
+
 export function ensureAccount(account: Account | undefined): Account | undefined {
   return account;
 }
