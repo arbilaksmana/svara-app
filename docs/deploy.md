@@ -137,7 +137,7 @@ Origin certificate hanya dipercaya Cloudflare, bukan browser langsung. Catat tan
    - `svara-private` untuk file aplikasi
    - `svara-backups` untuk backup database
 2. Jangan aktifkan public access.
-3. Buat token/API key R2 dengan permission Object Read & Write. Idealnya scope dibatasi ke kedua bucket. Catat `Access Key ID`, `Secret Access Key`, dan `Account ID`.
+3. Buat token/API key R2 dengan permission Object Read & Write. Catat `Access Key ID`, `Secret Access Key`, dan `Account ID`. Paling aman: satu token aplikasi hanya untuk bucket aplikasi dan satu token backup hanya untuk bucket backup (`BACKUP_S3_ACCESS_KEY_ID`/`BACKUP_S3_SECRET_ACCESS_KEY`); bila kolom backup kosong, token aplikasi dipakai sebagai fallback.
 4. Endpoint R2 berbentuk `https://ACCOUNT_ID.r2.cloudflarestorage.com`.
 5. Opsional tetapi dianjurkan: di bucket backup, pasang object lifecycle expiration sesuai retensi (misalnya 31-35 hari) sebagai lapisan tambahan selain penghapusan oleh job backup.
 

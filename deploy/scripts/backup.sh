@@ -27,8 +27,10 @@ require_env DATABASE_URL
 require_env BACKUP_AGE_PUBLIC_KEY
 require_env S3_ENDPOINT
 require_env S3_REGION
-require_env S3_ACCESS_KEY_ID
-require_env S3_SECRET_ACCESS_KEY
+backup_access_key=${BACKUP_S3_ACCESS_KEY_ID:-${S3_ACCESS_KEY_ID:-}}
+backup_secret_key=${BACKUP_S3_SECRET_ACCESS_KEY:-${S3_SECRET_ACCESS_KEY:-}}
+if [ -z "$backup_access_key" ]; then fail "S3_ACCESS_KEY_ID atau BACKUP_S3_ACCESS_KEY_ID wajib diisi."; fi
+if [ -z "$backup_secret_key" ]; then fail "S3_SECRET_ACCESS_KEY atau BACKUP_S3_SECRET_ACCESS_KEY wajib diisi."; fi
 
 bucket=${BACKUP_S3_BUCKET:-${S3_BUCKET:-}}
 if [ -z "$bucket" ]; then fail "BACKUP_S3_BUCKET atau S3_BUCKET wajib diisi."; fi
@@ -61,8 +63,8 @@ cleanup() {
 trap cleanup EXIT INT TERM
 
 export HOME=/tmp
-export AWS_ACCESS_KEY_ID=$S3_ACCESS_KEY_ID
-export AWS_SECRET_ACCESS_KEY=$S3_SECRET_ACCESS_KEY
+export AWS_ACCESS_KEY_ID=$backup_access_key
+export AWS_SECRET_ACCESS_KEY=$backup_secret_key
 export AWS_DEFAULT_REGION=$S3_REGION
 export AWS_CONFIG_FILE="$work/aws-config"
 

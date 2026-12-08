@@ -71,6 +71,10 @@ async function shutdown(signal: string): Promise<void> {
   console.log(`[retensi] ${signal} diterima; scheduler berhenti.`);
   if (runTimer) clearTimeout(runTimer);
   clearInterval(heartbeat);
+  if (running) console.log('[retensi] menunggu job yang sedang berjalan selesai.');
+  while (running) {
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
   await closePool().catch((error) => console.error('[retensi] gagal menutup pool', error));
   process.exit(0);
 }
