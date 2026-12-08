@@ -274,6 +274,6 @@ test('gambar instrumen tidak meregang di wadah flex sehingga kanvas Susun dan re
   const { renderToStaticMarkup } = await import('react-dom/server');
   const { SurveyImageFigure } = await import('../../src/components/SurveyImage.tsx');
   const html = renderToStaticMarkup(createElement(SurveyImageFigure, { image: { width: 400, height: 200, alt_text: null }, src: '/x.png', className: 'max-h-72 w-auto' }));
-  assert.match(html, /class="[^"]*\bself-start\b/);
+  assert.match(html, /class="[^"]*\bmx-auto\b/, 'margin auto menengahkan sekaligus menonaktifkan stretch flex');
   assert.match(html, /width="400"/);
 });
