@@ -8,7 +8,6 @@ import { Shell } from '../components/Shell';
 import {
   Banner,
   Button,
-  Checkbox,
   ErrorSummary,
   Field,
   PlainLink,
@@ -29,7 +28,6 @@ export function RegisterPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
-  const [acceptedTerms, setAcceptedTerms] = useState(false);
   const [inviteCode, setInviteCode] = useState('');
   const [inviteOpen, setInviteOpen] = useState(false);
   // Pratinjau ?state=validation menampilkan keadaan yang sama dengan kirim formulir kosong.
@@ -53,7 +51,6 @@ export function RegisterPage() {
       : confirmation !== password
         ? 'Konfirmasi kata sandi tidak sama.'
         : undefined,
-    terms: acceptedTerms ? undefined : 'Persetujuan kebijakan dan ketentuan wajib dicentang.',
   };
   const errors = Object.entries(messages).flatMap(([key, message]) => (message ? [{ id: `register-${key}`, message }] : []));
   const fieldErrors: Partial<typeof messages> = submitted ? messages : {};
@@ -107,7 +104,7 @@ export function RegisterPage() {
                     name: name.trim().replace(/\s+/g, ' '),
                     email: email.trim().toLowerCase(),
                     password,
-                    acceptTerms: acceptedTerms,
+                    acceptTerms: true,
                     invite_code: inviteCode.trim() || undefined,
                   })
                     .then(() => {
@@ -187,7 +184,7 @@ export function RegisterPage() {
                     type="button"
                     aria-expanded={inviteOpen}
                     aria-controls="register-invite-panel"
-                    className="inline-flex min-h-[24px] cursor-pointer items-center gap-1.5 self-start text-body-sm font-bold text-ink underline decoration-1 underline-offset-4"
+                    className="inline-flex min-h-[24px] cursor-pointer items-center gap-1.5 self-start text-body-sm text-ink underline decoration-1 underline-offset-4"
                     onClick={() => {
                       const next = !inviteOpen;
                       setInviteOpen(next);
@@ -208,7 +205,7 @@ export function RegisterPage() {
                         <Field
                           id="register-invite"
                           label="Kode undangan organisasi"
-                          hint="Opsional. Isi bila admin organisasi memberi kode agar akun Anda masuk ke organisasi tersebut."
+                          labelClassName="sr-only"
                         >
                           {(aria) => (
                             <TextInput
@@ -225,32 +222,18 @@ export function RegisterPage() {
                   </div>
                 </div>
 
-                <div className="flex flex-col gap-1">
-                  <Checkbox
-                    id="register-terms"
-                    checked={acceptedTerms}
-                    onChange={setAcceptedTerms}
-                    invalid={Boolean(fieldErrors.terms)}
-                    describedBy={fieldErrors.terms ? 'register-terms-error' : undefined}
-                    label={(
-                      <>
-                        Saya menyetujui{' '}
-                        <Link href={ROUTES.privacy} className="font-bold text-ink underline decoration-1 underline-offset-4 hover:text-ink">
-                          kebijakan privasi
-                        </Link>{' '}
-                        dan{' '}
-                        <Link href={ROUTES.terms} className="font-bold text-ink underline decoration-1 underline-offset-4 hover:text-ink">
-                          ketentuan layanan
-                        </Link>.
-                      </>
-                    )}
-                  />
-                  {fieldErrors.terms && (
-                    <p id="register-terms-error" className="text-caption font-bold text-danger">{fieldErrors.terms}</p>
-                  )}
-                </div>
+                <p className="text-center text-caption text-ink-muted">
+                  Dengan melanjutkan, Anda menyetujui{' '}
+                  <Link href={ROUTES.privacy} className="text-ink underline decoration-1 underline-offset-4 hover:text-ink">
+                    kebijakan privasi
+                  </Link>{' '}
+                  dan{' '}
+                  <Link href={ROUTES.terms} className="text-ink underline decoration-1 underline-offset-4 hover:text-ink">
+                    ketentuan layanan
+                  </Link>.
+                </p>
 
-                <Button type="submit" block loading={busy} disabled={busy || state === 'loading'}>
+                <Button type="submit" block className="font-normal" loading={busy} disabled={busy || state === 'loading'}>
                   Buat akun
                 </Button>
                 {googleSignInEnabled && (
@@ -260,7 +243,7 @@ export function RegisterPage() {
                       <span className="text-caption text-ink-muted">Atau lanjutkan dengan</span>
                       <span className="h-px flex-1 bg-n200" />
                     </div>
-                    <Button type="button" variant="secondary" block className="text-ink" disabled={busy} onClick={() => void beginGoogleSignIn()}>
+                    <Button type="button" variant="secondary" block className="font-normal text-ink" disabled={busy} onClick={() => void beginGoogleSignIn()}>
                       <GoogleLogo size={18} />
                       Daftar dengan Google
                     </Button>
@@ -269,7 +252,7 @@ export function RegisterPage() {
               </form>
 
               <p className="text-center text-body-sm text-ink-muted">
-                Sudah punya akun? <PlainLink to={ROUTES.login} className="min-h-[44px] text-ink hover:text-ink">Masuk</PlainLink>
+                Sudah punya akun? <PlainLink to={ROUTES.login} className="min-h-[44px] font-normal text-ink hover:text-ink">Masuk</PlainLink>
               </p>
             </div>
           </div>
