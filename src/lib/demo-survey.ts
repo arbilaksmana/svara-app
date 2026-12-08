@@ -88,8 +88,8 @@ const DEMO_QUESTIONS: Omit<Question, 'version_id'>[] = [
 
 const DEMO_OPTIONS: QuestionOption[] = [
   { id: 'o_demo_ad01_1', question_id: 'q_demo_ad01', order: 1, label: 'Sangat tidak setuju', value: 1 },
-  { id: 'o_demo_ad01_2', question_id: 'q_demo_ad01', order: 2, label: 'Tidak setuju', value: 2 },
-  { id: 'o_demo_ad01_3', question_id: 'q_demo_ad01', order: 3, label: 'Setuju', value: 3 },
+  { id: 'o_demo_ad01_2', question_id: 'q_demo_ad01', order: 2, label: '', value: 2 },
+  { id: 'o_demo_ad01_3', question_id: 'q_demo_ad01', order: 3, label: '', value: 3 },
   { id: 'o_demo_ad01_4', question_id: 'q_demo_ad01', order: 4, label: 'Sangat setuju', value: 4 },
   { id: 'o_demo_ts01_1', question_id: 'q_demo_ts01', order: 1, label: 'Ponsel', value: null },
   { id: 'o_demo_ts01_2', question_id: 'q_demo_ts01', order: 2, label: 'Laptop atau desktop', value: null },
@@ -121,7 +121,21 @@ export function demoPublicContext(): PublicContextData {
     consent_version: 'v_demo_contoh_1',
     questions: DEMO_QUESTIONS,
     options: DEMO_OPTIONS,
-    images: [],
+    images: [
+      {
+        id: 'img_demo_ad01',
+        survey_id: 's_demo1',
+        version_id: 'v_demo_contoh_1',
+        owner_type: 'question',
+        owner_key: 'AD01',
+        mime_type: 'image/webp',
+        size_bytes: 42000,
+        width: 1200,
+        height: 675,
+        alt_text: 'Ilustrasi ruang belajar sebagai contoh gambar pada pertanyaan survei',
+        sha256: 'demo-placeholder-image',
+      },
+    ],
     profile: DEMO_PROFILE,
     notice: DEMO_NOTICE,
     invitation: null,

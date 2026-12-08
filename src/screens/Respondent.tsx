@@ -5,12 +5,8 @@ import { useRouter } from 'next/navigation';
 import { ArrowLeft as ArrowLeftRune } from 'runeicons-react/icons/ArrowLeft';
 import { ArrowRight as ArrowRightRune } from 'runeicons-react/icons/ArrowRight';
 import { ChevronDown as ChevronDownRune } from 'runeicons-react/icons/ChevronDown';
-import { ClipboardList as ClipboardListRune } from 'runeicons-react/icons/ClipboardList';
-import { FileText as FileTextRune } from 'runeicons-react/icons/FileText';
-import { Send as SendRune } from 'runeicons-react/icons/Send';
-import { ShieldCheck as ShieldCheckRune } from 'runeicons-react/icons/ShieldCheck';
 import { withIconClass } from '../components/rune-icon';
-import { BuildingLocal, DoorOpenLocal, TicketLocal, UploadLocal } from '../components/icons-local';
+import { UploadLocal } from '../components/icons-local';
 import { Shell } from '../components/Shell';
 import {
   ActionLink,
@@ -29,11 +25,8 @@ import {
   PlainLink,
   ContactChannel,
   SectionTitle,
-  Table,
-  Td,
   TextArea,
   TextInput,
-  Th,
 } from '../components/ui';
 import { StateView, SuccessBanner } from '../components/StateView';
 import { useScreenState } from '../lib/state';
@@ -88,13 +81,6 @@ import { isDemoSurveyToken } from '../lib/demo-survey';
 const ArrowLeft = withIconClass(ArrowLeftRune);
 const ArrowRight = withIconClass(ArrowRightRune);
 const ChevronDown = withIconClass(ChevronDownRune);
-const ClipboardList = withIconClass(ClipboardListRune);
-const FileText = withIconClass(FileTextRune);
-const Send = withIconClass(SendRune);
-const ShieldCheck = withIconClass(ShieldCheckRune);
-const Building2 = withIconClass(BuildingLocal);
-const DoorOpen = withIconClass(DoorOpenLocal);
-const Ticket = withIconClass(TicketLocal);
 const Upload = withIconClass(UploadLocal);
 
 const GUARDIAN_FILE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
@@ -160,18 +146,17 @@ export function privacyRouteForContext(ctx: PublicContextData): string {
 
 function RespondentPolicyLinks({ privacyHref }: { privacyHref: string }) {
   return (
-    <nav aria-label="Dokumen legal" className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-1 border-t border-n200 pt-3">
+    <nav aria-label="Dokumen legal" className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1 border-t border-n200 pt-3">
       {[
-        { label: 'Kebijakan privasi', to: privacyHref, icon: ShieldCheck },
-        { label: 'Ketentuan layanan', to: ROUTES.terms, icon: FileText },
-      ].map(({ label, to, icon: Icon }) => (
+        { label: 'Kebijakan privasi', to: privacyHref },
+        { label: 'Ketentuan layanan', to: ROUTES.terms },
+      ].map(({ label, to }) => (
         <PlainLink
           key={label}
           to={to}
-          className="min-h-11! gap-2 text-body-sm font-semibold text-action no-underline! hover:underline!"
+          className="min-h-11! text-body-sm font-medium! text-ink! no-underline! hover:underline!"
         >
-          <Icon aria-hidden="true" className="size-4 shrink-0" />
-          <span>{label}</span>
+          {label}
         </PlainLink>
       ))}
     </nav>
@@ -423,26 +408,21 @@ export function UnsentAttemptChoiceView({
 export function RespondentNoticeSection({ notice, contact, privacyHref }: { notice: { version: string; effective_date: string; data_categories: string; purpose: string; rights: string; module15_usage: string; retention_text: string; recipients: string; child_data_text: string; cross_border_text: string }; contact: string | null; privacyHref: string }) {
   return (
   <section aria-labelledby="survey-notice-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-7">
-    <div className="flex items-start gap-3">
-      <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-action-soft text-action">
-        <ShieldCheck aria-hidden="true" className="size-5" />
-      </span>
-      <div className="min-w-0">
-        <h2 id="survey-notice-title" className="text-h3 font-bold text-ink">Penggunaan data Anda</h2>
-        <p className="mt-1 text-caption text-ink-muted">Pemberitahuan versi {notice.version} · berlaku {notice.effective_date}</p>
-      </div>
+    <div>
+      <h2 id="survey-notice-title" className="text-h3 font-bold text-ink">Penggunaan data Anda</h2>
+      <p className="mt-1 text-caption text-ink-muted">Pemberitahuan versi {notice.version} · berlaku {notice.effective_date}</p>
     </div>
     <dl className="mt-5 grid gap-x-6 gap-y-4 border-t border-n200 pt-4 sm:grid-cols-2">
       <div className="min-w-0">
-        <dt className="text-body-sm font-bold text-ink">Data yang dikumpulkan</dt>
+        <dt className="text-body-sm font-semibold text-ink">Data yang dikumpulkan</dt>
         <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{notice.data_categories}</dd>
       </div>
       <div className="min-w-0">
-        <dt className="text-body-sm font-bold text-ink">Untuk apa data digunakan</dt>
+        <dt className="text-body-sm font-semibold text-ink">Untuk apa data digunakan</dt>
         <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{notice.purpose}</dd>
       </div>
       <div className="min-w-0 border-t border-n100 pt-4 sm:col-span-2">
-        <dt className="text-body-sm font-bold text-ink">Hak dan kontak Anda</dt>
+        <dt className="text-body-sm font-semibold text-ink">Hak dan kontak Anda</dt>
         <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">
           <p>{notice.rights}</p>
           <p className="mt-1.5 wrap-anywhere">
@@ -452,9 +432,9 @@ export function RespondentNoticeSection({ notice, contact, privacyHref }: { noti
       </div>
     </dl>
     <details className="group mt-4 rounded-xl border border-n200">
-      <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 py-3 text-body-sm font-bold text-action [&::-webkit-details-marker]:hidden">
+      <summary className="flex min-h-12 cursor-pointer list-none items-center justify-between gap-3 rounded-xl px-4 py-3 text-body-sm font-medium text-ink [&::-webkit-details-marker]:hidden">
         Lihat rincian penggunaan data
-        <ChevronDown aria-hidden="true" className="size-4 shrink-0 group-open:rotate-180" />
+        <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-ink-muted group-open:rotate-180" />
       </summary>
       <dl className="divide-y divide-n200 border-t border-n200 px-4">
         {[
@@ -638,42 +618,32 @@ export function IntroView({
             Ini adalah simulasi alur responden Svara. Jawaban hanya diproses sementara di peramban ini dan tidak disimpan ke server.
           </Banner>
         )}
-        <section aria-labelledby="survey-intro-title" className="rounded-2xl border border-action-subtle bg-linear-to-br from-action-soft via-n0 to-n0 p-5 sm:p-8">
+        <section aria-labelledby="survey-intro-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
           <h1 id="survey-intro-title" className="wrap-break-word text-h1 font-bold text-ink">{survey.title}</h1>
           {survey.purpose.trim() && <RichText value={survey.purpose} className="mt-3 max-w-[58ch] text-body text-ink-muted" />}
-          <dl className="mt-5 grid gap-x-6 gap-y-4 border-t border-action-subtle pt-4 text-body-sm sm:grid-cols-3">
+          <dl className="mt-5 grid gap-x-6 gap-y-3 border-t border-n200 pt-4 text-body-sm sm:grid-cols-3">
             {organizer && (
               <div className="min-w-0">
-                <dt className="flex items-center gap-2 text-caption font-bold text-ink-muted">
-                  <Building2 aria-hidden="true" className="size-4 shrink-0 text-action" />
+                <dt className="text-caption text-ink-muted">
                   {survey.organization_id ? 'Penyelenggara' : 'Pengendali data'}
                 </dt>
-                <dd className="mt-0.5 wrap-break-word ps-6 font-semibold text-ink">{organizer}</dd>
+                <dd className="mt-0.5 wrap-break-word font-medium text-ink">{organizer}</dd>
               </div>
             )}
             <div className="min-w-0">
-              <dt className="flex items-center gap-2 text-caption font-bold text-ink-muted">
-                <Ticket aria-hidden="true" className="size-4 shrink-0 text-action" />
-                Jenis akses
-              </dt>
-              <dd className="mt-0.5 wrap-break-word ps-6 font-semibold text-ink">{isPublicLink ? 'Tautan umum' : 'Undangan individual'}</dd>
+              <dt className="text-caption text-ink-muted">Jenis akses</dt>
+              <dd className="mt-0.5 wrap-break-word font-medium text-ink">{isPublicLink ? 'Tautan umum' : 'Undangan individual'}</dd>
             </div>
             {guardianRequired && (
               <div className="min-w-0">
-                <dt className="flex items-center gap-2 text-caption font-bold text-ink-muted">
-                  <FileText aria-hidden="true" className="size-4 shrink-0 text-action" />
-                  Bukti pendukung
-                </dt>
-                <dd className="mt-0.5 wrap-break-word ps-6 font-semibold text-ink">Wajib diunggah</dd>
+                <dt className="text-caption text-ink-muted">Bukti pendukung</dt>
+                <dd className="mt-0.5 wrap-break-word font-medium text-ink">Wajib diunggah</dd>
               </div>
             )}
             {survey.object_label.trim() && (
               <div className="min-w-0">
-                <dt className="flex items-center gap-2 text-caption font-bold text-ink-muted">
-                  <ClipboardList aria-hidden="true" className="size-4 shrink-0 text-action" />
-                  Objek survei
-                </dt>
-                <dd className="mt-0.5 wrap-break-word ps-6 font-semibold text-ink">{survey.object_label}</dd>
+                <dt className="text-caption text-ink-muted">Objek survei</dt>
+                <dd className="mt-0.5 wrap-break-word font-medium text-ink">{survey.object_label}</dd>
               </div>
             )}
           </dl>
@@ -696,12 +666,7 @@ export function IntroView({
             ) : (
               <section aria-labelledby="survey-consent-title" className="overflow-hidden rounded-2xl border border-n200 bg-n0">
                 <div className="flex flex-col gap-4 p-5 sm:p-7">
-                  <div className="flex items-start gap-3">
-                    <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-action-soft text-action">
-                      <FileText aria-hidden="true" className="size-5" />
-                    </span>
-                    <h2 id="survey-consent-title" className="self-center text-h3 font-bold text-ink">Persetujuan</h2>
-                  </div>
+                  <h2 id="survey-consent-title" className="text-h3 font-bold text-ink">Persetujuan</h2>
                   <div className="grid gap-2">
                     <div className="rounded-xl border border-n200 px-3 py-1.5 has-[:checked]:border-action-subtle has-[:checked]:bg-action-soft/45">
                       <Checkbox
@@ -722,19 +687,14 @@ export function IntroView({
                   </div>
                   {guardianRequired && (
                     <section aria-labelledby="guardian-evidence-title" className="flex flex-col gap-4 rounded-xl border border-n200 bg-n50 p-4 sm:p-5">
-                      <div className="flex items-start gap-3">
-                        <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-action-soft text-action">
-                          <FileText aria-hidden="true" className="size-4" />
-                        </span>
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <h3 id="guardian-evidence-title" className="text-body font-bold text-ink">Bukti pendukung</h3>
-                            <Badge tone="warning">Wajib</Badge>
-                          </div>
-                          <p className="mt-1 text-body-sm text-ink-muted">
-                            Unggah bukti persetujuan untuk melanjutkan ke formulir.
-                          </p>
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <h3 id="guardian-evidence-title" className="text-body font-bold text-ink">Bukti pendukung</h3>
+                          <Badge tone="warning">Wajib</Badge>
                         </div>
+                        <p className="mt-1 text-body-sm text-ink-muted">
+                          Unggah bukti persetujuan untuk melanjutkan ke formulir.
+                        </p>
                       </div>
                       <div className="flex flex-col gap-4">
                         <Field
@@ -807,7 +767,7 @@ export function IntroView({
                       </p>
                     )}
                     <Button
-                      className="w-full shrink-0 sm:w-auto"
+                      className="w-full shrink-0 font-medium sm:w-auto"
                       disabled={!consentComplete || blocked || busy}
                       aria-describedby={!consentComplete ? 'consent-next-action' : undefined}
                       loading={busy}
@@ -945,7 +905,7 @@ export function QuestionField({
             {hasSelection && (
               <Button
                 variant="ghost"
-                className={`self-end px-2! text-sm! text-action! ${isLikert ? 'py-1! sm:min-h-8!' : ''}`}
+                className={`self-end px-2! text-sm! font-medium! text-ink! ${isLikert ? 'py-1! sm:min-h-8!' : ''}`}
                 onClick={() => {
                   fieldsetRef.current?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
                   setOption(q.code, null, { questionType: q.type });
@@ -1096,16 +1056,11 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   return (
     <Shell kind="respondent" title={survey.title} hideHeading hideFooter>
       <div className="flex flex-col gap-5 sm:gap-6">
-        <section aria-labelledby="form-title" className="rounded-2xl border border-action-subtle bg-linear-to-br from-action-soft via-n0 to-n0 p-5 sm:p-8">
+        <section aria-labelledby="form-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
           <h1 id="form-title" className="wrap-break-word text-h1 font-bold text-ink">{survey.title}</h1>
-          <div className="mt-4 flex items-start gap-3 border-t border-action-subtle pt-4">
-            <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-action-soft text-action">
-              <FileText aria-hidden="true" className="size-5" />
-            </span>
-            <div className="min-w-0">
-              <h2 className="text-body font-bold text-ink">Petunjuk pengisian</h2>
-              <RichText value={survey.instructions.trim() || 'Jawab setiap pertanyaan sesuai petunjuk. Pertanyaan bertanda * wajib dijawab.'} className="mt-1 text-body-sm text-ink-muted" />
-            </div>
+          <div className="mt-4 border-t border-n200 pt-4">
+            <h2 className="text-body-sm font-semibold text-ink">Petunjuk pengisian</h2>
+            <RichText value={survey.instructions.trim() || 'Jawab setiap pertanyaan sesuai petunjuk. Pertanyaan bertanda * wajib dijawab.'} className="mt-1 text-body-sm text-ink-muted" />
           </div>
         </section>
         <StateView routeId="respondent-form" state={effectiveState} permissionDetail="Konteks akses untuk tautan ini tidak valid.">
@@ -1156,47 +1111,48 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                 })}
               </section>
             ))}
-            <section aria-labelledby="form-progress-title" className="overflow-hidden rounded-2xl border border-n200 bg-n0">
-              <div className="p-5 sm:p-7">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-center gap-3">
-                    <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-action-soft text-action">
-                      <ClipboardList aria-hidden="true" className="size-5" />
-                    </span>
-                    <h2 id="form-progress-title" className="text-h3 font-bold text-ink">Progres pengisian</h2>
-                  </div>
-                  <p className="text-body-sm font-semibold tabular-nums text-ink">
+            <section aria-label="Selesaikan pengisian" className="overflow-hidden rounded-2xl border border-n200 bg-n0">
+              <div className="flex flex-col gap-2 px-5 py-4 sm:px-6">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-body-sm">
+                  <span className="font-medium tabular-nums text-ink">
                     {answeredCount} dari {items.length} terjawab
-                  </p>
+                  </span>
+                  {!blocked && (
+                    <p role="status" className="text-caption text-ink-muted">
+                      {reviewHint}
+                    </p>
+                  )}
                 </div>
                 <progress
-                  className="mt-4 block h-2 w-full appearance-none overflow-hidden rounded-full border-0 bg-n100 accent-action [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-action [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-n100 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-action"
+                  className="block h-1.5 w-full appearance-none overflow-hidden rounded-full border-0 bg-n100 accent-action [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-action [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-n100 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-action"
                   value={answeredCount}
                   max={Math.max(items.length, 1)}
                   aria-label="Jumlah pertanyaan terjawab"
                 />
               </div>
 
-              <div className="flex flex-col gap-3 border-t border-n200 bg-n50 px-5 py-3 sm:flex-row sm:items-center sm:justify-end sm:px-7">
-                <div className="min-w-0 sm:flex-1">
-                  {!blocked && (
-                    <p role="status" className="text-body-sm text-ink-muted">
-                      {reviewHint}
-                    </p>
+              <div className="flex flex-col-reverse gap-2 border-t border-n200 bg-n50 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+                <PlainLink
+                  to={link(ROUTES.respondentIntro(token))}
+                  className="min-h-11! justify-center gap-2 text-body-sm font-medium! text-ink! no-underline! hover:underline! sm:min-h-9! sm:justify-start"
+                >
+                  <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
+                  <span>Kembali ke pengantar</span>
+                </PlainLink>
+                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
+                  {emptyRequired.length > 0 && (
+                    <Button
+                      variant="secondary"
+                      className="w-full px-3! py-2! text-sm! font-medium! text-ink! sm:w-auto sm:min-h-9!"
+                      disabled={blocked}
+                      onClick={() => setChecks((count) => count + 1)}
+                    >
+                      Periksa kelengkapan
+                    </Button>
                   )}
-                </div>
-                <div className="flex flex-col-reverse gap-2 sm:ms-auto sm:flex-row sm:shrink-0">
-                  <Button
-                    variant="secondary"
-                    className="w-full px-3! py-2! text-sm! sm:w-auto sm:min-h-9!"
-                    disabled={blocked}
-                    onClick={() => setChecks((count) => count + 1)}
-                  >
-                    Periksa kelengkapan
-                  </Button>
                   <ActionLink
                     to={ROUTES.respondentReview(token)}
-                    className="w-full px-3! py-2! text-sm! sm:w-auto sm:min-h-9!"
+                    className="w-full px-4! py-2! text-sm! font-medium! sm:w-auto sm:min-h-9!"
                     disabled={blocked || emptyRequired.length > 0}
                     disabledReason={blocked ? undefined : reviewHint}
                     onClick={() => markFlowEntry(token)}
@@ -1205,24 +1161,15 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                   </ActionLink>
                 </div>
               </div>
-
-              <nav aria-label="Navigasi formulir" className="flex flex-wrap items-center justify-between gap-2 border-t border-n200 px-5 py-2 sm:px-7">
-                <PlainLink
-                  to={link(ROUTES.respondentIntro(token))}
-                  className="min-h-11! gap-2 text-start no-underline! hover:underline! sm:min-h-9!"
-                >
-                  <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
-                  <span>Kembali ke pengantar</span>
-                </PlainLink>
-                <PlainLink
-                  to={link(ROUTES.home)}
-                  className="min-h-11! gap-2 text-end text-ink-muted! no-underline! hover:text-action! hover:underline! sm:min-h-9!"
-                >
-                  <span>Tinggalkan formulir</span>
-                  <DoorOpen aria-hidden="true" className="size-4 shrink-0" />
-                </PlainLink>
-              </nav>
             </section>
+            <div className="flex justify-center">
+              <PlainLink
+                to={link(ROUTES.home)}
+                className="min-h-11! text-caption font-medium! text-ink-muted! no-underline! hover:text-ink! hover:underline!"
+              >
+                Tinggalkan formulir
+              </PlainLink>
+            </div>
           </div>
         </StateView>
       </div>
@@ -1358,14 +1305,10 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
   return (
     <Shell kind="respondent" title="Tinjau jawaban" hideHeading hideFooter>
       <div className="flex flex-col gap-5 sm:gap-6">
-        <section aria-labelledby="review-title" className="rounded-2xl border border-action-subtle bg-linear-to-br from-action-soft via-n0 to-n0 p-5 sm:p-8">
+        <section aria-labelledby="review-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
           <h1 id="review-title" className="text-h1 font-bold text-ink">Tinjau jawaban</h1>
           <p className="mt-2 max-w-[58ch] text-body text-ink-muted">Periksa kembali jawaban Anda sebelum mengirim.</p>
-          <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-action-subtle pt-4">
-            <ClipboardList aria-hidden="true" className="size-5 shrink-0 text-action" />
-            <p className="min-w-0 wrap-break-word text-body-sm font-semibold text-ink">{survey.title}</p>
-            <Badge tone="info">Versi {version.number}</Badge>
-          </div>
+          <p className="mt-4 border-t border-n200 pt-4 wrap-break-word text-body-sm font-medium text-ink">{survey.title}</p>
         </section>
 
         <StateView
@@ -1404,12 +1347,13 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
                     <h3 className="wrap-anywhere text-body font-semibold text-ink">{q.label}</h3>
                     <p className="border-s-2 border-action-subtle ps-3 whitespace-pre-wrap wrap-anywhere text-body-sm text-ink">
                       {option ? (
-                        <>
-                          {q.type === 'likert' && option.value !== null && (
-                            <><span className="font-mono font-bold text-action">{option.value}</span>{' · '}</>
-                          )}
-                          {option.label}
-                        </>
+                        q.type === 'likert' && option.value !== null ? (
+                          option.label.trim() ? (
+                            <><span className="font-mono font-bold text-action">{option.value}</span>{' · '}{option.label}</>
+                          ) : (
+                            <>Skala <span className="font-mono font-bold text-action">{option.value}</span></>
+                          )
+                        ) : option.label
                       ) : answer?.text ?? <span className="text-ink-muted">Belum dijawab</span>}
                     </p>
                   </li>
@@ -1420,60 +1364,45 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
 
             <section aria-labelledby="review-consent-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-7">
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <div className="flex min-w-0 items-center gap-3">
-                  <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-action-soft text-action">
-                    <ShieldCheck aria-hidden="true" className="size-5" />
-                  </span>
-                  <h2 id="review-consent-title" className="text-h3 font-bold text-ink">Persetujuan</h2>
-                </div>
+                <h2 id="review-consent-title" className="text-h3 font-bold text-ink">Persetujuan</h2>
                 <Badge tone={consent?.respondent_click ? 'success' : 'neutral'}>
                   {consent?.respondent_click ? 'Tercatat' : 'Belum tercatat'}
                 </Badge>
               </div>
-              <div className="mt-4 rounded-xl bg-n50 p-4 text-body-sm">
+              <div className="mt-4 border-t border-n200 pt-4 text-body-sm">
                 <dl className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <dt className="text-caption font-bold text-ink-muted">Versi pemberitahuan</dt>
-                    <dd className="mt-1 wrap-break-word text-ink">{consent?.notice_version ?? 'Belum tercatat'}</dd>
+                    <dt className="text-caption text-ink-muted">Versi pemberitahuan</dt>
+                    <dd className="mt-0.5 wrap-break-word font-medium text-ink">{consent?.notice_version ?? 'Belum tercatat'}</dd>
                   </div>
                   <div>
-                    <dt className="text-caption font-bold text-ink-muted">Dasar persetujuan</dt>
-                    <dd className="mt-1 wrap-break-word text-ink">
+                    <dt className="text-caption text-ink-muted">Dasar persetujuan</dt>
+                    <dd className="mt-0.5 wrap-break-word font-medium text-ink">
                       {consent?.basis ? (CONSENT_BASIS_LABEL[consent.basis] ?? consent.basis) : 'Belum tercatat'}
                     </dd>
                   </div>
                 </dl>
-                <dl className="mt-3 border-t border-n200 pt-3">
-                  {consent && consent.guardian_evidence_status !== 'not_required' ? (
+                {consent && consent.guardian_evidence_status !== 'not_required' && (
+                  <dl className="mt-4 border-t border-n100 pt-3">
                     <GuardianEvidenceSummary status={consent.guardian_evidence_status} />
-                  ) : (
-                    <div>
-                      <dt className="text-caption font-bold text-ink-muted">Bukti pendukung</dt>
-                      <dd className="mt-1 text-ink">{consent ? 'Tidak diperlukan untuk survei ini.' : 'Belum tercatat'}</dd>
-                    </div>
-                  )}
-                </dl>
+                  </dl>
+                )}
               </div>
             </section>
 
-            <section aria-labelledby="review-submit-title" className="overflow-hidden rounded-2xl border border-n200 bg-n0">
-              <div className="px-5 pb-4 pt-5 sm:px-7 sm:pt-6">
-                <h2 id="review-submit-title" className="text-h3 font-bold text-ink">{retryOnly ? 'Pulihkan bukti pengiriman' : 'Pengiriman jawaban'}</h2>
-                <p id="review-submit-note" className="mt-1 text-body-sm text-ink-muted">{submissionNote}</p>
-                {submitError && (
-                  <div className="mt-4">
-                    <Banner tone="danger" title="Pengiriman gagal">
-                      <span>{submitError}</span>
-                    </Banner>
-                  </div>
-                )}
-              </div>
-              <div className="flex flex-col-reverse gap-2 border-t border-n200 bg-n50 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-7">
+            <div className="flex flex-col gap-3 rounded-2xl border border-n200 bg-n0 p-5 sm:p-6">
+              {submitError && (
+                <Banner tone="danger" title="Pengiriman gagal">
+                  <span>{submitError}</span>
+                </Banner>
+              )}
+              <p id="review-submit-note" className="text-body-sm text-ink-muted">{submissionNote}</p>
+              <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
                 {!retryOnly && (
                   <ActionLink
                     to={ROUTES.respondentForm(token)}
                     variant="ghost"
-                    className="w-full justify-center px-3! py-2! text-sm! text-action! sm:w-auto sm:min-h-9!"
+                    className="w-full justify-center px-3! py-2! text-sm! font-medium! text-ink! sm:w-auto sm:min-h-9!"
                     disabled={blocked}
                     onClick={() => markFlowEntry(token)}
                   >
@@ -1482,17 +1411,17 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
                   </ActionLink>
                 )}
                 <Button
-                  className="w-full px-3! py-2! text-sm! sm:ms-auto sm:w-auto sm:min-h-9!"
+                  className="w-full px-4! py-2! text-sm! font-medium! sm:ms-auto sm:w-auto sm:min-h-9!"
                   aria-describedby="review-submit-note"
                   disabled={blocked || emptyCount > 0}
                   loading={submitting}
                   onClick={onSubmit}
                 >
                   {retryOnly ? 'Kirim ulang jawaban' : 'Kirim jawaban'}
-                  <Send aria-hidden="true" className="size-4 shrink-0" />
+                  <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
                 </Button>
               </div>
-            </section>
+            </div>
           </div>
         </StateView>
       </div>
@@ -1560,21 +1489,17 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
   return (
     <Shell kind="respondent" title="Bukti pengiriman" hideHeading privacyHref={privacyRouteForContext(ctx)}>
       <div className="flex flex-col gap-5 sm:gap-6">
-        <section aria-labelledby="receipt-title" className="rounded-2xl border border-action-subtle bg-linear-to-br from-action-soft via-n0 to-n0 p-5 sm:p-8">
-          <div className="flex flex-wrap items-start justify-between gap-3">
+        <section aria-labelledby="receipt-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <h1 id="receipt-title" className="text-h1 font-bold text-ink">Bukti pengiriman</h1>
             <Badge tone={receipt ? 'success' : 'neutral'}>{receipt ? 'Terkirim' : 'Belum ada bukti'}</Badge>
           </div>
           <p className="mt-2 max-w-[58ch] text-body text-ink-muted">
             {receipt
-              ? 'Jawaban final sudah tercatat dan tidak dapat diubah lagi.'
+              ? 'Terima kasih, jawaban final Anda sudah tercatat dan tidak dapat diubah lagi.'
               : 'ID bukti dan waktu server ditampilkan setelah transaksi final.'}
           </p>
-          <div className="mt-4 flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-action-subtle pt-4">
-            <ClipboardList aria-hidden="true" className="size-5 shrink-0 text-action" />
-            <p className="min-w-0 wrap-break-word text-body-sm font-semibold text-ink">{ctx.survey.title}</p>
-            <Badge tone="info">Versi {ctx.version.number}</Badge>
-          </div>
+          <p className="mt-4 border-t border-n200 pt-4 wrap-break-word text-body-sm font-medium text-ink">{ctx.survey.title}</p>
         </section>
 
         <StateView
@@ -1592,59 +1517,68 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
             {retryError && <Banner tone="danger" title="Bukti gagal dipulihkan">{retryError}</Banner>}
 
             <Card className="flex flex-col gap-4">
-              <SectionTitle>Respons final terkunci</SectionTitle>
+              <SectionTitle>Ringkasan bukti</SectionTitle>
               {receipt ? (
                 <>
-                  <div className="hidden sm:block [&_table]:table-fixed [&_thead_th:first-child]:w-[32%] [&_tbody_th]:py-2.5 [&_tbody_th]:align-top [&_tbody_td]:py-2.5 [&_tbody_td]:wrap-anywhere">
-                    <Table head={['Informasi', 'Nilai']}>
-                      <tr><Th>ID bukti</Th><Td><Code>{receipt.response_id}</Code></Td></tr>
-                      <tr><Th>Versi</Th><Td>{receipt.version_number}</Td></tr>
-                      <tr><Th>Waktu server</Th><Td>{formatWIB(receipt.submitted_at)}</Td></tr>
-                      <tr><Th>Status</Th><Td>{RECEIPT_STATUS_LABEL[receipt.status] ?? receipt.status}</Td></tr>
-                      <tr><Th>Kunci pengiriman</Th><Td><Code>{receipt.idempotency_key}</Code></Td></tr>
-                    </Table>
-                  </div>
-                  <dl className="divide-y divide-n100 sm:hidden [&>div]:py-2.5 [&>div:first-child]:pt-0 [&>div:last-child]:pb-0">
-                    <div><dt className="text-caption font-bold text-ink-muted">ID bukti</dt><dd className="mt-1 wrap-anywhere"><Code>{receipt.response_id}</Code></dd></div>
-                    <div><dt className="text-caption font-bold text-ink-muted">Versi</dt><dd className="mt-1">{receipt.version_number}</dd></div>
-                    <div><dt className="text-caption font-bold text-ink-muted">Waktu server</dt><dd className="mt-1">{formatWIB(receipt.submitted_at)}</dd></div>
-                    <div><dt className="text-caption font-bold text-ink-muted">Status</dt><dd className="mt-1">{RECEIPT_STATUS_LABEL[receipt.status] ?? receipt.status}</dd></div>
-                    <div><dt className="text-caption font-bold text-ink-muted">Kunci pengiriman</dt><dd className="mt-1 wrap-anywhere"><Code>{receipt.idempotency_key}</Code></dd></div>
-                  </dl>
-                  <div className="flex flex-col items-start gap-3 border-t border-n200 pt-4 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex flex-col gap-1">
-                      <p className="text-body-sm font-semibold text-ink">Pemulihan bukti</p>
-                      <p className="text-caption text-ink-muted">
-                        Token, kredensial, dan isi jawaban tidak ditampilkan pada bukti. Anda dapat memuat ulang bukti yang sama dari browser ini.
-                      </p>
+                  <dl className="divide-y divide-n100 text-body-sm">
+                    <div className="grid gap-1 py-2.5 first:pt-0 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
+                      <dt className="text-caption text-ink-muted">ID bukti</dt>
+                      <dd className="wrap-anywhere"><Code>{receipt.response_id}</Code></dd>
                     </div>
-                    <Button
-                      variant="secondary"
-                      className="shrink-0 px-3! py-1.5! text-sm! sm:min-h-9!"
-                      onClick={() => recover(receipt.response_id, storedKey)}
-                      disabled={state === 'loading' || busy}
-                      loading={busy}
-                    >
-                      {retried ? 'Bukti sama dipulihkan' : 'Pulihkan bukti'}
-                    </Button>
-                  </div>
-                  {retried && (
-                    <Banner tone="success" title="Bukti identik">
-                      <Code>{receipt.response_id}</Code> dikembalikan tanpa membuat respons kedua.
-                    </Banner>
-                  )}
+                    <div className="grid gap-1 py-2.5 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
+                      <dt className="text-caption text-ink-muted">Waktu server</dt>
+                      <dd className="font-medium text-ink">{formatWIB(receipt.submitted_at)}</dd>
+                    </div>
+                    <div className="grid gap-1 py-2.5 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
+                      <dt className="text-caption text-ink-muted">Status</dt>
+                      <dd className="font-medium text-ink">{RECEIPT_STATUS_LABEL[receipt.status] ?? receipt.status}</dd>
+                    </div>
+                    <div className="grid gap-1 py-2.5 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
+                      <dt className="text-caption text-ink-muted">Versi survei</dt>
+                      <dd className="font-medium text-ink">{receipt.version_number}</dd>
+                    </div>
+                    <div className="grid gap-1 py-2.5 last:pb-0 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
+                      <dt className="text-caption text-ink-muted">Kunci pengiriman</dt>
+                      <dd className="wrap-anywhere"><Code>{receipt.idempotency_key}</Code></dd>
+                    </div>
+                  </dl>
+                  <details className="group border-t border-n200 pt-3">
+                    <summary className="flex min-h-10 cursor-pointer list-none items-center justify-between gap-2 text-body-sm font-medium text-ink [&::-webkit-details-marker]:hidden">
+                      Verifikasi ulang bukti di browser ini
+                      <ChevronDown aria-hidden="true" className="size-4 shrink-0 text-ink-muted group-open:rotate-180" />
+                    </summary>
+                    <div className="mt-3 flex flex-col items-start gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <p className="text-caption text-ink-muted">
+                        Meminta ulang catatan bukti yang sama dari server untuk memastikan pengiriman sudah tercatat tanpa membuat respons ganda.
+                      </p>
+                      <Button
+                        variant="secondary"
+                        className="shrink-0 px-3! py-1.5! text-sm! font-medium! text-ink! sm:min-h-9!"
+                        onClick={() => recover(receipt.response_id, storedKey)}
+                        disabled={state === 'loading' || busy}
+                        loading={busy}
+                      >
+                        {retried ? 'Bukti sama dipulihkan' : 'Pulihkan bukti'}
+                      </Button>
+                    </div>
+                    {retried && (
+                      <div className="mt-3">
+                        <Banner tone="success" title="Bukti identik">
+                          <Code>{receipt.response_id}</Code> dikembalikan tanpa membuat respons kedua.
+                        </Banner>
+                      </div>
+                    )}
+                  </details>
                 </>
               ) : (
-                <>
-                  <p className="text-body-sm text-ink-muted">
-                    Bukti untuk tautan ini tidak tersimpan di tab ini. Bila jawaban sudah terkirim dan Anda mencatat ID bukti
-                    serta kunci pengiriman dari halaman bukti, pulihkan bukti di bawah.
-                  </p>
-                  <p className="text-caption text-ink-muted">
-                    Token, kredensial, dan isi jawaban tidak ditampilkan pada bukti maupun log audit.
-                  </p>
-                </>
+                <p className="text-body-sm text-ink-muted">
+                  Bukti untuk tautan ini tidak tersimpan di tab ini. Bila jawaban sudah terkirim dan Anda mencatat ID bukti
+                  serta kunci pengiriman, pulihkan bukti di bawah.
+                </p>
               )}
+              <p className="border-t border-n100 pt-3 text-caption text-ink-muted">
+                Token, kredensial, dan isi jawaban tidak ditampilkan pada bukti maupun log audit.
+              </p>
             </Card>
 
             {!receipt && (
@@ -1666,7 +1600,7 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                     )}
                   </Field>
                   <div className="flex sm:justify-end">
-                    <Button type="submit" variant="secondary" className="px-3! py-1.5! text-sm! sm:min-h-9!" loading={busy}>
+                    <Button type="submit" variant="secondary" className="px-3! py-1.5! text-sm! font-medium! text-ink! sm:min-h-9!" loading={busy}>
                       Pulihkan bukti
                     </Button>
                   </div>
@@ -1678,16 +1612,16 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
               </Card>
             )}
 
-            <div className="flex flex-col gap-3 rounded-2xl border border-n200 bg-n0 px-5 py-4 sm:px-6">
+            <div className="flex flex-col gap-3 px-1">
               <p className="text-caption text-ink-muted">
-                Jawaban final tidak dapat diubah. Permintaan akses, koreksi, penarikan, atau penghapusan tetap diproses melalui kanal resmi penyelenggara.
+                Permintaan akses, koreksi, penarikan, atau penghapusan jawaban diproses melalui kanal resmi penyelenggara.
               </p>
-              <nav aria-label="Navigasi bukti pengiriman" className="flex flex-wrap items-center justify-between gap-2 border-t border-n200 pt-2">
-                <PlainLink to={link(ROUTES.respondentIntro(token))} className="min-h-11! gap-2 no-underline! hover:underline! sm:min-h-9!">
+              <nav aria-label="Navigasi bukti pengiriman" className="flex flex-wrap items-center justify-between gap-2">
+                <PlainLink to={link(ROUTES.respondentIntro(token))} className="min-h-11! gap-2 font-medium! text-ink! no-underline! hover:underline! sm:min-h-9!">
                   <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
                   Kembali ke pengantar
                 </PlainLink>
-                <PlainLink to={link(ROUTES.home)} className="min-h-11! gap-2 no-underline! hover:underline! sm:min-h-9!">
+                <PlainLink to={link(ROUTES.home)} className="min-h-11! gap-2 font-medium! text-ink! no-underline! hover:underline! sm:min-h-9!">
                   Kembali ke beranda
                   <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
                 </PlainLink>

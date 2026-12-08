@@ -260,4 +260,18 @@ test('Landing contoh formulir: token link-umum-demo berjalan client-side tanpa p
 
   const fetchedReceipt = await getReceipt(DEMO_SURVEY_TOKEN, receipt.response_id, 'idem_demo_1');
   assert.equal(fetchedReceipt.response_id, receipt.response_id);
+
+  // Skala Likert pada contoh hanya memiliki label di ujung kiri & kanan (titik tengah kosong), dan menyertakan contoh gambar.
+  const likertOptions = ctx.options.filter((o) => o.question_id === 'q_demo_ad01');
+  assert.equal(likertOptions[0]?.label, 'Sangat tidak setuju');
+  assert.equal(likertOptions[1]?.label, '');
+  assert.equal(likertOptions[2]?.label, '');
+  assert.equal(likertOptions[3]?.label, 'Sangat setuju');
+  assert.ok((ctx.images?.length ?? 0) >= 1, 'Formulir contoh menyertakan minimal satu gambar');
+
+  // Regresi Hapus pilihan: setelah optionId dihapus menjadi null, resolveRespondentAnswer harus mengembalikan kosong.
+  const q1 = ctx.questions.find((q) => q.id === 'q_demo_ad01')!;
+  const cleared = respondent.resolveRespondentAnswer(q1, { optionId: null, text: '', questionType: 'likert' }, ctx.options);
+  assert.equal(cleared.option, undefined);
+  assert.equal(cleared.answer, null);
 });

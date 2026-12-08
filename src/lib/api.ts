@@ -453,6 +453,7 @@ export function managerSurveyImageUrl(surveyId: string, imageId: string): string
 }
 
 export function publicSurveyImageUrl(token: string, imageId: string): string {
+  if (isDemoSurveyToken(token)) return '/scene-edu.webp';
   return `/api/v1/public/surveys/${encodeURIComponent(token)}/images/${encodeURIComponent(imageId)}`;
 }
 
