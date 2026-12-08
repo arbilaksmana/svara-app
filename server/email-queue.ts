@@ -10,7 +10,7 @@ export interface EnqueueEmailInput {
   subject: string;
   text: string;
   html: string;
-  kind?: 'generic' | 'response_notification' | 'invitation';
+  kind?: 'generic' | 'response_notification' | 'invitation' | 'auth';
   surveyId?: string | null;
   invitationId?: string | null;
   responseId?: string | null;
@@ -48,6 +48,7 @@ interface OutboxRow {
 
 const CLAIM_MS = 2 * 60 * 1000;
 const WORKER_INTERVAL_MS = 15_000;
+const AUTH_EMAIL_REDACTED_BODY = '[Isi email autentikasi dihapus setelah pemrosesan.]';
 
 export function retryBackoffMs(attempt: number): number {
   const minutes = Math.min(60, 2 ** Math.max(0, attempt - 1));
@@ -179,13 +180,16 @@ async function materializeEmail(row: OutboxRow): Promise<{ subject: string; text
 
 async function finishSuccess(row: OutboxRow, mode: 'smtp' | 'log', now: Date): Promise<void> {
   const iso = now.toISOString();
+  const redact = row.kind === 'auth';
   await run(
     `UPDATE email_outbox
-        SET status = ?, sent_at = ?, next_attempt_at = NULL, claim_expires_at = NULL, last_error = NULL, updated_at = ?
+        SET status = ?, sent_at = ?, next_attempt_at = NULL, claim_expires_at = NULL, last_error = NULL, updated_at = ?, text_body = ?, html_body = ?
       WHERE id = ?`,
     mode === 'log' ? 'logged' : 'sent',
     iso,
     iso,
+    redact ? AUTH_EMAIL_REDACTED_BODY : row.text_body,
+    redact ? AUTH_EMAIL_REDACTED_BODY : row.html_body,
     row.id,
   );
 }
@@ -193,14 +197,17 @@ async function finishSuccess(row: OutboxRow, mode: 'smtp' | 'log', now: Date): P
 async function finishFailure(row: OutboxRow, error: unknown, now: Date): Promise<'retried' | 'failed'> {
   const iso = now.toISOString();
   const terminal = row.attempts >= row.max_attempts || error instanceof PermanentEmailError;
+  const redact = terminal && row.kind === 'auth';
   await run(
     `UPDATE email_outbox
-        SET status = ?, next_attempt_at = ?, claim_expires_at = NULL, last_error = ?, updated_at = ?
+        SET status = ?, next_attempt_at = ?, claim_expires_at = NULL, last_error = ?, updated_at = ?, text_body = ?, html_body = ?
       WHERE id = ?`,
     terminal ? 'failed' : 'queued',
     terminal ? null : plusMs(now, retryBackoffMs(row.attempts)),
     sanitizeError(error),
     iso,
+    redact ? AUTH_EMAIL_REDACTED_BODY : row.text_body,
+    redact ? AUTH_EMAIL_REDACTED_BODY : row.html_body,
     row.id,
   );
   return terminal ? 'failed' : 'retried';

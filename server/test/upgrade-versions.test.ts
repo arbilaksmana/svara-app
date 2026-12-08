@@ -551,8 +551,9 @@ test('B1: 019 tidak gagal karena expires_at tak terurai pada tautan aktif', asyn
       MIGRATION_037,
       MIGRATION_038,
       '040_better_auth.sql',
+      '041_auth_email_redaction.sql',
     ],
-    'migrasi 019-040 tetap berjalan',
+    'migrasi 019-041 tetap berjalan',
   );
   assert.deepEqual(await linkState(TUNGGAL, 1), { status: 'active', closed_reason: null }, 'tautan survei tunggal tidak tersentuh');
   // Tanggal tak terurai diperlakukan seperti resolver publik: belum kedaluwarsa, jadi ikut ditutup sebagai superseded.

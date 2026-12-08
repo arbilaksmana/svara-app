@@ -53,6 +53,8 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
+  const verificationError = searchParams.get('error');
+  const emailVerified = searchParams.get('verified') === '1' && !verificationError;
   const formInvalid = !email || !password;
 
   return (
@@ -77,6 +79,18 @@ export function LoginPage() {
               <div className="flex flex-col gap-5">
             <h1 className="text-center text-h2 font-bold text-ink wrap-break-word">Masuk ke workspace</h1>
             {state === 'success' && <SuccessBanner title="Berhasil masuk">Sesi Anda aktif pada peramban ini.</SuccessBanner>}
+            {emailVerified && (
+              <p role="status" className="rounded-md border border-success-soft bg-success-soft p-4 text-body-sm font-bold text-success">
+                Email terverifikasi. Silakan masuk.
+              </p>
+            )}
+            {verificationError && (
+              <div role="alert" className="rounded-md border border-danger-soft bg-danger-soft p-4">
+                <p className="text-body font-bold text-ink">Tautan verifikasi tidak berlaku</p>
+                <p className="mt-1 text-body-sm text-ink">Tautan verifikasi kedaluwarsa atau tidak valid. Kirim ulang verifikasi email untuk mendapatkan tautan baru.</p>
+                <PlainLink to={ROUTES.resendVerification} className="mt-2 inline-flex min-h-[44px]">Kirim ulang verifikasi email</PlainLink>
+              </div>
+            )}
             {state === 'validation' && <ValidationSummary items={['Email wajib diisi.', 'Kata sandi wajib diisi.']} />}
             {state === 'expired' && <Banner tone="warning" title="Sesi berakhir">Silakan masuk kembali untuk melanjutkan.</Banner>}
             {state === 'revoked' && <Banner tone="danger" title="Sesi tidak berlaku">Sesi ini sudah dicabut atau tidak lagi berlaku. Silakan masuk kembali.</Banner>}

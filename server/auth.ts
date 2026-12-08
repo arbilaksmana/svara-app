@@ -70,7 +70,7 @@ function authSecret(): string {
 
 function queueAuthEmail(input: { to: string; subject: string; text: string; html: string }): void {
   void enqueueEmail({
-    kind: 'generic',
+    kind: 'auth',
     recipientEmail: input.to,
     subject: input.subject,
     text: input.text,
@@ -78,6 +78,12 @@ function queueAuthEmail(input: { to: string; subject: string; text: string; html
   }).catch((error) => {
     console.error('[auth] gagal mengantrekan email autentikasi', error instanceof Error ? error.message : error);
   });
+}
+
+function verificationCallbackUrl(url: string): string {
+  const parsed = new URL(url);
+  parsed.searchParams.set('callbackURL', '/auth/login?verified=1');
+  return parsed.toString();
 }
 
 function verificationEmail(url: string): { subject: string; text: string; html: string } {
@@ -175,7 +181,7 @@ export const auth = betterAuth({
     autoSignInAfterVerification: false,
     expiresIn: 60 * 60,
     sendVerificationEmail: async ({ user, url }) => {
-      const content = verificationEmail(url);
+      const content = verificationEmail(verificationCallbackUrl(url));
       queueAuthEmail({ to: user.email, ...content });
     },
   },

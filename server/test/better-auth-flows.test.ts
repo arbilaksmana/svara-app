@@ -106,10 +106,18 @@ async function auditRows(action?: string): Promise<Array<{ actor: string; action
 
 async function verifyEmail(email: string): Promise<void> {
   const mail = await waitForAuthEmail(process.env.TEST_DATABASE_URL!, email, 'Verifikasi email');
+  assert.match(mail.text_body, /callbackURL=%2Fauth%2Flogin%3Fverified%3D1/u, 'tautan email harus kembali ke login dengan status verifikasi');
   const token = verificationTokenFromEmail(mail.text_body);
   const verified = await request(`/api/auth/verify-email?token=${encodeURIComponent(token)}&callbackURL=${encodeURIComponent('/auth/login?verified=1')}`);
   assert.equal(verified.status, 302, `verifikasi: ${verified.text}`);
+  assert.equal(verified.location, '/auth/login?verified=1');
 }
+
+test('token verifikasi tidak valid kembali ke login dengan galat yang jelas', async () => {
+  const invalid = await request(`/api/auth/verify-email?token=token-tidak-valid&callbackURL=${encodeURIComponent('/auth/login?verified=1')}`);
+  assert.equal(invalid.status, 302, invalid.text);
+  assert.equal(invalid.location, '/auth/login?verified=1&error=INVALID_TOKEN');
+});
 
 test('sandi scrypt lama tetap login, audit masuk/keluar lengkap, dan cookie legacy tidak berlaku', async () => {
   await insertCredentialAccount({
