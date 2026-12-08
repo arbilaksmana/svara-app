@@ -195,9 +195,16 @@ async function ensureRepublishDraft(): Promise<void> {
   );
   // Salin pertanyaan opsi v1 agar alur publik lengkap (consent -> jawab) bisa dijalankan pada v2.
   await run(
-    `INSERT INTO questions (id, version_id, code, ord, type, required, section, label, hint, group_code, dimension_code, direction)
-     SELECT id || '_v2', ?, code, ord, type, required, section, label, hint, group_code, dimension_code, direction
+    `INSERT INTO questions (id, version_id, code, ord, type, required, section, section_key, label, hint, group_code, dimension_code, direction)
+     SELECT id || '_v2', ?, code, ord, type, required, section, section_key, label, hint, group_code, dimension_code, direction
        FROM questions WHERE version_id = 'v_demo2_1'
+     ON CONFLICT (id) DO NOTHING`,
+    REPUBLISH_VERSION_ID,
+  );
+  await run(
+    `INSERT INTO survey_sections (id, version_id, section_key, ord, name)
+     SELECT id || '_v2', ?, section_key, ord, name
+       FROM survey_sections WHERE version_id = 'v_demo2_1'
      ON CONFLICT (id) DO NOTHING`,
     REPUBLISH_VERSION_ID,
   );

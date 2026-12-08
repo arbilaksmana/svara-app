@@ -82,6 +82,8 @@ export interface Question {
   type: QuestionType;
   required: boolean;
   section: string;
+  /** Kunci stabil bagian dalam satu versi; tetap saat nama bagian diganti. */
+  section_key?: string;
   label: string;
   hint: string | null;
   group_code: string | null;
@@ -150,6 +152,20 @@ export interface PublicLink {
   /** Alasan penutupan server; 'superseded' dan 'closed' dapat di-remap ke versi terbit terbaru. */
   closed_reason?: string | null;
   expires_at: string | null;
+}
+
+export interface SurveyImage {
+  id: string;
+  survey_id?: string;
+  version_id: string;
+  owner_type: 'question' | 'section';
+  owner_key: string;
+  mime_type: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif';
+  size_bytes: number;
+  width: number;
+  height: number;
+  alt_text: string | null;
+  sha256: string;
 }
 
 export type CollectionMode = 'standalone' | 'integrated';

@@ -20,8 +20,11 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/toolti
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
 import { MoreHorizontalLocal } from '../components/icons-local';
 import { QuestionChoiceOptions, groupQuestionsBySection, sectionDisplayName } from '../components/survey-render';
-import { findSurvey } from '../lib/fixtures/surveys';
-import { ApiError } from '../lib/api';
+import { RichTextEditor } from '../components/RichTextEditor';
+import { SurveyImageFigure } from '../components/SurveyImage';
+import { SurveyImageEditor } from './survey-image-editor';
+import { editorVersionFor, findSurvey, surveyImages } from '../lib/fixtures/surveys';
+import { ApiError, managerSurveyImageUrl } from '../lib/api';
 import { canManageAs, saveDraftWithDetail, useStore } from '../lib/store';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../lib/editor-sync';
 import { createSerialSaver } from '../lib/serial-saver';
@@ -243,10 +246,10 @@ export function withQuestionType(question: EditQuestion, type: QuestionType): Ed
   return { ...question, type, options };
 }
 
-function defaultQuestion(section: string, type: QuestionType): EditQuestion {
+function defaultQuestion(section: string, type: QuestionType, sectionKey?: string): EditQuestion {
   const config = QUESTION_TYPE_CONFIG[type];
   return {
-    key: nextKey('q'), code: '', type, required: true, section, label: '', hint: '', dimension_code: '', direction: null,
+    key: nextKey('q'), code: '', type, required: true, section, section_key: sectionKey, label: '', hint: '', dimension_code: '', direction: null,
     options: config.defaultOptions.map((label, index) => ({ key: nextKey('o'), label, value: index + 1 })),
   };
 }
@@ -563,6 +566,10 @@ export function SusunPage({ id }: { id: string }) {
     } : question),
   }));
 
+  const syncServerUpdatedAt = useCallback(() => {
+    baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current;
+  }, [id]);
+
   const persist = useCallback(async (): Promise<boolean> => {
     if (saveStateRef.current === 'conflict') return false;
     setSaveState('saving');
@@ -646,6 +653,9 @@ export function SusunPage({ id }: { id: string }) {
 
   const sections = groupQuestionsBySection(draft.questions);
   const sectionKeys = sections.map((section) => section.key);
+  const editorVersion = editorVersionFor(id);
+  const versionImages = surveyImages.filter((image) => image.version_id === editorVersion?.id);
+  const imageFor = (ownerType: 'question' | 'section', ownerKey: string | undefined) => ownerKey ? versionImages.find((image) => image.owner_type === ownerType && image.owner_key === ownerKey) : undefined;
 
   function renameSection(oldKey: string, name: string) {
     mutate((current) => ({ ...current, questions: current.questions.map((question) => question.section === oldKey ? { ...question, section: name } : question) }));
@@ -663,7 +673,7 @@ export function SusunPage({ id }: { id: string }) {
       if (index < 0 || target < 0 || target >= current.questions.length) return current;
       const questions = moveItem(current.questions, index, target);
       const neighbor = questions[target + delta] ?? questions[target - delta];
-      if (neighbor) questions[target] = { ...questions[target], section: neighbor.section };
+      if (neighbor) questions[target] = { ...questions[target], section: neighbor.section, section_key: neighbor.section_key };
       return { ...current, questions };
     });
   }
@@ -723,8 +733,11 @@ export function SusunPage({ id }: { id: string }) {
     const question = draft.questions.find((item) => item.key === key);
     setPendingConfirm({ kind: 'question', key, label: question?.label.trim() || 'Pertanyaan tanpa label' });
   }
+  function stableSectionKey(current: EditDraft, sectionName: string): string {
+    return current.questions.find((question) => question.section === sectionName)?.section_key || nextKey('sec');
+  }
   function addQuestion(sectionKey: string, type: QuestionType) {
-    const question = defaultQuestion(sectionKey, type);
+    const question = defaultQuestion(sectionKey, type, stableSectionKey(draftRef.current, sectionKey));
     mutate((current) => {
       const index = current.questions.map((item) => item.section).lastIndexOf(sectionKey);
       const questions = [...current.questions];
@@ -735,7 +748,7 @@ export function SusunPage({ id }: { id: string }) {
     setSelectedKey(question.key);
   }
   function addSection() {
-    const question = defaultQuestion(unusedSectionKey(sectionKeys, sections.length + 1), 'likert');
+    const question = defaultQuestion(unusedSectionKey(sectionKeys, sections.length + 1), 'likert', nextKey('sec'));
     mutate((current) => ({ ...current, questions: [...current.questions, question] }));
     pendingFocusRef.current = { kind: 'section', index: sections.length };
     setSelectedKey(question.key);
@@ -822,7 +835,7 @@ export function SusunPage({ id }: { id: string }) {
         saveState={saveState}
         persist={persist}
         getBaseUpdatedAt={() => baseUpdatedAtRef.current}
-        onServerChange={() => { baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current; }}
+        onServerChange={syncServerUpdatedAt}
         onTitleChange={(value) => mutate((current) => ({ ...current, title: value }))}
       />
       {saveMessage && (saveState === 'conflict' || saveState === 'error') && <div className="mt-4"><SaveFailureBanner state={saveState} message={saveMessage} onRetry={retrySave} /></div>}
@@ -838,8 +851,8 @@ export function SusunPage({ id }: { id: string }) {
       <main className="mx-auto mt-5 flex w-full max-w-[720px] flex-col gap-5 pb-6">
         <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
           <InlineInput value={draft.title} maxLength={SURVEY_FIELD_LIMIT.title} ariaLabel="Judul survei" placeholder="Judul survei" multiline onChange={(value) => mutate((current) => ({ ...current, title: value }))} className="text-h1 font-bold text-ink md:text-h1" />
-          <InlineInput value={draft.purpose} maxLength={SURVEY_FIELD_LIMIT.purpose} ariaLabel="Tujuan survei" placeholder="Tujuan survei" multiline onChange={(value) => mutate((current) => ({ ...current, purpose: value }))} className="mt-3 text-body text-ink md:text-body" />
-          <InlineInput value={draft.instructions} maxLength={SURVEY_FIELD_LIMIT.instructions} ariaLabel="Petunjuk pengisian" placeholder="Petunjuk pengisian" multiline onChange={(value) => mutate((current) => ({ ...current, instructions: value }))} className="mt-3 text-body-sm text-ink-muted md:text-body-sm" />
+          <div className="mt-3"><RichTextEditor value={draft.purpose} ariaLabel="Tujuan survei" placeholder="Tujuan survei" onChange={(value) => mutate((current) => ({ ...current, purpose: value }))} textClassName="text-body text-ink md:text-body" /></div>
+          <div className="mt-3"><RichTextEditor value={draft.instructions} ariaLabel="Petunjuk pengisian" placeholder="Petunjuk pengisian" onChange={(value) => mutate((current) => ({ ...current, instructions: value }))} textClassName="text-body-sm text-ink-muted md:text-body-sm" /></div>
         </section>
 
         {sections.map((section, sectionIndex) => (
@@ -889,6 +902,17 @@ export function SusunPage({ id }: { id: string }) {
               </div>
             </div>
 
+            {(() => {
+              const sectionKey = section.questions[0]?.section_key;
+              const image = imageFor('section', sectionKey);
+              return (
+                <div className="px-1">
+                  {image ? <SurveyImageFigure image={image} src={managerSurveyImageUrl(id, image.id)} className="max-h-72 w-auto" /> : null}
+                  <SurveyImageEditor surveyId={id} image={image} ownerType="section" ownerKey={sectionKey ?? ''} onBeforeUpload={persist} onServerChange={syncServerUpdatedAt} />
+                </div>
+              );
+            })()}
+
             {section.questions.map((question) => {
               const questionIndex = draft.questions.findIndex((item) => item.key === question.key);
               const isSelected = selectedKey === question.key;
@@ -901,7 +925,7 @@ export function SusunPage({ id }: { id: string }) {
                     const to = current.questions.findIndex((item) => item.key === question.key);
                     if (from < 0 || to < 0) return current;
                     const questions = moveItem(current.questions, from, to);
-                    questions[to] = { ...questions[to], section: question.section };
+                    questions[to] = { ...questions[to], section: question.section, section_key: question.section_key };
                     return { ...current, questions };
                   });
                   setDragKey(null);
@@ -914,7 +938,12 @@ export function SusunPage({ id }: { id: string }) {
                         <span>{questionIndex + 1}.</span>
                         <InlineLabelInput value={question.label} ariaLabel={`Label pertanyaan ${questionIndex + 1}`} placeholder="Tulis pertanyaan" required={question.required} onChange={(value) => updateQuestion(question.key, { label: value })} />
                       </div>
-                      <InlineInput value={question.hint} maxLength={SURVEY_FIELD_LIMIT.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" multiline onChange={(value) => updateQuestion(question.key, { hint: value })} className="mb-3 mt-1 text-caption text-ink-muted md:text-caption" />
+                      <div className="mb-3 mt-1"><RichTextEditor value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" onChange={(value) => updateQuestion(question.key, { hint: value })} textClassName="text-caption text-ink-muted md:text-caption" /></div>
+                      {(() => {
+                        const image = imageFor('question', question.code);
+                        return image ? <SurveyImageFigure image={image} src={managerSurveyImageUrl(id, image.id)} className="mb-3 max-h-72 w-auto" /> : null;
+                      })()}
+                      {isSelected ? <SurveyImageEditor surveyId={id} image={imageFor('question', question.code)} ownerType="question" ownerKey={question.code} onBeforeUpload={persist} onServerChange={syncServerUpdatedAt} /> : null}
                       {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${questionIndex + 1}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
                         <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={question.type === 'single_choice' ? (option, optionIndex) => (
                           <InlineOptionInput value={option.label} align={QUESTION_TYPE_CONFIG[question.type].optionAlign} ariaLabel={`Label opsi ${optionIndex + 1} pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />
@@ -952,7 +981,7 @@ export function SusunPage({ id }: { id: string }) {
                               </Select>
                             </label>
                             <label className="flex flex-col gap-1 text-caption text-n600"><span className="font-bold">Bagian</span>
-                              <Select value={question.section} onValueChange={(value) => updateQuestion(question.key, { section: value })}>
+                              <Select value={question.section} onValueChange={(value) => updateQuestion(question.key, { section: value, section_key: stableSectionKey(draftRef.current, value) })}>
                                 <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{sectionKeys.map((key, index) => <SelectItem key={key} value={key}>{sectionDisplayName(key) ? `Bagian ${index + 1} · ${sectionDisplayName(key)}` : `Bagian ${index + 1}`}</SelectItem>)}</SelectContent>
                               </Select>
                             </label>

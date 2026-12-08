@@ -282,3 +282,14 @@ button {
   from { transform: scaleY(0); }
   to { transform: scaleY(1); }
 }
+
+/* Konten rich text terbatas (purpose/instructions/hint). */
+.rich-text p { margin: 0; }
+.rich-text p + p, .rich-text ul, .rich-text ol { margin-top: 0.5em; }
+.rich-text ul, .rich-text ol { padding-inline-start: 1.5em; }
+.rich-text ul { list-style: disc; }
+.rich-text ol { list-style: decimal; }
+.rich-text li + li { margin-top: 0.25em; }
+.rich-text a { color: var(--color-action); text-decoration: underline; text-underline-offset: 0.15em; }
+.rich-text a:focus-visible { outline: 3px solid var(--color-action); outline-offset: 2px; border-radius: 2px; }
+.rich-text .ProseMirror-focused, .rich-text.ProseMirror-focused { outline: none; }

@@ -64,6 +64,7 @@ app.use('/api/auth', (req: Request, _res: Response, next: NextFunction) => {
 app.all('/api/auth/*splat', toNodeHandler(auth));
 // SEC-04: unggahan bukti wali (base64, maksimal 5 MB) hanya pada rute konsen publik; rute lain tetap 512 KB.
 app.post('/api/v1/public/surveys/:token/consent', express.json({ limit: '8mb' }));
+app.post('/api/v1/surveys/:id/images', express.json({ limit: '8mb' }));
 app.use(express.json({ limit: '512kb' }));
 app.use((req, res, next) => {
   attachSession(req as AuthedRequest, res, next).catch(next);
