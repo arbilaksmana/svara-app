@@ -16,6 +16,7 @@ const { sanitizeRichTextInput, stripRichText } = await import('../rich-text.ts')
 const { inspectSurveyImage, validateImageUpload } = await import('../survey-images.ts');
 const { respondentQuestionSignature } = await import('../routes/public.ts');
 const { all, get, run } = await import('../db.ts');
+const { resetRateLimits } = await import('../security.ts');
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/Q842iQAAAABJRU5ErkJggg==','base64');
 let server: Server | undefined;
@@ -96,6 +97,62 @@ test('unggah, otorisasi, salin duplikat/pulihkan, dan penguncian versi gambar',a
   const restore=await req(`/surveys/${survey.id}/versions/${pub.json.data.version.id}/restore`,{cookie,method:'POST',body:{}}); assert.equal(restore.status,200,restore.text); assert.equal((restore.json.data.images as any[]).some((row)=>row.owner_key==='Q01'),true);
 });
 
+
+
+test('berkas gambar dibatasi 300 per 10 menit per IP+token publik dan per akun pengelola', async()=>{
+  resetRateLimits();
+  const publishImageSurvey=async(title:string)=>{
+    const created=await req('/surveys',{cookie,body:{title,owner_scope:'organization'}}); const survey=data<any>(created).survey;
+    const payload={title,purpose:'Tujuan',object_label:'Objek',instructions:'Instruksi',questions:[{code:'Q01',type:'short_text',required:true,section:'Bagian 1',section_key:'sec_main',label:'Tanggapan',hint:null,group_code:null,dimension_code:null,direction:null,options:[]}]};
+    const saved=await req(`/surveys/${survey.id}`,{cookie,method:'PUT',body:payload}); assert.equal(saved.status,200,saved.text);
+    const upload=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'question',owner_key:'Q01',file_base64:PNG.toString('base64')}}); assert.equal(upload.status,201,upload.text);
+    const image=data<any>(upload).detail.images.find((row:any)=>row.owner_key==='Q01');
+    const published=await req(`/surveys/${survey.id}/publish`,{cookie,method:'POST'}); assert.equal(published.status,200,published.text);
+    return {survey,image,token:published.json.data.publicLink.token as string};
+  };
+  const burst=async(path:string,options:{cookie?:string}={})=>{
+    const results:Result[]=[];
+    for(let offset=0;offset<301;offset+=50){
+      results.push(...await Promise.all(Array.from({length:Math.min(50,301-offset)},()=>req(path,options))));
+    }
+    return results;
+  };
+  const first=await publishImageSurvey('Rate gambar satu');
+  const publicResults=await burst(`/public/surveys/${first.token}/images/${first.image.id}`);
+  assert.equal(publicResults.filter((row)=>row.status===200).length,300);
+  const publicLimited=publicResults.find((row)=>row.status===429);
+  assert.ok(publicLimited,'request publik ke-301 harus ditolak');
+  assert.equal(publicLimited?.json.code,'rate_limited');
+  assert.equal(publicLimited?.json.error,'Terlalu banyak permintaan. Coba lagi nanti.');
+  const publicOk=publicResults.find((row)=>row.status===200);
+  assert.equal(publicOk?.headers.get('content-type'),'image/png');
+  assert.equal(publicOk?.headers.get('x-content-type-options'),'nosniff');
+  assert.equal(publicOk?.headers.get('cache-control'),'private, max-age=300');
+  assert.equal(publicOk?.headers.get('content-length'),String(PNG.length));
+  assert.equal(Buffer.compare(publicOk!.bytes,PNG),0);
+
+  const second=await publishImageSurvey('Rate gambar dua');
+  const otherToken=await req(`/public/surveys/${second.token}/images/${second.image.id}`);
+  assert.equal(otherToken.status,200,'bucket publik harus dipisah per token');
+
+  const privateResults=await burst(`/surveys/${first.survey.id}/images/${first.image.id}/file`,{cookie});
+  assert.equal(privateResults.filter((row)=>row.status===200).length,300);
+  const privateLimited=privateResults.find((row)=>row.status===429);
+  assert.ok(privateLimited,'request pengelola ke-301 harus ditolak');
+  assert.equal(privateLimited?.json.code,'rate_limited');
+  assert.equal(privateLimited?.json.error,'Terlalu banyak permintaan. Coba lagi nanti.');
+  const privateOk=privateResults.find((row)=>row.status===200);
+  assert.equal(privateOk?.headers.get('content-type'),'image/png');
+  assert.equal(privateOk?.headers.get('x-content-type-options'),'nosniff');
+  assert.equal(privateOk?.headers.get('cache-control'),'private, no-store');
+  assert.equal(privateOk?.headers.get('content-length'),String(PNG.length));
+  assert.equal(Buffer.compare(privateOk!.bytes,PNG),0);
+
+  const orgLogin=await req('/auth/login',{body:{email:'orgadmin@svara.local',password:'SvaraDemo123!'}}); assert.equal(orgLogin.status,200,orgLogin.text);
+  const orgCookie=(orgLogin.headers.get('set-cookie')??'').split(';')[0]!;
+  const otherAccount=await req(`/surveys/${first.survey.id}/images/${first.image.id}/file`,{cookie:orgCookie});
+  assert.equal(otherAccount.status,200,'bucket pengelola harus dipisah per akun');
+});
 
 test('PATCH dan DELETE gambar survei menulis audit dalam transaksi yang sama', async()=>{
   const created=await req('/surveys',{cookie,body:{title:'Audit gambar',owner_scope:'individual'}}); const survey=data<any>(created).survey;
