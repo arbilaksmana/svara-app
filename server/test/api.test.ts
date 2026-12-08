@@ -713,13 +713,12 @@ test('AC03: tautan umum, kedaluwarsa, pencabutan, dan kode undangan', async () =
   const cookie = await session('creator.a@svara.local');
   const resolve = await call('/public/invitations/resolve', { method: 'POST', body: { code: 'UND-01-AKTIF' } });
   assert.equal(resolve.status, 200);
-  // SEC-09: token undangan disimpan sebagai hash untuk pencocokan dan ciphertext untuk pengelola; penukaran kode mengembalikan URL formulir
-  // berisi ID undangan, bukan token mentah.
+  // SEC-09/SEC-10: penukaran kode mengembalikan URL formulir bertoken panjang. ID undangan tetap
+  // referensi internal dan tidak boleh menjadi jalur publik.
   const resolvedInvite = (resolve.json as { data: { token?: string; url: string } }).data;
   assert.equal(resolvedInvite.token, undefined);
-  // ID seed `inv_01` bukan bentuk `newId` yang dikenali pembaca publik; yang diuji adalah kontrak
-  // resolver (URL formulir tanpa kredensial).
-  assert.equal(resolvedInvite.url, '/s/inv_01');
+  assert.equal(resolvedInvite.url, '/s/undanganDemo01AAAAAAAAAA');
+  assert.equal(resolvedInvite.url.includes('inv_01'), false);
 
   const past = await call('/surveys/s_demo1/invitations', {
     method: 'POST',

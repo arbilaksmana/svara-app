@@ -29,7 +29,8 @@ export function logRetentionSummary(summary: RetentionRunSummary): void {
   for (const batch of summary.responses.scopes) {
     console.log(
       `[retensi] ${batch.scope.source}:${batch.scope.id} (${batch.scope.days} hari): ` +
-        `${batch.responses} respons dan ${batch.consents} persetujuan dihapus.`,
+        `${batch.responses} respons dan ${batch.consents} persetujuan dihapus; ` +
+        `${batch.filesDeleted}/${batch.filesTotal} berkas bukti terhapus, ${batch.filesFailed} gagal dan diantrekan ulang.`,
     );
   }
 }

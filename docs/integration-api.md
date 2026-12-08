@@ -168,7 +168,7 @@ Respons `201`:
 }
 ```
 
-`token` mentah hanya muncul pada respons ini; server hanya menyimpan hash-nya. `version_id` adalah versi terbit terbaru saat undangan dibuat; saat dibuka kemudian, undangan tetap diarahkan ke versi terbit terbaru.
+`token` mentah hanya muncul pada respons ini; server hanya menyimpan hash-nya (dan ciphertext terpisah untuk pengelola/email). `url` bertoken inilah satu-satunya jalur publik undangan. `invitation_id` adalah referensi integrasi/internal, bukan kredensial: membuka `/s/<invitation_id>` dijawab `404 token_not_found` generik yang sama dengan token tak dikenal. `version_id` adalah versi terbit terbaru saat undangan dibuat; saat dibuka kemudian, undangan tetap diarahkan ke versi terbit terbaru.
 
 Bila `participant_ref` sudah memiliki assignment pada survei itu, respons `409` adalah:
 

@@ -552,6 +552,7 @@ test('B1: 019 tidak gagal karena expires_at tak terurai pada tautan aktif', asyn
       MIGRATION_038,
       '040_better_auth.sql',
       '041_auth_email_redaction.sql',
+      '042_retention_file_deletions.sql',
     ],
     'migrasi 019-041 tetap berjalan',
   );

@@ -8,6 +8,8 @@
  */
 import { randomBytes } from 'node:crypto';
 import { all, nowIso, run, withTx } from './db.ts';
+import { guardianEvidenceKey } from './guardian-evidence.ts';
+import { objectStorage, type ObjectStorage } from './storage.ts';
 
 const MS_PER_DAY = 86_400_000;
 
@@ -21,11 +23,30 @@ export interface RetentionBatch {
   scope: RetentionScope;
   responses: number;
   consents: number;
+  filesTotal: number;
+  filesDeleted: number;
+  filesFailed: number;
 }
 
 export interface PurgeResult {
   scopes: RetentionBatch[];
   dryRun: boolean;
+}
+
+interface QueuedFileRow {
+  storage_key: string;
+  attempts: number;
+}
+
+interface FileFailure {
+  key: string;
+  code: string;
+}
+
+interface FileCounts {
+  filesTotal: number;
+  filesDeleted: number;
+  filesFailed: number;
 }
 
 /**
@@ -55,15 +76,29 @@ export async function retentionScopes(): Promise<RetentionScope[]> {
 
 /**
  * Hapus baris yang melewati masa simpan per sumber kebijakan, satu transaksi dan satu baris audit
- * `audit_logs` per batch. Metadata audit hanya memuat kebijakan dan hitungan, tanpa identitas responden
- * atau isi jawaban. `dryRun` menghitung dengan predikat yang sama dan tetap mencatat batch.
+ * `audit_logs` per batch. Berkas bukti persetujuan ikut dihapus lewat adapter object storage. Kegagalan
+ * objek tidak membatalkan penghapusan baris: key deterministik disimpan di `retention_file_deletions`
+ * dalam transaksi yang sama dan dicoba lagi pada run berikutnya. Metadata audit hanya memuat kebijakan
+ * dan hitungan, tanpa identitas responden, key objek, atau isi jawaban. `dryRun` menghitung dengan
+ * predikat yang sama dan tidak menyentuh objek maupun antrean penghapusan.
  */
-export async function purgeExpiredResponses(options: { dryRun: boolean; now?: Date }): Promise<PurgeResult> {
+export async function purgeExpiredResponses(options: { dryRun: boolean; now?: Date; storage?: ObjectStorage }): Promise<PurgeResult> {
   const ranAt = options.now ?? new Date();
+  const storage = options.dryRun ? null : options.storage ?? objectStorage();
   const batches: RetentionBatch[] = [];
   for (const scope of await retentionScopes()) {
     const cutoff = new Date(ranAt.getTime() - scope.days * MS_PER_DAY).toISOString();
-    const counts = await withTx(async () => {
+    const counts = await withTx(async (): Promise<Omit<RetentionBatch, 'scope'>> => {
+      const pending = await queuedFiles(scope);
+      const candidates = await expiredEvidenceConsentIds(scope, cutoff);
+      const targets = deletionTargets(pending, candidates);
+      const fileCounts: FileCounts = { filesTotal: targets.size, filesDeleted: 0, filesFailed: 0 };
+      if (!options.dryRun && storage) {
+        const failures = await deleteTargetFiles(targets, storage);
+        fileCounts.filesDeleted = targets.size - failures.length;
+        fileCounts.filesFailed = failures.length;
+        await reconcileDeletionQueue(scope, targets, failures);
+      }
       // dryRun menghitung predikat yang sama tetapi tidak menghapus.
       const result = options.dryRun ? await countExpired(scope, cutoff) : await deleteExpired(scope, cutoff);
       await run(
@@ -76,11 +111,11 @@ export async function purgeExpiredResponses(options: { dryRun: boolean; now?: Da
         // mengira ada data yang benar-benar dihapus.
         options.dryRun ? 'diperiksa' : 'berhasil',
         nowIso(),
-        JSON.stringify({ ...scope, ...result, dryRun: options.dryRun }),
+        JSON.stringify({ ...scope, ...result, ...fileCounts, dryRun: options.dryRun }),
         null,
         scope.source === 'organization' ? scope.id : null,
       );
-      return result;
+      return { ...result, ...fileCounts };
     });
     batches.push({ scope, ...counts });
   }
@@ -88,14 +123,15 @@ export async function purgeExpiredResponses(options: { dryRun: boolean; now?: Da
 }
 
 /** Predikat batas per sumber; dipakai delete dan hitung agar dryRun tidak menyimpang. */
-function expiredClause(scope: RetentionScope): { where: string; params: string[] } {
+function expiredClause(scope: RetentionScope, alias = ''): { where: string; params: string[] } {
+  const column = alias ? `${alias}.survey_id` : 'survey_id';
   return scope.source === 'organization'
     ? {
-        where: `survey_id IN (SELECT id FROM surveys WHERE organization_id = ?)`,
+        where: `${column} IN (SELECT id FROM surveys WHERE organization_id = ?)`,
         params: [scope.id],
       }
     : {
-        where: `survey_id IN (SELECT id FROM surveys WHERE organization_id IS NULL)`,
+        where: `${column} IN (SELECT id FROM surveys WHERE organization_id IS NULL)`,
         params: [],
       };
 }
@@ -122,4 +158,105 @@ async function deleteExpired(
   const responses = await run(`DELETE FROM responses WHERE ${clause.where} AND submitted_at < ?`, ...clause.params, cutoff);
   const consents = await run(`DELETE FROM consent_records WHERE ${clause.where} AND recorded_at < ?`, ...clause.params, cutoff);
   return { responses, consents };
+}
+
+/** Antrean retry milik lingkup ini. Key tidak pernah disalin ke audit karena memuat ID consent. */
+async function queuedFiles(scope: RetentionScope): Promise<QueuedFileRow[]> {
+  return all<QueuedFileRow>(
+    'SELECT storage_key, attempts FROM retention_file_deletions WHERE source = ? AND source_id = ? ORDER BY queued_at, storage_key',
+    scope.source,
+    scope.id,
+  );
+}
+
+/**
+ * Bukti yang harus hilang: consent yang sendirinya kedaluwarsa, atau consent yang masih muda tetapi
+ * menautkan respons yang sudah melewati masa simpan. `guardian_evidence_file` adalah penanda unggahan;
+ * key objek diturunkan dari ID consent, bukan nama berkas asli.
+ */
+async function expiredEvidenceConsentIds(scope: RetentionScope, cutoff: string): Promise<string[]> {
+  const clause = expiredClause(scope, 'cr');
+  const rows = await all<{ id: string }>(
+    `SELECT DISTINCT cr.id
+       FROM consent_records cr
+       LEFT JOIN responses r ON r.id = cr.response_id
+      WHERE cr.guardian_evidence_file IS NOT NULL
+        AND ${clause.where}
+        AND (cr.recorded_at < ? OR r.submitted_at < ?)
+      ORDER BY cr.id`,
+    ...clause.params,
+    cutoff,
+    cutoff,
+  );
+  return rows.map((row) => row.id);
+}
+
+function deletionTargets(pending: QueuedFileRow[], consentIds: string[]): Map<string, { queued: boolean }> {
+  const targets = new Map<string, { queued: boolean }>();
+  for (const row of pending) targets.set(row.storage_key, { queued: true });
+  for (const consentId of consentIds) {
+    try {
+      const key = guardianEvidenceKey(consentId);
+      if (!targets.has(key)) targets.set(key, { queued: false });
+    } catch {
+      // ID consent sah aplikasi selalu cocok dengan validasi key. Baris manual yang tidak cocok tidak
+      // boleh menggagalkan retensi baris lain; object storage tetap menolak key yang tidak aman.
+    }
+  }
+  return targets;
+}
+
+/** Hanya kode galat pendek yang boleh tersimpan; pesan error dapat memuat path, endpoint, atau rahasia. */
+function storageErrorCode(error: unknown): string {
+  const candidate = error && typeof error === 'object' ? error as { code?: unknown; name?: unknown } : {};
+  const raw = typeof candidate.code === 'string' && candidate.code
+    ? candidate.code
+    : typeof candidate.name === 'string' && candidate.name
+      ? candidate.name
+      : 'storage_error';
+  return /^[A-Za-z0-9_.-]{1,80}$/u.test(raw) ? raw : 'storage_error';
+}
+
+async function deleteTargetFiles(targets: Map<string, { queued: boolean }>, storage: ObjectStorage): Promise<FileFailure[]> {
+  const failures: FileFailure[] = [];
+  for (const key of targets.keys()) {
+    try {
+      await storage.delete(key);
+    } catch (error) {
+      failures.push({ key, code: storageErrorCode(error) });
+    }
+  }
+  return failures;
+}
+
+/** Sinkronkan hasil objek dengan antrean durable dalam transaksi retensi yang sama. */
+async function reconcileDeletionQueue(
+  scope: RetentionScope,
+  targets: Map<string, { queued: boolean }>,
+  failures: FileFailure[],
+): Promise<void> {
+  const failed = new Map(failures.map((failure) => [failure.key, failure.code]));
+  const succeededQueuedKeys = [...targets.entries()]
+    .filter(([key, target]) => target.queued && !failed.has(key))
+    .map(([key]) => key);
+  for (const key of succeededQueuedKeys) {
+    await run('DELETE FROM retention_file_deletions WHERE storage_key = ?', key);
+  }
+  const attemptedAt = nowIso();
+  for (const failure of failures) {
+    await run(
+      `INSERT INTO retention_file_deletions (storage_key, source, source_id, queued_at, attempts, last_attempt_at, last_error)
+       VALUES (?, ?, ?, ?, 1, ?, ?)
+       ON CONFLICT (storage_key) DO UPDATE
+          SET attempts = retention_file_deletions.attempts + 1,
+              last_attempt_at = EXCLUDED.last_attempt_at,
+              last_error = EXCLUDED.last_error`,
+      failure.key,
+      scope.source,
+      scope.id,
+      attemptedAt,
+      attemptedAt,
+      failure.code,
+    );
+  }
 }

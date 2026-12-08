@@ -354,7 +354,7 @@ test('M4: bootstrap menandai undangan versi yang sudah tidak terbit sebagai ditu
   assert.equal((await get<{ status: string }>('SELECT status FROM invitations WHERE id = ?', active.invitation.id))?.status, 'active');
   const resolved = await request('/public/invitations/resolve', 'POST', { code: active.invitation.code });
   assert.equal(resolved.status, 200, JSON.stringify(resolved.json));
-  // SEC-09: penukaran kode mengembalikan URL berisi ID undangan, bukan token mentah.
+  // SEC-09/SEC-10: penukaran kode mengembalikan URL bertoken panjang; ID undangan bukan jalur publik.
   const form = await publicContext((resolved.json.data as { url: string }).url.replace(/^\/s\//u, ''));
   assert.equal(form.data.state, 'active');
   assert.equal(form.data.version.number, 2, 'undangan v1 menyajikan versi terbit terbaru (KP-04)');
