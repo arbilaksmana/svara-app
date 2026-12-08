@@ -11,6 +11,7 @@ import {
   passwordPolicyError,
   rateLimit,
   requireAuth,
+  requireRole,
   secureCookie,
   verifyPassword,
 } from '../security.ts';
@@ -342,6 +343,116 @@ authRouter.post('/auth/change-password', requireAuth, async (req: AuthedRequest,
     });
     res.setHeader('Cache-Control', 'no-store');
     res.json({ data: { ok: true } });
+  } catch (error) {
+    sendBetterAuthError(res, error);
+  }
+});
+
+const INVALID_INVITE_MESSAGE = 'Kode undangan organisasi tidak berlaku.';
+
+authRouter.post('/auth/organization-invite/redeem', requireAuth, requireRole(['creator']), async (req: AuthedRequest, res: Response) => {
+  try {
+    const account = req.account;
+    if (!account) throw new ApiError(401, 'unauthenticated', 'Sesi tidak ditemukan.');
+    if (!rateLimit({
+      key: `org-invite-redeem:${clientIp(req)}:${account.id}`,
+      limit: process.env.NODE_ENV === 'test' ? 20 : 10,
+      windowMs: 15 * 60 * 1000,
+    })) {
+      throw new ApiError(429, 'rate_limited', 'Terlalu banyak percobaan kode undangan. Coba lagi beberapa menit lagi.');
+    }
+    if (account.organization_id) {
+      throw new ApiError(409, 'already_in_organization', 'Akun ini sudah tergabung dalam organisasi.');
+    }
+
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
+    const redeemedAt = nowIso();
+    const invitation = code
+      ? await get<OrganizationInvitationRow>(
+          `SELECT ${ORGANIZATION_INVITATION_COLUMNS} FROM organization_invitations WHERE code = ?`,
+          code,
+        )
+      : undefined;
+    if (!code || !invitation || invitationStatus(invitation, redeemedAt) !== 'active') {
+      await auditAuth(account.id, 'Gabung organisasi via undangan', 'gagal', account.id, { reason: 'invalid_invite_code' });
+      throw new ApiError(422, 'invalid_invite_code', INVALID_INVITE_MESSAGE);
+    }
+
+    await withTx(async () => {
+      const attached = await run(
+        'UPDATE accounts SET organization_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND organization_id IS NULL',
+        invitation.organization_id,
+        account.id,
+      );
+      if (attached === 0) {
+        throw new ApiError(409, 'already_in_organization', 'Akun ini sudah tergabung dalam organisasi.');
+      }
+      const consumed = await run(
+        `UPDATE organization_invitations SET used_at = ?, used_by = ?
+           WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?`,
+        redeemedAt,
+        account.id,
+        invitation.id,
+        redeemedAt,
+      );
+      if (consumed === 0) {
+        throw new ApiError(422, 'invalid_invite_code', INVALID_INVITE_MESSAGE);
+      }
+      await auditAuth(account.id, 'Gabung organisasi via undangan', 'berhasil', account.id, {
+        organizationId: invitation.organization_id,
+        invitationId: invitation.id,
+      });
+    });
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      data: {
+        account: {
+          id: account.id,
+          email: account.email,
+          display_name: account.display_name,
+          role: account.role,
+          status: account.status,
+          organization_id: invitation.organization_id,
+          invite_onboarding_dismissed_at: account.invite_onboarding_dismissed_at ?? null,
+        },
+      },
+    });
+  } catch (error) {
+    sendBetterAuthError(res, error);
+  }
+});
+
+authRouter.post('/auth/organization-invite/dismiss', requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const account = req.account;
+    if (!account) throw new ApiError(401, 'unauthenticated', 'Sesi tidak ditemukan.');
+    const now = nowIso();
+    if (!account.invite_onboarding_dismissed_at) {
+      await run(
+        'UPDATE accounts SET invite_onboarding_dismissed_at = COALESCE(invite_onboarding_dismissed_at, ?), updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+        now,
+        account.id,
+      );
+    }
+    const row = await get<{ invite_onboarding_dismissed_at: string | null }>(
+      'SELECT invite_onboarding_dismissed_at FROM accounts WHERE id = ?',
+      account.id,
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      data: {
+        account: {
+          id: account.id,
+          email: account.email,
+          display_name: account.display_name,
+          role: account.role,
+          status: account.status,
+          organization_id: account.organization_id,
+          invite_onboarding_dismissed_at: row?.invite_onboarding_dismissed_at ?? now,
+        },
+      },
+    });
   } catch (error) {
     sendBetterAuthError(res, error);
   }
