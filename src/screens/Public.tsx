@@ -64,6 +64,7 @@ export function LoginPage() {
   const [forgotBusy, setForgotBusy] = useState(false);
   const [forgotSent, setForgotSent] = useState(false);
   const [forgotCooldown, setForgotCooldown] = useState(0);
+  const [forgotAttempts, setForgotAttempts] = useState(0);
   const [forgotError, setForgotError] = useState<string | null>(null);
   const [forgotEmailError, setForgotEmailError] = useState<string | null>(null);
   const formInvalid = !email || !password;
@@ -133,7 +134,8 @@ export function LoginPage() {
                     void requestPasswordReset(normalized)
                       .then(() => {
                         setForgotSent(true);
-                        setForgotCooldown(30);
+                        setForgotCooldown(60);
+                        setForgotAttempts((prev) => prev + 1);
                       })
                       .catch((cause: unknown) => {
                         setForgotError(
@@ -169,9 +171,11 @@ export function LoginPage() {
                   >
                     Kirim tautan atur ulang
                   </Button>
-                  {forgotCooldown > 0 && (
+                  {(forgotCooldown > 0 || forgotAttempts > 0) && (
                     <p role="status" aria-live="polite" className="text-center text-caption text-ink-muted">
-                      Tautan baru dapat dikirim ulang dalam {forgotCooldown} detik (maksimal 5 kali dalam 15 menit).
+                      {forgotCooldown > 0
+                        ? `Tautan baru dapat dikirim ulang dalam ${forgotCooldown} detik (percobaan ${forgotAttempts} dari 5 dalam 15 menit).`
+                        : `Percobaan kirim ulang: ${forgotAttempts} dari 5 dalam 15 menit.`}
                     </p>
                   )}
                 </form>
