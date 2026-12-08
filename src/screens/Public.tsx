@@ -62,14 +62,14 @@ export function LoginPage() {
 
   return (
     <Shell kind="public" title="Masuk ke workspace" chromeless>
-      <div className="grid flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)]">
-        <div className="relative z-10 flex min-w-0 flex-col bg-n0 lg:rounded-tr-lg lg:rounded-br-lg">
-          <div className="relative flex flex-1 flex-col justify-center px-5 pb-12 pt-6 sm:px-8 lg:px-14">
+      <div className="grid flex-1 lg:h-screen lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] lg:overflow-hidden">
+        <div className="relative z-10 flex min-w-0 flex-col bg-n0 lg:overflow-y-auto lg:rounded-tr-lg lg:rounded-br-lg">
+          <div className="relative flex flex-1 flex-col px-5 pb-12 pt-6 sm:px-8 lg:px-14">
             <Link href={ROUTES.home} className="absolute left-5 top-5 inline-flex min-h-[44px] items-center gap-2 text-body font-bold text-ink sm:left-8 lg:left-14">
               <BrandMark className="size-6" />
               <span>Svara</span>
             </Link>
-            <div className="mx-auto flex w-full max-w-[360px] flex-col gap-7">
+            <div className="mx-auto my-auto flex w-full max-w-[360px] flex-col gap-7">
               <StateView
         routeId="login"
         state={state}
