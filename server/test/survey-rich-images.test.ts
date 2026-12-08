@@ -1,5 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any -- respons uji sengaja dinamis mengikuti amplop API. */
 import assert from 'node:assert/strict';
+import { mkdir, rm } from 'node:fs/promises';
+import { resolve } from 'node:path';
 import { once } from 'node:events';
 import type { Server } from 'node:http';
 import { after, before, mock, test } from 'node:test';
@@ -152,6 +154,35 @@ test('berkas gambar dibatasi 300 per 10 menit per IP+token publik dan per akun p
   const orgCookie=(orgLogin.headers.get('set-cookie')??'').split(';')[0]!;
   const otherAccount=await req(`/surveys/${first.survey.id}/images/${first.image.id}/file`,{cookie:orgCookie});
   assert.equal(otherAccount.status,200,'bucket pengelola harus dipisah per akun');
+});
+
+
+test('kegagalan cleanup object gambar yatim tidak memutus respons dan tercatat tanpa path/rahasia', async()=>{
+  const created=await req('/surveys',{cookie,body:{title:'Cleanup gambar',owner_scope:'individual'}}); const survey=data<any>(created).survey;
+  const payload={title:'Cleanup gambar',purpose:'Tujuan',object_label:'Objek',instructions:'Instruksi',questions:[{code:'Q01',type:'short_text',required:true,section:'Bagian 1',section_key:'sec_main',label:'Tanggapan',hint:null,group_code:null,dimension_code:null,direction:null,options:[]}]};
+  const saved=await req(`/surveys/${survey.id}`,{cookie,method:'PUT',body:payload}); assert.equal(saved.status,200,saved.text);
+  const upload=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'question',owner_key:'Q01',file_base64:PNG.toString('base64')}}); assert.equal(upload.status,201,upload.text);
+  const firstImage=data<any>(upload).detail.images.find((row:any)=>row.owner_key==='Q01');
+  const stored=await get<{storage_key:string}>('SELECT storage_key FROM survey_images WHERE id = ?',firstImage.id);
+  assert.ok(stored,'metadata object gambar pertama harus ada');
+  const objectName=stored.storage_key.replace(/^survey-images\//u,'');
+  const objectPath=resolve(process.cwd(),process.env.SURVEY_IMAGES_DIR ?? 'server/test/.tmp-survey-images',objectName);
+  await rm(objectPath,{force:true});
+  await mkdir(objectPath,{recursive:true});
+
+  const errorLog=mock.method(console,'error',()=>{});
+  try {
+    const replacement=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'question',owner_key:'Q01',file_base64:PNG.toString('base64')}});
+    assert.equal(replacement.status,201,replacement.text,'kegagalan cleanup tidak boleh memutus respons unggah pengganti');
+  } finally {
+    errorLog.mock.restore();
+    await rm(objectPath,{recursive:true,force:true});
+  }
+  assert.equal(errorLog.mock.callCount(),1,'kegagalan cleanup harus dilaporkan ke log operator');
+  const message=(errorLog.mock.calls[0]?.arguments ?? []).map(String).join(' ');
+  assert.match(message,/cleanup object yatim gagal/);
+  assert.match(message,new RegExp(firstImage.id),'log memuat ID object yang gagal dibersihkan');
+  assert.equal(message.includes(objectPath),false,'log tidak boleh memuat path lokal/error mentah');
 });
 
 test('PATCH dan DELETE gambar survei menulis audit dalam transaksi yang sama', async()=>{

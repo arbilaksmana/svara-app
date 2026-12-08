@@ -40,7 +40,7 @@ import { CONTINUABLE_CLOSE_REASONS, requirePublishableNotice } from './public.ts
 import { encryptLinkToken } from '../link-token-crypto.ts';
 import { SURVEY_FIELD_LIMIT } from '../survey-field-limits.ts';
 import { sanitizeRichTextInput, sanitizeRichTextOrNull, stripRichText } from '../rich-text.ts';
-import { copySurveyImages, deleteUnreferencedImageObjects, imageObjectKey, imagesForVersion, newImageId, publicImageShape, validateImageUpload, type SurveyImageRow } from '../survey-images.ts';
+import { cleanupUnreferencedImageObjects, copySurveyImages, imageObjectKey, imagesForVersion, newImageId, publicImageShape, validateImageUpload, type SurveyImageRow } from '../survey-images.ts';
 import { objectStorage, pipeStoredObject } from '../storage.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
@@ -940,7 +940,7 @@ surveysRouter.post('/surveys/:id/versions/:versionId/restore', async (req: Authe
       await run('UPDATE surveys SET updated_at = ?, current_version_id = ? WHERE id = ?', now, target.id, survey.id);
       return target;
     });
-    if (replacedImageKeys.length > 0) await deleteUnreferencedImageObjects(replacedImageKeys).catch(() => {});
+    if (replacedImageKeys.length > 0) await cleanupUnreferencedImageObjects(replacedImageKeys);
     await audit(req, 'Kembalikan versi ke draf', `${survey.id} · v${source.number}`, 'berhasil', { draft_version_id: draft.id });
     res.json({ data: await detailFor(survey.id) });
   } catch (error) {
@@ -2012,7 +2012,7 @@ surveysRouter.post('/surveys/:id/images', async (req: AuthedRequest, res: Respon
       await run('UPDATE surveys SET updated_at = ? WHERE id = ?', now, survey.id);
       return { id: imageId, version_id: versionId };
     });
-    if (replacedStorageKey) await deleteUnreferencedImageObjects([replacedStorageKey]).catch(() => {});
+    if (replacedStorageKey) await cleanupUnreferencedImageObjects([replacedStorageKey]);
     await audit(req, 'Unggah gambar survei', survey.id, 'berhasil', { owner_type: input.ownerType, owner_key: input.ownerKey });
     res.status(201).json({ data: { image_id: row.id, version_id: row.version_id, detail: await detailFor(survey.id) } });
   } catch (error) {
@@ -2059,7 +2059,7 @@ surveysRouter.delete('/surveys/:id/images/:imageId', async (req: AuthedRequest, 
       await run('UPDATE surveys SET updated_at = ? WHERE id = ?', nowIso(), survey.id);
       await audit(req, 'Hapus gambar survei', survey.id, 'berhasil', { owner_type: row.owner_type, owner_key: row.owner_key });
     });
-    if (storageKey) await deleteUnreferencedImageObjects([storageKey]).catch(() => {});
+    if (storageKey) await cleanupUnreferencedImageObjects([storageKey]);
     res.json({ data: await detailFor(survey.id) });
   } catch (error) {
     sendError(res, error);
