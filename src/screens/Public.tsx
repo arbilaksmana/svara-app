@@ -37,7 +37,7 @@ import {
   type PublicOrganization,
   beginGoogleSignIn,
 } from '../lib/api';
-import { ROUTES, homeForRole, safeLoginNext } from '../lib/routes';
+import { ROUTES, postLoginDestination } from '../lib/routes';
 import type { PublicOrgPrivacy } from '../lib/types';
 import { DATA_REQUEST_TYPE_LABEL } from '../lib/labels';
 import { GoogleLogo } from '../components/icons-local';
@@ -125,7 +125,7 @@ export function LoginPage() {
                 void signIn(email, password)
                   .then((session) => {
                     notify('Berhasil masuk. Selamat datang kembali.');
-                    router.push(safeLoginNext(searchParams.get('next'), session.role) ?? homeForRole(session.role));
+                    router.push(postLoginDestination(session, searchParams.get('next')));
                   })
                   .catch((error: unknown) => {
                     setAuthError(

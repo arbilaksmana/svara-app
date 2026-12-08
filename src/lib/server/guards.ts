@@ -12,6 +12,7 @@ export interface ServerAccount {
   role: 'super_admin' | 'org_admin' | 'creator';
   status: string;
   organization_id?: string | null;
+  invite_onboarding_dismissed_at?: string | null;
 }
 
 const API_INTERNAL_URL = (process.env.API_INTERNAL_URL ?? 'http://127.0.0.1:3001').replace(/\/+$/, '');

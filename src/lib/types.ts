@@ -234,6 +234,7 @@ export interface Account {
   status: AccountStatus;
   email?: string;
   organization_id?: string | null;
+  invite_onboarding_dismissed_at?: string | null;
 }
 
 /** Profil organisasi seperti dikembalikan GET/PUT /org/profile. */

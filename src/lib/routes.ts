@@ -4,6 +4,7 @@ export const ROUTE_IDS = [
   'home',
   'login',
   'register',
+  'onboarding',
   'forgot-password',
   'reset-password',
   'resend-verification',
@@ -48,6 +49,7 @@ export const ROUTES = {
   home: '/',
   login: '/auth/login',
   register: '/auth/register',
+  onboarding: '/onboarding',
   forgotPassword: '/auth/forgot-password',
   resetPassword: '/auth/reset-password',
   resendVerification: '/auth/resend-verification',
@@ -107,6 +109,29 @@ export function safeLoginNext(next: string | null | undefined, role: 'super_admi
   const prefixes: readonly string[] =
     role === 'super_admin' || role === 'admin' ? ['/admin'] : role === 'org_admin' ? ['/admin/org', '/creator'] : ['/creator'];
   return prefixes.some((prefix) => pathOnly === prefix || pathOnly.startsWith(`${prefix}/`)) ? next : null;
+}
+
+export interface PostLoginAccount {
+  role: HomeRole;
+  organizationId?: string | null;
+  organization_id?: string | null;
+  inviteOnboardingDismissedAt?: string | null;
+  invite_onboarding_dismissed_at?: string | null;
+}
+
+/**
+ * Tujuan sesudah masuk untuk semua jalur autentikasi (email maupun Google).
+ * Creator tanpa organisasi yang belum melewati onboarding diarahkan ke `/onboarding`
+ * sambil membawa `?next=` yang sah; peran lain langsung ke tujuan kerjanya.
+ */
+export function postLoginDestination(account: PostLoginAccount, next?: string | null): string {
+  const safeNext = safeLoginNext(next, account.role);
+  const organizationId = account.organizationId ?? account.organization_id ?? null;
+  const dismissedAt = account.inviteOnboardingDismissedAt ?? account.invite_onboarding_dismissed_at ?? null;
+  if (account.role === 'creator' && !organizationId && !dismissedAt) {
+    return safeNext ? `${ROUTES.onboarding}?next=${encodeURIComponent(safeNext)}` : ROUTES.onboarding;
+  }
+  return safeNext ?? homeForRole(account.role);
 }
 
 /** Simpan ?state= saat berpindah halaman agar satu skenario bisa diikuti. */

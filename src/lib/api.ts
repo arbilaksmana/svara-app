@@ -245,11 +245,16 @@ async function authRequest<T>(path: string, body: Record<string, unknown>): Prom
   return payload as T;
 }
 
-/** Memulai OAuth Google; Better Auth mengembalikan URL persetujuan yang kemudian diikuti browser. */
+/**
+ * Memulai OAuth Google; Better Auth mengembalikan URL persetujuan yang kemudian diikuti browser.
+ * Memakai `callbackURL: '/'` (bukan `newUserCallbackURL`) agar gerbang root `src/app/page.tsx`
+ * menentukan tujuan secara seragam dari status akun terbaru di DB: creator baru/lama tanpa
+ * organisasi dan belum dismiss ke `/onboarding`, selain itu ke `homeForRole` (termasuk org_admin/admin).
+ */
 export async function beginGoogleSignIn(): Promise<void> {
   const result = await authRequest<{ url?: string }>('/sign-in/social', {
     provider: 'google',
-    callbackURL: '/creator',
+    callbackURL: '/',
   });
   if (!result.url) throw new ApiError(500, { code: 'oauth_unavailable', error: 'Login Google belum tersedia.' });
   window.location.assign(result.url);

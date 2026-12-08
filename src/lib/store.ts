@@ -57,6 +57,7 @@ export interface Session {
   role: 'creator' | 'org_admin' | 'admin';
   serverRole: Role;
   organizationId: string | null;
+  inviteOnboardingDismissedAt?: string | null;
 }
 
 export interface SettingsState {
@@ -222,6 +223,7 @@ function mapSession(account: (Account & { email?: string }) | null): Session | n
     role: account.role === 'super_admin' ? 'admin' : account.role === 'org_admin' ? 'org_admin' : 'creator',
     serverRole: account.role,
     organizationId: account.organization_id ?? null,
+    inviteOnboardingDismissedAt: account.invite_onboarding_dismissed_at ?? null,
   };
 }
 
