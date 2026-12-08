@@ -21,3 +21,11 @@ tmp/
 .scratch/
 
 .devlogs/
+
+# Deployment secrets/material lokal
+.env.*
+!.env.example
+!deploy/.env.example
+deploy/certs/*
+!deploy/certs/.gitkeep
+deploy/backups/
