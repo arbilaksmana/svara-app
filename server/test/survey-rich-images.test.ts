@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { Server } from 'node:http';
-import { after, before, test } from 'node:test';
+import { after, before, mock, test } from 'node:test';
 import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
 
 process.env.NODE_ENV = 'test';
@@ -15,6 +15,7 @@ const { seedDemoIfEmpty } = await import('../seed-data.ts');
 const { sanitizeRichTextInput, stripRichText } = await import('../rich-text.ts');
 const { inspectSurveyImage, validateImageUpload } = await import('../survey-images.ts');
 const { respondentQuestionSignature } = await import('../routes/public.ts');
+const { all, get, run } = await import('../db.ts');
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/Q842iQAAAABJRU5ErkJggg==','base64');
 let server: Server | undefined;
@@ -93,6 +94,53 @@ test('unggah, otorisasi, salin duplikat/pulihkan, dan penguncian versi gambar',a
   const copied=(next.json.data.images as any[]).filter((row)=>row.owner_key==='Q01'); assert.equal(copied.length>=2,true);
   const dup=await req(`/surveys/${survey.id}/duplicate`,{cookie,method:'POST'}); assert.equal(dup.status,201,dup.text); assert.equal((dup.json.data.images as any[]).some((row)=>row.owner_key==='Q01'),true);
   const restore=await req(`/surveys/${survey.id}/versions/${pub.json.data.version.id}/restore`,{cookie,method:'POST',body:{}}); assert.equal(restore.status,200,restore.text); assert.equal((restore.json.data.images as any[]).some((row)=>row.owner_key==='Q01'),true);
+});
+
+
+test('PATCH dan DELETE gambar survei menulis audit dalam transaksi yang sama', async()=>{
+  const created=await req('/surveys',{cookie,body:{title:'Audit gambar',owner_scope:'individual'}}); const survey=data<any>(created).survey;
+  const payload={title:'Audit gambar',purpose:'Tujuan',object_label:'Objek',instructions:'Instruksi',questions:[{code:'Q01',type:'short_text',required:true,section:'Bagian 1',section_key:'sec_main',label:'Tanggapan',hint:null,group_code:null,dimension_code:null,direction:null,options:[]}]};
+  const saved=await req(`/surveys/${survey.id}`,{cookie,method:'PUT',body:payload}); assert.equal(saved.status,200,saved.text);
+  const upload=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'question',owner_key:'Q01',alt_text:'Alt awal',file_base64:PNG.toString('base64')}}); assert.equal(upload.status,201,upload.text);
+  const firstImage=data<any>(upload).detail.images.find((row:any)=>row.owner_key==='Q01');
+
+  const patched=await req(`/surveys/${survey.id}/images/${firstImage.id}`,{cookie,method:'PATCH',body:{alt_text:'Alt final'}}); assert.equal(patched.status,200,patched.text);
+  const deleted=await req(`/surveys/${survey.id}/images/${firstImage.id}`,{cookie,method:'DELETE'}); assert.equal(deleted.status,200,deleted.text);
+  const audited=await all<{action:string}>(
+    `SELECT action FROM audit_logs WHERE object = ? AND action IN ('Ubah gambar survei', 'Hapus gambar survei') ORDER BY at, id`,
+    survey.id,
+  );
+  assert.deepEqual(audited.map((row)=>row.action),['Ubah gambar survei','Hapus gambar survei']);
+
+  const replacement=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'question',owner_key:'Q01',alt_text:'Alt transaksi',file_base64:PNG.toString('base64')}}); assert.equal(replacement.status,201,replacement.text);
+  const secondImage=data<any>(replacement).detail.images.find((row:any)=>row.owner_key==='Q01');
+  await run(`CREATE OR REPLACE FUNCTION test_block_image_audit() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.action IN ('Ubah gambar survei', 'Hapus gambar survei') THEN
+        RAISE EXCEPTION 'simulasi audit gambar gagal';
+      END IF;
+      RETURN NEW;
+    END
+  $$`);
+  await run('CREATE TRIGGER test_block_image_audit BEFORE INSERT ON audit_logs FOR EACH ROW EXECUTE FUNCTION test_block_image_audit()');
+  try {
+    const errorLog = mock.method(console, 'error', () => {});
+    try {
+      const failedPatch=await req(`/surveys/${survey.id}/images/${secondImage.id}`,{cookie,method:'PATCH',body:{alt_text:'Alt tidak boleh tersimpan'}});
+      assert.equal(failedPatch.status,500,failedPatch.text);
+      const afterPatch=await get<{alt_text:string|null}>('SELECT alt_text FROM survey_images WHERE id = ?',secondImage.id);
+      assert.equal(afterPatch?.alt_text,'Alt transaksi','PATCH tanpa audit harus rollback');
+
+      const failedDelete=await req(`/surveys/${survey.id}/images/${secondImage.id}`,{cookie,method:'DELETE'});
+      assert.equal(failedDelete.status,500,failedDelete.text);
+      assert.ok(await get('SELECT id FROM survey_images WHERE id = ?',secondImage.id),'DELETE tanpa audit harus rollback');
+    } finally {
+      errorLog.mock.restore();
+    }
+  } finally {
+    await run('DROP TRIGGER IF EXISTS test_block_image_audit ON audit_logs');
+    await run('DROP FUNCTION IF EXISTS test_block_image_audit()');
+  }
 });
 
 test('diff survey_updated menandai kode pertanyaan saat gambar/format tampilan berubah',async()=>{

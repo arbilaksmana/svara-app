@@ -2024,12 +2024,17 @@ surveysRouter.patch('/surveys/:id/images/:imageId', async (req: AuthedRequest, r
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
     const survey = await requireManageSurvey(req.account, req.params.id);
     const altText = typeof req.body?.alt_text === 'string' && req.body.alt_text.trim() ? req.body.alt_text.trim().slice(0, 500) : null;
-    const updated = await run(
-      `UPDATE survey_images SET alt_text = ?, updated_at = ? WHERE id = ? AND survey_id = ?
-       AND version_id IN (SELECT id FROM survey_versions WHERE survey_id = ? AND status = 'draft')`,
-      altText, nowIso(), req.params.imageId, survey.id, survey.id,
-    );
-    if (!updated) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
+    await withTx(async () => {
+      const rows = await all<SurveyImageRow>(
+        `UPDATE survey_images SET alt_text = ?, updated_at = ? WHERE id = ? AND survey_id = ?
+         AND version_id IN (SELECT id FROM survey_versions WHERE survey_id = ? AND status = 'draft')
+         RETURNING *`,
+        altText, nowIso(), req.params.imageId, survey.id, survey.id,
+      );
+      const row = rows[0];
+      if (!row) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
+      await audit(req, 'Ubah gambar survei', survey.id, 'berhasil', { owner_type: row.owner_type, owner_key: row.owner_key });
+    });
     res.json({ data: await detailFor(survey.id) });
   } catch (error) {
     sendError(res, error);
@@ -2051,6 +2056,7 @@ surveysRouter.delete('/surveys/:id/images/:imageId', async (req: AuthedRequest, 
       storageKey = row.storage_key;
       await run('DELETE FROM survey_images WHERE id = ?', row.id);
       await run('UPDATE surveys SET updated_at = ? WHERE id = ?', nowIso(), survey.id);
+      await audit(req, 'Hapus gambar survei', survey.id, 'berhasil', { owner_type: row.owner_type, owner_key: row.owner_key });
     });
     if (storageKey) await deleteUnreferencedImageObjects([storageKey]).catch(() => {});
     res.json({ data: await detailFor(survey.id) });
