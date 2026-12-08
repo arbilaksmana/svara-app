@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { ArrowLeft as ArrowLeftRune } from 'runeicons-react/icons/ArrowLeft';
 import { ArrowRight as ArrowRightRune } from 'runeicons-react/icons/ArrowRight';
 import { ChevronDown as ChevronDownRune } from 'runeicons-react/icons/ChevronDown';
+import { Copy as CopyRune } from 'runeicons-react/icons/Copy';
 import { withIconClass } from '../components/rune-icon';
 import { UploadLocal } from '../components/icons-local';
 import { Shell } from '../components/Shell';
@@ -81,6 +82,7 @@ import { isDemoSurveyToken } from '../lib/demo-survey';
 const ArrowLeft = withIconClass(ArrowLeftRune);
 const ArrowRight = withIconClass(ArrowRightRune);
 const ChevronDown = withIconClass(ChevronDownRune);
+const CopyIcon = withIconClass(CopyRune);
 const Upload = withIconClass(UploadLocal);
 
 const GUARDIAN_FILE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
@@ -700,23 +702,21 @@ export function IntroView({
                 }}
               />
             ) : (
-              <section aria-labelledby="survey-consent-title" className="flex flex-col gap-4 px-1 pt-1">
-                <div className="flex flex-col gap-3">
-                  <h2 id="survey-consent-title" className="text-h3 font-bold text-ink">Persetujuan</h2>
-                  <div className="flex flex-col gap-1">
-                    <Checkbox
-                      id="consent-kelayakan"
-                      label={consentEligibilityLabel(Boolean(invitation))}
-                      checked={eligibility}
-                      onChange={setEligibility}
-                    />
-                    <Checkbox
-                      id="consent-utama"
-                      label={CONSENT_MAIN_LABEL}
-                      checked={consent}
-                      onChange={setConsent}
-                    />
-                  </div>
+              <section aria-label="Persetujuan" className="flex flex-col gap-4 px-1 pt-1">
+                <div className="flex flex-col gap-1">
+                  <Checkbox
+                    id="consent-kelayakan"
+                    label={consentEligibilityLabel(Boolean(invitation))}
+                    checked={eligibility}
+                    onChange={setEligibility}
+                  />
+                  <Checkbox
+                    id="consent-utama"
+                    label={CONSENT_MAIN_LABEL}
+                    checked={consent}
+                    onChange={setConsent}
+                  />
+                </div>
                   {guardianRequired && (
                     <section aria-labelledby="guardian-evidence-title" className="flex flex-col gap-4 rounded-xl border border-n200 bg-n50 p-4 sm:p-5">
                       <div className="min-w-0">
@@ -789,7 +789,6 @@ export function IntroView({
                       </p>
                     </section>
                   )}
-                </div>
                 <div className="flex flex-col gap-3 border-t border-n200 pt-4">
                   {consentError && <Banner tone="danger" title="Persetujuan gagal dicatat">{consentError}</Banner>}
                   <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-end">
@@ -1378,6 +1377,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
                     </div>
                     <h3 className="wrap-anywhere text-body font-semibold text-ink">{q.label}</h3>
                     <p className="border-s-2 border-action-subtle ps-3 whitespace-pre-wrap wrap-anywhere text-body-sm text-ink">
+                      <span className="sr-only">Jawaban Anda </span>
                       {option ? (
                         q.type === 'likert' && option.value !== null ? (
                           option.label.trim() ? (
@@ -1561,9 +1561,23 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
               {receipt ? (
                 <>
                   <dl className="divide-y divide-n100 text-body-sm">
-                    <div className="grid gap-1 py-2.5 first:pt-0 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
+                    <div className="grid gap-1 py-2.5 first:pt-0 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-center">
                       <dt className="text-caption text-ink-muted">ID bukti</dt>
-                      <dd className="wrap-anywhere"><Code>{receipt.response_id}</Code></dd>
+                      <dd className="flex flex-wrap items-center gap-2 wrap-anywhere">
+                        <Code>{receipt.response_id}</Code>
+                        <button
+                          type="button"
+                          aria-label="Salin ID bukti"
+                          onClick={() => {
+                            void navigator.clipboard.writeText(receipt.response_id)
+                              .then(() => notify('ID bukti disalin ke papan klip.'))
+                              .catch(() => notify(`Salin ID bukti: ${receipt.response_id}`, 'info'));
+                          }}
+                          className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-n100 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                        >
+                          <CopyIcon aria-hidden="true" className="size-4" />
+                        </button>
+                      </dd>
                     </div>
                     <div className="grid gap-1 py-2.5 sm:grid-cols-[180px_minmax(0,1fr)] sm:items-baseline">
                       <dt className="text-caption text-ink-muted">Waktu server</dt>

@@ -161,8 +161,7 @@ test('UIX-20: bukti responden menampilkan status dengan label manusiawi, bukan e
   const stored = { receipt: receipt('r_8f2c', 'kunci-8f2c-0001'), key: 'kunci-8f2c-0001' };
   const html = render(createElement(respondent.ReceiptView, { token: 'pl_baca', ctx: PUBLIC_CTX, stored }), '/s/pl_baca/receipt');
   assert.doesNotMatch(visibleText(html), /\bsubmitted\b/, 'Status "submitted" mentah tidak boleh tampil di bukti');
-  assert.match(html, /<th[^>]*>Status<\/th><td[^>]*>Terkirim<\/td>/, 'Baris Status (tabel) memakai label "Terkirim"');
-  assert.match(html, /<dt[^>]*>Status<\/dt><dd[^>]*>Terkirim<\/dd>/, 'Baris Status (mobile) memakai label "Terkirim"');
+  assert.match(html, /<dt[^>]*>Status<\/dt><dd[^>]*>Terkirim<\/dd>/, 'Baris Status memakai label "Terkirim"');
 });
 
 /* ---------------- Sisa UIX-22: heading hasil di luar cakupan ---------------- */

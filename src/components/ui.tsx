@@ -6,6 +6,7 @@ import Link from 'next/link';
 import { cn } from '../lib/utils';
 import { Eye } from 'runeicons-react/icons/Eye';
 import { EyeOff } from 'runeicons-react/icons/EyeOff';
+import { Check } from 'runeicons-react/icons/Check';
 import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
 import { StateLink } from '../lib/state';
@@ -360,7 +361,7 @@ export function Checkbox({
   return (
     <label
       htmlFor={id}
-      className={`flex min-h-[44px] items-center gap-3 ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+      className={`flex min-h-11 items-center gap-3 ${disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
     >
       <input
         id={id}
@@ -370,9 +371,19 @@ export function Checkbox({
         aria-invalid={invalid || undefined}
         aria-describedby={describedBy}
         onChange={(e) => onChange(e.target.checked)}
-        className="size-5 shrink-0 rounded-sm accent-action disabled:accent-n400"
+        className="peer sr-only"
       />
-      <span className={`text-body-sm ${disabled ? 'text-n600' : 'text-ink'}`}>{label}</span>
+      <span
+        aria-hidden="true"
+        className={cn(
+          'grid size-4 shrink-0 place-content-center rounded-[4px] border border-input shadow-xs transition-shadow peer-focus-visible:border-ring peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring/50',
+          checked && 'border-primary bg-primary text-primary-foreground',
+          invalid && 'border-destructive',
+        )}
+      >
+        {checked && <Check size={14} />}
+      </span>
+      <span className={`py-2.5 text-sm font-normal ${disabled ? 'text-muted-foreground' : 'text-ink'}`}>{label}</span>
     </label>
   );
 }
