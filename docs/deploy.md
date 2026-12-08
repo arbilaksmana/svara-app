@@ -310,7 +310,7 @@ Login lagi, buka survei uji, dan pastikan data yang dibuat sebelum backup ada. C
 Service `retention` berjalan harian pada `RETENTION_RUN_AT_UTC_HOUR` UTC. Ia menjalankan dua hal:
 
 - `anonymizeExpiredDataRequests`: anonimisasi permintaan data lebih tua dari `DATA_REQUEST_RETENTION_DAYS`.
-- `purgeExpiredResponses`: menghapus `responses` dan `consent_records` yang melampaui `retention_days` pada organisasi/platform. Nilai `NULL` atau `0` berarti tidak ada penghapusan otomatis.
+- `purgeExpiredResponses`: menghapus `responses` dan `consent_records` yang melampaui `retention_days` pada organisasi/platform, sekaligus menghapus objek bukti persetujuan dari object storage yang sama dengan API; kegagalan objek diantrekan untuk retry. Nilai `NULL` atau `0` berarti tidak ada penghapusan otomatis.
 
 Log hasil:
 
