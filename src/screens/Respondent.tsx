@@ -157,7 +157,7 @@ function RespondentPolicyLinks({ privacyHref }: { privacyHref: string }) {
         <PlainLink
           key={label}
           to={to}
-          className="min-h-11! text-body-sm font-medium! text-ink! underline! decoration-1 underline-offset-4 hover:text-action!"
+          className="min-h-11 text-body-sm font-medium text-ink underline decoration-1 underline-offset-4 hover:text-action"
         >
           {label}
         </PlainLink>
@@ -388,10 +388,10 @@ export function UnsentAttemptChoiceView({
           sebagai responden baru untuk menghapusnya.
         </p>
         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
-          <Button variant="secondary" className="w-full px-4! py-2! text-sm! font-medium! text-ink! sm:w-auto sm:min-h-9!" onClick={onRequestRestart}>
+          <Button variant="secondary" weight="medium" className="w-full px-4 text-body-sm text-ink sm:w-auto" onClick={onRequestRestart}>
             Mulai sebagai responden baru
           </Button>
-          <Button className="w-full px-4! py-2! text-sm! font-medium! sm:w-auto sm:min-h-9!" onClick={onResume}>
+          <Button weight="medium" className="w-full px-4 text-body-sm sm:w-auto" onClick={onResume}>
             Lanjutkan isian sebelumnya
           </Button>
         </div>
@@ -411,14 +411,61 @@ export function UnsentAttemptChoiceView({
 
 function NoticeDetailsAccordion({ notice }: { notice: { module15_usage: string; retention_text: string; recipients: string; child_data_text: string; cross_border_text: string } }) {
   const [open, setOpen] = useState(false);
+  // Konten hanya ada di DOM saat terbuka atau sedang menjalankan transisi tutup;
+  // setelah benar-benar tertutup ia keluar dari accessibility tree.
+  const [detailsMounted, setDetailsMounted] = useState(false);
+  const openFrame = useRef<number | null>(null);
+  const closeTimer = useRef<number | null>(null);
+
+  useEffect(() => () => {
+    if (openFrame.current !== null) window.cancelAnimationFrame(openFrame.current);
+    if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
+  }, []);
+
+  const finishClose = () => {
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+    setDetailsMounted(false);
+  };
+
+  const toggle = () => {
+    if (open || openFrame.current !== null) {
+      if (openFrame.current !== null) {
+        window.cancelAnimationFrame(openFrame.current);
+        openFrame.current = null;
+      }
+      setOpen(false);
+      if (closeTimer.current !== null) window.clearTimeout(closeTimer.current);
+      // Cadangan bila transitionend tidak terpancar; durasi sedikit di atas --duration-base (200ms).
+      closeTimer.current = window.setTimeout(finishClose, 220);
+      return;
+    }
+
+    if (closeTimer.current !== null) {
+      window.clearTimeout(closeTimer.current);
+      closeTimer.current = null;
+    }
+    setDetailsMounted(true);
+    if (openFrame.current !== null) window.cancelAnimationFrame(openFrame.current);
+    // Dua frame: pertama memasang grid-rows-[0fr], kedua mengubahnya ke 1fr agar transisi pemilik desain tetap terlihat.
+    openFrame.current = window.requestAnimationFrame(() => {
+      openFrame.current = window.requestAnimationFrame(() => {
+        setOpen(true);
+        openFrame.current = null;
+      });
+    });
+  };
+
   return (
     <div className="mt-4 rounded-xl border border-n200">
       <button
         type="button"
         aria-expanded={open}
-        aria-controls="survey-notice-details"
-        onClick={() => setOpen((prev) => !prev)}
-        className="flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-4 py-3 text-left text-body-sm font-medium text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus"
+        aria-controls={detailsMounted ? 'survey-notice-details' : undefined}
+        onClick={toggle}
+        className="flex min-h-12 w-full cursor-pointer items-center justify-between gap-3 rounded-xl px-4 py-3 text-left text-body-sm font-medium text-ink outline-none focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring,var(--color-action))]"
       >
         <span>Lihat rincian penggunaan data</span>
         <ChevronDown
@@ -426,31 +473,36 @@ function NoticeDetailsAccordion({ notice }: { notice: { module15_usage: string; 
           className={`size-4 shrink-0 text-ink-muted transition-transform duration-200 motion-reduce:transition-none ${open ? 'rotate-180' : ''}`}
         />
       </button>
-      <div
-        id="survey-notice-details"
-        className={`grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
-      >
-        <div className="overflow-hidden">
-          <dl className="divide-y divide-n200 border-t border-n200 px-4">
-            {[
-              ['Penerusan data ke pihak lain', notice.module15_usage],
-              ['Masa simpan data', notice.retention_text],
-              ['Penerima data', notice.recipients],
-              ['Persetujuan dengan bukti pendukung', notice.child_data_text],
-              ['Transfer lintas negara', notice.cross_border_text],
-            ].map(([term, detail]) => (
-              <div key={term} className="py-3">
-                <dt className="text-body-sm font-semibold text-ink">{term}</dt>
-                <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{detail}</dd>
-              </div>
-            ))}
-          </dl>
+      {detailsMounted && (
+        <div
+          id="survey-notice-details"
+          aria-hidden={!open}
+          onTransitionEnd={(event) => {
+            if (!open && event.propertyName === 'grid-template-rows') finishClose();
+          }}
+          className={`grid transition-[grid-template-rows] duration-200 ease-out motion-reduce:transition-none ${open ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
+        >
+          <div className="overflow-hidden">
+            <dl className="divide-y divide-n200 border-t border-n200 px-4">
+              {[
+                ['Penerusan data ke pihak lain', notice.module15_usage],
+                ['Masa simpan data', notice.retention_text],
+                ['Penerima data', notice.recipients],
+                ['Persetujuan dengan bukti pendukung', notice.child_data_text],
+                ['Transfer lintas negara', notice.cross_border_text],
+              ].map(([term, detail]) => (
+                <div key={term} className="py-3">
+                  <dt className="text-body-sm font-semibold text-ink">{term}</dt>
+                  <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{detail}</dd>
+                </div>
+              ))}
+            </dl>
+          </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }
-
 /** Bagian pemberitahuan penggunaan data pada pengantar responden; dipakai ulang oleh pratinjau creator. */
 export function RespondentNoticeSection({ notice, contact, privacyHref }: { notice: { version: string; effective_date: string; data_categories: string; purpose: string; rights: string; module15_usage: string; retention_text: string; recipients: string; child_data_text: string; cross_border_text: string }; contact: string | null; privacyHref: string }) {
   return (
@@ -799,7 +851,8 @@ export function IntroView({
                       </p>
                     )}
                     <Button
-                      className="w-full shrink-0 px-4! py-2! text-sm! font-medium! sm:w-auto sm:min-h-9!"
+                      weight="medium"
+                      className="w-full shrink-0 px-4 text-body-sm sm:w-auto"
                       disabled={!consentComplete || blocked || busy}
                       aria-describedby={!consentComplete ? 'consent-next-action' : undefined}
                       loading={busy}
@@ -937,7 +990,8 @@ export function QuestionField({
             {hasSelection && (
               <Button
                 variant="ghost"
-                className={`self-end px-2! text-sm! font-medium! text-danger! hover:bg-danger-soft! ${isLikert ? 'py-1! sm:min-h-8!' : ''}`}
+                weight="medium"
+                className={`self-end px-2 text-body-sm text-danger hover:bg-danger-soft ${isLikert ? 'py-1' : ''}`}
                 onClick={() => {
                   fieldsetRef.current?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
                   setOption(q.code, null, { questionType: q.type });
@@ -1166,7 +1220,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
               <div className="flex flex-col-reverse gap-2 border-t border-n200 bg-n50 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
                 <PlainLink
                   to={link(ROUTES.respondentIntro(token))}
-                  className="min-h-11! justify-center gap-2 text-body-sm font-medium! text-ink! no-underline! hover:underline! sm:min-h-9! sm:justify-start"
+                  className="min-h-11 justify-center gap-2 text-body-sm font-medium text-ink no-underline hover:underline sm:justify-start"
                 >
                   <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
                   <span>Kembali ke pengantar</span>
@@ -1175,7 +1229,8 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                   {emptyRequired.length > 0 && (
                     <Button
                       variant="secondary"
-                      className="w-full px-3! py-2! text-sm! font-medium! text-ink! sm:w-auto sm:min-h-9!"
+                      weight="medium"
+                      className="w-full px-3 text-body-sm text-ink sm:w-auto"
                       disabled={blocked}
                       onClick={() => setChecks((count) => count + 1)}
                     >
@@ -1184,7 +1239,8 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                   )}
                   <ActionLink
                     to={ROUTES.respondentReview(token)}
-                    className="w-full px-4! py-2! text-sm! font-medium! sm:w-auto sm:min-h-9!"
+                    weight="medium"
+                    className="w-full px-4 text-body-sm sm:w-auto"
                     disabled={blocked || emptyRequired.length > 0}
                     disabledReason={blocked ? undefined : reviewHint}
                     onClick={() => markFlowEntry(token)}
@@ -1197,7 +1253,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
             <div className="flex justify-center">
               <PlainLink
                 to={link(ROUTES.home)}
-                className="min-h-11! text-caption font-medium! text-ink-muted! underline! decoration-1 underline-offset-4 hover:text-ink!"
+                className="min-h-11 text-caption font-medium text-ink-muted underline decoration-1 underline-offset-4 hover:text-ink"
               >
                 Tinggalkan formulir
               </PlainLink>
@@ -1435,7 +1491,8 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
                   <ActionLink
                     to={ROUTES.respondentForm(token)}
                     variant="ghost"
-                    className="w-full justify-center px-3! py-2! text-sm! font-medium! text-ink! sm:w-auto sm:min-h-9!"
+                    weight="medium"
+                    className="w-full justify-center px-3 text-body-sm text-ink sm:w-auto"
                     disabled={blocked}
                     onClick={() => markFlowEntry(token)}
                   >
@@ -1444,7 +1501,8 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
                   </ActionLink>
                 )}
                 <Button
-                  className="w-full px-4! py-2! text-sm! font-medium! sm:ms-auto sm:w-auto sm:min-h-9!"
+                  weight="medium"
+                  className="w-full px-4 text-body-sm sm:ms-auto sm:w-auto"
                   aria-describedby="review-submit-note"
                   disabled={blocked || emptyCount > 0}
                   loading={submitting}
@@ -1641,7 +1699,7 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                   aria-expanded={summaryOpen}
                   aria-controls="receipt-summary-panel"
                   onClick={() => setSummaryOpen((prev) => !prev)}
-                  className="flex min-h-14 w-full cursor-pointer items-center justify-between gap-3 px-5 py-4 text-left text-body-sm font-semibold text-ink outline-none focus-visible:ring-2 focus-visible:ring-focus sm:px-6"
+                  className="flex min-h-14 w-full cursor-pointer items-center justify-between gap-3 px-5 py-4 text-left text-body-sm font-semibold text-ink outline-none focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring,var(--color-action))] sm:px-6"
                 >
                   <span>Ringkasan bukti</span>
                   <ChevronDown
@@ -1670,7 +1728,7 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                                   .then(() => notify('ID bukti disalin ke papan klip.'))
                                   .catch(() => notify(`Salin ID bukti: ${receipt.response_id}`, 'info'));
                               }}
-                              className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-n100 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                              className="inline-flex size-11 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-n100 hover:text-ink focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring,var(--color-action))]"
                             >
                               <CopyIcon aria-hidden="true" className="size-4" />
                             </button>
@@ -1689,7 +1747,7 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                                   .then(() => notify('Kunci pengiriman disalin ke papan klip.'))
                                   .catch(() => notify(`Salin kunci pengiriman: ${receipt.idempotency_key}`, 'info'));
                               }}
-                              className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-n100 hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                              className="inline-flex size-11 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-n100 hover:text-ink focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring,var(--color-action))]"
                             >
                               <CopyIcon aria-hidden="true" className="size-4" />
                             </button>
@@ -1717,8 +1775,9 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                         </div>
                         <Button
                           variant="secondary"
+                          weight="medium"
                           tabIndex={summaryOpen ? 0 : -1}
-                          className="shrink-0 px-3! py-1.5! text-sm! font-medium! text-ink! sm:min-h-9!"
+                          className="shrink-0 px-3 py-1.5 text-body-sm text-ink"
                           onClick={() => recover(receipt.response_id, storedKey)}
                           disabled={state === 'loading' || busy}
                           loading={busy}
@@ -1763,7 +1822,7 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                       )}
                     </Field>
                     <div className="flex sm:justify-end">
-                      <Button type="submit" variant="secondary" className="px-3! py-1.5! text-sm! font-medium! text-ink! sm:min-h-9!" loading={busy}>
+                      <Button type="submit" variant="secondary" weight="medium" className="px-3 py-1.5 text-body-sm text-ink" loading={busy}>
                         Pulihkan bukti
                       </Button>
                     </div>
@@ -1778,11 +1837,11 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
 
             {isDemoSurveyToken(token) ? (
               <nav aria-label="Navigasi bukti pengiriman" className="flex flex-wrap items-center justify-between gap-2 px-1">
-                <PlainLink to={link(ROUTES.respondentIntro(token))} className="min-h-11! gap-2 font-medium! text-ink! no-underline! hover:underline! sm:min-h-9!">
+                <PlainLink to={link(ROUTES.respondentIntro(token))} className="min-h-11 gap-2 font-medium text-ink no-underline hover:underline">
                   <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
                   Coba isi lagi
                 </PlainLink>
-                <PlainLink to={link(ROUTES.home)} className="min-h-11! gap-2 font-medium! text-ink! no-underline! hover:underline! sm:min-h-9!">
+                <PlainLink to={link(ROUTES.home)} className="min-h-11 gap-2 font-medium text-ink no-underline hover:underline">
                   Kembali ke beranda
                   <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
                 </PlainLink>

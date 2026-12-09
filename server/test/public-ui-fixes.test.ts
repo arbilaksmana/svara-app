@@ -333,6 +333,13 @@ test('SEC-07/BF-08: retry identik sebelum bukti tetap memakai kunci yang sama', 
   assert.equal(storage.submissionKey(TOKEN, 3, true), key, 'Retry-only memakai kunci yang sama');
 });
 
+test('A11Y: rincian pemberitahuan yang tertutup tidak berada di DOM atau accessibility tree', () => {
+  const html = render(createElement(respondent.IntroView, { token: TOKEN, ctx: PUBLIC_CTX, attempt: 'none', onChoose: () => {}, reload: () => {} }), `/s/${TOKEN}`);
+  assert.match(html, /Lihat rincian penggunaan data/);
+  assert.doesNotMatch(html, /id="survey-notice-details"/, 'Panel rincian tidak boleh dirender saat accordion tertutup');
+  assert.doesNotMatch(html, /aria-controls="survey-notice-details"/, 'Trigger tidak boleh menunjuk panel yang belum ada');
+});
+
 test('SEC-07/BF-08: pengantar menawarkan pilihan eksplisit dan tidak menampilkan formulir persetujuan sebelum responden memilih', () => {
   abandonByA();
   assert.equal(storage.hasUnsentAttempt(TOKEN), true, 'Persetujuan, draf, dan kunci A terdeteksi sebagai isian belum terkirim');

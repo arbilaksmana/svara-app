@@ -263,7 +263,7 @@ export function CheckboxField({
   return (
     <div className={cn('flex min-h-11 items-center gap-3', className)}>
       <Checkbox id={id} checked={checked} disabled={disabled} onCheckedChange={(value) => onChange(value === true)} />
-      <Label htmlFor={id} className="cursor-pointer font-normal">
+      <Label htmlFor={id} className="inline-flex min-h-11 cursor-pointer items-center font-normal">
         {label}
       </Label>
     </div>
