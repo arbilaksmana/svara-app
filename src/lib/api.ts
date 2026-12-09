@@ -11,6 +11,7 @@ import type {
   OrgNoticeVersion,
   OrgProfile,
   OrganizationSummary,
+  OrganizationType,
   PlatformProfile,
   AuditLog,
   DeploymentProfile,
@@ -237,6 +238,21 @@ export async function redeemOrganizationInvite(code: string): Promise<{ account:
   return call<{ account: Account & { email: string } }>('/auth/organization-invite/redeem', {
     method: 'POST',
     body: { code },
+  });
+}
+
+export interface CreateOrganizationSelfServiceInput {
+  name: string;
+  type: OrganizationType;
+}
+
+/** Creator tanpa organisasi membuat organisasi baru dan menjadi admin organisasinya. */
+export async function createOrganizationSelfService(
+  input: CreateOrganizationSelfServiceInput,
+): Promise<{ account: Account & { email: string } }> {
+  return call<{ account: Account & { email: string } }>('/auth/organization/create', {
+    method: 'POST',
+    body: input,
   });
 }
 
