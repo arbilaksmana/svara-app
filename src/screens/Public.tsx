@@ -40,6 +40,7 @@ import {
 } from '../lib/api';
 import { ROUTES, postLoginDestination } from '../lib/routes';
 import { requestPasswordReset } from '../lib/api';
+import { readPasswordResetAttempts, recordPasswordResetAttempt } from '../lib/password-reset-attempts';
 import type { PublicOrgPrivacy } from '../lib/types';
 import { DATA_REQUEST_TYPE_LABEL } from '../lib/labels';
 import { GoogleLogo } from '../components/icons-local';
@@ -76,6 +77,15 @@ export function LoginPage() {
     }, 1000);
     return () => window.clearTimeout(timer);
   }, [forgotCooldown]);
+
+  // Hitungan disimpan per perangkat agar reload tidak mengosongkan informasi kuota 5-per-15-menit.
+  useEffect(() => {
+    if (mode !== 'forgot') return;
+    const syncAttempts = () => setForgotAttempts(readPasswordResetAttempts().length);
+    syncAttempts();
+    const timer = window.setInterval(syncAttempts, 1000);
+    return () => window.clearInterval(timer);
+  }, [mode]);
 
   return (
     <Shell kind="public" title="Masuk ke workspace" chromeless>
@@ -133,11 +143,15 @@ export function LoginPage() {
                     setForgotBusy(true);
                     void requestPasswordReset(normalized)
                       .then(() => {
+                        setForgotAttempts(recordPasswordResetAttempt().length);
                         setForgotSent(true);
                         setForgotCooldown(60);
-                        setForgotAttempts((prev) => prev + 1);
                       })
                       .catch((cause: unknown) => {
+                        // 4xx/5xx berarti permintaan mencapai server dan mengonsumsi kuota; kegagalan jaringan lokal tidak.
+                        if (cause instanceof ApiError && cause.status !== 0) {
+                          setForgotAttempts(recordPasswordResetAttempt().length);
+                        }
                         setForgotError(
                           cause instanceof ApiError
                             ? cause.message
@@ -165,7 +179,7 @@ export function LoginPage() {
                   <Button
                     type="submit"
                     block
-                    className="font-medium"
+                    weight="medium"
                     disabled={forgotBusy || forgotCooldown > 0}
                     loading={forgotBusy}
                   >
@@ -183,7 +197,7 @@ export function LoginPage() {
                 <p className="text-center text-body-sm text-ink-muted">
                   <button
                     type="button"
-                    className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-sm px-2 font-normal text-ink underline decoration-1 underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-sm px-2 font-normal text-ink underline decoration-1 underline-offset-4 focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring,var(--color-action))]"
                     onClick={() => {
                       setMode('login');
                       setForgotError(null);
@@ -281,7 +295,7 @@ export function LoginPage() {
                 labelExtra={
                   <button
                     type="button"
-                    className="inline-flex min-h-[24px] cursor-pointer items-center rounded-sm text-caption font-bold text-ink underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-focus"
+                    className="inline-flex min-h-[44px] cursor-pointer items-center rounded-sm text-caption font-bold text-ink underline-offset-4 hover:underline focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring,var(--color-action))]"
                     onClick={() => {
                       setMode('forgot');
                       setAuthError(null);
@@ -311,7 +325,7 @@ export function LoginPage() {
                 <p id="login-password-error" role="alert" className="text-caption font-bold text-danger">Kata sandi wajib diisi.</p>
               )}
 
-              <Button type="submit" block className="font-medium" disabled={busy || state === 'loading'} loading={busy || state === 'loading'}>Masuk</Button>
+              <Button type="submit" block weight="medium" disabled={busy || state === 'loading'} loading={busy || state === 'loading'}>Masuk</Button>
               {googleSignInEnabled && (
                 <>
                   <div className="flex items-center gap-3" aria-hidden="true">
@@ -319,7 +333,7 @@ export function LoginPage() {
                     <span className="text-caption text-ink-muted">Atau lanjutkan dengan</span>
                     <span className="h-px flex-1 bg-n200" />
                   </div>
-                  <Button type="button" variant="secondary" block className="font-medium text-ink" disabled={busy || state === 'loading'} onClick={() => void beginGoogleSignIn()}>
+                  <Button type="button" variant="secondary" block weight="medium" className="text-ink" disabled={busy || state === 'loading'} onClick={() => void beginGoogleSignIn()}>
                     <GoogleLogo size={18} />
                     Masuk dengan Google
                   </Button>
