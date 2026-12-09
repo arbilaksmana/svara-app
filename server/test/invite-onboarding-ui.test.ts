@@ -6,8 +6,8 @@ import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import { OnboardingPage } from '../../src/screens/Onboarding.tsx';
-import { postLoginDestination, ROUTES } from '../../src/lib/routes.ts';
-import { googleSignInCallbackUrl } from '../../src/lib/api.ts';
+import { loginRedirectForOnboarding, postLoginDestination, ROUTES } from '../../src/lib/routes.ts';
+import { beginGoogleSignIn, googleSignInCallbackUrl } from '../../src/lib/api.ts';
 
 const unexpectedNavigation = () => {
   throw new Error('Render tidak boleh melakukan navigasi');
@@ -64,6 +64,22 @@ function buttonByText(html: string, text: string): string {
   assert.fail(`Tombol "${text}" harus dirender`);
 }
 
+test('loginRedirectForOnboarding membawa URL onboarding lengkap termasuk query nested', () => {
+  assert.equal(loginRedirectForOnboarding({}), `${ROUTES.login}?next=%2Fonboarding`);
+  assert.equal(
+    loginRedirectForOnboarding({ next: '/creator/surveys/s_demo1/edit' }),
+    `${ROUTES.login}?next=%2Fonboarding%3Fnext%3D%252Fcreator%252Fsurveys%252Fs_demo1%252Fedit`,
+  );
+  // Parameter non-next dan multi-nilai tetap dipertahankan dalam bentuk query yang sah.
+  const redirect = loginRedirectForOnboarding({ next: '/creator', state: ['success', 'final'], flow: 'create' });
+  const outerNext = new URL(redirect, 'https://svara.test').searchParams.get('next');
+  assert.ok(outerNext?.startsWith(`${ROUTES.onboarding}?`));
+  const inner = new URL(outerNext ?? '/', 'https://svara.test');
+  assert.equal(inner.searchParams.get('next'), '/creator');
+  assert.deepEqual(inner.searchParams.getAll('state'), ['success', 'final']);
+  assert.equal(inner.searchParams.get('flow'), 'create');
+});
+
 test('postLoginDestination: creator tanpa organisasi dan belum dismiss diarahkan ke /onboarding', () => {
   assert.equal(
     postLoginDestination({ role: 'creator', organizationId: null, inviteOnboardingDismissedAt: null }),
@@ -76,7 +92,7 @@ test('postLoginDestination: creator tanpa organisasi dan belum dismiss diarahkan
     ),
     '/onboarding?next=%2Fcreator%2Fsurveys%2Fs_demo1%2Fedit',
   );
-  // next tidak sah atau mengarah ke /onboarding sendiri tidak boleh ikut terbawa (cegah loop & open redirect)
+  // next tidak sah atau mengarah ke /onboarding polos tidak boleh ikut terbawa (cegah loop & open redirect)
   assert.equal(
     postLoginDestination({ role: 'creator', organizationId: null, inviteOnboardingDismissedAt: null }, '/onboarding'),
     ROUTES.onboarding,
@@ -84,6 +100,22 @@ test('postLoginDestination: creator tanpa organisasi dan belum dismiss diarahkan
   assert.equal(
     postLoginDestination({ role: 'creator', organizationId: null, inviteOnboardingDismissedAt: null }, '//evil.com'),
     ROUTES.onboarding,
+  );
+  // Namun /onboarding yang membawa next sah (bentuk yang dibuat redirect login) harus membuka nested next itu.
+  assert.equal(
+    postLoginDestination(
+      { role: 'creator', organizationId: null, inviteOnboardingDismissedAt: null },
+      '/onboarding?next=%2Fcreator%2Fsurveys%2Fs_demo1%2Fedit',
+    ),
+    '/onboarding?next=%2Fcreator%2Fsurveys%2Fs_demo1%2Fedit',
+  );
+  assert.equal(
+    postLoginDestination(
+      { role: 'creator', organizationId: null, inviteOnboardingDismissedAt: null },
+      '/onboarding?next=%2F%2Fevil.com',
+    ),
+    ROUTES.onboarding,
+    'nested next jahat tetap ditolak oleh safeLoginNext',
   );
 });
 
@@ -125,6 +157,18 @@ test('postLoginDestination: creator yang sudah dismiss atau sudah berorganisasi 
       '/creator/surveys/s_demo1/edit',
     ),
     '/creator/surveys/s_demo1/edit',
+  );
+  assert.equal(
+    postLoginDestination(
+      {
+        role: 'creator',
+        organizationId: null,
+        inviteOnboardingDismissedAt: '2026-12-09T00:00:00.000Z',
+      },
+      '/onboarding?next=%2Fcreator%2Fsurveys%2Fs_demo1%2Fresults',
+    ),
+    '/creator/surveys/s_demo1/results',
+    'creator yang tidak perlu onboarding lagi membuka nested next secara langsung',
   );
 });
 
@@ -273,6 +317,41 @@ test('googleSignInCallbackUrl: next dibawa sebagai query gerbang root agar alur 
   assert.equal(postLoginDestination({ role: 'org_admin', organizationId: 'org_sma' }, next), '/creator/org');
   assert.equal(
     postLoginDestination({ role: 'creator', organizationId: null, inviteOnboardingDismissedAt: null }, next),
-    '/onboarding?next=%2Fcreator%2Forg',
+    ROUTES.onboarding,
+    '/creator/org khusus org_admin tidak boleh dibawa sebagai next creator',
   );
+});
+
+test('beginGoogleSignIn mengirim errorCallbackURL login yang membawa next sama', async (t) => {
+  const bodies: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (_input: string | URL | Request, init: RequestInit = {}) => {
+    bodies.push(typeof init.body === 'string' ? JSON.parse(init.body) : null);
+    return Response.json({ url: 'https://accounts.google.example/oauth' });
+  });
+
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const assigned: string[] = [];
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      location: {
+        search: '?next=%2Fcreator%2Fsurveys%2Fs_demo1%2Fedit',
+        assign: (url: string) => assigned.push(url),
+      },
+    },
+  });
+  try {
+    await beginGoogleSignIn();
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+
+  assert.deepEqual(assigned, ['https://accounts.google.example/oauth']);
+  assert.equal(bodies.length, 1);
+  assert.deepEqual(bodies[0], {
+    provider: 'google',
+    callbackURL: '/?next=%2Fcreator%2Fsurveys%2Fs_demo1%2Fedit',
+    errorCallbackURL: '/auth/login?next=%2Fcreator%2Fsurveys%2Fs_demo1%2Fedit',
+  });
 });

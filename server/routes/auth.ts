@@ -258,7 +258,27 @@ authRouter.post('/auth/register', async (req: AuthedRequest, res: Response) => {
       });
     }
 
-    await auditAuth(user.id, 'Registrasi', 'berhasil', user.id, { consentVersion: CURRENT_CONSENT_VERSION, acceptedAt });
+    if (preparedInvitation) {
+      // Registrasi yang sekaligus mengonsumsi undangan adalah peristiwa keanggotaan organisasi.
+      // Scope memakai keanggotaan pasca-transaksi (tanpa mengubah sesi request) agar muncul di log org.
+      await audit({
+        account: {
+          id: user.id,
+          email: user.email,
+          display_name: user.name,
+          role: 'creator',
+          status: 'active',
+          organization_id: preparedInvitation.invitation.organization_id,
+        },
+      }, 'Registrasi', 'akun', 'berhasil', {
+        consentVersion: CURRENT_CONSENT_VERSION,
+        acceptedAt,
+        organizationId: preparedInvitation.invitation.organization_id,
+        invitationId: preparedInvitation.invitation.id,
+      });
+    } else {
+      await auditAuth(user.id, 'Registrasi', 'berhasil', user.id, { consentVersion: CURRENT_CONSENT_VERSION, acceptedAt });
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.status(201).json({
       data: {
@@ -471,7 +491,9 @@ authRouter.post('/auth/organization-invite/redeem', requireAuth, requireRole(['c
         throw new ApiError(409, 'already_in_organization', 'Akun ini sudah tergabung dalam organisasi.');
       }
       await preparedInvitation.consume(account.id, redeemedAt);
-      await auditAuth(account.id, 'Gabung organisasi via undangan', 'berhasil', account.id, {
+      // Keberhasilan redeem adalah peristiwa keanggotaan organisasi tujuan. Audit memakai
+      // keanggotaan pasca-transaksi agar barisnya terbaca oleh log audit organisasi.
+      await audit({ account: { ...account, organization_id: invitation.organization_id } }, 'Gabung organisasi via undangan', 'akun', 'berhasil', {
         organizationId: invitation.organization_id,
         invitationId: invitation.id,
       });
@@ -509,12 +531,16 @@ authRouter.post('/auth/organization-invite/dismiss', requireAuth, async (req: Au
     if (!account) throw new ApiError(401, 'unauthenticated', 'Sesi tidak ditemukan.');
     const now = nowIso();
     if (!account.invite_onboarding_dismissed_at) {
-      await run(
-        'UPDATE accounts SET invite_onboarding_dismissed_at = COALESCE(invite_onboarding_dismissed_at, ?), updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      // Klaim dismiss pertama secara atomik. Request paralel yang menunggu kunci baris menilai ulang
+      // predikat IS NULL sesudah kunci terlepas, sehingga hanya rowCount=1 yang boleh menulis audit.
+      const claimed = await run(
+        'UPDATE accounts SET invite_onboarding_dismissed_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND invite_onboarding_dismissed_at IS NULL',
         now,
         account.id,
       );
-      await auditAuth(account.id, 'Lewati onboarding organisasi', 'berhasil', account.id, {});
+      if (claimed === 1) {
+        await auditAuth(account.id, 'Lewati onboarding organisasi', 'berhasil', account.id, {});
+      }
     }
     const row = await get<{ invite_onboarding_dismissed_at: string | null }>(
       'SELECT invite_onboarding_dismissed_at FROM accounts WHERE id = ?',

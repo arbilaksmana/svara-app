@@ -2,6 +2,7 @@ import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   PASSWORD_RESET_WINDOW_MS,
+  passwordResetAttemptCopy,
   readPasswordResetAttempts,
   recordPasswordResetAttempt,
 } from '../../src/lib/password-reset-attempts.ts';
@@ -64,4 +65,18 @@ test('penghitung reset sandi gagal diam-diam bila storage perangkat menolak penu
 
   assert.deepEqual(recordPasswordResetAttempt(BASE_TIME, storage), [BASE_TIME]);
   assert.equal(readPasswordResetAttempts(BASE_TIME, storage).length, 0);
+});
+
+test('copy penghitung reset sandi tidak menjanjikan ketersediaan rolling persis', () => {
+  const tanpaCooldown = passwordResetAttemptCopy(2, 0);
+  assert.equal(
+    tanpaCooldown,
+    'Percobaan di perangkat ini: 2 dari 5. Bila server menolak karena batas, coba lagi setelah jeda 15 menit.',
+  );
+  assert.doesNotMatch(tanpaCooldown, /dari 5 dalam 15 menit/, 'copy tidak boleh menyiratkan kuota rolling persis');
+
+  assert.equal(
+    passwordResetAttemptCopy(2, 60),
+    'Tautan baru dapat dikirim ulang dalam 60 detik. Percobaan di perangkat ini: 2 dari 5. Bila server menolak karena batas, coba lagi setelah jeda 15 menit.',
+  );
 });

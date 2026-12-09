@@ -1134,6 +1134,8 @@ test('AUDIT-M3-01: sanitasi tujuan next sesudah login mencegah open redirect', (
   assert.equal(safeLoginNext('/creator?state=success', 'creator'), '/creator?state=success');
   assert.equal(safeLoginNext('/admin/accounts', 'super_admin'), '/admin/accounts');
   assert.equal(safeLoginNext('/creator/org', 'org_admin'), '/creator/org');
+  assert.equal(safeLoginNext('/creator/org', 'creator'), null, 'creator tidak boleh diarahkan ke daftar survei khusus org_admin');
+  assert.equal(safeLoginNext('/creator/org/detail', 'creator'), null, 'sub-path /creator/org juga khusus org_admin');
   // Open redirect ditolak.
   assert.equal(safeLoginNext('//evil.com', 'creator'), null, 'double slash');
   assert.equal(safeLoginNext('https://evil.com', 'creator'), null, 'skema absolut');

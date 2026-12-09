@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { Server } from 'node:http';
 import { after, before, beforeEach, test } from 'node:test';
-import { closeTestDatabase, lockTestDatabase, resetTestDatabase } from './test-db.ts';
+import { Client } from 'pg';
+import { closeTestDatabase, databaseUrl, lockTestDatabase, resetTestDatabase } from './test-db.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.BETTER_AUTH_SECRET = 'test-secret-test-secret-test-secret-123';
@@ -182,12 +183,48 @@ test('redeem berhasil memasang organization_id, mengonsumsi kode atomik, dan men
   assert.ok(dbInvite?.used_at, 'used_at harus terisi');
   assert.equal(dbInvite?.used_by, 'u_creator_1');
 
-  const audits = await all<{ actor: string; action: string; outcome: string; metadata: string | null }>(
-    "SELECT actor, action, outcome, metadata FROM audit_logs WHERE action = 'Gabung organisasi via undangan'",
+  const audits = await all<{ actor: string; action: string; outcome: string; metadata: string | null; organization_id: string | null }>(
+    "SELECT actor, action, outcome, metadata, organization_id FROM audit_logs WHERE action = 'Gabung organisasi via undangan'",
   );
   assert.equal(audits.length, 1);
   assert.equal(audits[0]?.outcome, 'berhasil');
+  assert.equal(audits[0]?.organization_id, 'org_alpha', 'audit redeem berhasil harus masuk lingkup organisasi tujuan');
   assert.ok(!JSON.stringify(audits[0]).includes('ORG-ALPHA-2026'), 'audit tidak boleh menyimpan kode undangan mentah');
+});
+
+test('registrasi dengan kode undangan mengaudit registrasi pada lingkup organisasi tanpa kode mentah', async () => {
+  await seedOrg('org_register');
+  await seedCreator('u_register_issuer', 'register-issuer@example.test', 'org_register', 'org_admin');
+  await seedInvite({
+    id: 'oi_register_1',
+    organizationId: 'org_register',
+    code: 'ORG-REGISTER-2026',
+    createdBy: 'u_register_issuer',
+  });
+
+  const reply = await request('/api/v1/auth/register', {
+    body: {
+      name: 'Anggota Undangan',
+      email: 'anggota-undangan@example.test',
+      password: PASSWORD,
+      acceptTerms: true,
+      invite_code: 'org-register-2026',
+    },
+  });
+  assert.equal(reply.status, 201, reply.text);
+  const account = (reply.json as { data?: { account?: Record<string, unknown> } }).data?.account;
+  assert.equal(account?.organization_id, 'org_register');
+  const accountId = account?.id;
+  assert.ok(typeof accountId === 'string', 'respons registrasi harus membawa id akun');
+
+  const audits = await all<{ account_id: string | null; outcome: string; metadata: string | null; organization_id: string | null }>(
+    "SELECT account_id, outcome, metadata, organization_id FROM audit_logs WHERE action = 'Registrasi' AND account_id = ?",
+    accountId,
+  );
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0]?.outcome, 'berhasil');
+  assert.equal(audits[0]?.organization_id, 'org_register', 'audit registrasi undangan harus masuk lingkup organisasi tujuan');
+  assert.ok(!JSON.stringify(audits[0]).includes('ORG-REGISTER-2026'), 'audit tidak boleh menyimpan kode undangan mentah');
 });
 
 test('kode invalid, terpakai, dicabut, atau kedaluwarsa semuanya mengembalikan 422 dengan pesan sama', async () => {
@@ -284,6 +321,45 @@ test('rate limit redeem menolak 429 setelah melewati ambang per akun+IP', async 
   }
   assert.equal(last?.status, 429, last?.text ?? '');
   assert.equal(last?.json?.code, 'rate_limited');
+});
+
+test('race dismiss paralel menghasilkan tepat satu baris audit', async () => {
+  const cookie = await seedCreator('u_dismiss_race', 'dismiss-race@example.test');
+
+  // Kunci baris akun lebih dulu agar kedua request pasti menyelesaikan requireAuth
+  // (membaca dismissed_at NULL) sebelum salah satu UPDATE diizinkan berjalan.
+  const locker = new Client({ connectionString: databaseUrl });
+  await locker.connect();
+  let first: Reply | undefined;
+  let second: Reply | undefined;
+  try {
+    await locker.query('BEGIN');
+    await locker.query('SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE', ['u_dismiss_race']);
+    const pending = [
+      request('/api/v1/auth/organization-invite/dismiss', { method: 'POST', cookie }),
+      request('/api/v1/auth/organization-invite/dismiss', { method: 'POST', cookie }),
+    ];
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await locker.query('COMMIT');
+    [first, second] = await Promise.all(pending);
+  } finally {
+    await locker.end();
+  }
+
+  assert.equal(first?.status, 200, first?.text ?? '');
+  assert.equal(second?.status, 200, second?.text ?? '');
+
+  const firstTimestamp = (first?.json as { data?: { account?: { invite_onboarding_dismissed_at?: string | null } } } | null)?.data?.account?.invite_onboarding_dismissed_at;
+  const secondTimestamp = (second?.json as { data?: { account?: { invite_onboarding_dismissed_at?: string | null } } } | null)?.data?.account?.invite_onboarding_dismissed_at;
+  assert.equal(secondTimestamp, firstTimestamp, 'kedua respons race harus membawa stempel dismiss pertama');
+
+  const dismissAudits = await all<{ outcome: string }>(
+    "SELECT outcome FROM audit_logs WHERE action = 'Lewati onboarding organisasi' AND actor = ?",
+    'u_dismiss_race',
+  );
+  assert.equal(dismissAudits.length, 1, 'dua dismiss paralel tidak boleh menulis audit ganda');
+  assert.equal(dismissAudits[0]?.outcome, 'berhasil');
 });
 
 test('dismiss bersifat idempoten dan invite_onboarding_dismissed_at terbawa di login, me, dan bootstrap', async () => {
