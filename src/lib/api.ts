@@ -296,11 +296,18 @@ export function googleSignInCallbackUrl(next?: string | null): string {
   return trimmed ? `/?next=${encodeURIComponent(trimmed)}` : '/';
 }
 
+/** Better Auth menerima callback relatif same-origin; kegagalan OAuth kembali ke login dengan next yang sama. */
+export function googleSignInErrorCallbackUrl(next?: string | null): string {
+  const trimmed = next?.trim();
+  return `/auth/login${trimmed ? `?next=${encodeURIComponent(trimmed)}` : ''}`;
+}
+
 export async function beginGoogleSignIn(next?: string | null): Promise<void> {
   const effectiveNext = next ?? new URLSearchParams(window.location.search).get('next');
   const result = await authRequest<{ url?: string }>('/sign-in/social', {
     provider: 'google',
     callbackURL: googleSignInCallbackUrl(effectiveNext),
+    errorCallbackURL: googleSignInErrorCallbackUrl(effectiveNext),
   });
   if (!result.url) throw new ApiError(500, { code: 'oauth_unavailable', error: 'Login Google belum tersedia.' });
   window.location.assign(result.url);

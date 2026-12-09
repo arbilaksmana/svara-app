@@ -7,7 +7,7 @@ import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import { OnboardingPage } from '../../src/screens/Onboarding.tsx';
 import { postLoginDestination, ROUTES } from '../../src/lib/routes.ts';
-import { googleSignInCallbackUrl } from '../../src/lib/api.ts';
+import { beginGoogleSignIn, googleSignInCallbackUrl } from '../../src/lib/api.ts';
 
 const unexpectedNavigation = () => {
   throw new Error('Render tidak boleh melakukan navigasi');
@@ -275,4 +275,38 @@ test('googleSignInCallbackUrl: next dibawa sebagai query gerbang root agar alur 
     postLoginDestination({ role: 'creator', organizationId: null, inviteOnboardingDismissedAt: null }, next),
     '/onboarding?next=%2Fcreator%2Forg',
   );
+});
+
+test('beginGoogleSignIn mengirim errorCallbackURL login yang membawa next sama', async (t) => {
+  const bodies: unknown[] = [];
+  t.mock.method(globalThis, 'fetch', async (_input: string | URL | Request, init: RequestInit = {}) => {
+    bodies.push(typeof init.body === 'string' ? JSON.parse(init.body) : null);
+    return Response.json({ url: 'https://accounts.google.example/oauth' });
+  });
+
+  const originalWindow = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const assigned: string[] = [];
+  Object.defineProperty(globalThis, 'window', {
+    configurable: true,
+    value: {
+      location: {
+        search: '?next=%2Fcreator%2Fsurveys%2Fs_demo1%2Fedit',
+        assign: (url: string) => assigned.push(url),
+      },
+    },
+  });
+  try {
+    await beginGoogleSignIn();
+  } finally {
+    if (originalWindow) Object.defineProperty(globalThis, 'window', originalWindow);
+    else Reflect.deleteProperty(globalThis, 'window');
+  }
+
+  assert.deepEqual(assigned, ['https://accounts.google.example/oauth']);
+  assert.equal(bodies.length, 1);
+  assert.deepEqual(bodies[0], {
+    provider: 'google',
+    callbackURL: '/?next=%2Fcreator%2Fsurveys%2Fs_demo1%2Fedit',
+    errorCallbackURL: '/auth/login?next=%2Fcreator%2Fsurveys%2Fs_demo1%2Fedit',
+  });
 });
