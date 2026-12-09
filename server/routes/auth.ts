@@ -531,12 +531,16 @@ authRouter.post('/auth/organization-invite/dismiss', requireAuth, async (req: Au
     if (!account) throw new ApiError(401, 'unauthenticated', 'Sesi tidak ditemukan.');
     const now = nowIso();
     if (!account.invite_onboarding_dismissed_at) {
-      await run(
-        'UPDATE accounts SET invite_onboarding_dismissed_at = COALESCE(invite_onboarding_dismissed_at, ?), updated_at = CURRENT_TIMESTAMP WHERE id = ?',
+      // Klaim dismiss pertama secara atomik. Request paralel yang menunggu kunci baris menilai ulang
+      // predikat IS NULL sesudah kunci terlepas, sehingga hanya rowCount=1 yang boleh menulis audit.
+      const claimed = await run(
+        'UPDATE accounts SET invite_onboarding_dismissed_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND invite_onboarding_dismissed_at IS NULL',
         now,
         account.id,
       );
-      await auditAuth(account.id, 'Lewati onboarding organisasi', 'berhasil', account.id, {});
+      if (claimed === 1) {
+        await auditAuth(account.id, 'Lewati onboarding organisasi', 'berhasil', account.id, {});
+      }
     }
     const row = await get<{ invite_onboarding_dismissed_at: string | null }>(
       'SELECT invite_onboarding_dismissed_at FROM accounts WHERE id = ?',

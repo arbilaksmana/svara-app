@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { once } from 'node:events';
 import type { Server } from 'node:http';
 import { after, before, beforeEach, test } from 'node:test';
-import { closeTestDatabase, lockTestDatabase, resetTestDatabase } from './test-db.ts';
+import { Client } from 'pg';
+import { closeTestDatabase, databaseUrl, lockTestDatabase, resetTestDatabase } from './test-db.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.BETTER_AUTH_SECRET = 'test-secret-test-secret-test-secret-123';
@@ -320,6 +321,45 @@ test('rate limit redeem menolak 429 setelah melewati ambang per akun+IP', async 
   }
   assert.equal(last?.status, 429, last?.text ?? '');
   assert.equal(last?.json?.code, 'rate_limited');
+});
+
+test('race dismiss paralel menghasilkan tepat satu baris audit', async () => {
+  const cookie = await seedCreator('u_dismiss_race', 'dismiss-race@example.test');
+
+  // Kunci baris akun lebih dulu agar kedua request pasti menyelesaikan requireAuth
+  // (membaca dismissed_at NULL) sebelum salah satu UPDATE diizinkan berjalan.
+  const locker = new Client({ connectionString: databaseUrl });
+  await locker.connect();
+  let first: Reply | undefined;
+  let second: Reply | undefined;
+  try {
+    await locker.query('BEGIN');
+    await locker.query('SELECT 1 FROM accounts WHERE id = $1 FOR UPDATE', ['u_dismiss_race']);
+    const pending = [
+      request('/api/v1/auth/organization-invite/dismiss', { method: 'POST', cookie }),
+      request('/api/v1/auth/organization-invite/dismiss', { method: 'POST', cookie }),
+    ];
+
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    await locker.query('COMMIT');
+    [first, second] = await Promise.all(pending);
+  } finally {
+    await locker.end();
+  }
+
+  assert.equal(first?.status, 200, first?.text ?? '');
+  assert.equal(second?.status, 200, second?.text ?? '');
+
+  const firstTimestamp = (first?.json as { data?: { account?: { invite_onboarding_dismissed_at?: string | null } } } | null)?.data?.account?.invite_onboarding_dismissed_at;
+  const secondTimestamp = (second?.json as { data?: { account?: { invite_onboarding_dismissed_at?: string | null } } } | null)?.data?.account?.invite_onboarding_dismissed_at;
+  assert.equal(secondTimestamp, firstTimestamp, 'kedua respons race harus membawa stempel dismiss pertama');
+
+  const dismissAudits = await all<{ outcome: string }>(
+    "SELECT outcome FROM audit_logs WHERE action = 'Lewati onboarding organisasi' AND actor = ?",
+    'u_dismiss_race',
+  );
+  assert.equal(dismissAudits.length, 1, 'dua dismiss paralel tidak boleh menulis audit ganda');
+  assert.equal(dismissAudits[0]?.outcome, 'berhasil');
 });
 
 test('dismiss bersifat idempoten dan invite_onboarding_dismissed_at terbawa di login, me, dan bootstrap', async () => {
