@@ -30,6 +30,7 @@ export const ROUTE_STATES: Record<RouteId, readonly StateCode[]> = {
   home: ['default', 'empty', 'loading', 'error'],
   login: ['default', 'loading', 'error', 'validation', 'permission-denied', 'expired', 'revoked', 'success'],
   register: ['default', 'loading', 'error', 'validation', 'success'],
+  onboarding: ['default', 'loading', 'error', 'validation', 'success'],
   'forgot-password': ['default', 'loading', 'error', 'validation', 'success'],
   'reset-password': ['default', 'loading', 'error', 'validation', 'expired', 'success'],
   'resend-verification': ['default', 'loading', 'error', 'validation', 'success'],

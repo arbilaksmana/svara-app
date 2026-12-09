@@ -10,6 +10,7 @@ import {
   Button,
   ErrorSummary,
   Field,
+  PasswordInput,
   PlainLink,
   TextInput,
 } from '../components/ui';
@@ -155,9 +156,8 @@ export function RegisterPage() {
                   hint={fieldErrors.password ? undefined : 'Minimal 12 karakter; gunakan minimal 3 dari huruf kecil, huruf besar, angka, atau simbol.'}
                 >
                   {(aria) => (
-                    <TextInput
+                    <PasswordInput
                       {...aria}
-                      type="password"
                       autoComplete="new-password"
                       value={password}
                       onChange={(event) => setPassword(event.target.value)}
@@ -168,9 +168,8 @@ export function RegisterPage() {
 
                 <Field id="register-confirmation" label="Ulangi kata sandi" required error={fieldErrors.confirmation} announceError={false}>
                   {(aria) => (
-                    <TextInput
+                    <PasswordInput
                       {...aria}
-                      type="password"
                       autoComplete="new-password"
                       value={confirmation}
                       onChange={(event) => setConfirmation(event.target.value)}
@@ -184,7 +183,7 @@ export function RegisterPage() {
                     type="button"
                     aria-expanded={inviteOpen}
                     aria-controls="register-invite-panel"
-                    className="inline-flex min-h-[24px] cursor-pointer items-center gap-1.5 self-start text-body-sm text-ink"
+                    className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 self-start rounded-sm text-body-sm text-ink focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring,var(--color-action))]"
                     onClick={() => {
                       const next = !inviteOpen;
                       setInviteOpen(next);
@@ -233,7 +232,7 @@ export function RegisterPage() {
                   </Link>.
                 </p>
 
-                <Button type="submit" block className="font-medium" loading={busy} disabled={busy || state === 'loading'}>
+                <Button type="submit" block weight="medium" loading={busy} disabled={busy || state === 'loading'}>
                   Buat akun
                 </Button>
                 {googleSignInEnabled && (
@@ -243,7 +242,7 @@ export function RegisterPage() {
                       <span className="text-caption text-ink-muted">Atau lanjutkan dengan</span>
                       <span className="h-px flex-1 bg-n200" />
                     </div>
-                    <Button type="button" variant="secondary" block className="font-medium text-ink" disabled={busy} onClick={() => void beginGoogleSignIn()}>
+                    <Button type="button" variant="secondary" block weight="medium" className="text-ink" disabled={busy} onClick={() => void beginGoogleSignIn()}>
                       <GoogleLogo size={18} />
                       Daftar dengan Google
                     </Button>

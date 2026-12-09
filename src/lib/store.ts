@@ -57,6 +57,7 @@ export interface Session {
   role: 'creator' | 'org_admin' | 'admin';
   serverRole: Role;
   organizationId: string | null;
+  inviteOnboardingDismissedAt?: string | null;
 }
 
 export interface SettingsState {
@@ -222,6 +223,7 @@ function mapSession(account: (Account & { email?: string }) | null): Session | n
     role: account.role === 'super_admin' ? 'admin' : account.role === 'org_admin' ? 'org_admin' : 'creator',
     serverRole: account.role,
     organizationId: account.organization_id ?? null,
+    inviteOnboardingDismissedAt: account.invite_onboarding_dismissed_at ?? null,
   };
 }
 
@@ -375,6 +377,23 @@ export async function signIn(email: string, password: string): Promise<Session> 
 
 export async function register(input: api.RegisterInput): Promise<void> {
   await api.register(input);
+}
+
+export async function redeemOrganizationInvite(code: string): Promise<Session> {
+  const result = await api.redeemOrganizationInvite(code);
+  session = mapSession(result.account);
+  if (!session) throw new Error('Akun tidak dikenali.');
+  emit();
+  await refreshAfterWrite();
+  return session;
+}
+
+export async function dismissInviteOnboarding(): Promise<Session> {
+  const result = await api.dismissInviteOnboarding();
+  session = mapSession(result.account);
+  if (!session) throw new Error('Akun tidak dikenali.');
+  emit();
+  return session;
 }
 
 export async function signOut(): Promise<void> {

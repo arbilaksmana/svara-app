@@ -7,11 +7,20 @@ import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import { HomePage } from '../../src/screens/Landing.tsx';
 import { IntegrationDocsPage } from '../../src/screens/IntegrationDocs.tsx';
+import { LoginPage } from '../../src/screens/Public.tsx';
 import { RegisterPage } from '../../src/screens/Register.tsx';
 import * as respondent from '../../src/screens/Respondent.tsx';
 import { refreshBootstrap } from '../../src/lib/store.ts';
 import { ROUTES } from '../../src/lib/routes.ts';
-import type { BootstrapData } from '../../src/lib/api.ts';
+import {
+  createConsent,
+  getReceipt,
+  publicContext,
+  publicForm,
+  submitResponse,
+  type BootstrapData,
+} from '../../src/lib/api.ts';
+import { DEMO_SURVEY_TOKEN } from '../../src/lib/demo-survey.ts';
 
 const unexpectedNavigation = () => { throw new Error('Render tidak boleh melakukan navigasi'); };
 const router = {
@@ -215,4 +224,54 @@ test('UIX-09: landing tidak merender tabel contoh kosong berlabel "Terbit" untuk
   assert.equal(count(html, /<table\b/g), 0, 'Tabel contoh tidak boleh dirender tanpa versi contoh');
   assert.doesNotMatch(withoutCapabilityMockups(html), />Terbit</, 'Lencana "Terbit" tidak boleh tampil untuk data contoh kosong');
   assert.doesNotMatch(html, /item pada versi aktif/, 'Keterangan jumlah item tidak boleh tampil tanpa versi aktif');
+});
+
+test('Auth: input kata sandi di halaman masuk dan daftar memiliki toggle tampil/sembunyi yang aksesibel', () => {
+  const loginHtml = render(createElement(LoginPage), ROUTES.login);
+  const loginToggles = loginHtml.match(/<button\b[^>]*\baria-label="Tampilkan kata sandi"[^>]*\baria-pressed="false"[^>]*>/g) ?? [];
+  assert.equal(loginToggles.length, 1, 'Halaman masuk harus memiliki tepat satu toggle kata sandi');
+  assert.match(loginHtml, /<button\b[^>]*>Lupa kata sandi\?<\/button>/, 'Lupa kata sandi menjadi tombol inline di section kiri, bukan tautan ke halaman baru');
+
+  const forgotHtml = render(createElement(LoginPage), ROUTES.login, 'forgot=1');
+  assert.match(forgotHtml, /<h1\b[^>]*>Lupa kata sandi<\/h1>/);
+  assert.match(forgotHtml, /id="forgot-email"/);
+  assert.match(forgotHtml, /Kirim tautan atur ulang/);
+  assert.match(forgotHtml, /Kembali ke masuk/);
+
+  const registerHtml = render(createElement(RegisterPage), ROUTES.register);
+  const registerToggles = registerHtml.match(/<button\b[^>]*\baria-label="Tampilkan kata sandi"[^>]*\baria-pressed="false"[^>]*>/g) ?? [];
+  assert.equal(registerToggles.length, 2, 'Halaman daftar harus memiliki toggle untuk kata sandi dan konfirmasi');
+});
+
+test('Landing contoh formulir: token link-umum-demo berjalan client-side tanpa perlu server DB', async () => {
+  const ctx = await publicContext(DEMO_SURVEY_TOKEN);
+  assert.equal(ctx.state, 'active');
+  assert.equal(ctx.canSubmit, true);
+  assert.ok(ctx.questions.length > 0);
+
+  const consent = await createConsent(DEMO_SURVEY_TOKEN, ctx.consent_version, null);
+  assert.ok(consent.consent_id);
+
+  const form = await publicForm(DEMO_SURVEY_TOKEN, consent.consent_id, 'form');
+  assert.equal(form.consent.consent_id, consent.consent_id);
+
+  const receipt = await submitResponse(DEMO_SURVEY_TOKEN, 'idem_demo_1', consent.consent_id, []);
+  assert.equal(receipt.status, 'recorded');
+
+  const fetchedReceipt = await getReceipt(DEMO_SURVEY_TOKEN, receipt.response_id, 'idem_demo_1');
+  assert.equal(fetchedReceipt.response_id, receipt.response_id);
+
+  // Skala Likert pada contoh hanya memiliki label di ujung kiri & kanan (titik tengah kosong), dan menyertakan contoh gambar.
+  const likertOptions = ctx.options.filter((o) => o.question_id === 'q_demo_ad01');
+  assert.equal(likertOptions[0]?.label, 'Sangat tidak setuju');
+  assert.equal(likertOptions[1]?.label, '');
+  assert.equal(likertOptions[2]?.label, '');
+  assert.equal(likertOptions[3]?.label, 'Sangat setuju');
+  assert.ok((ctx.images?.length ?? 0) >= 1, 'Formulir contoh menyertakan minimal satu gambar');
+
+  // Regresi Hapus pilihan: setelah optionId dihapus menjadi null, resolveRespondentAnswer harus mengembalikan kosong.
+  const q1 = ctx.questions.find((q) => q.id === 'q_demo_ad01')!;
+  const cleared = respondent.resolveRespondentAnswer(q1, { optionId: null, text: '', questionType: 'likert' }, ctx.options);
+  assert.equal(cleared.option, undefined);
+  assert.equal(cleared.answer, null);
 });

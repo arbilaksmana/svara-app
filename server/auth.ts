@@ -314,6 +314,11 @@ export const auth = betterAuth({
         required: false,
         input: false,
       },
+      invite_onboarding_dismissed_at: {
+        type: 'string',
+        required: false,
+        input: false,
+      },
       consent_version: {
         type: 'string',
         required: false,
@@ -399,6 +404,7 @@ export const auth = betterAuth({
               role: 'creator',
               status: 'active',
               organization_id: null,
+              invite_onboarding_dismissed_at: null,
             },
           };
         },

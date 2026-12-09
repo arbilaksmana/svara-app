@@ -13,6 +13,7 @@ import {
   ContactChannel,
   EmptyState,
   Field,
+  PasswordInput,
   PlainLink,
   SectionTitle,
   TextArea,
@@ -37,7 +38,9 @@ import {
   type PublicOrganization,
   beginGoogleSignIn,
 } from '../lib/api';
-import { ROUTES, homeForRole, safeLoginNext } from '../lib/routes';
+import { ROUTES, postLoginDestination } from '../lib/routes';
+import { requestPasswordReset } from '../lib/api';
+import { readPasswordResetAttempts, recordPasswordResetAttempt } from '../lib/password-reset-attempts';
 import type { PublicOrgPrivacy } from '../lib/types';
 import { DATA_REQUEST_TYPE_LABEL } from '../lib/labels';
 import { GoogleLogo } from '../components/icons-local';
@@ -58,7 +61,31 @@ export function LoginPage() {
   const googleSignInEnabled = useGoogleSignInEnabled();
   const verificationError = searchParams.get('error');
   const emailVerified = searchParams.get('verified') === '1' && !verificationError;
+  const [mode, setMode] = useState<'login' | 'forgot'>(() => (searchParams.get('forgot') === '1' ? 'forgot' : 'login'));
+  const [forgotBusy, setForgotBusy] = useState(false);
+  const [forgotSent, setForgotSent] = useState(false);
+  const [forgotCooldown, setForgotCooldown] = useState(0);
+  const [forgotAttempts, setForgotAttempts] = useState(0);
+  const [forgotError, setForgotError] = useState<string | null>(null);
+  const [forgotEmailError, setForgotEmailError] = useState<string | null>(null);
   const formInvalid = !email || !password;
+
+  useEffect(() => {
+    if (forgotCooldown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setForgotCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [forgotCooldown]);
+
+  // Hitungan disimpan per perangkat agar reload tidak mengosongkan informasi kuota 5-per-15-menit.
+  useEffect(() => {
+    if (mode !== 'forgot') return;
+    const syncAttempts = () => setForgotAttempts(readPasswordResetAttempts().length);
+    syncAttempts();
+    const timer = window.setInterval(syncAttempts, 1000);
+    return () => window.clearInterval(timer);
+  }, [mode]);
 
   return (
     <Shell kind="public" title="Masuk ke workspace" chromeless>
@@ -78,6 +105,113 @@ export function LoginPage() {
         conflictTo={ROUTES.creator}
       >
               <div className="flex flex-col gap-5">
+            {mode === 'forgot' ? (
+              <>
+                <div className="flex flex-col gap-2 text-center">
+                  <h1 className="text-h2 font-bold text-ink wrap-break-word">Lupa kata sandi</h1>
+                  <p className="text-body-sm text-ink-muted">
+                    Masukkan email akun Anda. Bila terdaftar, tautan atur ulang akan dikirim.
+                  </p>
+                </div>
+
+                {forgotSent && (
+                  <Banner tone="success" title="Permintaan diterima">
+                    Bila email terdaftar, tautan atur ulang sudah dikirim. Tautan memiliki batas waktu.
+                  </Banner>
+                )}
+
+                {forgotError && (
+                  <Banner tone="danger" title="Tidak dapat mengirim tautan">
+                    {forgotError}
+                  </Banner>
+                )}
+
+                <form
+                  className="flex flex-col gap-3"
+                  noValidate
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    setForgotError(null);
+                    setForgotEmailError(null);
+                    const normalized = email.trim().toLowerCase();
+                    if (!normalized) {
+                      setForgotEmailError('Email wajib diisi.');
+                      window.setTimeout(() => document.getElementById('forgot-email')?.focus(), 0);
+                      return;
+                    }
+                    if (forgotCooldown > 0) return;
+                    setForgotBusy(true);
+                    void requestPasswordReset(normalized)
+                      .then(() => {
+                        setForgotAttempts(recordPasswordResetAttempt().length);
+                        setForgotSent(true);
+                        setForgotCooldown(60);
+                      })
+                      .catch((cause: unknown) => {
+                        // 4xx/5xx berarti permintaan mencapai server dan mengonsumsi kuota; kegagalan jaringan lokal tidak.
+                        if (cause instanceof ApiError && cause.status !== 0) {
+                          setForgotAttempts(recordPasswordResetAttempt().length);
+                        }
+                        setForgotError(
+                          cause instanceof ApiError
+                            ? cause.message
+                            : 'Koneksi ke server gagal. Coba lagi beberapa saat lagi.',
+                        );
+                      })
+                      .finally(() => setForgotBusy(false));
+                  }}
+                >
+                  <Field id="forgot-email" label="Email" required error={forgotEmailError ?? undefined}>
+                    {(aria) => (
+                      <TextInput
+                        {...aria}
+                        type="email"
+                        autoComplete="email"
+                        value={email}
+                        onChange={(e) => {
+                          setEmail(e.target.value);
+                          if (forgotEmailError) setForgotEmailError(null);
+                        }}
+                        placeholder="nama@organisasi.id"
+                      />
+                    )}
+                  </Field>
+                  <Button
+                    type="submit"
+                    block
+                    weight="medium"
+                    disabled={forgotBusy || forgotCooldown > 0}
+                    loading={forgotBusy}
+                  >
+                    Kirim tautan atur ulang
+                  </Button>
+                  {(forgotCooldown > 0 || forgotAttempts > 0) && (
+                    <p role="status" aria-live="polite" className="text-center text-caption text-ink-muted">
+                      {forgotCooldown > 0
+                        ? `Tautan baru dapat dikirim ulang dalam ${forgotCooldown} detik (percobaan ${forgotAttempts} dari 5 dalam 15 menit).`
+                        : `Percobaan kirim ulang: ${forgotAttempts} dari 5 dalam 15 menit.`}
+                    </p>
+                  )}
+                </form>
+
+                <p className="text-center text-body-sm text-ink-muted">
+                  <button
+                    type="button"
+                    className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-sm px-2 font-normal text-ink underline decoration-1 underline-offset-4 focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring,var(--color-action))]"
+                    onClick={() => {
+                      setMode('login');
+                      setForgotError(null);
+                      setForgotEmailError(null);
+                      setForgotSent(false);
+                      window.setTimeout(() => document.getElementById('login-email')?.focus(), 0);
+                    }}
+                  >
+                    Kembali ke masuk
+                  </button>
+                </p>
+              </>
+            ) : (
+              <>
             <div className="flex flex-col gap-2 text-center">
               <h1 className="text-h2 font-bold text-ink wrap-break-word">Masuk ke workspace</h1>
               <p className="text-body-sm text-ink-muted">Masukkan email Anda untuk masuk ke akun Anda</p>
@@ -125,7 +259,7 @@ export function LoginPage() {
                 void signIn(email, password)
                   .then((session) => {
                     notify('Berhasil masuk. Selamat datang kembali.');
-                    router.push(safeLoginNext(searchParams.get('next'), session.role) ?? homeForRole(session.role));
+                    router.push(postLoginDestination(session, searchParams.get('next')));
                   })
                   .catch((error: unknown) => {
                     setAuthError(
@@ -159,15 +293,25 @@ export function LoginPage() {
                 label="Kata sandi"
                 required
                 labelExtra={
-                  <Link href={ROUTES.forgotPassword} className="inline-flex items-center text-caption font-bold text-ink">
+                  <button
+                    type="button"
+                    className="inline-flex min-h-[44px] cursor-pointer items-center rounded-sm text-caption font-bold text-ink underline-offset-4 hover:underline focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring,var(--color-action))]"
+                    onClick={() => {
+                      setMode('forgot');
+                      setAuthError(null);
+                      setForgotError(null);
+                      setForgotEmailError(null);
+                      setForgotSent(false);
+                      window.setTimeout(() => document.getElementById('forgot-email')?.focus(), 0);
+                    }}
+                  >
                     Lupa kata sandi?
-                  </Link>
+                  </button>
                 }
               >
                 {(aria) => (
-                  <TextInput
+                  <PasswordInput
                     {...aria}
-                    type="password"
                     autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
@@ -181,7 +325,7 @@ export function LoginPage() {
                 <p id="login-password-error" role="alert" className="text-caption font-bold text-danger">Kata sandi wajib diisi.</p>
               )}
 
-              <Button type="submit" block className="font-medium" disabled={busy || state === 'loading'} loading={busy || state === 'loading'}>Masuk</Button>
+              <Button type="submit" block weight="medium" disabled={busy || state === 'loading'} loading={busy || state === 'loading'}>Masuk</Button>
               {googleSignInEnabled && (
                 <>
                   <div className="flex items-center gap-3" aria-hidden="true">
@@ -189,7 +333,7 @@ export function LoginPage() {
                     <span className="text-caption text-ink-muted">Atau lanjutkan dengan</span>
                     <span className="h-px flex-1 bg-n200" />
                   </div>
-                  <Button type="button" variant="secondary" block className="font-medium text-ink" disabled={busy || state === 'loading'} onClick={() => void beginGoogleSignIn()}>
+                  <Button type="button" variant="secondary" block weight="medium" className="text-ink" disabled={busy || state === 'loading'} onClick={() => void beginGoogleSignIn()}>
                     <GoogleLogo size={18} />
                     Masuk dengan Google
                   </Button>
@@ -200,6 +344,8 @@ export function LoginPage() {
             <p className="text-center text-body-sm text-ink-muted">
               Belum punya akun? <PlainLink to={ROUTES.register} className="min-h-[44px] font-normal text-ink hover:text-ink">Daftar</PlainLink>
             </p>
+              </>
+            )}
 
               </div>
             </StateView>

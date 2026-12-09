@@ -730,7 +730,7 @@ export function HomePage() {
           <div className={`${CONTAINER} flex flex-col items-center pt-20 text-center lg:pt-32`}>
             <h2 id="penutup-title" className={H2 + ' text-balance'}>
               <TextEffect>Mulai dari satu draf.</TextEffect>{' '}
-              <TextEffect className="text-ink-muted" delay={0.24}>Terbitkan saat siap.</TextEffect>
+              <TextEffect className="mt-1 block font-serif font-normal italic tracking-[-0.02em] text-ink-muted" delay={0.24}>Terbitkan saat siap.</TextEffect>
             </h2>
             <p className="mt-4 max-w-[52ch] text-pretty text-body text-ink-muted">
               Masuk sebagai pengelola untuk membuat draf, atau buka contoh formulir untuk melihat alur responden.

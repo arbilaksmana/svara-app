@@ -161,8 +161,7 @@ test('UIX-20: bukti responden menampilkan status dengan label manusiawi, bukan e
   const stored = { receipt: receipt('r_8f2c', 'kunci-8f2c-0001'), key: 'kunci-8f2c-0001' };
   const html = render(createElement(respondent.ReceiptView, { token: 'pl_baca', ctx: PUBLIC_CTX, stored }), '/s/pl_baca/receipt');
   assert.doesNotMatch(visibleText(html), /\bsubmitted\b/, 'Status "submitted" mentah tidak boleh tampil di bukti');
-  assert.match(html, /<th[^>]*>Status<\/th><td[^>]*>Terkirim<\/td>/, 'Baris Status (tabel) memakai label "Terkirim"');
-  assert.match(html, /<dt[^>]*>Status<\/dt><dd[^>]*>Terkirim<\/dd>/, 'Baris Status (mobile) memakai label "Terkirim"');
+  assert.match(html, /<dt[^>]*>Status<\/dt><dd[^>]*>Terkirim<\/dd>/, 'Baris Status memakai label "Terkirim"');
 });
 
 /* ---------------- Sisa UIX-22: heading hasil di luar cakupan ---------------- */
@@ -332,6 +331,13 @@ test('SEC-07/BF-08: retry identik sebelum bukti tetap memakai kunci yang sama', 
   assert.ok(key);
   assert.equal(storage.submissionKey(TOKEN, 3, false), key, 'Kirim ulang dari halaman tinjau memakai kunci yang sama');
   assert.equal(storage.submissionKey(TOKEN, 3, true), key, 'Retry-only memakai kunci yang sama');
+});
+
+test('A11Y: rincian pemberitahuan yang tertutup tidak berada di DOM atau accessibility tree', () => {
+  const html = render(createElement(respondent.IntroView, { token: TOKEN, ctx: PUBLIC_CTX, attempt: 'none', onChoose: () => {}, reload: () => {} }), `/s/${TOKEN}`);
+  assert.match(html, /Lihat rincian penggunaan data/);
+  assert.doesNotMatch(html, /id="survey-notice-details"/, 'Panel rincian tidak boleh dirender saat accordion tertutup');
+  assert.doesNotMatch(html, /aria-controls="survey-notice-details"/, 'Trigger tidak boleh menunjuk panel yang belum ada');
 });
 
 test('SEC-07/BF-08: pengantar menawarkan pilihan eksplisit dan tidak menampilkan formulir persetujuan sebelum responden memilih', () => {

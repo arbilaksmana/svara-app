@@ -259,7 +259,10 @@ export function useDraft(token: string, version: number | null, questionCodes: s
 
   const setOption = useCallback((code: string, optionId: string | null, meta?: { questionType: string; optionLabel?: string; optionValue?: number | null }) => {
     setDraft((prev) => {
-      const next = { ...prev, [code]: { ...prev[code], optionId, ...(meta ?? {}) } };
+      const entry = optionId === null
+        ? { text: prev[code]?.text ?? '', optionId: null, ...(meta?.questionType ? { questionType: meta.questionType } : {}) }
+        : { ...prev[code], optionId, ...(meta ?? {}) };
+      const next = { ...prev, [code]: entry };
       if (key) writeJson(key, { ...readDraft(key), ...next });
       return next;
     });

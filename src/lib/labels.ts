@@ -113,4 +113,9 @@ export const DATA_REQUEST_TYPE_LABEL: Partial<Record<string, string>> = {
 /** Status pada bukti pengiriman responden; status lain dari server ditampilkan apa adanya. */
 export const RECEIPT_STATUS_LABEL: Partial<Record<string, string>> = {
   submitted: 'Terkirim',
+  recorded: 'Tercatat',
+};
+
+export const CONSENT_BASIS_LABEL: Partial<Record<string, string>> = {
+  persetujuan_responden: 'Persetujuan responden',
 };

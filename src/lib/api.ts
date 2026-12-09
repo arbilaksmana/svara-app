@@ -29,6 +29,13 @@ import type {
   SurveyVersion,
 } from './types';
 import { mockResponse } from './mock-preview';
+import {
+  demoCreateConsent,
+  demoPublicContext,
+  demoPublicForm,
+  demoSubmitResponse,
+  isDemoSurveyToken,
+} from './demo-survey';
 
 interface ApiErrorBody {
   error?: string;
@@ -226,6 +233,19 @@ export async function changePassword(input: { current_password: string; new_pass
   return call<{ ok: boolean }>('/auth/change-password', { method: 'POST', body: input });
 }
 
+export async function redeemOrganizationInvite(code: string): Promise<{ account: Account & { email: string } }> {
+  return call<{ account: Account & { email: string } }>('/auth/organization-invite/redeem', {
+    method: 'POST',
+    body: { code },
+  });
+}
+
+export async function dismissInviteOnboarding(): Promise<{ account: Account & { email: string } }> {
+  return call<{ account: Account & { email: string } }>('/auth/organization-invite/dismiss', {
+    method: 'POST',
+  });
+}
+
 
 async function authRequest<T>(path: string, body: Record<string, unknown>): Promise<T> {
   const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/json', 'X-Svara-Client': 'web' });
@@ -245,11 +265,26 @@ async function authRequest<T>(path: string, body: Record<string, unknown>): Prom
   return payload as T;
 }
 
-/** Memulai OAuth Google; Better Auth mengembalikan URL persetujuan yang kemudian diikuti browser. */
-export async function beginGoogleSignIn(): Promise<void> {
+/**
+ * Memulai OAuth Google; Better Auth mengembalikan URL persetujuan yang kemudian diikuti browser.
+ * Memakai `callbackURL: '/'` (bukan `newUserCallbackURL`) agar gerbang root `src/app/page.tsx`
+ * menentukan tujuan secara seragam dari status akun terbaru di DB: creator baru/lama tanpa
+ * organisasi dan belum dismiss ke `/onboarding`, selain itu ke `homeForRole` (termasuk org_admin/admin).
+ *
+ * `next` dibawa sebagai query pada `/` agar gerbang root dapat meneruskannya ke
+ * postLoginDestination; validasi keamanan tetap terjadi di sisi konsumsi lewat safeLoginNext,
+ * jadi nilai mentah tidak berbahaya di sini.
+ */
+export function googleSignInCallbackUrl(next?: string | null): string {
+  const trimmed = next?.trim();
+  return trimmed ? `/?next=${encodeURIComponent(trimmed)}` : '/';
+}
+
+export async function beginGoogleSignIn(next?: string | null): Promise<void> {
+  const effectiveNext = next ?? new URLSearchParams(window.location.search).get('next');
   const result = await authRequest<{ url?: string }>('/sign-in/social', {
     provider: 'google',
-    callbackURL: '/creator',
+    callbackURL: googleSignInCallbackUrl(effectiveNext),
   });
   if (!result.url) throw new ApiError(500, { code: 'oauth_unavailable', error: 'Login Google belum tersedia.' });
   window.location.assign(result.url);
@@ -428,6 +463,7 @@ export function managerSurveyImageUrl(surveyId: string, imageId: string): string
 }
 
 export function publicSurveyImageUrl(token: string, imageId: string): string {
+  if (isDemoSurveyToken(token)) return '/scene-edu.webp';
   return `/api/v1/public/surveys/${encodeURIComponent(token)}/images/${encodeURIComponent(imageId)}`;
 }
 
@@ -777,6 +813,7 @@ export async function getPublicPolicy(): Promise<PublicPolicyData> {
 }
 
 export async function publicContext(token: string): Promise<PublicContextData> {
+  if (isDemoSurveyToken(token)) return demoPublicContext();
   return call<PublicContextData>(`/public/surveys/${encodeURIComponent(token)}`);
 }
 
@@ -790,6 +827,7 @@ export interface PublicFormData extends PublicContextData {
 }
 
 export async function publicForm(token: string, consentId: string, view: 'form' | 'review', versionId?: string): Promise<PublicFormData> {
+  if (isDemoSurveyToken(token)) return demoPublicForm(consentId);
   const versionQuery = versionId ? `&version_id=${encodeURIComponent(versionId)}` : '';
   return call<PublicFormData>(
     `/public/surveys/${encodeURIComponent(token)}/${view}?consent_id=${encodeURIComponent(consentId)}${versionQuery}`,
@@ -834,6 +872,7 @@ export async function createConsent(
   guardianEvidenceRef: string | null,
   guardianEvidenceFile: File | null = null,
 ): Promise<ConsentRecord> {
+  if (isDemoSurveyToken(token)) return demoCreateConsent();
   const body: Record<string, unknown> = {
     version_id: versionId,
     respondent_click: true,
@@ -870,6 +909,7 @@ export async function submitResponse(
   answers: AnswerPayload[],
   versionId?: string,
 ): Promise<ReceiptData> {
+  if (isDemoSurveyToken(token)) return demoSubmitResponse(idempotencyKey);
   return call<ReceiptData>(`/public/surveys/${encodeURIComponent(token)}/responses`, {
     method: 'POST',
     headers: { 'Idempotency-Key': idempotencyKey },
@@ -878,6 +918,7 @@ export async function submitResponse(
 }
 
 export async function getReceipt(token: string, responseId: string, idempotencyKey: string): Promise<ReceiptData> {
+  if (isDemoSurveyToken(token)) return demoSubmitResponse(idempotencyKey, responseId);
   return call<ReceiptData>(
     `/public/surveys/${encodeURIComponent(token)}/receipt/${encodeURIComponent(responseId)}`,
     { headers: { 'Idempotency-Key': idempotencyKey } },

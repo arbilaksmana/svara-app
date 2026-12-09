@@ -4,6 +4,9 @@ import { useEffect, useId, useRef, useState } from 'react';
 import type { ButtonHTMLAttributes, InputHTMLAttributes, MouseEvent, ReactNode, Ref, TextareaHTMLAttributes } from 'react';
 import Link from 'next/link';
 import { cn } from '../lib/utils';
+import { Eye } from 'runeicons-react/icons/Eye';
+import { EyeOff } from 'runeicons-react/icons/EyeOff';
+import { Check } from 'runeicons-react/icons/Check';
 import { Input } from './ui/input';
 import { Textarea } from './ui/textarea';
 import { StateLink } from '../lib/state';
@@ -101,6 +104,7 @@ export function Banner({
 /* ---------- Button ---------- */
 
 type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger';
+type ButtonWeight = 'bold' | 'medium';
 
 const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   primary: 'border border-transparent bg-primary text-primary-foreground hover:bg-primary/90',
@@ -109,16 +113,24 @@ const BUTTON_VARIANTS: Record<ButtonVariant, string> = {
   danger: 'border border-transparent bg-destructive text-white hover:bg-destructive/90',
 };
 
+const BUTTON_WEIGHTS: Record<ButtonWeight, string> = {
+  bold: 'font-bold',
+  medium: 'font-medium',
+};
+
 const DISABLED = 'disabled:pointer-events-none disabled:opacity-50';
 
 interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
   variant?: ButtonVariant;
+  /** Weight 500 hanya untuk aksi yang disetujui owner (auth dan alur responden); bawaan tetap 700. */
+  weight?: ButtonWeight;
   loading?: boolean;
   block?: boolean;
 }
 
 export function Button({
   variant = 'primary',
+  weight = 'bold',
   loading = false,
   block = false,
   disabled,
@@ -131,7 +143,14 @@ export function Button({
       type={rest.type ?? 'button'}
       disabled={disabled || loading}
       aria-busy={loading}
-      className={`inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 whitespace-normal rounded-md px-5 py-2 text-center text-body font-bold outline-none transition-all duration-fast focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 ${BUTTON_VARIANTS[variant]} ${DISABLED} ${block ? 'w-full' : ''} ${className}`}
+      className={cn(
+        'inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 whitespace-normal rounded-md px-5 py-2 text-center text-body outline-none transition-all duration-fast focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
+        BUTTON_WEIGHTS[weight],
+        BUTTON_VARIANTS[variant],
+        DISABLED,
+        block && 'w-full',
+        className,
+      )}
       {...rest}
     >
       {loading && <Spinner />}
@@ -155,6 +174,7 @@ export function ActionLink({
   to,
   children,
   variant = 'primary',
+  weight = 'bold',
   disabled = false,
   disabledReason,
   block = false,
@@ -165,6 +185,8 @@ export function ActionLink({
   to: string;
   children: ReactNode;
   variant?: ButtonVariant;
+  /** Weight 500 hanya untuk aksi yang disetujui owner (auth dan alur responden); bawaan tetap 700. */
+  weight?: ButtonWeight;
   disabled?: boolean;
   disabledReason?: string;
   block?: boolean;
@@ -172,13 +194,19 @@ export function ActionLink({
   onClick?: () => void;
   ariaCurrent?: 'page';
 }) {
-  const cls = `inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 whitespace-normal rounded-md px-5 py-2 text-center text-body font-bold no-underline outline-none transition-all duration-fast focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 ${BUTTON_VARIANTS[variant]} ${block ? 'w-full' : ''} ${className}`;
+  const cls = cn(
+    'inline-flex min-h-[44px] cursor-pointer items-center justify-center gap-2 whitespace-normal rounded-md px-5 py-2 text-center text-body no-underline outline-none transition-all duration-fast focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50',
+    BUTTON_WEIGHTS[weight],
+    BUTTON_VARIANTS[variant],
+    block && 'w-full',
+    className,
+  );
   if (disabled) {
     return (
       <span
         aria-disabled="true"
         title={disabledReason}
-        className={`${cls} pointer-events-none opacity-50`}
+        className={cn(cls, 'pointer-events-none opacity-50')}
       >
         {children}
       </span>
@@ -193,7 +221,7 @@ export function ActionLink({
 
 export function TextLink({ to, children, className = '' }: { to: string; children: ReactNode; className?: string }) {
   return (
-    <StateLink to={to} className={`inline-flex min-h-[24px] items-center text-body-sm font-bold text-action underline decoration-1 underline-offset-4 hover:text-action-hover ${className}`}>
+    <StateLink to={to} className={cn('inline-flex min-h-[24px] items-center text-body-sm font-bold text-action underline decoration-1 underline-offset-4 hover:text-action-hover', className)}>
       {children}
     </StateLink>
   );
@@ -222,7 +250,7 @@ export function PlainLink({
         }
         onClick?.(event);
       }}
-      className={`inline-flex min-h-[24px] items-center text-body-sm font-bold text-action underline decoration-1 underline-offset-4 hover:text-action-hover ${className}`}
+      className={cn('inline-flex min-h-[24px] items-center text-body-sm font-bold text-action underline decoration-1 underline-offset-4 hover:text-action-hover', className)}
     >
       {children}
     </Link>
@@ -311,6 +339,29 @@ export function TextInput(props: InputHTMLAttributes<HTMLInputElement>) {
   return <Input {...props} className={cn('min-h-[52px]', props.className)} />;
 }
 
+export function PasswordInput({ className, ...props }: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'>) {
+  const [visible, setVisible] = useState(false);
+  return (
+    <div className="relative flex items-center">
+      <Input
+        {...props}
+        type={visible ? 'text' : 'password'}
+        className={cn('min-h-[52px] pr-12', className)}
+      />
+      <button
+        type="button"
+        disabled={props.disabled}
+        aria-label={visible ? 'Sembunyikan kata sandi' : 'Tampilkan kata sandi'}
+        aria-pressed={visible}
+        onClick={() => setVisible((prev) => !prev)}
+        className="absolute right-1 inline-flex size-11 cursor-pointer items-center justify-center rounded-md text-ink-muted outline-none transition-colors hover:text-ink focus-visible:border-ring focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50"
+      >
+        {visible ? <EyeOff size={18} aria-hidden="true" /> : <Eye size={18} aria-hidden="true" />}
+      </button>
+    </div>
+  );
+}
+
 export function TextArea(props: TextareaHTMLAttributes<HTMLTextAreaElement>) {
   return <Textarea {...props} className={cn('min-h-24', props.className)} />;
 }
@@ -335,7 +386,7 @@ export function Checkbox({
   return (
     <label
       htmlFor={id}
-      className={`flex min-h-[44px] items-center gap-3 ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}
+      className={`flex min-h-11 items-center gap-3 ${disabled ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'}`}
     >
       <input
         id={id}
@@ -345,9 +396,19 @@ export function Checkbox({
         aria-invalid={invalid || undefined}
         aria-describedby={describedBy}
         onChange={(e) => onChange(e.target.checked)}
-        className="size-5 shrink-0 rounded-sm accent-action disabled:accent-n400"
+        className="peer sr-only"
       />
-      <span className={`text-body-sm ${disabled ? 'text-n600' : 'text-ink'}`}>{label}</span>
+      <span
+        aria-hidden="true"
+        className={cn(
+          'grid size-5 shrink-0 place-content-center rounded-[4px] border border-input transition-colors peer-focus-visible:border-ring peer-focus-visible:outline-3 peer-focus-visible:outline-solid peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring',
+          checked && 'border-primary bg-primary text-primary-foreground',
+          invalid && 'border-destructive',
+        )}
+      >
+        {checked && <Check size={16} />}
+      </span>
+      <span className={`py-2.5 text-body-sm font-normal ${disabled ? 'text-muted-foreground' : 'text-ink'}`}>{label}</span>
     </label>
   );
 }
