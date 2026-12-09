@@ -218,6 +218,17 @@ docker compose --env-file deploy/.env -f deploy/compose.prod.yml logs --tail=100
 
 `api` harus menunjukkan migrasi berjalan/selesai lalu `Svara berjalan`. `backup` hanya menjalankan scheduler; backup pertama mengikuti `BACKUP_SCHEDULE` (default 03:00 UTC).
 
+### Mengganti `APP_DB_PASSWORD` pada instalasi yang sudah berjalan
+
+Password Postgres hanya dipasang sekali oleh script init saat volume `svara_pgdata` masih kosong. Mengganti `APP_DB_PASSWORD` di `deploy/.env` pada volume yang sudah terinisialisasi **tidak** mengubah password di dalam database — `api` akan crash-loop dengan `password authentication failed for user svara`. Untuk merotasi password dengan benar, ubah dulu password di dalam database, baru samakan di `.env`:
+
+```bash
+docker compose --env-file deploy/.env -f deploy/compose.prod.yml exec db \
+  psql -U postgres -c "ALTER ROLE svara PASSWORD 'PASSWORD-BARU';"
+```
+
+Setelah itu perbarui `APP_DB_PASSWORD` dan `DATABASE_URL` di `deploy/.env` (password di URL wajib di-URL-encode), lalu `up -d` ulang. Pada instalasi uji yang belum berisi data, alternatifnya adalah `down -v` lalu `up -d` — volume dibuat ulang dari awal dan script init berjalan lagi. Jangan lakukan `down -v` pada instalasi yang berisi data nyata.
+
 ## 8. Bootstrap admin pertama
 
 Setelah `api` healthy, jalankan service one-off:
@@ -426,3 +437,5 @@ curl -fsS http://localhost:8080/api/v1/health
 ```
 
 S3Mock hanya untuk uji lokal, tidak dipublish ke host, dan tidak dipakai produksi. Kredensial R2/SMTP/Google nyata serta sertifikat Origin Cloudflare hanya dapat diverifikasi di akun dan VPS nyata.
+
+Saat membersihkan uji lokal, sertakan profilnya — `docker compose --env-file deploy/.env -f deploy/compose.prod.yml --profile local-s3 down` (atau tambahkan `--remove-orphans`). `down` tanpa profil membiarkan container s3mock hidup sehingga network tidak ikut terhapus.
