@@ -1008,6 +1008,7 @@ export function QuestionField({
               }}
               ariaRequired={q.required}
               ariaInvalid={showError}
+              ariaDescribedBy={showError ? `err-${q.id}` : undefined}
             />
             {hasSelection && (
               <Button
@@ -1074,7 +1075,6 @@ export function ShortTextAnswer({
       required={required}
       hint={hint ?? undefined}
       error={error}
-      announceError={false}
     >
       {(aria) => (
         <TextArea
