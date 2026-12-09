@@ -53,6 +53,8 @@ test('SSR /privacy?org menampilkan dokumen teks, nama organisasi, dan kontak sco
   );
   assert.match(html, /Kebijakan privasi SMK Nusantara/);
   assert.match(html, /Dokumen privasi teks milik SMK Nusantara\./);
+  assert.match(html, /href="#legal-org-document"/, 'TOC harus menaut ke dokumen organisasi yang dirender');
+  assert.match(html, /data-legal-section="legal-org-document"/, 'Dokumen organisasi harus menjadi target scroll-spy');
   assert.match(html, /privasi@smk\.test/);
   assert.doesNotMatch(html, /Kanal kontak pengendali belum ditetapkan/);
 });
