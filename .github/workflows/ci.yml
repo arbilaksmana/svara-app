@@ -119,12 +119,18 @@ jobs:
         with:
           node-version: 24
       - uses: docker/setup-buildx-action@v3
+      # Stempel mingguan membust cache layer apt-get upgrade di Dockerfile — cache type=gha
+      # kalau tidak membekukan patch OS, dan gerbang Trivy merah untuk CVE yang fix-nya sudah terbit.
+      - name: Stempel patch mingguan
+        id: patch-stamp
+        run: echo "value=$(date +%Y-W%V)" >> "$GITHUB_OUTPUT"
       - name: Build API image
         id: build-api
         uses: docker/build-push-action@v6
         with:
           context: .
           file: Dockerfile.api
+          build-args: SECURITY_PATCH_STAMP=${{ steps.patch-stamp.outputs.value }}
           tags: svara-api-ci
           load: true
           cache-from: type=gha,scope=svara-api
@@ -135,7 +141,9 @@ jobs:
         with:
           context: .
           file: Dockerfile.web
-          build-args: API_ORIGIN=http://127.0.0.1:3001
+          build-args: |
+            API_ORIGIN=http://127.0.0.1:3001
+            SECURITY_PATCH_STAMP=${{ steps.patch-stamp.outputs.value }}
           tags: svara-web-ci
           load: true
           cache-from: type=gha,scope=svara-web
