@@ -1095,6 +1095,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   const { ctx, loading, loadError, reload } = usePublicPage(token, 'form', initialContext);
   const { state, link } = useScreenState('respondent-form');
   const router = useRouter();
+  const reducedMotion = useReducedMotion();
   const items = ctx ? [...ctx.questions].sort((a, b) => a.order - b.order) : [];
   const { draft, setOption, setText } = useDraft(token, ctx?.version.number ?? null, items.map((q) => q.code));
   const [checks, setChecks] = useState(0);
@@ -1131,7 +1132,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
     const firstMissing = emptyRequired[0]?.q;
     if (!firstMissing) return;
     const target = document.getElementById(`question-${firstMissing.id}`);
-    target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    target?.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'center' });
     target?.querySelector<HTMLElement>('input, textarea')?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checks]);
