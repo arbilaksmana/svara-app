@@ -29,7 +29,11 @@ ENV NODE_ENV=production \
 WORKDIR /app
 # OPS-06: paket OS base image tertinggal patch keamanan Debian (libpam-modules 1.5.2-6+deb12u2,
 # CVE-2025-6020 HIGH fixable di deb12u3); upgrade sebelum scan Trivy.
-RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
+# SECURITY_PATCH_STAMP (mingguan, dari CI) ikut dalam cache key layer ini: cache type=gha
+# kalau tidak membekukan patch OS selamanya — CVE-2026-53613 (util-linux deb12u4) terbukti
+# lolos begitu, karena layer upgrade tidak pernah jalan ulang.
+ARG SECURITY_PATCH_STAMP=0
+RUN echo "security-patch-stamp:$SECURITY_PATCH_STAMP" && apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/*
 # npm tidak dipakai di runtime web sama sekali (server.js jalan di node langsung): hapus npm bawaan
 # base image alih-alih mengejar upgrade-nya — menutup rantai CVE npm (brace-expansion/undici/tar).
 RUN rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx
