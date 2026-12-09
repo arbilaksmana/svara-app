@@ -114,6 +114,9 @@ export function safeLoginNext(next: string | null | undefined, role: 'super_admi
     return null;
   }
   const pathOnly = url.pathname;
+  // `/creator/org` adalah permukaan daftar survei organisasi untuk org_admin. Creator anggota
+  // organisasi tetap bekerja di `/creator` personalnya, jadi next ke permukaan itu ditolak.
+  if (role === 'creator' && (pathOnly === ROUTES.creatorOrg || pathOnly.startsWith(`${ROUTES.creatorOrg}/`))) return null;
   const prefixes: readonly string[] =
     role === 'super_admin' || role === 'admin' ? ['/admin'] : role === 'org_admin' ? ['/admin/org', '/creator'] : ['/creator'];
   return prefixes.some((prefix) => pathOnly === prefix || pathOnly.startsWith(`${prefix}/`)) ? `${pathOnly}${url.search}${url.hash}` : null;
