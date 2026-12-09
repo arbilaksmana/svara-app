@@ -16,8 +16,10 @@ import {
   verifyPassword,
 } from '../security.ts';
 import { buildBootstrap } from '../bootstrap.ts';
-import { ApiError, newId, sendError } from '../http.ts';
+import { ApiError, audit, newId, sendError } from '../http.ts';
 import { validateOrganizationInvitationForUse } from '../organization-invitations.ts';
+import { ORGANIZATION_TYPE_SET } from '../organization-types.ts';
+import { noticeVersionForNewOrganization, provisionNoticesForNewOrganization } from '../notice-provisioning.ts';
 
 export const authRouter = Router();
 
@@ -99,7 +101,11 @@ function sendBetterAuthError(res: Response, error: unknown): void {
     return;
   }
   if (status >= 400 && status < 500) {
-    res.status(status).json({ error: failure.body?.message ?? failure.message ?? 'Permintaan autentikasi ditolak.', code: rawCode.toString().toLowerCase() });
+    res.status(status).json({
+      error: failure.body?.message ?? failure.message ?? 'Permintaan autentikasi ditolak.',
+      code: rawCode.toString().toLowerCase(),
+      ...(error instanceof ApiError ? { details: error.details } : {}),
+    });
     return;
   }
   sendError(res, error);
@@ -327,6 +333,104 @@ authRouter.post('/auth/change-password', requireAuth, async (req: AuthedRequest,
     });
     res.setHeader('Cache-Control', 'no-store');
     res.json({ data: { ok: true } });
+  } catch (error) {
+    sendBetterAuthError(res, error);
+  }
+});
+
+/**
+ * Registrasi admin organisasi mandiri: creator tanpa organisasi membuat organisasi baru dan
+ * menjadi org_admin dalam satu transaksi. Default profil mengikuti POST /admin/organizations;
+ * notice platform juga disalin dalam transaksi agar organisasi tidak pernah lahir tanpa notice.
+ */
+authRouter.post('/auth/organization/create', requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const account = req.account;
+    if (!account) throw new ApiError(401, 'unauthenticated', 'Sesi tidak ditemukan.');
+    if (!rateLimit({
+      key: `org-create:${clientIp(req)}:${account.id}`,
+      limit: 5,
+      windowMs: 60 * 60 * 1000,
+    })) {
+      throw new ApiError(429, 'rate_limited', 'Terlalu banyak percobaan membuat organisasi. Coba lagi beberapa menit lagi.');
+    }
+    // Konflik keanggotaan didahulukan: org_admin yang sudah berorganisasi mendapat 409,
+    // sedangkan non-creator yang memang belum berorganisasi tetap 403.
+    if (account.organization_id) {
+      throw new ApiError(409, 'already_in_organization', 'Akun ini sudah tergabung dalam organisasi.');
+    }
+    if (account.role !== 'creator') {
+      throw new ApiError(403, 'forbidden_role', 'Peran akun ini tidak memiliki akses ke tindakan tersebut.');
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const organizationType = typeof body.type === 'string' ? body.type.trim() : '';
+    const fields: Partial<Record<'name' | 'type', string>> = {};
+    if (!name) fields.name = 'Nama organisasi wajib diisi.';
+    else if (name.length > 200) fields.name = 'Nama organisasi maksimal 200 karakter.';
+    if (!organizationType) fields.type = 'Tipe organisasi wajib dipilih.';
+    else if (!ORGANIZATION_TYPE_SET.has(organizationType)) fields.type = 'Tipe organisasi tidak valid.';
+    if (fields.name || fields.type) {
+      throw new ApiError(422, 'validation_error', fields.name ?? fields.type ?? 'Isian organisasi tidak valid.', { fields });
+    }
+
+    // Sama dengan pembuatan oleh super admin: tanpa notice_profile_name, versi awal mengikuti
+    // notice platform yang berlaku. Penyalinan notice tetap di dalam transaksi pembuatan.
+    const noticeVersion = await noticeVersionForNewOrganization(null);
+    const organizationId = newId('org');
+    const createdAt = nowIso();
+    await withTx(async () => {
+      await run(
+        `INSERT INTO organizations (id, name, organization_type, policy_url, terms_url, retention_days,
+                                    data_request_contact, cross_border_transfer, notice_version, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        organizationId,
+        name,
+        organizationType,
+        '/privacy',
+        '/terms',
+        null,
+        null,
+        null,
+        noticeVersion,
+        createdAt,
+      );
+      const attached = await run(
+        "UPDATE accounts SET role = 'org_admin', organization_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND role = 'creator' AND organization_id IS NULL",
+        organizationId,
+        account.id,
+      );
+      if (attached === 0) {
+        throw new ApiError(409, 'already_in_organization', 'Akun ini sudah tergabung dalam organisasi.');
+      }
+      const notices = await provisionNoticesForNewOrganization(organizationId, noticeVersion, null);
+      // Audit memakai keanggotaan pasca-transaksi agar peristiwa ini masuk log organisasi baru;
+      // sesi request asli tidak diubah.
+      await audit({ account: { ...account, role: 'org_admin', organization_id: organizationId } }, 'Buat organisasi mandiri', organizationId, 'berhasil', {
+        organization_id: organizationId,
+        organization_type: organizationType,
+        notice_version: noticeVersion,
+        notice_source: notices.source,
+        notice_count: notices.organization_notices,
+        self_service: true,
+      });
+    });
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(201).json({
+      data: {
+        account: {
+          id: account.id,
+          email: account.email,
+          display_name: account.display_name,
+          role: 'org_admin',
+          status: account.status,
+          organization_id: organizationId,
+          invite_onboarding_dismissed_at: account.invite_onboarding_dismissed_at ?? null,
+        },
+      },
+    });
   } catch (error) {
     sendBetterAuthError(res, error);
   }
