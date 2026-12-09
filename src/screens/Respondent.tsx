@@ -1217,7 +1217,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                 />
               </div>
 
-              <div className="flex flex-col-reverse gap-2 border-t border-n200 bg-n50 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
+              <nav aria-label="Navigasi formulir" className="flex flex-col-reverse gap-2 border-t border-n200 bg-n50 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
                 <PlainLink
                   to={link(ROUTES.respondentIntro(token))}
                   className="min-h-11 justify-center gap-2 text-body-sm font-medium text-ink no-underline hover:underline sm:justify-start"
@@ -1248,7 +1248,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                     Tinjau jawaban <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
                   </ActionLink>
                 </div>
-              </div>
+              </nav>
             </section>
             <div className="flex justify-center">
               <PlainLink

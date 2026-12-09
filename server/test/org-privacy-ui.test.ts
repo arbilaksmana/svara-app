@@ -197,9 +197,11 @@ test('SSR formulir menyediakan navigasi ke pengantar tanpa mengulang tautan lega
   const html = render(createElement(FormPage, {
     token: 'pl_org', initialContext: RECEIPT_CTX, initialConsent: CONSENT,
   }), '/s/pl_org/form');
+  // navigasi utama formulir wajib berada di landmark nav berlabel (tautan keluar sengaja
+  // dipisah di bawah kartu sesuai redesign, tetapi tetap harus ada dan dapat ditab)
   const navigation = html.match(/<nav[^>]*aria-label="Navigasi formulir"[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? '';
   assert.match(navigation, /href="\/s\/pl_org"[^>]*>[\s\S]*?Kembali ke pengantar/);
-  assert.match(navigation, /href="\/"[^>]*>[\s\S]*?Tinggalkan formulir/);
+  assert.match(html, /href="\/"[^>]*>[\s\S]*?Tinggalkan formulir/);
   assert.doesNotMatch(html, /href="\/(?:privacy|terms)(?:[?"#])/);
 });
 
