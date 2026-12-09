@@ -388,6 +388,15 @@ export async function redeemOrganizationInvite(code: string): Promise<Session> {
   return session;
 }
 
+export async function createOrganizationSelfService(input: api.CreateOrganizationSelfServiceInput): Promise<Session> {
+  const result = await api.createOrganizationSelfService(input);
+  session = mapSession(result.account);
+  if (!session) throw new Error('Akun tidak dikenali.');
+  emit();
+  await refreshAfterWrite();
+  return session;
+}
+
 export async function dismissInviteOnboarding(): Promise<Session> {
   const result = await api.dismissInviteOnboarding();
   session = mapSession(result.account);
