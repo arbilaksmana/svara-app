@@ -508,6 +508,7 @@ test('UPD-CLIENT-01: survey_updated memuat konteks terbaru, menandai formulir, d
 
 test('UPD-CLIENT-02: consent_renewal_required mengarah ke pengantar tanpa membuang draf', async () => {
   const token = 'pl_renewal_flow';
+  storage.writeConsent(token, consent('c_renewal_basi'));
   sessionStorage.setItem(`svara.draft.${token}.3`, JSON.stringify({
     SK1: { optionId: 'opt_sering', text: '' },
     SR1: { optionId: null, text: 'Tetap tersimpan' },
@@ -515,10 +516,95 @@ test('UPD-CLIENT-02: consent_renewal_required mengarah ke pengantar tanpa membua
   const target = await respondent.prepareUpdatedSurveyRedirect(token, new ApiError(409, { code: 'consent_renewal_required', error: 'Persetujuan perlu diperbarui.' }));
   assert.equal(target, 'intro');
   assert.equal(storage.attemptGateNeeded(token), false, 'pengalihan otomatis ke pengantar tidak boleh berhenti di layar isian sebelumnya');
+  assert.equal(storage.readConsent(token), null, 'consent lintas versi yang ditolak tidak akan berlaku lagi dan harus dibuang');
   const resume = storage.consumeConsentRenewal(token);
   assert.equal(resume, true, 'penanda pembaruan persetujuan terbaca sekali');
   storage.writeConsent(token, consent('c_renewed'), { resume });
   assert.equal(formDraft(token), 'opt_sering|Tetap tersimpan', 'draf tetap utuh setelah persetujuan baru dicatat dan responden kembali ke formulir');
+});
+
+/** Consent + draft + kunci kirim utuh milik satu token, persis isian yang ditinggalkan sebelum bukti. */
+function staleAttempt(token: string): string {
+  storage.writeConsent(token, consent('c_basi'));
+  sessionStorage.setItem(`svara.draft.${token}.3`, JSON.stringify({
+    SK1: { optionId: 'opt_sering', text: '' },
+    SR1: { optionId: null, text: 'Jawaban yang harus bertahan' },
+  }));
+  return storage.submissionKey(token, 3, false)!;
+}
+
+test('UPD-CLIENT-04: setiap kode penolakan persetujuan membuang consent basi tanpa menyentuh draft dan kunci kirim', () => {
+  const token = 'pl_stale_consent';
+  const rejected = [
+    'consent_required', 'consent_context_mismatch', 'consent_already_used',
+    'consent_expired', 'guardian_evidence_required', 'consent_renewal_required',
+  ];
+  for (const code of rejected) {
+    const keyA = staleAttempt(token);
+    const status = code === 'consent_required' ? 403 : 409;
+    assert.equal(respondent.discardRejectedConsent(token, new ApiError(status, { code, error: 'ditolak' })), true, `${code} harus dikenali sebagai penolakan persetujuan`);
+    assert.equal(storage.readConsent(token), null, `${code}: consent basi dibuang agar pengantar tidak lagi jalan pintas ke formulir`);
+    assert.equal(formDraft(token), 'opt_sering|Jawaban yang harus bertahan', `${code}: draft jawaban tidak ikut dibuang`);
+    assert.equal(storage.submissionKey(token, 3, true), keyA, `${code}: kunci kirim tetap sama agar retry identik tidak membuat respons kedua`);
+    assert.equal(storage.hasUnsentAttempt(token), true, `${code}: isian masih terdeteksi sehingga pengantar menawarkan lanjutan`);
+    storage.discardAttempt(token);
+  }
+});
+
+test('UPD-CLIENT-05: galat sementara dan survey_updated tidak membuang consent yang masih berlaku', () => {
+  const token = 'pl_valid_consent';
+  for (const error of [
+    new ApiError(500, { code: 'server_error', error: 'gangguan' }),
+    new ApiError(0, { code: 'network', error: 'fetch failed' }),
+    new ApiError(429, { code: 'rate_limited', error: 'terlalu banyak' }),
+    new ApiError(409, { code: 'survey_updated', error: 'Survei baru saja diperbarui.' }),
+    new Error('gangguan non-API'),
+  ]) {
+    staleAttempt(token);
+    assert.equal(respondent.discardRejectedConsent(token, error), false, `${error.message} bukan penolakan persetujuan`);
+    assert.equal(storage.readConsent(token)?.consent_id, 'c_basi', 'consent tidak boleh dibuang untuk galat yang masih bisa berhasil saat dicoba ulang');
+    storage.discardAttempt(token);
+  }
+});
+
+test('UPD-CLIENT-06: setelah consent basi dibuang, pengantar menampilkan ulang persetujuan dan draft bertahan sampai persetujuan baru', () => {
+  const token = 'pl_stale_flow';
+  const keyA = staleAttempt(token);
+
+  // Sebelum penolakan: consent ada sehingga "Lanjutkan isian sebelumnya" berjalan pintas langsung ke formulir.
+  assert.notEqual(storage.readConsent(token), null, 'kondisi awal loop: consent lokal dianggap sah oleh pengantar');
+
+  // Server menolak consent saat formulir dimuat (mis. kedaluwarsa 24 jam) — muatan ulang menandai consent basi.
+  assert.equal(respondent.discardRejectedConsent(token, new ApiError(409, { code: 'consent_expired', error: 'Persetujuan kedaluwarsa.' })), true);
+
+  // Kembali ke pengantar: isian tetap digerbangi, tetapi tanpa consent tidak ada lagi jalan pintas ke formulir —
+  // kondisi persis yang dibaca handler "Lanjutkan isian sebelumnya" sebelum memutuskan arah.
+  assert.equal(storage.hasUnsentAttempt(token), true, 'draft yang bertahan membuat pengantar tetap menawarkan pilihan');
+  assert.equal(storage.readConsent(token), null, 'tanpa consent, pilihan lanjutkan jatuh ke persetujuan ulang, bukan ke formulir yang menolaknya lagi');
+
+  const gated = render(createElement(respondent.IntroView, { token, ctx: PUBLIC_CTX, attempt: 'unsent', onChoose: () => {}, reload: () => {} }), `/s/${token}`);
+  assert.match(gated, /<button[^>]*>Lanjutkan isian sebelumnya<\/button>/, 'kartu pilihan tetap tampil karena draft masih ada');
+  assert.doesNotMatch(gated, /id="consent-utama"/, 'persetujuan belum tampil sebelum responden memilih');
+
+  // Setelah memilih lanjutkan, pengantar menampilkan persetujuan sungguhan (bukan jalan pintas).
+  const consentUi = render(createElement(respondent.IntroView, { token, ctx: PUBLIC_CTX, attempt: 'resumed', onChoose: () => {}, reload: () => {} }), `/s/${token}`);
+  assert.match(consentUi, /<input[^>]*id="consent-utama"/, 'persetujuan ulang tampil kembali di pengantar');
+
+  // Persetujuan baru dicatat sebagai kelanjutan isian: draft dan kunci kirim tetap utuh.
+  storage.writeConsent(token, consent('c_baru'), { resume: true });
+  assert.equal(formDraft(token), 'opt_sering|Jawaban yang harus bertahan', 'draft jawaban selamat dari pembaruan persetujuan');
+  assert.equal(storage.submissionKey(token, 3, true), keyA, 'kunci kirim lama tetap dipakai sehingga retry tidak menduplikat respons');
+});
+
+test('UPD-CLIENT-07: consent tanpa jawaban yang ditolak membuat pengantar langsung menampilkan persetujuan', () => {
+  const token = 'pl_consent_only';
+  storage.writeConsent(token, consent('c_tanpa_draft'));
+  assert.equal(respondent.discardRejectedConsent(token, new ApiError(409, { code: 'guardian_evidence_required', error: 'bukti wajib' })), true);
+  assert.equal(storage.hasUnsentAttempt(token), false, 'tanpa draft maupun kunci, tidak ada isian untuk digerbangi');
+
+  const html = render(createElement(respondent.IntroView, { token, ctx: PUBLIC_CTX, attempt: 'none', onChoose: () => {}, reload: () => {} }), `/s/${token}`);
+  assert.match(html, /<input[^>]*id="consent-utama"/, 'pengantar langsung menampilkan persetujuan');
+  assert.doesNotMatch(html, /Lanjutkan isian sebelumnya/, 'tidak ada kartu pilihan karena memang tidak ada isian tersimpan');
 });
 
 test('UPD-CLIENT-03: survey_updated dari tinjau langsung ke formulir, jawaban terpetakan, dan penanda selektif', async (t) => {

@@ -47,6 +47,7 @@ import {
   discardAttempt,
   hasDraft,
   hasUnsentAttempt,
+  invalidateConsent,
   markConsentRenewal,
   markFlowEntry,
   markSurveyUpdated,
@@ -122,6 +123,9 @@ function usePublicPage(token: string, view: 'intro' | 'form' | 'review' = 'intro
       })
       .catch((error: unknown) => {
         if (!cancelled) {
+          // Penolakan persetujuan bersifat final untuk consent yang dikirim: buang consent basinya
+          // (draft tetap utuh) agar pengantar tidak lagi meneruskan responden ke formulir yang menolaknya.
+          if (view !== 'intro') discardRejectedConsent(token, error);
           setCtx(null);
           setLoadError(error instanceof Error ? error : new Error('Tautan tidak dapat dimuat.'));
         }
@@ -199,6 +203,7 @@ const BLOCKED_CODES: Record<string, LoadFailure['blockedState']> = {
 
 const CONSENT_CODES = new Set([
   'consent_required', 'consent_context_mismatch', 'consent_already_used', 'consent_expired', 'guardian_evidence_required',
+  'consent_renewal_required',
 ]);
 
 export function isSurveyUpdatedError(error: unknown): boolean {
@@ -207,6 +212,21 @@ export function isSurveyUpdatedError(error: unknown): boolean {
 
 export function isConsentRenewalError(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.code === 'consent_renewal_required';
+}
+
+/**
+ * Penolakan persetujuan oleh server bersifat final untuk consent lokal ini: consent yang sama tidak akan
+ * pernah diterima lagi, jadi consent basi dibuang — draft jawaban dan kunci kirim tidak ikut dihapus.
+ * Tanpa ini pengantar menganggap consent lokal masih sah dan meneruskan responden langsung ke formulir,
+ * yang menolaknya lagi, sehingga responden terjebak bolak-balik kecuali membuang seluruh isiannya.
+ * Untuk pembaruan pemberitahuan penanda pembaruan ikut dipasang agar persetujuan ulang mempertahankan draft.
+ * Mengembalikan true bila galatnya memang penolakan persetujuan; galat lain (jaringan, survey_updated) tidak menyentuh consent.
+ */
+export function discardRejectedConsent(token: string, error: unknown): boolean {
+  if (!(error instanceof ApiError) || !CONSENT_CODES.has(error.code)) return false;
+  invalidateConsent(token);
+  if (isConsentRenewalError(error)) markConsentRenewal(token);
+  return true;
 }
 
 function apiCodeList(error: ApiError, key: string): string[] {
@@ -230,7 +250,9 @@ export async function prepareUpdatedSurveyRedirect(token: string, error: unknown
     return 'form';
   }
   if (isConsentRenewalError(error)) {
-    markConsentRenewal(token);
+    // Consent lintas versi yang ditolak tidak akan pernah berlaku lagi: buang consent basinya
+    // (bukan draftnya) dan pasang penanda agar persetujuan ulang di pengantar mempertahankan isian.
+    discardRejectedConsent(token, error);
     markFlowEntry(token);
     return 'intro';
   }
@@ -1360,6 +1382,9 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
         router.push(link(ROUTES.respondentReceipt(token)));
       })
       .catch((error: unknown) => {
+        // Penolakan persetujuan saat kirim sama finalnya dengan saat memuat: consent basi dibuang di sini
+        // juga agar pengantar langsung menampilkan persetujuan, bukan meneruskan ke formulir yang menolaknya.
+        discardRejectedConsent(token, error);
         void prepareUpdatedSurveyRedirect(token, error).then((target) => {
           if (target === 'form') router.push(ROUTES.respondentForm(token));
           if (target === 'intro') router.push(ROUTES.respondentIntro(token));
