@@ -97,6 +97,24 @@ export function homeForRole(role: HomeRole | null | undefined): string {
   return ROUTES.creator;
 }
 
+export type OnboardingSearchParams = Record<string, string | string[] | undefined>;
+
+/** Rekonstruksi path `/onboarding` beserta query-nya dari searchParams Next.js. */
+export function onboardingPathWithSearch(searchParams: OnboardingSearchParams): string {
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(searchParams)) {
+    if (typeof value === 'string') query.append(key, value);
+    else if (Array.isArray(value)) for (const item of value) query.append(key, item);
+  }
+  const serialized = query.toString();
+  return serialized ? `${ROUTES.onboarding}?${serialized}` : ROUTES.onboarding;
+}
+
+/** Redirect tamu dari `/onboarding` ke login tanpa membuang nested `next` dan query lain. */
+export function loginRedirectForOnboarding(searchParams: OnboardingSearchParams): string {
+  return `${ROUTES.login}?next=${encodeURIComponent(onboardingPathWithSearch(searchParams))}`;
+}
+
 /**
  * Tujuan `next` sesudah login. Hanya path relatif satu garis miring (menolak "//host", skema,
  * dan backslash) dengan panjang wajar, dan harus berada di area kerja peran akun yang masuk;
@@ -131,12 +149,29 @@ export interface PostLoginAccount {
 }
 
 /**
+ * Buka satu lapisan `/onboarding?next=...` yang memang dibuat alur login onboarding.
+ * Nested next tetap divalidasi penuh lewat safeLoginNext; `/onboarding` polos atau nested
+ * berlapis/open redirect tidak menghasilkan apa pun sehingga pemanggil jatuh ke rumah peran.
+ */
+function safeNextInsideOnboarding(next: string | null | undefined, role: HomeRole): string | null {
+  if (!next || next.length > 200 || !next.startsWith('/') || next.startsWith('//') || next.includes('\\')) return null;
+  let url: URL;
+  try {
+    url = new URL(next, 'https://svara.invalid');
+  } catch {
+    return null;
+  }
+  if (url.pathname !== ROUTES.onboarding) return null;
+  return safeLoginNext(url.searchParams.get('next'), role);
+}
+
+/**
  * Tujuan sesudah masuk untuk semua jalur autentikasi (email maupun Google).
  * Creator tanpa organisasi yang belum melewati onboarding diarahkan ke `/onboarding`
  * sambil membawa `?next=` yang sah; peran lain langsung ke tujuan kerjanya.
  */
 export function postLoginDestination(account: PostLoginAccount, next?: string | null): string {
-  const safeNext = safeLoginNext(next, account.role);
+  const safeNext = safeLoginNext(next, account.role) ?? safeNextInsideOnboarding(next, account.role);
   const organizationId = account.organizationId ?? account.organization_id ?? null;
   const dismissedAt = account.inviteOnboardingDismissedAt ?? account.invite_onboarding_dismissed_at ?? null;
   if (account.role === 'creator' && !organizationId && !dismissedAt) {
