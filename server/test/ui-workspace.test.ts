@@ -1148,6 +1148,14 @@ test('AUDIT-M3-01: sanitasi tujuan next sesudah login mencegah open redirect', (
   assert.equal(safeLoginNext('/creatorpalsu', 'creator'), null, 'awalan tanpa batas segmen');
   // Panjang berlebih ditolak.
   assert.equal(safeLoginNext('/creator/' + 'x'.repeat(300), 'creator'), null, 'panjang berlebih');
+  // Traversal segmen titik tidak boleh kabur dari area peran walau prefix mentah cocok.
+  assert.equal(safeLoginNext('/creator/../admin/accounts', 'creator'), null, 'traversal ke admin');
+  assert.equal(safeLoginNext('/creator/../api/auth/verify-email?token=x', 'creator'), null, 'traversal ke /api');
+  assert.equal(safeLoginNext('/creator/%2e%2e/admin', 'creator'), null, 'traversal terenkode');
+  assert.equal(safeLoginNext('/creator/%2E%2E/admin', 'creator'), null, 'traversal terenkode kapital');
+  assert.equal(safeLoginNext('/creator/x/../../admin', 'creator'), null, 'traversal dua segmen');
+  // Traversal yang tetap di dalam area peran dinormalkan ke bentuk kanonik.
+  assert.equal(safeLoginNext('/creator/x/../surveys/s_demo1/edit', 'creator'), '/creator/surveys/s_demo1/edit', 'traversal dalam area dinormalkan');
 });
 
 test('AUDIT-M3-02: pratinjau memuat pengantar responden dan keterangan bukti wajib unggah', async (t) => {

@@ -265,6 +265,14 @@ test('race sekali-pakai: dua redeem paralel kode sama menghasilkan tepat satu be
   assert.equal(members.length, 1, 'tepat satu akun yang tergabung ke organisasi');
   const invite = await get<{ used_by: string | null }>('SELECT used_by FROM organization_invitations WHERE id = ?', 'oi_race');
   assert.equal(invite?.used_by, members[0]?.id);
+
+  const loserId = members[0]?.id === 'u_race_a' ? 'u_race_b' : 'u_race_a';
+  const loserAudits = await all<{ outcome: string }>(
+    "SELECT outcome FROM audit_logs WHERE action = 'Gabung organisasi via undangan' AND actor = ?",
+    loserId,
+  );
+  assert.equal(loserAudits.length, 1, 'pihak yang kalah race tetap wajib punya jejak audit kegagalan');
+  assert.equal(loserAudits[0]?.outcome, 'gagal');
 });
 
 test('rate limit redeem menolak 429 setelah melewati ambang per akun+IP', async () => {
@@ -294,6 +302,13 @@ test('dismiss bersifat idempoten dan invite_onboarding_dismissed_at terbawa di l
   assert.equal(second.status, 200, second.text);
   const secondTimestamp = (second.json as { data?: { account?: { invite_onboarding_dismissed_at?: string | null } } }).data?.account?.invite_onboarding_dismissed_at;
   assert.equal(secondTimestamp, firstTimestamp, 'dismiss kedua harus idempoten dan mempertahankan stempel waktu pertama');
+
+  const dismissAudits = await all<{ outcome: string }>(
+    "SELECT outcome FROM audit_logs WHERE action = 'Lewati onboarding organisasi' AND actor = ?",
+    'u_dismiss',
+  );
+  assert.equal(dismissAudits.length, 1, 'dismiss pertama wajib teraudit; panggilan idempoten tidak menambah baris');
+  assert.equal(dismissAudits[0]?.outcome, 'berhasil');
 
   const meAfter = await request('/api/v1/auth/me', { cookie });
   assert.equal(meAfter.status, 200);
