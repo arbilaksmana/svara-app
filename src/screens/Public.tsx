@@ -15,7 +15,6 @@ import {
   Field,
   PasswordInput,
   PlainLink,
-  SectionTitle,
   TextArea,
   TextInput,
 } from '../components/ui';
@@ -521,7 +520,7 @@ function DataRequestForm({ fixedOrgId, fixedOrgName }: { fixedOrgId?: string | n
 
   return (
     <form
-      className="mt-4 flex flex-col gap-3 border-t border-n200 pt-4"
+      className="mt-5 flex flex-col gap-4 border-t border-n200 pt-5"
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
@@ -618,7 +617,7 @@ function DataRequestTracker() {
 
   return (
     <form
-      className="mt-4 flex flex-col gap-3 border-t border-n200 pt-4"
+      className="mt-5 flex flex-col gap-4 border-t border-n200 pt-5"
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
@@ -663,6 +662,91 @@ function DataRequestTracker() {
       </div>
       <Button type="submit" variant="secondary" block loading={busy} disabled={busy}>Lacak status</Button>
     </form>
+  );
+}
+
+type LegalSectionText = { title: string; body: string };
+type LegalTocEntry = { id: string; label: string };
+
+/** Anchor stabil untuk section legal; judul tetap menjadi sumber tunggal agar teks hukum tidak digandakan. */
+export function legalAnchorId(which: 'privacy' | 'terms', title: string): string {
+  const slug = title
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `${which}-${slug || 'bagian'}`;
+}
+
+/** Presentasi daftar isi dipisah agar status aria-current dapat diuji secara deterministik. */
+export function LegalTocNav({
+  entries,
+  activeId,
+  ariaLabel,
+}: {
+  entries: LegalTocEntry[];
+  activeId: string | null;
+  ariaLabel: string;
+}) {
+  return (
+    <nav
+      aria-label={ariaLabel}
+      className="hidden @4xl/legal:block @4xl/legal:sticky @4xl/legal:top-28 @4xl/legal:self-start"
+    >
+      <p className="font-mono text-caption font-semibold tracking-mono text-ink-muted">ISI DOKUMEN</p>
+      <ul className="mt-3 grid gap-0.5 border-s border-n200">
+        {entries.map((entry) => (
+          <li key={entry.id}>
+            <a
+              href={`#${entry.id}`}
+              aria-current={activeId === entry.id ? 'location' : undefined}
+              className={
+                '-ms-px flex min-h-10 items-center border-s-2 py-1 ps-4 text-body-sm no-underline transition-colors duration-150 ' +
+                (activeId === entry.id ? 'border-action font-semibold text-ink' : 'border-transparent text-ink-muted hover:text-ink')
+              }
+            >
+              {entry.label}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+/* Scroll-spy mengikuti pola IntegrationDocs: section terakhir yang melintasi 30% viewport menjadi lokasi aktif. */
+function LegalToc({ entries, ariaLabel }: { entries: LegalTocEntry[]; ariaLabel: string }) {
+  const [active, setActive] = useState<string | null>(null);
+  useEffect(() => {
+    const ids = new Set(entries.map((entry) => entry.id));
+    const update = () => {
+      const line = window.innerHeight * 0.3;
+      let found: string | null = null;
+      document.querySelectorAll<HTMLElement>('[data-legal-section]').forEach((element) => {
+        const id = element.dataset.legalSection ?? null;
+        if (id && ids.has(id) && element.getBoundingClientRect().top <= line) found = id;
+      });
+      setActive(found);
+    };
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    return () => {
+      window.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [entries]);
+  return <LegalTocNav entries={entries} activeId={active} ariaLabel={ariaLabel} />;
+}
+
+function LegalDocumentSection({ which, section }: { which: 'privacy' | 'terms'; section: LegalSectionText }) {
+  const id = legalAnchorId(which, section.title);
+  return (
+    <section data-legal-section={id} aria-labelledby={id} className="border-t border-n200 pt-10">
+      <h2 id={id} className="scroll-mt-28 wrap-break-word text-h2 font-semibold tracking-tight text-ink">{section.title}</h2>
+      <p className="mt-4 max-w-[68ch] text-pretty text-body text-ink-muted">{section.body}</p>
+    </section>
   );
 }
 
@@ -720,66 +804,84 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
   const orgPrivacyActive = orgPrivacy?.type === 'text' || orgPrivacy?.type === 'file';
   const orgContextPending = Boolean(orgId && !orgPrivacyResolved);
   const fixedOrgId = orgId && orgPrivacyActive && orgPrivacyResolved ? orgId : null;
+  const tocEntries: LegalTocEntry[] = orgPrivacyActive
+    ? [{ id: 'legal-org-document', label: 'Dokumen organisasi' }]
+    : sections.map((section) => ({ id: legalAnchorId(which, section.title), label: section.title }));
 
   return (
-    <Shell kind={isCreator ? 'creator' : 'public'} title={title} subtitle={subtitle}>
-      <div>
+    <Shell kind={isCreator ? 'creator' : 'public'} title={title} hideHeading>
+      <div className="flex flex-col gap-10 pb-16 lg:gap-14">
+        <header className="flex flex-col items-start gap-4">
+          <p className="rounded-full bg-action-soft px-3 py-1 text-caption font-semibold text-action">Dokumen hukum</p>
+          <h1 className="wrap-break-word text-balance text-[clamp(1.85rem,3.8vw,3rem)] font-bold leading-[1.08] tracking-[-0.03em] text-ink">
+            {title}
+          </h1>
+          <p className="max-w-[70ch] text-pretty text-body text-ink-muted">{subtitle}</p>
+        </header>
+
         <StateView routeId={routeId} state={state}>
-          <div className="grid gap-6 lg:grid-cols-[1fr_260px]">
-            <div className="flex flex-col gap-6">
-              {orgPrivacy?.type === 'text' ? (
-                <section aria-labelledby="legal-org-document">
-                  <h2 id="legal-org-document" className="text-h3 font-bold text-ink">Kebijakan privasi {orgPrivacy.organization_name}</h2>
-                  <p className="mt-1 text-caption text-ink-muted">Versi {orgPrivacy.version} · diperbarui {orgPrivacy.updated_at ? new Date(orgPrivacy.updated_at).toLocaleString('id-ID') : '—'}</p>
-                  <p className="mt-3 max-w-[70ch] whitespace-pre-wrap text-body text-ink-muted">{orgPrivacy.text}</p>
-                </section>
-              ) : orgPrivacy?.type === 'file' ? (
-                <section aria-labelledby="legal-org-document">
-                  <h2 id="legal-org-document" className="text-h3 font-bold text-ink">Kebijakan privasi {orgPrivacy.organization_name}</h2>
-                  <p className="mt-2 max-w-[70ch] text-body text-ink-muted">
-                    Organisasi ini menerbitkan kebijakan privasi sebagai PDF versi {orgPrivacy.version}. Dokumen dibuka di tab baru karena kebijakan keamanan situs tidak mengizinkan penyematan bingkai.
-                  </p>
-                  <a className="mt-3 inline-flex min-h-[44px] items-center font-medium text-primary underline underline-offset-4" href={publicOrgPrivacyFileUrl(orgPrivacy.organization_id)} target="_blank" rel="noreferrer">
-                    Buka PDF kebijakan privasi
-                  </a>
-                  {orgPrivacy.file_available === false && <p className="mt-2 text-body-sm text-danger">Berkas tidak ditemukan di penyimpanan; hubungi kanal kontak organisasi.</p>}
-                </section>
-              ) : (
-                sections.map((section) => (
-                  <section key={section.title} aria-labelledby={`legal-${section.title.replace(/\s/g, '-')}`}>
-                    <h2 id={`legal-${section.title.replace(/\s/g, '-')}`} className="text-h3 font-bold text-ink">{section.title}</h2>
-                    <p className="mt-2 max-w-[70ch] text-body text-ink-muted">{section.body}</p>
-                  </section>
-                ))
-              )}
-            </div>
-            <Card className="h-fit">
-              <SectionTitle>Kanal permintaan data</SectionTitle>
-              <p className="mt-2 text-body-sm text-ink-muted">
-                Akses, koreksi, penarikan persetujuan, dan penghapusan melalui kanal pengendali berikut. Verifikasi pemohon dicatat; log tidak memuat jawaban atau token.
-              </p>
-              <p className="mt-2 text-body-sm font-bold text-ink">
-                <ContactChannel
-                  contact={contact ?? null}
-                  empty={contact === undefined ? 'Memuat kanal kontak…' : 'Kanal kontak pengendali belum ditetapkan.'}
-                />
-              </p>
-              <p className="mt-1 text-caption text-ink-muted">
-                Kanal organisasi yang menerbitkan survei Anda tercatat pada pemberitahuan sebelum item pertama dan dapat dibuka dari tautan survei.
-              </p>
-              {isPrivacy && (
-                <>
-                  {orgContextPending ? (
-                    <p className="text-body-sm text-ink-muted" role="status" aria-live="polite">
-                      Memeriksa konteks organisasi…
-                    </p>
+          <div className="@container/legal">
+            <div className="grid gap-10 @4xl/legal:grid-cols-[160px_minmax(0,1fr)] @4xl/legal:gap-4 @6xl/legal:grid-cols-[200px_minmax(0,1fr)] @6xl/legal:gap-6">
+              <LegalToc entries={tocEntries} ariaLabel={`Daftar isi ${title}`} />
+              <div className="grid min-w-0 gap-10 @4xl/legal:grid-cols-[minmax(0,1fr)_220px] @4xl/legal:gap-4 @6xl/legal:grid-cols-[minmax(0,1fr)_260px] @6xl/legal:gap-6">
+                <div className="flex min-w-0 max-w-[760px] flex-col gap-12">
+                  {orgPrivacy?.type === 'text' ? (
+                    <section data-legal-section="legal-org-document" aria-labelledby="legal-org-document" className="border-t border-n200 pt-10">
+                      <h2 id="legal-org-document" className="scroll-mt-28 wrap-break-word text-h2 font-semibold tracking-tight text-ink">Kebijakan privasi {orgPrivacy.organization_name}</h2>
+                      <p className="mt-3 text-caption text-ink-muted">Versi {orgPrivacy.version} · diperbarui {orgPrivacy.updated_at ? new Date(orgPrivacy.updated_at).toLocaleString('id-ID') : '—'}</p>
+                      <p className="mt-5 max-w-[68ch] whitespace-pre-wrap text-pretty text-body text-ink-muted">{orgPrivacy.text}</p>
+                    </section>
+                  ) : orgPrivacy?.type === 'file' ? (
+                    <section data-legal-section="legal-org-document" aria-labelledby="legal-org-document" className="border-t border-n200 pt-10">
+                      <h2 id="legal-org-document" className="scroll-mt-28 wrap-break-word text-h2 font-semibold tracking-tight text-ink">Kebijakan privasi {orgPrivacy.organization_name}</h2>
+                      <p className="mt-4 max-w-[68ch] text-pretty text-body text-ink-muted">
+                        Organisasi ini menerbitkan kebijakan privasi sebagai PDF versi {orgPrivacy.version}. Dokumen dibuka di tab baru karena kebijakan keamanan situs tidak mengizinkan penyematan bingkai.
+                      </p>
+                      <a className="mt-4 inline-flex min-h-[44px] items-center font-medium text-action underline underline-offset-4" href={publicOrgPrivacyFileUrl(orgPrivacy.organization_id)} target="_blank" rel="noreferrer">
+                        Buka PDF kebijakan privasi
+                      </a>
+                      {orgPrivacy.file_available === false && <p className="mt-2 text-body-sm text-danger">Berkas tidak ditemukan di penyimpanan; hubungi kanal kontak organisasi.</p>}
+                    </section>
                   ) : (
-                    <DataRequestForm fixedOrgId={fixedOrgId} fixedOrgName={fixedOrgId ? orgPrivacy?.organization_name : undefined} />
+                    sections.map((section) => (
+                      <LegalDocumentSection key={section.title} which={which} section={section} />
+                    ))
                   )}
-                  <DataRequestTracker />
-                </>
-              )}
-            </Card>
+                </div>
+
+                {/* Kartu tetap dalam alur, tidak sticky: gabungan formulir dan pelacak dapat lebih tinggi dari viewport;
+                    sticky akan memotong aksi saat zoom. Pola sticky IntegrationDocs diterapkan pada TOC. */}
+                <aside id="kanal-permintaan-data" aria-labelledby="legal-data-request" className="min-w-0 self-start">
+                  <Card className="h-fit scroll-mt-28">
+                    <h2 id="legal-data-request" className="text-h3 font-bold text-ink">Kanal permintaan data</h2>
+                    <p className="mt-3 text-body-sm text-ink-muted">
+                      Akses, koreksi, penarikan persetujuan, dan penghapusan melalui kanal pengendali berikut. Verifikasi pemohon dicatat; log tidak memuat jawaban atau token.
+                    </p>
+                    <p className="mt-3 text-body-sm font-bold text-ink">
+                      <ContactChannel
+                        contact={contact ?? null}
+                        empty={contact === undefined ? 'Memuat kanal kontak…' : 'Kanal kontak pengendali belum ditetapkan.'}
+                      />
+                    </p>
+                    <p className="mt-2 text-caption text-ink-muted">
+                      Kanal organisasi yang menerbitkan survei Anda tercatat pada pemberitahuan sebelum item pertama dan dapat dibuka dari tautan survei.
+                    </p>
+                    {isPrivacy && (
+                      <>
+                        {orgContextPending ? (
+                          <p className="mt-5 text-body-sm text-ink-muted" role="status" aria-live="polite">
+                            Memeriksa konteks organisasi…
+                          </p>
+                        ) : (
+                          <DataRequestForm fixedOrgId={fixedOrgId} fixedOrgName={fixedOrgId ? orgPrivacy?.organization_name : undefined} />
+                        )}
+                        <DataRequestTracker />
+                      </>
+                    )}
+                  </Card>
+                </aside>
+              </div>
+            </div>
           </div>
         </StateView>
       </div>
