@@ -60,14 +60,20 @@ function textById(html: string, id: string): string {
   return match[2]!.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-/** Kontrol harus ditandai tidak valid dan galatnya dibaca lewat aria-describedby, bukan lewat alert tersendiri. */
-function assertLinkedError(html: string, id: string, message: string) {
+/** Kontrol harus ditandai tidak valid dan galatnya dibaca lewat aria-describedby. Galat menjadi alert hanya
+ *  bila formulirnya tidak memakai ringkasan galat — itulah kontrak announceError pada Field (ui.tsx). */
+function assertLinkedError(html: string, id: string, message: string, { expectAlert = false }: { expectAlert?: boolean } = {}) {
   const control = tagById(html, id);
   assert.equal(attr(control, 'aria-invalid'), 'true', `#${id} harus aria-invalid="true": ${control}`);
   const described = (attr(control, 'aria-describedby') ?? '').split(/\s+/).filter(Boolean);
   const errorId = described.find((ref) => textById(html, ref).includes(message));
   assert.ok(errorId, `aria-describedby #${id} harus menunjuk teks galat "${message}": ${control}`);
-  assert.notEqual(attr(tagById(html, errorId), 'role'), 'alert', `Galat #${errorId} tidak boleh menjadi alert tersendiri`);
+  const errorRole = attr(tagById(html, errorId), 'role');
+  if (expectAlert) {
+    assert.equal(errorRole, 'alert', `Galat #${errorId} harus diumumkan sebagai alert karena formulirnya tidak memakai ringkasan galat`);
+  } else {
+    assert.notEqual(errorRole, 'alert', `Galat #${errorId} tidak boleh menjadi alert tersendiri`);
+  }
 }
 
 const REGISTER_ERRORS = [
@@ -93,16 +99,21 @@ test('UIX-23: empat galat registrasi tampil dalam satu ringkasan yang dapat difo
 type QuestionProps = Parameters<typeof respondent.QuestionField>[0];
 const noop = () => {};
 
-function renderQuestion(question: Partial<QuestionProps['q']>, highlightEmpty = false): string {
+function renderQuestion(question: Partial<QuestionProps['q']>, highlightEmpty = false, options: QuestionProps['options'] = []): string {
   assert.equal(typeof respondent.QuestionField, 'function', 'QuestionField harus diekspor agar bisa dirender terpisah');
   const q: QuestionProps['q'] = {
     id: 'q_t1', code: 'T01', order: 1, type: 'short_text', required: true, section: 'Umum',
     label: 'Saran untuk perpustakaan', hint: null, group_code: null, dimension_code: null, option_ids: [], ...question,
   };
   return render(createElement(respondent.QuestionField, {
-    q, token: 'tok_a', value: { optionId: null, text: '' }, setOption: noop, setText: noop, highlightEmpty, options: [],
+    q, token: 'tok_a', value: { optionId: null, text: '' }, setOption: noop, setText: noop, highlightEmpty, options,
   }), '/s/tok_a/form');
 }
+
+const CHOICE_OPTIONS: QuestionProps['options'] = [
+  { id: 'opt_t1a', value: 1, label: 'Pilihan pertama' },
+  { id: 'opt_t1b', value: 2, label: 'Pilihan kedua' },
+];
 
 const textarea = (html: string) => /<textarea\b[^>]*>/.exec(html)?.[0] ?? '';
 const isRequired = (tag: string) => attr(tag, 'aria-required') === 'true' || /\srequired(?:=""|\s|>)/.test(tag);
@@ -122,11 +133,32 @@ test('UIX-21: isian singkat wajib berlabel wajib dan kontrolnya membawa status w
   assert.ok(!isRequired(textarea(optional)), 'Isian opsional tidak boleh ditandai wajib');
 });
 
-test('UIX-21: galat isian singkat wajib terhubung ke textarea', () => {
+test('UIX-21: galat isian singkat wajib terhubung ke textarea dan diumumkan sebagai alert', () => {
   const html = renderQuestion({ required: true }, true);
   const id = attr(textarea(html), 'id');
   assert.ok(id, 'Textarea harus punya id');
-  assertLinkedError(html, id, 'Item wajib ini belum diisi.');
+  // Formulir responden tidak lagi memakai ringkasan galat (dihapus bersama fokus otomatis ke pertanyaan
+  // pertama), jadi kontrak Field mengembalikan pengumuman alert; asosiasi aria-describedby tetap wajib.
+  assertLinkedError(html, id, 'Item wajib ini belum diisi.', { expectAlert: true });
+});
+
+test('UIX-21: galat pilihan ganda dan skala terhubung ke tiap radio lewat aria-describedby', () => {
+  for (const type of ['single_choice', 'likert'] as const) {
+    const html = renderQuestion({ type, required: true }, true, CHOICE_OPTIONS);
+    const errorId = 'err-q_t1';
+    assert.match(html, new RegExp(`id="${errorId}"[^>]*>Pilih satu jawaban untuk pertanyaan ini`), `teks galat ${type} harus dirender`);
+    const radios = [...html.matchAll(/<input\b[^>]*type="radio"[^>]*>/g)].map(([tag]) => tag);
+    assert.ok(radios.length > 0, `${type} harus merender input radio`);
+    for (const radio of radios) {
+      const described = (attr(radio, 'aria-describedby') ?? '').split(/\s+/).filter(Boolean);
+      assert.ok(described.includes(errorId), `radio ${type} harus membawa aria-describedby ke ${errorId}: ${radio}`);
+      assert.equal(attr(radio, 'aria-invalid'), 'true', `radio ${type} harus aria-invalid saat galat tampil: ${radio}`);
+    }
+    const clean = renderQuestion({ type, required: true }, false, CHOICE_OPTIONS);
+    for (const radio of [...clean.matchAll(/<input\b[^>]*type="radio"[^>]*>/g)].map(([tag]) => tag)) {
+      assert.equal(attr(radio, 'aria-describedby'), undefined, `tanpa galat radio ${type} tidak membawa aria-describedby: ${radio}`);
+    }
+  }
 });
 
 test('SUSUN-RESP-01: petunjuk item tampil untuk semua tipe pertanyaan dan kode tidak dirender', () => {

@@ -47,6 +47,7 @@ import {
   discardAttempt,
   hasDraft,
   hasUnsentAttempt,
+  invalidateConsent,
   markConsentRenewal,
   markFlowEntry,
   markSurveyUpdated,
@@ -122,6 +123,9 @@ function usePublicPage(token: string, view: 'intro' | 'form' | 'review' = 'intro
       })
       .catch((error: unknown) => {
         if (!cancelled) {
+          // Penolakan persetujuan bersifat final untuk consent yang dikirim: buang consent basinya
+          // (draft tetap utuh) agar pengantar tidak lagi meneruskan responden ke formulir yang menolaknya.
+          if (view !== 'intro') discardRejectedConsent(token, error);
           setCtx(null);
           setLoadError(error instanceof Error ? error : new Error('Tautan tidak dapat dimuat.'));
         }
@@ -199,6 +203,7 @@ const BLOCKED_CODES: Record<string, LoadFailure['blockedState']> = {
 
 const CONSENT_CODES = new Set([
   'consent_required', 'consent_context_mismatch', 'consent_already_used', 'consent_expired', 'guardian_evidence_required',
+  'consent_renewal_required',
 ]);
 
 export function isSurveyUpdatedError(error: unknown): boolean {
@@ -207,6 +212,21 @@ export function isSurveyUpdatedError(error: unknown): boolean {
 
 export function isConsentRenewalError(error: unknown): boolean {
   return error instanceof ApiError && error.status === 409 && error.code === 'consent_renewal_required';
+}
+
+/**
+ * Penolakan persetujuan oleh server bersifat final untuk consent lokal ini: consent yang sama tidak akan
+ * pernah diterima lagi, jadi consent basi dibuang — draft jawaban dan kunci kirim tidak ikut dihapus.
+ * Tanpa ini pengantar menganggap consent lokal masih sah dan meneruskan responden langsung ke formulir,
+ * yang menolaknya lagi, sehingga responden terjebak bolak-balik kecuali membuang seluruh isiannya.
+ * Untuk pembaruan pemberitahuan penanda pembaruan ikut dipasang agar persetujuan ulang mempertahankan draft.
+ * Mengembalikan true bila galatnya memang penolakan persetujuan; galat lain (jaringan, survey_updated) tidak menyentuh consent.
+ */
+export function discardRejectedConsent(token: string, error: unknown): boolean {
+  if (!(error instanceof ApiError) || !CONSENT_CODES.has(error.code)) return false;
+  invalidateConsent(token);
+  if (isConsentRenewalError(error)) markConsentRenewal(token);
+  return true;
 }
 
 function apiCodeList(error: ApiError, key: string): string[] {
@@ -230,7 +250,9 @@ export async function prepareUpdatedSurveyRedirect(token: string, error: unknown
     return 'form';
   }
   if (isConsentRenewalError(error)) {
-    markConsentRenewal(token);
+    // Consent lintas versi yang ditolak tidak akan pernah berlaku lagi: buang consent basinya
+    // (bukan draftnya) dan pasang penanda agar persetujuan ulang di pengantar mempertahankan isian.
+    discardRejectedConsent(token, error);
     markFlowEntry(token);
     return 'intro';
   }
@@ -387,12 +409,14 @@ export function UnsentAttemptChoiceView({
           Draf isian untuk survei ini tersimpan di perangkat ini dan belum terkirim. Lanjutkan isian itu, atau mulai
           sebagai responden baru untuk menghapusnya.
         </p>
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
-          <Button variant="secondary" weight="medium" className="w-full px-4 text-body-sm text-ink sm:w-auto" onClick={onRequestRestart}>
-            Mulai sebagai responden baru
-          </Button>
+        {/* Urutan DOM mengikuti urutan visual mobile (aksi utama di atas); di desktop row-reverse + justify-end
+            mengembalikan susunan visual semula (rapat kiri) sehingga urutan fokus keyboard tidak terbalik. */}
+        <div className="flex flex-col gap-2 sm:flex-row-reverse sm:items-center sm:justify-end">
           <Button weight="medium" className="w-full px-4 text-body-sm sm:w-auto" onClick={onResume}>
             Lanjutkan isian sebelumnya
+          </Button>
+          <Button variant="secondary" weight="medium" className="w-full px-4 text-body-sm text-ink sm:w-auto" onClick={onRequestRestart}>
+            Mulai sebagai responden baru
           </Button>
         </div>
       </Card>
@@ -986,6 +1010,7 @@ export function QuestionField({
               }}
               ariaRequired={q.required}
               ariaInvalid={showError}
+              ariaDescribedBy={showError ? `err-${q.id}` : undefined}
             />
             {hasSelection && (
               <Button
@@ -1052,7 +1077,6 @@ export function ShortTextAnswer({
       required={required}
       hint={hint ?? undefined}
       error={error}
-      announceError={false}
     >
       {(aria) => (
         <TextArea
@@ -1071,6 +1095,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   const { ctx, loading, loadError, reload } = usePublicPage(token, 'form', initialContext);
   const { state, link } = useScreenState('respondent-form');
   const router = useRouter();
+  const reducedMotion = useReducedMotion();
   const items = ctx ? [...ctx.questions].sort((a, b) => a.order - b.order) : [];
   const { draft, setOption, setText } = useDraft(token, ctx?.version.number ?? null, items.map((q) => q.code));
   const [checks, setChecks] = useState(0);
@@ -1107,7 +1132,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
     const firstMissing = emptyRequired[0]?.q;
     if (!firstMissing) return;
     const target = document.getElementById(`question-${firstMissing.id}`);
-    target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    target?.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'center' });
     target?.querySelector<HTMLElement>('input, textarea')?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [checks]);
@@ -1217,15 +1242,20 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                 />
               </div>
 
-              <nav aria-label="Navigasi formulir" className="flex flex-col-reverse gap-2 border-t border-n200 bg-n50 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-                <PlainLink
-                  to={link(ROUTES.respondentIntro(token))}
-                  className="min-h-11 justify-center gap-2 text-body-sm font-medium text-ink no-underline hover:underline sm:justify-start"
-                >
-                  <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
-                  <span>Kembali ke pengantar</span>
-                </PlainLink>
-                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
+              {/* Urutan DOM mengikuti urutan visual mobile; row-reverse di desktop mengembalikan
+                  susunan visual semula sehingga urutan fokus keyboard tidak terbalik. */}
+              <nav aria-label="Navigasi formulir" className="flex flex-col gap-2 border-t border-n200 bg-n50 px-5 py-3 sm:flex-row-reverse sm:items-center sm:justify-between sm:px-6">
+                <div className="flex flex-col gap-2 sm:flex-row-reverse sm:items-center">
+                  <ActionLink
+                    to={ROUTES.respondentReview(token)}
+                    weight="medium"
+                    className="w-full px-4 text-body-sm sm:w-auto"
+                    disabled={blocked || emptyRequired.length > 0}
+                    disabledReason={blocked ? undefined : reviewHint}
+                    onClick={() => markFlowEntry(token)}
+                  >
+                    Tinjau jawaban <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
+                  </ActionLink>
                   {emptyRequired.length > 0 && (
                     <Button
                       variant="secondary"
@@ -1237,17 +1267,14 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                       Periksa kelengkapan
                     </Button>
                   )}
-                  <ActionLink
-                    to={ROUTES.respondentReview(token)}
-                    weight="medium"
-                    className="w-full px-4 text-body-sm sm:w-auto"
-                    disabled={blocked || emptyRequired.length > 0}
-                    disabledReason={blocked ? undefined : reviewHint}
-                    onClick={() => markFlowEntry(token)}
-                  >
-                    Tinjau jawaban <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
-                  </ActionLink>
                 </div>
+                <PlainLink
+                  to={link(ROUTES.respondentIntro(token))}
+                  className="min-h-11 justify-center gap-2 text-body-sm font-medium text-ink no-underline hover:underline sm:justify-start"
+                >
+                  <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
+                  <span>Kembali ke pengantar</span>
+                </PlainLink>
               </nav>
             </section>
             <div className="flex justify-center">
@@ -1360,6 +1387,9 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
         router.push(link(ROUTES.respondentReceipt(token)));
       })
       .catch((error: unknown) => {
+        // Penolakan persetujuan saat kirim sama finalnya dengan saat memuat: consent basi dibuang di sini
+        // juga agar pengantar langsung menampilkan persetujuan, bukan meneruskan ke formulir yang menolaknya.
+        discardRejectedConsent(token, error);
         void prepareUpdatedSurveyRedirect(token, error).then((target) => {
           if (target === 'form') router.push(ROUTES.respondentForm(token));
           if (target === 'intro') router.push(ROUTES.respondentIntro(token));
@@ -1486,7 +1516,20 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
                 </Banner>
               )}
               <p id="review-submit-note" className="text-body-sm text-ink-muted">{submissionNote}</p>
-              <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
+              {/* Urutan DOM mengikuti urutan visual mobile (aksi kirim di atas); row-reverse di desktop
+                  mengembalikan susunan visual semula sehingga urutan fokus keyboard tidak terbalik. */}
+              <div className="flex flex-col gap-2 pt-1 sm:flex-row-reverse sm:items-center sm:justify-between">
+                <Button
+                  weight="medium"
+                  className="w-full px-4 text-body-sm sm:ms-auto sm:w-auto"
+                  aria-describedby="review-submit-note"
+                  disabled={blocked || emptyCount > 0}
+                  loading={submitting}
+                  onClick={onSubmit}
+                >
+                  {retryOnly ? 'Kirim ulang jawaban' : 'Kirim jawaban'}
+                  <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
+                </Button>
                 {!retryOnly && (
                   <ActionLink
                     to={ROUTES.respondentForm(token)}
@@ -1500,17 +1543,6 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
                     Perbaiki jawaban
                   </ActionLink>
                 )}
-                <Button
-                  weight="medium"
-                  className="w-full px-4 text-body-sm sm:ms-auto sm:w-auto"
-                  aria-describedby="review-submit-note"
-                  disabled={blocked || emptyCount > 0}
-                  loading={submitting}
-                  onClick={onSubmit}
-                >
-                  {retryOnly ? 'Kirim ulang jawaban' : 'Kirim jawaban'}
-                  <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
-                </Button>
               </div>
             </div>
           </div>
@@ -1615,6 +1647,18 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
     event.preventDefault();
     setRecoverChecked(true);
     if (recoverId.trim() && recoverKey.trim()) recover(recoverId.trim(), recoverKey.trim());
+  };
+
+  /** navigator.clipboard tidak selalu ada (konteks tidak aman atau izin ditolak); jangan biarkan klik melempar. */
+  const copyToClipboard = (text: string, label: string) => {
+    const fallback = `Salin ${label}: ${text}`;
+    if (!navigator.clipboard) {
+      notify(fallback, 'info');
+      return;
+    }
+    void navigator.clipboard.writeText(text)
+      .then(() => notify(`${label} disalin ke papan klip.`))
+      .catch(() => notify(fallback, 'info'));
   };
 
   return (
@@ -1723,11 +1767,7 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                               type="button"
                               tabIndex={summaryOpen ? 0 : -1}
                               aria-label="Salin ID bukti"
-                              onClick={() => {
-                                void navigator.clipboard.writeText(receipt.response_id)
-                                  .then(() => notify('ID bukti disalin ke papan klip.'))
-                                  .catch(() => notify(`Salin ID bukti: ${receipt.response_id}`, 'info'));
-                              }}
+                              onClick={() => copyToClipboard(receipt.response_id, 'ID bukti')}
                               className="inline-flex size-11 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-n100 hover:text-ink focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring,var(--color-action))]"
                             >
                               <CopyIcon aria-hidden="true" className="size-4" />
@@ -1742,11 +1782,7 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                               type="button"
                               tabIndex={summaryOpen ? 0 : -1}
                               aria-label="Salin kunci pengiriman"
-                              onClick={() => {
-                                void navigator.clipboard.writeText(receipt.idempotency_key)
-                                  .then(() => notify('Kunci pengiriman disalin ke papan klip.'))
-                                  .catch(() => notify(`Salin kunci pengiriman: ${receipt.idempotency_key}`, 'info'));
-                              }}
+                              onClick={() => copyToClipboard(receipt.idempotency_key, 'Kunci pengiriman')}
                               className="inline-flex size-11 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-n100 hover:text-ink focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring,var(--color-action))]"
                             >
                               <CopyIcon aria-hidden="true" className="size-4" />

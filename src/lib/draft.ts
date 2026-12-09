@@ -71,6 +71,17 @@ export function readConsent(token: string): ConsentPayload | null {
   return consent?.respondent_click && consent.consent_id ? (consent as ConsentPayload) : null;
 }
 
+/**
+ * Persetujuan yang ditolak server tidak akan pernah diterima lagi untuk sesi ini (kedaluwarsa,
+ * sesi berbeda, bukti pendukung kini wajib, atau pemberitahuan/syarat diperbarui). Hanya persetujuannya
+ * yang dihapus — draft jawaban dan kunci kirim token ini sengaja dipertahankan agar responden cukup
+ * menyetujui ulang dari pengantar tanpa kehilangan isian. Tanpa ini pengantar menganggap consent basi
+ * masih sah dan mengirim responden bolak-balik ke formulir yang selalu menolaknya.
+ */
+export function invalidateConsent(token: string): void {
+  removeKey(CONSENT_PREFIX + token);
+}
+
 /** Perbarui token versi yang terakhir direview responden tanpa membuang consent/draft. */
 export function updateConsentVersion(token: string, consentVersion: string): void {
   const consent = readConsent(token);

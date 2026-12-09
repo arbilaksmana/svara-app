@@ -102,6 +102,7 @@ export function QuestionChoiceOptions({
   renderOptionSuffix,
   ariaRequired,
   ariaInvalid,
+  ariaDescribedBy,
 }: {
   type: Exclude<SurveyQuestionType, 'short_text'>;
   options: SurveyRenderOption[];
@@ -113,6 +114,9 @@ export function QuestionChoiceOptions({
   renderOptionSuffix?: (option: SurveyRenderOption, index: number) => ReactNode;
   ariaRequired?: boolean;
   ariaInvalid?: boolean;
+  /** Rujukan teks galat kelompok; dipasang pada tiap radio karena pembaca layar tidak membaca
+   *  aria-describedby milik fieldset saat fokus berada pada radio di dalamnya. */
+  ariaDescribedBy?: string;
 }) {
   const isLikert = type === 'likert';
 
@@ -146,6 +150,7 @@ export function QuestionChoiceOptions({
                       aria-label={scaleName}
                       aria-required={ariaRequired || undefined}
                       aria-invalid={ariaInvalid || undefined}
+                      aria-describedby={ariaDescribedBy}
                       className="peer sr-only"
                       onChange={() => onSelect?.(option.id)}
                     />
@@ -213,6 +218,7 @@ export function QuestionChoiceOptions({
             checked={selected}
             aria-required={ariaRequired || undefined}
             aria-invalid={ariaInvalid || undefined}
+            aria-describedby={ariaDescribedBy}
             onChange={() => onSelect?.(option.id)}
           />
         ) : (
