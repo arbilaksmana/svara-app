@@ -409,12 +409,14 @@ export function UnsentAttemptChoiceView({
           Draf isian untuk survei ini tersimpan di perangkat ini dan belum terkirim. Lanjutkan isian itu, atau mulai
           sebagai responden baru untuk menghapusnya.
         </p>
-        <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
-          <Button variant="secondary" weight="medium" className="w-full px-4 text-body-sm text-ink sm:w-auto" onClick={onRequestRestart}>
-            Mulai sebagai responden baru
-          </Button>
+        {/* Urutan DOM mengikuti urutan visual mobile (aksi utama di atas); di desktop row-reverse + justify-end
+            mengembalikan susunan visual semula (rapat kiri) sehingga urutan fokus keyboard tidak terbalik. */}
+        <div className="flex flex-col gap-2 sm:flex-row-reverse sm:items-center sm:justify-end">
           <Button weight="medium" className="w-full px-4 text-body-sm sm:w-auto" onClick={onResume}>
             Lanjutkan isian sebelumnya
+          </Button>
+          <Button variant="secondary" weight="medium" className="w-full px-4 text-body-sm text-ink sm:w-auto" onClick={onRequestRestart}>
+            Mulai sebagai responden baru
           </Button>
         </div>
       </Card>
@@ -1239,15 +1241,20 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                 />
               </div>
 
-              <nav aria-label="Navigasi formulir" className="flex flex-col-reverse gap-2 border-t border-n200 bg-n50 px-5 py-3 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-                <PlainLink
-                  to={link(ROUTES.respondentIntro(token))}
-                  className="min-h-11 justify-center gap-2 text-body-sm font-medium text-ink no-underline hover:underline sm:justify-start"
-                >
-                  <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
-                  <span>Kembali ke pengantar</span>
-                </PlainLink>
-                <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
+              {/* Urutan DOM mengikuti urutan visual mobile; row-reverse di desktop mengembalikan
+                  susunan visual semula sehingga urutan fokus keyboard tidak terbalik. */}
+              <nav aria-label="Navigasi formulir" className="flex flex-col gap-2 border-t border-n200 bg-n50 px-5 py-3 sm:flex-row-reverse sm:items-center sm:justify-between sm:px-6">
+                <div className="flex flex-col gap-2 sm:flex-row-reverse sm:items-center">
+                  <ActionLink
+                    to={ROUTES.respondentReview(token)}
+                    weight="medium"
+                    className="w-full px-4 text-body-sm sm:w-auto"
+                    disabled={blocked || emptyRequired.length > 0}
+                    disabledReason={blocked ? undefined : reviewHint}
+                    onClick={() => markFlowEntry(token)}
+                  >
+                    Tinjau jawaban <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
+                  </ActionLink>
                   {emptyRequired.length > 0 && (
                     <Button
                       variant="secondary"
@@ -1259,17 +1266,14 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                       Periksa kelengkapan
                     </Button>
                   )}
-                  <ActionLink
-                    to={ROUTES.respondentReview(token)}
-                    weight="medium"
-                    className="w-full px-4 text-body-sm sm:w-auto"
-                    disabled={blocked || emptyRequired.length > 0}
-                    disabledReason={blocked ? undefined : reviewHint}
-                    onClick={() => markFlowEntry(token)}
-                  >
-                    Tinjau jawaban <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
-                  </ActionLink>
                 </div>
+                <PlainLink
+                  to={link(ROUTES.respondentIntro(token))}
+                  className="min-h-11 justify-center gap-2 text-body-sm font-medium text-ink no-underline hover:underline sm:justify-start"
+                >
+                  <ArrowLeft aria-hidden="true" className="size-4 shrink-0" />
+                  <span>Kembali ke pengantar</span>
+                </PlainLink>
               </nav>
             </section>
             <div className="flex justify-center">
@@ -1511,7 +1515,20 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
                 </Banner>
               )}
               <p id="review-submit-note" className="text-body-sm text-ink-muted">{submissionNote}</p>
-              <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:items-center sm:justify-between">
+              {/* Urutan DOM mengikuti urutan visual mobile (aksi kirim di atas); row-reverse di desktop
+                  mengembalikan susunan visual semula sehingga urutan fokus keyboard tidak terbalik. */}
+              <div className="flex flex-col gap-2 pt-1 sm:flex-row-reverse sm:items-center sm:justify-between">
+                <Button
+                  weight="medium"
+                  className="w-full px-4 text-body-sm sm:ms-auto sm:w-auto"
+                  aria-describedby="review-submit-note"
+                  disabled={blocked || emptyCount > 0}
+                  loading={submitting}
+                  onClick={onSubmit}
+                >
+                  {retryOnly ? 'Kirim ulang jawaban' : 'Kirim jawaban'}
+                  <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
+                </Button>
                 {!retryOnly && (
                   <ActionLink
                     to={ROUTES.respondentForm(token)}
@@ -1525,17 +1542,6 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
                     Perbaiki jawaban
                   </ActionLink>
                 )}
-                <Button
-                  weight="medium"
-                  className="w-full px-4 text-body-sm sm:ms-auto sm:w-auto"
-                  aria-describedby="review-submit-note"
-                  disabled={blocked || emptyCount > 0}
-                  loading={submitting}
-                  onClick={onSubmit}
-                >
-                  {retryOnly ? 'Kirim ulang jawaban' : 'Kirim jawaban'}
-                  <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
-                </Button>
               </div>
             </div>
           </div>

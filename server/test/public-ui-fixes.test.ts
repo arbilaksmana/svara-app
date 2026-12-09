@@ -607,6 +607,43 @@ test('UPD-CLIENT-07: consent tanpa jawaban yang ditolak membuat pengantar langsu
   assert.doesNotMatch(html, /Lanjutkan isian sebelumnya/, 'tidak ada kartu pilihan karena memang tidak ada isian tersimpan');
 });
 
+test('A11Y: urutan DOM baris aksi mengikuti urutan visual mobile sehingga fokus keyboard tidak terbalik dari tampilan', () => {
+  const before = (html: string, first: string, second: string, context: string) => {
+    const a = html.indexOf(first);
+    const b = html.indexOf(second);
+    assert.ok(a !== -1 && b !== -1, `${context}: "${first}" dan "${second}" harus dirender`);
+    assert.ok(a < b, `${context}: "${first}" harus mendahului "${second}" di DOM agar urutan fokus sama dengan urutan visual`);
+  };
+
+  // Gerbang isian tertinggal: aksi utama lanjutkan berada di atas pada mobile, jadi harus pertama di DOM.
+  const gate = render(createElement(respondent.UnsentAttemptChoiceView, {
+    confirming: false, onResume: () => {}, onRequestRestart: () => {}, onCancelRestart: () => {}, onConfirmRestart: () => {},
+  }), '/s/tok_gate');
+  before(gate, 'Lanjutkan isian sebelumnya', 'Mulai sebagai responden baru', 'gerbang isian tertinggal');
+
+  // Navigasi formulir: Tinjau jawaban paling atas di mobile, lalu Periksa, lalu tautan kembali di bawah.
+  const token = 'pl_focus_order';
+  const question: PublicContextData['questions'][number] = {
+    id: 'q_fo', code: 'QFO', order: 1, type: 'single_choice', required: true, section: 'Umum',
+    label: 'Pilih satu', hint: null, group_code: null, dimension_code: null, option_ids: ['opt_fo'],
+  };
+  const ctx = {
+    ...PUBLIC_CTX,
+    questions: [question],
+    options: [{ id: 'opt_fo', question_id: question.id, order: 1, label: 'Ya', value: 1 }] as PublicContextData['options'],
+  };
+  storage.markFlowEntry(token);
+  const form = render(createElement(respondent.FormPage, { token, initialContext: ctx, initialConsent: consent('c_fo') }), `/s/${token}/form`);
+  const nav = /<nav[^>]*aria-label="Navigasi formulir"[^>]*>[\s\S]*?<\/nav>/.exec(form)?.[0] ?? '';
+  assert.ok(nav, 'landmark navigasi formulir harus dirender');
+  before(nav, 'Tinjau jawaban', 'Periksa kelengkapan', 'navigasi formulir');
+  before(nav, 'Periksa kelengkapan', 'Kembali ke pengantar', 'navigasi formulir');
+
+  // Aksi tinjau: Kirim jawaban di atas pada mobile, jadi harus mendahului Perbaiki jawaban di DOM.
+  const review = render(createElement(respondent.ReviewPage, { token, initialContext: ctx, initialConsent: consent('c_fo') }), `/s/${token}/review`);
+  before(review, 'Kirim jawaban', 'Perbaiki jawaban', 'aksi tinjau');
+});
+
 test('UPD-CLIENT-03: survey_updated dari tinjau langsung ke formulir, jawaban terpetakan, dan penanda selektif', async (t) => {
   const token = 'pl_update_selective';
   const question = (id: string, code: string, order: number, label: string): PublicContextData['questions'][number] => ({
