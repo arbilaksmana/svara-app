@@ -371,6 +371,13 @@ authRouter.post('/auth/organization-invite/redeem', requireAuth, requireRole(['c
         organizationId: invitation.organization_id,
         invitationId: invitation.id,
       });
+    }).catch(async (error: unknown) => {
+      // Validasi awal sudah lolos tetapi kode terrebut/dicabut/kedaluwarsa di jendela race:
+      // kegagalan ini tetap wajib teraudit meski pesannya sama 422 invalid_invite_code.
+      if (error instanceof ApiError && error.code === 'invalid_invite_code') {
+        await auditAuth(account.id, 'Gabung organisasi via undangan', 'gagal', account.id, { reason: 'invalid_invite_code' });
+      }
+      throw error;
     });
 
     res.setHeader('Cache-Control', 'no-store');
@@ -403,6 +410,7 @@ authRouter.post('/auth/organization-invite/dismiss', requireAuth, async (req: Au
         now,
         account.id,
       );
+      await auditAuth(account.id, 'Lewati onboarding organisasi', 'berhasil', account.id, {});
     }
     const row = await get<{ invite_onboarding_dismissed_at: string | null }>(
       'SELECT invite_onboarding_dismissed_at FROM accounts WHERE id = ?',

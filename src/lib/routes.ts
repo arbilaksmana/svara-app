@@ -105,10 +105,18 @@ export function homeForRole(role: HomeRole | null | undefined): string {
 export function safeLoginNext(next: string | null | undefined, role: 'super_admin' | 'admin' | 'org_admin' | 'creator'): string | null {
   if (!next || next.length > 200) return null;
   if (!next.startsWith('/') || next.startsWith('//') || next.includes('\\')) return null;
-  const pathOnly = next.split('?')[0]!.split('#')[0]!;
+  // Kanonikalisasi dulu: parser URL menormalkan segmen titik (termasuk varian terenkode %2e),
+  // sehingga '/creator/../admin' tidak bisa kabur dari area peran hanya karena prefix mentah cocok.
+  let url: URL;
+  try {
+    url = new URL(next, 'https://svara.invalid');
+  } catch {
+    return null;
+  }
+  const pathOnly = url.pathname;
   const prefixes: readonly string[] =
     role === 'super_admin' || role === 'admin' ? ['/admin'] : role === 'org_admin' ? ['/admin/org', '/creator'] : ['/creator'];
-  return prefixes.some((prefix) => pathOnly === prefix || pathOnly.startsWith(`${prefix}/`)) ? next : null;
+  return prefixes.some((prefix) => pathOnly === prefix || pathOnly.startsWith(`${prefix}/`)) ? `${pathOnly}${url.search}${url.hash}` : null;
 }
 
 export interface PostLoginAccount {
