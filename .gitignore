@@ -26,6 +26,7 @@ tmp/
 .env.*
 !.env.example
 !deploy/.env.example
+!deploy/staging/.env.staging.example
 deploy/certs/*
 !deploy/certs/.gitkeep
 deploy/backups/
