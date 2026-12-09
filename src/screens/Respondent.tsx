@@ -1642,6 +1642,18 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
     if (recoverId.trim() && recoverKey.trim()) recover(recoverId.trim(), recoverKey.trim());
   };
 
+  /** navigator.clipboard tidak selalu ada (konteks tidak aman atau izin ditolak); jangan biarkan klik melempar. */
+  const copyToClipboard = (text: string, label: string) => {
+    const fallback = `Salin ${label}: ${text}`;
+    if (!navigator.clipboard) {
+      notify(fallback, 'info');
+      return;
+    }
+    void navigator.clipboard.writeText(text)
+      .then(() => notify(`${label} disalin ke papan klip.`))
+      .catch(() => notify(fallback, 'info'));
+  };
+
   return (
     <Shell kind="respondent" title="Bukti pengiriman" hideHeading privacyHref={privacyRouteForContext(ctx)}>
       <div className="flex flex-col gap-5 sm:gap-6">
@@ -1748,11 +1760,7 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                               type="button"
                               tabIndex={summaryOpen ? 0 : -1}
                               aria-label="Salin ID bukti"
-                              onClick={() => {
-                                void navigator.clipboard.writeText(receipt.response_id)
-                                  .then(() => notify('ID bukti disalin ke papan klip.'))
-                                  .catch(() => notify(`Salin ID bukti: ${receipt.response_id}`, 'info'));
-                              }}
+                              onClick={() => copyToClipboard(receipt.response_id, 'ID bukti')}
                               className="inline-flex size-11 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-n100 hover:text-ink focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring,var(--color-action))]"
                             >
                               <CopyIcon aria-hidden="true" className="size-4" />
@@ -1767,11 +1775,7 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
                               type="button"
                               tabIndex={summaryOpen ? 0 : -1}
                               aria-label="Salin kunci pengiriman"
-                              onClick={() => {
-                                void navigator.clipboard.writeText(receipt.idempotency_key)
-                                  .then(() => notify('Kunci pengiriman disalin ke papan klip.'))
-                                  .catch(() => notify(`Salin kunci pengiriman: ${receipt.idempotency_key}`, 'info'));
-                              }}
+                              onClick={() => copyToClipboard(receipt.idempotency_key, 'Kunci pengiriman')}
                               className="inline-flex size-11 cursor-pointer items-center justify-center rounded-md text-ink-muted transition-colors hover:bg-n100 hover:text-ink focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring,var(--color-action))]"
                             >
                               <CopyIcon aria-hidden="true" className="size-4" />
