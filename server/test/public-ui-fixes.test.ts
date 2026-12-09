@@ -11,7 +11,7 @@ import { HomePage } from '../../src/screens/Landing.tsx';
 import * as respondent from '../../src/screens/Respondent.tsx';
 import { ResultsPage } from '../../src/screens/CreatorData.tsx';
 import { PreviewCanvas, loadDraft } from '../../src/screens/creator-workspace.tsx';
-import { PrivacyPage } from '../../src/screens/Public.tsx';
+import { LegalTocNav, PrivacyPage, TermsPage } from '../../src/screens/Public.tsx';
 import * as storage from '../../src/lib/draft.ts';
 import { loadBootstrap } from '../../src/lib/store.ts';
 import { ApiError, type BootstrapData, type ConsentPayload, type PublicContextData, type ReceiptData } from '../../src/lib/api.ts';
@@ -486,6 +486,70 @@ test('UIX-04/NR-06: kebijakan privasi tidak mewajibkan "bukti verifikasi" yang t
   );
   // Notice generik: tidak menyebut umur atau wali responden.
   assert.doesNotMatch(text, /kategori usia|responden anak|orang tua/i);
+});
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** Daftar isi legal harus menjadi cermin struktur section yang benar-benar dirender, bukan daftar hardcoded terpisah. */
+function assertLegalTocMirrorsSections(html: string, title: string, expectedSections: number): void {
+  const nav = new RegExp(`<nav\\b[^>]*aria-label="Daftar isi ${escapeRegExp(title)}"[\\s\\S]*?</nav>`).exec(html)?.[0];
+  assert.ok(nav, `Daftar isi ${title} harus dirender`);
+  const tocIds = [...nav.matchAll(/href="#([^"]+)"/g)].map(([, id]) => id!);
+  const sectionIds = [...html.matchAll(/data-legal-section="([^"]+)"/g)].map(([, id]) => id!);
+  assert.equal(tocIds.length, expectedSections, `Daftar isi ${title} harus memuat ${expectedSections} section`);
+  assert.deepEqual(tocIds, sectionIds, `Setiap item daftar isi ${title} harus menunjuk section yang dirender, dengan urutan yang sama`);
+  assert.equal(new Set(tocIds).size, tocIds.length, 'Anchor daftar isi tidak boleh duplikat');
+  for (const id of tocIds) {
+    assert.match(html, new RegExp(`<h2\\b[^>]*\\bid="${escapeRegExp(id)}"`), `Section ${id} harus memiliki heading ber-id anchor`);
+  }
+}
+
+test('LEGAL-UI-01: hero dan daftar isi privasi/ketentuan menaut ke semua anchor section yang dirender', () => {
+  const pages: Array<[ElementType, string, string, number]> = [
+    [PrivacyPage, '/privacy', 'Kebijakan privasi', 8],
+    [TermsPage, '/terms', 'Ketentuan layanan', 6],
+  ];
+  for (const [Page, pathname, title, expectedSections] of pages) {
+    const html = render(createElement(Page), pathname);
+    assert.match(html, /Dokumen hukum/, `${title} harus memakai pill dokumen hukum`);
+    assert.equal(count(html, /<h1\b/g), 1, `${title} publik harus memiliki tepat satu h1`);
+    const h1 = new RegExp(`<h1\\b[^>]*>${escapeRegExp(title)}</h1>`).exec(html)?.[0];
+    assert.ok(h1, `${title} harus merender hero h1`);
+    assert.match(h1, /text-\[clamp\(1\.85rem,3\.8vw,3rem\)\]/, `${title} harus memakai skala hero clamp seperti halaman integrasi`);
+    assertLegalTocMirrorsSections(html, title, expectedSections);
+  }
+});
+
+test('LEGAL-UI-02: item daftar isi aktif memakai aria-current="location" tepat satu dan TOC sticky hanya di desktop', () => {
+  const entries = [
+    { id: 'privacy-identitas-dan-kontak', label: 'Identitas dan kontak' },
+    { id: 'privacy-retensi', label: 'Retensi' },
+    { id: 'privacy-penerima', label: 'Penerima' },
+  ];
+  const html = render(createElement(LegalTocNav, {
+    entries,
+    activeId: 'privacy-retensi',
+    ariaLabel: 'Daftar isi Kebijakan privasi',
+  }));
+  const nav = /<nav\b[\s\S]*?<\/nav>/.exec(html)?.[0] ?? '';
+  assert.ok(nav, 'TOC harus merender landmark nav');
+  assert.match(nav, /\bhidden\b/, 'TOC penuh disembunyikan pada container sempit/mobile');
+  assert.match(nav, /@4xl\/legal:block/, 'TOC tampil saat container desktop memuat kolomnya');
+  assert.match(nav, /@4xl\/legal:sticky/, 'TOC desktop harus sticky');
+  assert.match(nav, /@4xl\/legal:top-28/, 'TOC sticky harus turun dari chrome atas');
+
+  const links = [...nav.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map(([link]) => link);
+  assert.equal(links.length, entries.length, 'Semua entri TOC harus menjadi tautan anchor');
+  const current = links.filter((link) => /\baria-current="location"/.test(link));
+  assert.equal(current.length, 1, 'Tepat satu item TOC yang membawa aria-current="location"');
+  assert.match(current[0]!, /href="#privacy-retensi"/);
+  assert.match(current[0]!, />Retensi<\/a>$/);
+  assert.ok(
+    links.filter((link) => !/\baria-current=/.test(link)).length === entries.length - 1,
+    'Item yang tidak aktif tidak boleh membawa aria-current',
+  );
 });
 
 

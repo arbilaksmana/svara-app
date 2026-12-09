@@ -334,9 +334,11 @@ export function AdminShell({
           <div className="flex w-full items-center gap-1 px-4 lg:gap-2 lg:px-6">
             <SidebarTrigger className="-ms-1" />
             <Separator orientation="vertical" className="mx-2 data-[orientation=vertical]:h-4" />
-            <h1 className="min-w-0 truncate text-base font-medium wrap-anywhere">
-              {hideHeading ? pageLabel : title}
-            </h1>
+            {hideHeading ? (
+              <p className="min-w-0 truncate text-base font-medium wrap-anywhere">{pageLabel}</p>
+            ) : (
+              <h1 className="min-w-0 truncate text-base font-medium wrap-anywhere">{title}</h1>
+            )}
           </div>
         </header>
 
