@@ -17,11 +17,7 @@ import {
 } from '../security.ts';
 import { buildBootstrap } from '../bootstrap.ts';
 import { ApiError, newId, sendError } from '../http.ts';
-import {
-  ORGANIZATION_INVITATION_COLUMNS,
-  invitationStatus,
-  type OrganizationInvitationRow,
-} from '../organization-invitations.ts';
+import { validateOrganizationInvitationForUse } from '../organization-invitations.ts';
 
 export const authRouter = Router();
 
@@ -210,12 +206,8 @@ authRouter.post('/auth/register', async (req: AuthedRequest, res: Response) => {
     }
 
     const inviteCode = typeof req.body?.invite_code === 'string' ? req.body.invite_code.trim().toUpperCase() : '';
-    const invitation = inviteCode
-      ? await get<OrganizationInvitationRow>(`SELECT ${ORGANIZATION_INVITATION_COLUMNS} FROM organization_invitations WHERE code = ?`, inviteCode)
-      : undefined;
-    if (inviteCode && (!invitation || invitationStatus(invitation, nowIso()) !== 'active')) {
-      throw new ApiError(422, 'invalid_invite_code', 'Kode undangan organisasi tidak berlaku.');
-    }
+    const preparedInvitation = inviteCode ? await validateOrganizationInvitationForUse(inviteCode, nowIso()) : null;
+    const invitationOrganizationId = preparedInvitation?.invitation.organization_id ?? null;
 
     const acceptedAt = nowIso();
     const existingAccount = await get<{ id: string }>('SELECT id FROM accounts WHERE lower(email) = lower(?)', email);
@@ -232,7 +224,7 @@ authRouter.post('/auth/register', async (req: AuthedRequest, res: Response) => {
             display_name: displayName,
             role: 'creator',
             status: 'active',
-            organization_id: invitation?.organization_id ?? null,
+            organization_id: invitationOrganizationId,
             invite_onboarding_dismissed_at: null,
           },
           verificationRequired: true,
@@ -253,18 +245,10 @@ authRouter.post('/auth/register', async (req: AuthedRequest, res: Response) => {
     });
     const user = result.response.user;
 
-    if (invitation) {
+    if (preparedInvitation) {
       await withTx(async () => {
-        await run('UPDATE accounts SET organization_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', invitation.organization_id, user.id);
-        const consumed = await run(
-          `UPDATE organization_invitations SET used_at = ?, used_by = ?
-             WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?`,
-          acceptedAt,
-          user.id,
-          invitation.id,
-          acceptedAt,
-        );
-        if (consumed === 0) throw new ApiError(422, 'invalid_invite_code', 'Kode undangan organisasi tidak berlaku.');
+        await run('UPDATE accounts SET organization_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', preparedInvitation.invitation.organization_id, user.id);
+        await preparedInvitation.consume(user.id, acceptedAt);
       });
     }
 
@@ -278,7 +262,7 @@ authRouter.post('/auth/register', async (req: AuthedRequest, res: Response) => {
           display_name: user.name,
           role: 'creator',
           status: 'active',
-          organization_id: invitation?.organization_id ?? null,
+          organization_id: invitationOrganizationId,
           invite_onboarding_dismissed_at: null,
         },
         verificationRequired: true,
@@ -348,8 +332,6 @@ authRouter.post('/auth/change-password', requireAuth, async (req: AuthedRequest,
   }
 });
 
-const INVALID_INVITE_MESSAGE = 'Kode undangan organisasi tidak berlaku.';
-
 authRouter.post('/auth/organization-invite/redeem', requireAuth, requireRole(['creator']), async (req: AuthedRequest, res: Response) => {
   try {
     const account = req.account;
@@ -367,16 +349,13 @@ authRouter.post('/auth/organization-invite/redeem', requireAuth, requireRole(['c
 
     const code = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
     const redeemedAt = nowIso();
-    const invitation = code
-      ? await get<OrganizationInvitationRow>(
-          `SELECT ${ORGANIZATION_INVITATION_COLUMNS} FROM organization_invitations WHERE code = ?`,
-          code,
-        )
-      : undefined;
-    if (!code || !invitation || invitationStatus(invitation, redeemedAt) !== 'active') {
-      await auditAuth(account.id, 'Gabung organisasi via undangan', 'gagal', account.id, { reason: 'invalid_invite_code' });
-      throw new ApiError(422, 'invalid_invite_code', INVALID_INVITE_MESSAGE);
-    }
+    const preparedInvitation = await validateOrganizationInvitationForUse(code, redeemedAt).catch(async (error: unknown) => {
+      if (error instanceof ApiError && error.code === 'invalid_invite_code') {
+        await auditAuth(account.id, 'Gabung organisasi via undangan', 'gagal', account.id, { reason: 'invalid_invite_code' });
+      }
+      throw error;
+    });
+    const invitation = preparedInvitation.invitation;
 
     await withTx(async () => {
       const attached = await run(
@@ -387,17 +366,7 @@ authRouter.post('/auth/organization-invite/redeem', requireAuth, requireRole(['c
       if (attached === 0) {
         throw new ApiError(409, 'already_in_organization', 'Akun ini sudah tergabung dalam organisasi.');
       }
-      const consumed = await run(
-        `UPDATE organization_invitations SET used_at = ?, used_by = ?
-           WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?`,
-        redeemedAt,
-        account.id,
-        invitation.id,
-        redeemedAt,
-      );
-      if (consumed === 0) {
-        throw new ApiError(422, 'invalid_invite_code', INVALID_INVITE_MESSAGE);
-      }
+      await preparedInvitation.consume(account.id, redeemedAt);
       await auditAuth(account.id, 'Gabung organisasi via undangan', 'berhasil', account.id, {
         organizationId: invitation.organization_id,
         invitationId: invitation.id,
