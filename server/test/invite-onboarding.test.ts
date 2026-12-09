@@ -182,12 +182,48 @@ test('redeem berhasil memasang organization_id, mengonsumsi kode atomik, dan men
   assert.ok(dbInvite?.used_at, 'used_at harus terisi');
   assert.equal(dbInvite?.used_by, 'u_creator_1');
 
-  const audits = await all<{ actor: string; action: string; outcome: string; metadata: string | null }>(
-    "SELECT actor, action, outcome, metadata FROM audit_logs WHERE action = 'Gabung organisasi via undangan'",
+  const audits = await all<{ actor: string; action: string; outcome: string; metadata: string | null; organization_id: string | null }>(
+    "SELECT actor, action, outcome, metadata, organization_id FROM audit_logs WHERE action = 'Gabung organisasi via undangan'",
   );
   assert.equal(audits.length, 1);
   assert.equal(audits[0]?.outcome, 'berhasil');
+  assert.equal(audits[0]?.organization_id, 'org_alpha', 'audit redeem berhasil harus masuk lingkup organisasi tujuan');
   assert.ok(!JSON.stringify(audits[0]).includes('ORG-ALPHA-2026'), 'audit tidak boleh menyimpan kode undangan mentah');
+});
+
+test('registrasi dengan kode undangan mengaudit registrasi pada lingkup organisasi tanpa kode mentah', async () => {
+  await seedOrg('org_register');
+  await seedCreator('u_register_issuer', 'register-issuer@example.test', 'org_register', 'org_admin');
+  await seedInvite({
+    id: 'oi_register_1',
+    organizationId: 'org_register',
+    code: 'ORG-REGISTER-2026',
+    createdBy: 'u_register_issuer',
+  });
+
+  const reply = await request('/api/v1/auth/register', {
+    body: {
+      name: 'Anggota Undangan',
+      email: 'anggota-undangan@example.test',
+      password: PASSWORD,
+      acceptTerms: true,
+      invite_code: 'org-register-2026',
+    },
+  });
+  assert.equal(reply.status, 201, reply.text);
+  const account = (reply.json as { data?: { account?: Record<string, unknown> } }).data?.account;
+  assert.equal(account?.organization_id, 'org_register');
+  const accountId = account?.id;
+  assert.ok(typeof accountId === 'string', 'respons registrasi harus membawa id akun');
+
+  const audits = await all<{ account_id: string | null; outcome: string; metadata: string | null; organization_id: string | null }>(
+    "SELECT account_id, outcome, metadata, organization_id FROM audit_logs WHERE action = 'Registrasi' AND account_id = ?",
+    accountId,
+  );
+  assert.equal(audits.length, 1);
+  assert.equal(audits[0]?.outcome, 'berhasil');
+  assert.equal(audits[0]?.organization_id, 'org_register', 'audit registrasi undangan harus masuk lingkup organisasi tujuan');
+  assert.ok(!JSON.stringify(audits[0]).includes('ORG-REGISTER-2026'), 'audit tidak boleh menyimpan kode undangan mentah');
 });
 
 test('kode invalid, terpakai, dicabut, atau kedaluwarsa semuanya mengembalikan 422 dengan pesan sama', async () => {

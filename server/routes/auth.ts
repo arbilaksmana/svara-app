@@ -258,7 +258,27 @@ authRouter.post('/auth/register', async (req: AuthedRequest, res: Response) => {
       });
     }
 
-    await auditAuth(user.id, 'Registrasi', 'berhasil', user.id, { consentVersion: CURRENT_CONSENT_VERSION, acceptedAt });
+    if (preparedInvitation) {
+      // Registrasi yang sekaligus mengonsumsi undangan adalah peristiwa keanggotaan organisasi.
+      // Scope memakai keanggotaan pasca-transaksi (tanpa mengubah sesi request) agar muncul di log org.
+      await audit({
+        account: {
+          id: user.id,
+          email: user.email,
+          display_name: user.name,
+          role: 'creator',
+          status: 'active',
+          organization_id: preparedInvitation.invitation.organization_id,
+        },
+      }, 'Registrasi', 'akun', 'berhasil', {
+        consentVersion: CURRENT_CONSENT_VERSION,
+        acceptedAt,
+        organizationId: preparedInvitation.invitation.organization_id,
+        invitationId: preparedInvitation.invitation.id,
+      });
+    } else {
+      await auditAuth(user.id, 'Registrasi', 'berhasil', user.id, { consentVersion: CURRENT_CONSENT_VERSION, acceptedAt });
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.status(201).json({
       data: {
@@ -471,7 +491,9 @@ authRouter.post('/auth/organization-invite/redeem', requireAuth, requireRole(['c
         throw new ApiError(409, 'already_in_organization', 'Akun ini sudah tergabung dalam organisasi.');
       }
       await preparedInvitation.consume(account.id, redeemedAt);
-      await auditAuth(account.id, 'Gabung organisasi via undangan', 'berhasil', account.id, {
+      // Keberhasilan redeem adalah peristiwa keanggotaan organisasi tujuan. Audit memakai
+      // keanggotaan pasca-transaksi agar barisnya terbaca oleh log audit organisasi.
+      await audit({ account: { ...account, organization_id: invitation.organization_id } }, 'Gabung organisasi via undangan', 'akun', 'berhasil', {
         organizationId: invitation.organization_id,
         invitationId: invitation.id,
       });
