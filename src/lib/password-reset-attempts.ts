@@ -47,3 +47,13 @@ export function recordPasswordResetAttempt(now = Date.now(), storage = defaultSt
   }
   return next;
 }
+
+/**
+ * Copy counter sengaja menyebut hitungan perangkat, bukan ketersediaan kuota rolling yang persis.
+ * Limiter Better Auth memakai `lastRequest` di server, jadi jeda 15 menit adalah janji paling jujur
+ * saat pengguna benar-benar terkena batas.
+ */
+export function passwordResetAttemptCopy(attempts: number, cooldownSeconds: number): string {
+  const quota = `Percobaan di perangkat ini: ${attempts} dari ${PASSWORD_RESET_ATTEMPT_LIMIT}. Bila server menolak karena batas, coba lagi setelah jeda 15 menit.`;
+  return cooldownSeconds > 0 ? `Tautan baru dapat dikirim ulang dalam ${cooldownSeconds} detik. ${quota}` : quota;
+}

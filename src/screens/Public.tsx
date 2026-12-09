@@ -40,7 +40,7 @@ import {
 } from '../lib/api';
 import { ROUTES, postLoginDestination } from '../lib/routes';
 import { requestPasswordReset } from '../lib/api';
-import { readPasswordResetAttempts, recordPasswordResetAttempt } from '../lib/password-reset-attempts';
+import { passwordResetAttemptCopy, readPasswordResetAttempts, recordPasswordResetAttempt } from '../lib/password-reset-attempts';
 import type { PublicOrgPrivacy } from '../lib/types';
 import { DATA_REQUEST_TYPE_LABEL } from '../lib/labels';
 import { GoogleLogo } from '../components/icons-local';
@@ -78,7 +78,7 @@ export function LoginPage() {
     return () => window.clearTimeout(timer);
   }, [forgotCooldown]);
 
-  // Hitungan disimpan per perangkat agar reload tidak mengosongkan informasi kuota 5-per-15-menit.
+  // Hitungan disimpan per perangkat agar reload tidak mengosongkan indikasi percobaan yang sudah terkirim.
   useEffect(() => {
     if (mode !== 'forgot') return;
     const syncAttempts = () => setForgotAttempts(readPasswordResetAttempts().length);
@@ -187,9 +187,7 @@ export function LoginPage() {
                   </Button>
                   {(forgotCooldown > 0 || forgotAttempts > 0) && (
                     <p role="status" aria-live="polite" className="text-center text-caption text-ink-muted">
-                      {forgotCooldown > 0
-                        ? `Tautan baru dapat dikirim ulang dalam ${forgotCooldown} detik (percobaan ${forgotAttempts} dari 5 dalam 15 menit).`
-                        : `Percobaan kirim ulang: ${forgotAttempts} dari 5 dalam 15 menit.`}
+                      {passwordResetAttemptCopy(forgotAttempts, forgotCooldown)}
                     </p>
                   )}
                 </form>
