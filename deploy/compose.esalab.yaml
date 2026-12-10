@@ -7,6 +7,8 @@
 #   `up`; service-nya diberi profil `standalone-proxy` di sini dan hanya muncul dengan `--profile standalone-proxy`.
 # - `db` dan `api` tetap tanpa pemetaan port; hanya `web` yang dibuka ke loopback untuk Caddy.
 # - `web` meneruskan /api/* ke `api:3001` (nama service di network Compose), bukan 127.0.0.1:3001.
+# - Port host `web` bisa digeser lewat `SVARA_WEB_PORT` (default 3000) untuk VPS yang port 3000-nya sudah dipakai
+#   proses lain, mis. becraft.service di esalab. Caddy sistem lalu meneruskan ke 127.0.0.1:${SVARA_WEB_PORT}.
 
 services:
   proxy:
@@ -19,4 +21,4 @@ services:
     environment:
       API_INTERNAL_URL: http://api:3001
     ports:
-      - "127.0.0.1:3000:3000"
+      - "127.0.0.1:${SVARA_WEB_PORT:-3000}:3000"
