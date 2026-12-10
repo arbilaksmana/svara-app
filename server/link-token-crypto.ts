@@ -6,8 +6,8 @@ import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:
  * dibuka untuk payload pengelola, pengiriman email undangan, dan penukaran kode undangan yang sah.
  * ID undangan tidak pernah menjadi fallback publik. Undangan individual memakai jalur yang sama atas keputusan owner.
  *
- * Kunci: `PUBLIC_LINK_TOKEN_KEY` (32 byte, base64). Tanpa kunci di produksi, ciphertext tidak ditulis
- * dan tautan kembali hanya tampil sekali saat diterbitkan. Di luar produksi dipakai kunci pengembangan.
+ * Kunci: `PUBLIC_LINK_TOKEN_KEY` (32 byte, base64), wajib di produksi (ditolak saat start oleh
+ * `runtime-config.ts`). Tanpa kunci, ciphertext tidak ditulis; di luar produksi dipakai kunci dev.
  */
 const DEV_KEY = createHash('sha256').update('svara-dev-public-link-token-key').digest();
 let warned = false;

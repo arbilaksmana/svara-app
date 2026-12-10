@@ -15,6 +15,7 @@ const { get } = await import('../db.ts');
 const { seedDemoIfEmpty } = await import('../seed-data.ts');
 const { hashPassword, parseCookies, rateLimitBucketCount, resetRateLimits, sessionCookieName, trustProxySetting, verifyPassword } = await import('../security.ts');
 const { betterAuthConfigurationProblem } = await import('../auth.ts');
+const { emailDisabledWarning, publicLinkKeyProblem, sessionTtlProblem } = await import('../runtime-config.ts');
 
 const DEMO_PASSWORD = 'SvaraDemo123!';
 
@@ -519,6 +520,7 @@ function productionEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
     DATABASE_URL: databaseUrl,
     APP_ORIGIN: 'http://127.0.0.1:3000',
     BETTER_AUTH_SECRET: `ci-${randomBytes(24).toString('hex')}`,
+    PUBLIC_LINK_TOKEN_KEY: randomBytes(32).toString('base64'),
     PORT: '3294',
     HOST: '127.0.0.1',
     SEED_DEMO: '0',
@@ -612,6 +614,74 @@ test('AUTH-PROD-02: start produksi tanpa Google jalan, status auth melaporkan Go
       error: 'Login dengan Google tidak aktif pada deployment ini.',
       code: 'google_signin_disabled',
     });
+  });
+});
+
+test('START-PROD-01: PUBLIC_LINK_TOKEN_KEY dan SESSION_TTL_HOURS diverifikasi sebelum server menerima permintaan', () => {
+  const valid = {
+    NODE_ENV: 'production',
+    APP_ORIGIN: 'https://app.example.org',
+    BETTER_AUTH_SECRET: 'x'.repeat(48),
+  };
+  assert.match(publicLinkKeyProblem(valid) ?? '', /PUBLIC_LINK_TOKEN_KEY wajib/);
+  assert.equal(publicLinkKeyProblem({}), null, 'dev tanpa kunci tetap boleh start');
+  assert.equal(publicLinkKeyProblem({ ...valid, PUBLIC_LINK_TOKEN_KEY: randomBytes(32).toString('base64') }), null);
+  assert.match(
+    publicLinkKeyProblem({ ...valid, PUBLIC_LINK_TOKEN_KEY: 'pendek' }) ?? '',
+    /32 byte/,
+    'kunci salah format ditolak saat start, bukan saat permintaan pertama',
+  );
+
+  assert.equal(sessionTtlProblem({}), null);
+  assert.equal(sessionTtlProblem({ SESSION_TTL_HOURS: '8' }), null);
+  assert.match(sessionTtlProblem({ SESSION_TTL_HOURS: '0' }) ?? '', /SESSION_TTL_HOURS/);
+  assert.match(sessionTtlProblem({ SESSION_TTL_HOURS: 'delapan' }) ?? '', /SESSION_TTL_HOURS/);
+
+  const noKey = productionStart({}, ['PUBLIC_LINK_TOKEN_KEY']);
+  assert.notEqual(noKey.status, 0, noKey.stdout + noKey.stderr);
+  assert.match(noKey.stdout + noKey.stderr, /PUBLIC_LINK_TOKEN_KEY wajib/);
+});
+
+test('START-PROD-02: SMTP kosong di produksi tetap start dan email nonaktif', async () => {
+  const empty = { NODE_ENV: 'production', SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', SMTP_FROM: '' };
+  assert.match(emailDisabledWarning(empty) ?? '', /email nonaktif: SMTP_HOST, SMTP_USER, SMTP_PASS, SMTP_FROM/);
+  assert.equal(emailDisabledWarning({ ...empty, NODE_ENV: 'development' }), null, 'di luar produksi driver log sudah terlihat');
+  const complete = { NODE_ENV: 'production', SMTP_HOST: 'smtp.resend.com', SMTP_USER: 'resend', SMTP_PASS: 'kunci', SMTP_FROM: 'Svara <a@b.test>' };
+  assert.equal(emailDisabledWarning(complete), null);
+  const child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
+    env: productionEnv({ SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', SMTP_FROM: '' }),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  child.stdout?.setEncoding('utf8').on('data', (chunk) => { output += String(chunk); });
+  child.stderr?.setEncoding('utf8').on('data', (chunk) => { output += String(chunk); });
+  const ready = Promise.withResolvers<void>();
+  const scan = (): void => { if (output.includes('[api] Svara berjalan')) ready.resolve(); };
+  child.stdout?.on('data', scan);
+  child.stderr?.on('data', scan);
+  const killer = setTimeout(() => child.kill(), 8000);
+  try {
+    await ready.promise;
+    assert.equal(output.split('[email] email nonaktif:').length - 1, 1, `peringatan email harus satu kali: ${output}`);
+    assert.doesNotMatch(output, /smtp\.resend\.com|api-key/, 'pesan hanya nama variabel, bukan nilai');
+  } finally {
+    clearTimeout(killer);
+    child.kill();
+    if (child.exitCode === null) await once(child, 'exit');
+  }
+});
+
+test('START-PROD-03: GOOGLE_* kosong tidak mematikan login email/sandi', async () => {
+  assert.equal(betterAuthConfigurationProblem({ NODE_ENV: 'production', APP_ORIGIN: 'https://app.example.org', BETTER_AUTH_SECRET: 'x'.repeat(48) }), null);
+  await withProductionServer(async (base) => {
+    const body = JSON.stringify({ email: 'tidak-ada@svara.local', password: 'SalahSekali123!' });
+    const headers = { 'Content-Type': 'application/json', 'X-Svara-Client': 'web', Origin: 'http://127.0.0.1:3000' };
+    for (const path of ['/api/auth/sign-in/email', '/api/v1/auth/login']) {
+      const response = await fetch(`${base}${path}`, { method: 'POST', headers, body });
+      const text = await response.text();
+      assert.equal(response.status, 401, `${path}: ${text}`);
+      assert.doesNotMatch(text, /google_signin_disabled/, `${path} tetap melayani tanpa Google`);
+    }
   });
 });
 

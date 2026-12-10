@@ -6,7 +6,7 @@ import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
 import { app } from '../app.ts';
 import { all, get, run } from '../db.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
-import { createMailSender, type EmailMessage } from '../mailer.ts';
+import { createMailSender, mailerConfig, type EmailMessage } from '../mailer.ts';
 import { enqueueEmail, processEmailOutbox, retryBackoffMs } from '../email-queue.ts';
 
 process.env.NODE_ENV = 'test';
@@ -270,6 +270,25 @@ test('driver tanpa konfigurasi di test tidak mengirim dan tidak mencatat isi ata
   assert.ok(combined.includes('tidak dikirim'));
   assert.ok(!combined.includes('rahasiaabcdef123456'), 'log tidak memuat isi/token email');
   assert.ok(!combined.includes('Isi HTML uji'), 'log tidak memuat HTML email');
+});
+
+test('SMTP parsial di produksi berhenti gagal-tertutup: mode disabled, tanpa koneksi, antrean tidak berubah', async () => {
+  const partial = { NODE_ENV: 'production', SMTP_HOST: 'smtp.contoh.test', SMTP_USER: 'resend', SMTP_PASS: '', SMTP_FROM: '' };
+  assert.equal(mailerConfig(partial).mode, 'disabled');
+  assert.deepEqual(mailerConfig(partial).missing, ['SMTP_PASS', 'SMTP_FROM']);
+  assert.equal(mailerConfig({ NODE_ENV: 'production', SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', SMTP_FROM: '' }).mode, 'disabled');
+  assert.equal(mailerConfig({ SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', SMTP_FROM: '' }).mode, 'log', 'dev tetap driver log');
+  const sender = createMailSender(partial);
+  assert.equal(sender.mode, 'disabled');
+  await assert.rejects(() => sender.send(message()), /SMTP_PASS, SMTP_FROM/);
+
+  const subject = 'Uji produksi';
+  await enqueueEmail({ kind: 'generic', recipientEmail: 'tujuan@contoh.test', subject, text: 'isi', html: '<p>isi</p>' });
+  await run('UPDATE email_outbox SET next_attempt_at = ? WHERE subject = ?', '2099-01-01T00:00:00.000Z', subject);
+  const outcome = await processEmailOutbox({ sender });
+  assert.deepEqual(outcome, { sent: 0, logged: 0, retried: 0, failed: 0, deferred: 0, processed: 0 });
+  const kept = await all<{ status: string }>('SELECT status FROM email_outbox WHERE subject = ?', subject);
+  assert.deepEqual(kept, [{ status: 'queued' }], 'antrean tetap tersimpan untuk dikirim setelah SMTP diperbaiki');
 });
 
 test('respons baru mengantrekan notifikasi ringkas ke pemilik dan menghormati pengaturan nonaktif', async () => {
