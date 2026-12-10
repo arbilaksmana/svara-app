@@ -669,8 +669,10 @@ export interface AdminStats {
    * Kunci 'YYYY-MM-DDTHH' (today), 'YYYY-MM-DD' (7d/30d), atau 'YYYY-MM' (6m).
    */
   chart: Array<{ point: string; responses: number }>;
-  perCreator: Array<{ id: string; display_name: string; surveys: number; responses: number }>;
+  perCreator: Array<{ id: string; display_name: string; email?: string | null; surveys: number; responses: number }>;
   perSurvey: Array<{ id: string; title: string; owner: string; versions: number; responses: number }>;
+  /** Event integrasi terbaru untuk kartu log di ringkasan; urut terbaru lebih dulu. */
+  recentEvents: IntegrationEvent[];
 }
 
 

@@ -9,7 +9,6 @@ import {
 } from "react";
 import { Shell } from "../components/Shell";
 import {
-  ActionLink,
   Code,
   Spinner,
 } from "../components/ui";
@@ -41,7 +40,7 @@ import {
 } from "../components/stats-charts";
 import { StateLink, useScreenState } from "../lib/state";
 import { cn } from "../lib/utils";
-import { ROUTES } from "../lib/routes";
+import { ROUTES, privacyRouteForOrganization } from "../lib/routes";
 import { formatWIBDate, formatWIBTime } from "../lib/summary";
 import { useToast } from "../components/Toast";
 import type { ColumnDef } from "@tanstack/react-table";
@@ -50,6 +49,7 @@ import {
   CardAction,
   CardContent,
   CardDescription,
+  CardFooter,
   CardHeader,
   CardTitle,
 } from "../components/ui/card";
@@ -124,7 +124,6 @@ import {
   adminCreateOrganization,
   adminSaveAccount,
   adminSaveGrants,
-  ApiError,
   getPlatformProfile,
   savePlatformProfile,
   fetchIntegrationEvents,
@@ -139,10 +138,7 @@ import {
   type DataRequestStatus,
 } from "../lib/api";
 import { parseRetentionDays } from "../lib/retention";
-import {
-  channelLabel,
-  requestChannelOptions,
-} from "../lib/request-channels";
+import { channelLabel } from "../lib/request-channels";
 import {
   ACCOUNT_STATUS_LABEL,
   DATA_REQUEST_TYPE_LABEL,
@@ -330,9 +326,11 @@ export function accountColumns({
                 </Badge>
               )}
             </p>
-            <span className="mt-0.5 block font-mono text-annotation font-normal tracking-mono text-muted-foreground">
-              <Code>{row.original.id}</Code>
-            </span>
+            {row.original.email ? (
+              <span className="mt-0.5 block break-all text-annotation font-normal text-muted-foreground">
+                {row.original.email}
+              </span>
+            ) : null}
           </div>
         </div>
       ),
@@ -612,35 +610,55 @@ export function AdminSummaryPage() {
                 </Card>
               </Tabs>
               <div className="flex flex-col gap-4 xl:col-span-2">
-                <Card className="flex-1">
+                <Card className="h-full gap-3">
                   <CardHeader>
-                    <CardTitle>Respons per survei</CardTitle>
+                    <CardTitle>Log event integrasi</CardTitle>
                     <CardDescription>
-                      Total respons final tiap survei.
+                      Pengiriman terbaru ke layanan terhubung.
                     </CardDescription>
                   </CardHeader>
                   <CardContent className="flex flex-1 flex-col">
-                    <ResponsesPerSurveyChart
-                      rows={stats.perSurvey.map((survey) => ({ name: survey.title, responses: survey.responses }))}
-                    />
-                  </CardContent>
-                </Card>
-                <Card className="gap-2">
-                  <CardHeader>
-                    <CardTitle>Antrean tindakan</CardTitle>
-                    <CardDescription>
-                      Permintaan data yang belum ditindaklanjuti.
-                    </CardDescription>
-                  </CardHeader>
-                  <CardContent className="flex flex-wrap items-center justify-between gap-3">
-                    <p className="text-2xl font-semibold leading-none tabular-nums">
-                      {stats.pendingRequests}
-                    </p>
-                    <ActionLink to={ROUTES.adminRequests}>Lihat antrean</ActionLink>
+                    {stats.recentEvents.length === 0 ? (
+                      <p className="text-body-sm text-muted-foreground">
+                        Belum ada event integrasi.
+                      </p>
+                    ) : (
+                      <ul className="flex flex-1 flex-col divide-y divide-border">
+                        {stats.recentEvents.map((event) => (
+                          <li
+                            key={event.id}
+                            className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-body-sm font-bold text-foreground">
+                                {eventTypeLabel(event.type)}
+                              </p>
+                              <p className="mt-0.5 text-caption text-muted-foreground">
+                                {integrationTargetLabel(event.target)} ·{" "}
+                                {formatWIBDate(event.at)} {formatWIBTime(event.at)}
+                              </p>
+                            </div>
+                            <EventStatusBadge status={event.status} />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
                   </CardContent>
                 </Card>
               </div>
             </div>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Respons per survei</CardTitle>
+                <CardDescription>Total respons final tiap survei, terbanyak di atas.</CardDescription>
+              </CardHeader>
+              <CardContent>
+                <ResponsesPerSurveyChart
+                  rows={stats.perSurvey.map((survey) => ({ name: survey.title, responses: survey.responses }))}
+                />
+              </CardContent>
+            </Card>
 
             <Tabs defaultValue="creators" asChild>
               <Card>
@@ -694,11 +712,14 @@ export function StatCard({
   value,
   icon,
   to,
+  action,
 }: {
   label: string;
   value: number;
   icon: ReactNode;
   to?: string;
+  /** Kendali tambahan di bagian bawah kartu, mis. tombol "Lihat daftar" untuk kartu statistik. */
+  action?: ReactNode;
 }) {
   const card = (
     <Card className={`@container/card h-full ${to ? "transition-shadow hover:shadow-md" : ""}`}>
@@ -716,6 +737,7 @@ export function StatCard({
           </span>
         </CardAction>
       </CardHeader>
+      {action ? <CardFooter className="mt-auto pt-0">{action}</CardFooter> : null}
     </Card>
   );
   if (!to) return card;
@@ -739,9 +761,11 @@ const creatorColumns: ColumnDef<CreatorRow>[] = [
     cell: ({ row }) => (
       <>
         {row.original.display_name}
-        <span className="mt-1 block font-mono text-annotation tracking-mono text-muted-foreground">
-          <Code>{row.original.id}</Code>
-        </span>
+        {row.original.email ? (
+          <span className="mt-1 block break-all text-annotation text-muted-foreground">
+            {row.original.email}
+          </span>
+        ) : null}
       </>
     ),
   },
@@ -789,6 +813,48 @@ function AdminDataGate({
 }
 
 /* ---------------- Akun dan izin ---------------- */
+
+/** Jumlah kartu organisasi per halaman; kartu grid tetap ringkas saat organisasi bertambah. */
+const ORGANIZATIONS_PER_PAGE = 6;
+
+/** Kendali halaman ringkas untuk daftar kartu (sejajar dengan pagination DataTable). */
+function PaginationControls({
+  pageIndex,
+  pageCount,
+  onPageIndexChange,
+  label,
+}: {
+  pageIndex: number;
+  pageCount: number;
+  onPageIndexChange: (index: number) => void;
+  label: string;
+}) {
+  return (
+    <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
+      <p className="text-caption tabular-nums text-muted-foreground" aria-live="polite">
+        {label}
+      </p>
+      <div className="flex items-center gap-2">
+        <DashButton
+          variant="outline"
+          size="sm"
+          onClick={() => onPageIndexChange(pageIndex - 1)}
+          disabled={pageIndex === 0}
+        >
+          Sebelumnya
+        </DashButton>
+        <DashButton
+          variant="outline"
+          size="sm"
+          onClick={() => onPageIndexChange(pageIndex + 1)}
+          disabled={pageIndex >= pageCount - 1}
+        >
+          Berikutnya
+        </DashButton>
+      </div>
+    </div>
+  );
+}
 
 
 /* ---------- Daftar akun bersama (dipakai pengelola, personal, dan anggota organisasi) ---------- */
@@ -846,7 +912,7 @@ function AccountList({
                       organizations.find(
                         (item) => item.id === account.organization_id,
                       )?.name ?? "";
-                    return `${account.display_name} ${account.id} ${ROLE_LABEL[account.role]} ${organization} ${ACCOUNT_STATUS_LABEL[account.status]}`;
+                    return `${account.display_name} ${account.email ?? ""} ${ROLE_LABEL[account.role]} ${organization} ${ACCOUNT_STATUS_LABEL[account.status]}`;
                   }}
                   caption="Akun pengelola: peran, organisasi, status, cakupan, dan aksi"
                   emptyMessage="Belum ada akun."
@@ -876,9 +942,11 @@ function AccountList({
                             </Badge>
                           )}
                         </p>
-                        <p className="font-mono text-annotation tracking-mono text-muted-foreground">
-                          <Code>{a.id}</Code>
-                        </p>
+                        {a.email ? (
+                          <p className="break-all text-annotation text-muted-foreground">
+                            {a.email}
+                          </p>
+                        ) : null}
                       </div>
                     </div>
                     <Badge
@@ -1713,16 +1781,26 @@ function ProfileField({
 }
 
 /** Tautan kebijakan organisasi; kosong ditampilkan sebagai garis. */
-function ProfileUrl({ value }: { value?: string }) {
-  if (!value) return <span className="text-muted-foreground">—</span>;
+function ProfileUrl({
+  value,
+  href,
+  label,
+}: {
+  value?: string;
+  /** Tujuan klik bila berbeda dari nilai yang ditampilkan (mis. dokumen privasi ber-konteks organisasi). */
+  href?: string;
+  label?: string;
+}) {
+  const target = href ?? value;
+  if (!target) return <span className="text-muted-foreground">—</span>;
   return (
     <a
-      href={value}
+      href={target}
       target="_blank"
       rel="noreferrer"
       className="break-all text-primary underline-offset-4 hover:underline"
     >
-      {value}
+      {label ?? value}
     </a>
   );
 }
@@ -1885,6 +1963,15 @@ function OrgDetailDrawer({
   const expiredGrantCount = orgGrants.filter(
     (g) => g.expires_at !== null && Date.parse(g.expires_at) <= Date.now(),
   ).length;
+  /**
+   * Nilai bawaan `/privacy` berarti organisasi memakai dokumen platform; tautan harus membawanya ke
+   * dokumen ber-konteks organisasi (`/privacy?org=…`) agar isinya benar. URL kustom (mis. domain
+   * organisasi) dibiarkan apa adanya.
+   */
+  const privacyHref =
+    organization && organization.policy_url === ROUTES.privacy
+      ? privacyRouteForOrganization(organization.id)
+      : (organization?.policy_url ?? "");
 
   /**
    * Survei yang benar-benar dapat diakses anggota, selaras canManageSurvey + grantFor di
@@ -2189,9 +2276,13 @@ function OrgDetailDrawer({
                   {expiredGrantCount > 0 ? " · ada yang kedaluwarsa" : ""}
                 </ProfileField>
                 <ProfileField label="Kebijakan privasi">
-                  <ProfileUrl value={organization.policy_url} />
+                  <ProfileUrl
+                    value={organization.policy_url}
+                    href={privacyHref}
+                    label={privacyHref}
+                  />
                 </ProfileField>
-                <ProfileField label="Syarat &amp; ketentuan">
+                <ProfileField label="Ketentuan layanan platform">
                   <ProfileUrl value={organization.terms_url} />
                 </ProfileField>
                 <ProfileField label="Retensi data">
@@ -2373,6 +2464,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
   const [orgPasswordVisible, setOrgPasswordVisible] = useState(false);
   const [orgError, setOrgError] = useState<string | null>(null);
   const [selectedOrg, setSelectedOrg] = useState<string | null>(null);
+  const [orgPageIndex, setOrgPageIndex] = useState(0);
   const [crossOrgFilter, setCrossOrgFilter] = useState<
     "active" | "expired" | null
   >(null);
@@ -2385,6 +2477,25 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
     (organization) =>
       orgTypeFilter === "all" ||
       organization.organization_type === orgTypeFilter,
+  );
+  /** Daftar organisasi dipaginasi di klien: kartu organisasi tumbuh tanpa batas seiring jumlah organisasi. */
+  const orgPageCount = Math.max(
+    1,
+    Math.ceil(organizationsShown.length / ORGANIZATIONS_PER_PAGE),
+  );
+  const orgPage = Math.min(orgPageIndex, orgPageCount - 1);
+  const organizationsOnPage = organizationsShown.slice(
+    orgPage * ORGANIZATIONS_PER_PAGE,
+    (orgPage + 1) * ORGANIZATIONS_PER_PAGE,
+  );
+  const accountsByOrganization = accounts.reduce<Record<string, number>>(
+    (counts, account) => {
+      if (!account.organization_id) return counts;
+      counts[account.organization_id] =
+        (counts[account.organization_id] ?? 0) + 1;
+      return counts;
+    },
+    {},
   );
   const grantCounts = accessGrants.reduce<Record<string, number>>(
     (counts, grant) => ({
@@ -2600,34 +2711,34 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
               value={organizations.length}
               icon={<OrganizationsIcon aria-hidden="true" className="size-4" />}
             />
-            <button
-              type="button"
-              onClick={() => setCrossOrgFilter("active")}
-              className="cursor-pointer text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            >
-              <StatCard
-                label="Cakupan lintas-org aktif"
-                value={activeGrantCount}
-                icon={<ActiveAccountsIcon aria-hidden="true" className="size-4" />}
-              />
-              <span className="mt-1 block text-caption font-bold text-primary">
-                Lihat daftar &rarr;
-              </span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setCrossOrgFilter("expired")}
-              className="cursor-pointer text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
-            >
-              <StatCard
-                label="Cakupan lintas-org kedaluwarsa"
-                value={expiredGrantCount}
-                icon={<SuspendedAccountsIcon aria-hidden="true" className="size-4" />}
-              />
-              <span className="mt-1 block text-caption font-bold text-primary">
-                Lihat daftar &rarr;
-              </span>
-            </button>
+            <StatCard
+              label="Cakupan lintas-org aktif"
+              value={activeGrantCount}
+              icon={<ActiveAccountsIcon aria-hidden="true" className="size-4" />}
+              action={
+                <button
+                  type="button"
+                  onClick={() => setCrossOrgFilter("active")}
+                  className="cursor-pointer rounded-md text-caption font-bold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                >
+                  Lihat daftar &rarr;
+                </button>
+              }
+            />
+            <StatCard
+              label="Cakupan lintas-org kedaluwarsa"
+              value={expiredGrantCount}
+              icon={<SuspendedAccountsIcon aria-hidden="true" className="size-4" />}
+              action={
+                <button
+                  type="button"
+                  onClick={() => setCrossOrgFilter("expired")}
+                  className="cursor-pointer rounded-md text-caption font-bold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                >
+                  Lihat daftar &rarr;
+                </button>
+              }
+            />
           </section>
 
           <Card>
@@ -2665,14 +2776,19 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <p className="text-caption text-muted-foreground">
                   {organizationsShown.length} dari {organizations.length} organisasi
+                  {organizationsShown.length > ORGANIZATIONS_PER_PAGE
+                    ? ` · halaman ${orgPage + 1}/${orgPageCount}`
+                    : ""}
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="w-40 max-w-full">
                     <Select
                       value={orgTypeFilter}
-                      onValueChange={(value) =>
-                        setOrgTypeFilter(value as "all" | OrganizationType)
-                      }
+                      onValueChange={(value) => {
+                        setOrgTypeFilter(value as "all" | OrganizationType);
+                        // Filter berubah = daftar memendek; kembali ke halaman pertama.
+                        setOrgPageIndex(0);
+                      }}
                     >
                       <SelectTrigger
                         aria-label="Saring organisasi berdasarkan tipe"
@@ -2700,10 +2816,9 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                 </div>
               </div>
               <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-                {organizationsShown.map((organization) => {
-                  const memberCount = accounts.filter(
-                    (a) => a.organization_id === organization.id,
-                  ).length;
+                {organizationsOnPage.map((organization) => {
+                  const memberCount =
+                    accountsByOrganization[organization.id] ?? 0;
                   return (
                     <li
                       key={organization.id}
@@ -2748,6 +2863,14 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                   </li>
                 )}
               </ul>
+              {orgPageCount > 1 && (
+                <PaginationControls
+                  pageIndex={orgPage}
+                  pageCount={orgPageCount}
+                  onPageIndexChange={setOrgPageIndex}
+                  label={`Halaman organisasi ${orgPage + 1} dari ${orgPageCount}`}
+                />
+              )}
             </CardContent>
             <FormDialog
               open={orgDialogOpen}
@@ -3107,6 +3230,7 @@ function AuditOutcomeSelect({
  */
 function auditColumnDefs(
   names: ReadonlyMap<string, string>,
+  emails: ReadonlyMap<string, string | null | undefined>,
   onDetail: (log: AuditLog) => void,
 ): ColumnDef<AuditLog>[] {
   return [
@@ -3140,7 +3264,7 @@ function auditColumnDefs(
               </Avatar>
             ) : null}
             <span className="min-w-0 font-bold text-foreground">
-              <AuditActor actor={row.original.actor} names={names} />
+              <AuditActor actor={row.original.actor} names={names} emails={emails} />
             </span>
           </div>
         );
@@ -3162,7 +3286,9 @@ function auditColumnDefs(
       cell: ({ row }) => <AuditOutcomeBadge outcome={row.original.outcome} />,
     },
     {
-      id: "action",
+      // ID kolom sengaja bukan "action": kolom Kejadian di atas memakai accessorKey "action",
+      // dan dua kolom ber-id sama membuat React memakai kunci ganda.
+      id: "detail",
       header: "Aksi",
       enableSorting: false,
       cell: ({ row }) => (
@@ -3299,7 +3425,8 @@ function AdminAuditContent({ data }: { data: AdminData }) {
   const names = new Map(
     accounts.map((account) => [account.id, account.display_name]),
   );
-  const auditColumns = auditColumnDefs(names, setDetailLog);
+  const emails = new Map(accounts.map((account) => [account.id, account.email]));
+  const auditColumns = auditColumnDefs(names, emails, setDetailLog);
   const outcomeCounts = auditLogs.reduce<Record<AuditOutcome, number>>(
     (counts, log) => ({
       ...counts,
@@ -3338,8 +3465,8 @@ function AdminAuditContent({ data }: { data: AdminData }) {
             <CardHeader>
               <CardTitle>Entri audit</CardTitle>
               <CardDescription>
-                Aktor dikenal tampil sebagai nama; entri publik atau sistem tampil
-                sebagai ID. Isi jawaban tidak pernah dicatat di sini.
+                Aktor dikenal tampil sebagai nama dan surel; entri publik atau sistem
+                tampil sebagai label. Isi jawaban tidak pernah dicatat di sini.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -3440,12 +3567,48 @@ function AdminAuditContent({ data }: { data: AdminData }) {
           <RetentionCard />
         </div>
       </StateView>
-      <AuditDetailSheet log={detailLog} names={names} onClose={() => setDetailLog(null)} />
+      <AuditDetailSheet log={detailLog} names={names} emails={emails} onClose={() => setDetailLog(null)} />
     </>
   );
 }
 
 /* ---------------- Integrasi ---------------- */
+
+/** Nama manusiawi tipe event; tipe di luar peta tampil apa adanya (mis. tipe baru dari server). */
+const EVENT_TYPE_LABEL: Record<string, string> = {
+  "survey.submitted": "Pengiriman respons survei",
+  "survey-data.read": "Pembacaan data survei",
+};
+
+const EVENT_TYPE_DESCRIPTION: Record<string, string> = {
+  "survey.submitted": "Satu respons tersimpan — dikirim ke layanan tujuan.",
+  "survey-data.read": "Layanan membaca data survei lewat API.",
+};
+
+function eventTypeLabel(type: string): string {
+  return EVENT_TYPE_LABEL[type] ?? type.replace(/[._]/g, " ");
+}
+
+/**
+ * Nama manusiawi tujuan integrasi. Kode mentah (`module_13`, `module_15`) berasal dari kontrak
+ * integrasi MVP, bukan pilihan admin, jadi kode itu hanya ditampilkan sebagai keterangan kecil.
+ */
+const INTEGRATION_TARGET_LABEL: Record<string, string> = {
+  module_13: "Layanan identitas",
+  module_15: "Konsumen data",
+};
+
+function integrationTargetLabel(target: string): string {
+  return INTEGRATION_TARGET_LABEL[target] ?? target;
+}
+
+/** Penjelasan satu baris untuk tabel kejadian; baris awam tidak perlu membaca nama teknis tipe. */
+function eventDescription(event: IntegrationEvent): string {
+  const label = EVENT_TYPE_LABEL[event.type];
+  const known = EVENT_TYPE_DESCRIPTION[event.type];
+  if (known) return known;
+  return `${label ?? "Event"} · ${event.target}`;
+}
 
 const EVENT_STATUS_VARIANT: Record<EventStatus, "success" | "warning" | "danger"> = {
   delivered: "success",
@@ -3553,7 +3716,7 @@ function IntegrationTokenStatusBadge({ status }: { status: IntegrationTokenStatu
 }
 
 function integrationTokenExpiryText(credential: IntegrationTokenCredential): string {
-  if (!credential.expires_at) return "Tanpa batas";
+  if (!credential.expires_at) return "Tanpa batas (sampai dicabut)";
   return `${formatWIBDate(credential.expires_at)} · ${formatWIBTime(credential.expires_at)}`;
 }
 
@@ -3652,6 +3815,8 @@ function IssueIntegrationTokenDialog({
   const [organizationId, setOrganizationId] = useState("");
   const [surveyId, setSurveyId] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
+  // Server menerima `expires_at: null` (tanpa batas); default tetap satu tanggal agar token baru hidup terbatas.
+  const [neverExpires, setNeverExpires] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -3663,6 +3828,7 @@ function IssueIntegrationTokenDialog({
     setOrganizationId(organizations[0]?.id ?? "");
     setSurveyId(surveys[0]?.id ?? "");
     setExpiresAt(tomorrowIsoDate());
+    setNeverExpires(false);
     setError(null);
     setBusy(false);
   }, [open, organizations, surveys]);
@@ -3673,7 +3839,7 @@ function IssueIntegrationTokenDialog({
     if (!consumer.trim()) problems.push("Nama consumer wajib diisi.");
     if (scopeType === "organization" && !organizationId) problems.push("Pilih organisasi cakupan.");
     if (scopeType === "survey" && !surveyId) problems.push("Pilih survei cakupan.");
-    if (!expiresAt) problems.push("Tanggal kedaluwarsa wajib diisi.");
+    if (!neverExpires && !expiresAt) problems.push("Tanggal kedaluwarsa wajib diisi.");
     if (problems.length > 0) {
       setError(problems.join(" "));
       return;
@@ -3684,7 +3850,7 @@ function IssueIntegrationTokenDialog({
       consumer: consumer.trim(),
       organization_id: scopeType === "organization" ? organizationId : null,
       survey_id: scopeType === "survey" ? surveyId : null,
-      expires_at: expiresAt,
+      expires_at: neverExpires ? null : expiresAt,
     })
       .then(onIssued)
       .catch((cause: unknown) => {
@@ -3783,8 +3949,12 @@ function IssueIntegrationTokenDialog({
         <Field
           id="integration-token-expires-at"
           label="Tanggal kedaluwarsa"
-          required
-          hint="Tanggal saja dipahami sebagai akhir hari UTC; pilih satu hari setelah batas terakhir pemakaian bila ragu."
+          required={!neverExpires}
+          hint={
+            neverExpires
+              ? "Token tanpa batas waktu tetap hidup sampai dicabut. Gunakan hanya bila consumer tidak bisa mengelola rotasi token."
+              : "Tanggal saja dipahami sebagai akhir hari UTC; pilih satu hari setelah batas terakhir pemakaian bila ragu."
+          }
         >
           {(aria) => (
             <Input
@@ -3792,10 +3962,20 @@ function IssueIntegrationTokenDialog({
               type="date"
               min={tomorrowIsoDate()}
               value={expiresAt}
+              disabled={neverExpires}
               onChange={(event) => setExpiresAt(event.target.value)}
             />
           )}
         </Field>
+        <CheckboxField
+          id="integration-token-never-expires"
+          label="Jangan pernah kedaluwarsa"
+          checked={neverExpires}
+          onChange={(checked) => {
+            setNeverExpires(checked);
+            if (!checked && !expiresAt) setExpiresAt(tomorrowIsoDate());
+          }}
+        />
 
         {error && (
           <Alert variant="destructive">
@@ -3954,13 +4134,14 @@ function integrationColumns({
 }): ColumnDef<IntegrationEvent>[] {
   return [
     {
-      accessorKey: "event_id",
+      // IDevent hanya dipakai sebagai kata kunci pencarian dan label tombol, bukan isi sel.
+      accessorKey: "type",
       header: "Kejadian",
       cell: ({ row }) => (
         <div className="flex flex-col gap-1">
-          <Code>{row.original.event_id}</Code>
+          <span className="font-bold text-foreground">{eventTypeLabel(row.original.type)}</span>
           <span className="text-caption text-muted-foreground">
-            {row.original.type} · {row.original.simulated ? "Simulasi" : "Nyata"}
+            {row.original.simulated ? "Simulasi · belum dikirim sungguhan" : "Nyata"}
           </span>
         </div>
       ),
@@ -3982,7 +4163,16 @@ function integrationColumns({
     {
       accessorKey: "target",
       header: "Tujuan",
-      cell: ({ row }) => <Code>{row.original.target}</Code>,
+      cell: ({ row }) => (
+        <div className="flex flex-col gap-0.5">
+          <span className="font-bold text-foreground">
+            {integrationTargetLabel(row.original.target)}
+          </span>
+          <span className="text-caption text-muted-foreground">
+            <Code>{row.original.target}</Code>
+          </span>
+        </div>
+      ),
     },
     {
       accessorKey: "status",
@@ -4014,7 +4204,7 @@ function integrationColumns({
               }
               title={
                 event.type !== "survey.submitted"
-                  ? "Hanya event pengiriman survey.submitted yang dapat diulang."
+                  ? "Hanya event pengiriman respons survei yang dapat diulang."
                   : undefined
               }
             >
@@ -4028,7 +4218,7 @@ function integrationColumns({
               variant="ghost"
               size="sm"
               onClick={() => onDetail(event)}
-              aria-label={`Lihat detail ${event.event_id}`}
+              aria-label={`Lihat detail ${eventTypeLabel(event.type)} ${formatWIBDate(event.at)}`}
             >
               Detail
             </DashButton>
@@ -4136,7 +4326,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
       ? allEvents
       : allEvents.filter((event) => event.status === status);
   const haystack = (event: IntegrationEvent) =>
-    `${event.event_id} ${event.type} ${event.target} ${EVENT_STATUS_LABEL[event.status]} ${formatWIBDate(event.at)} ${formatWIBTime(event.at)}`;
+    `${event.event_id} ${event.type} ${eventTypeLabel(event.type)} ${event.target} ${EVENT_STATUS_LABEL[event.status]} ${formatWIBDate(event.at)} ${formatWIBTime(event.at)}`;
   const needle = query.trim().toLowerCase();
   const visible = needle
     ? byStatus.filter((event) => haystack(event).toLowerCase().includes(needle))
@@ -4428,16 +4618,21 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                     >
                       <div className="flex items-start justify-between gap-3">
                         <div className="flex min-w-0 flex-col gap-1">
-                          <Code>{event.event_id}</Code>
+                          <span className="font-bold text-foreground">
+                            {eventTypeLabel(event.type)}
+                          </span>
                           <span className="text-caption text-muted-foreground">
-                            {event.type} ·{" "}
+                            {eventDescription(event)} ·{" "}
                             {event.simulated ? "Simulasi" : "Nyata"}
                           </span>
                         </div>
                         <EventStatusBadge status={event.status} />
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-muted-foreground">
-                        <Code>{event.target}</Code>
+                        <span>
+                          Tujuan: {integrationTargetLabel(event.target)}{" "}
+                          <Code>{event.target}</Code>
+                        </span>
                         <span className="tabular-nums">
                           {formatWIBTime(event.at)} · {formatWIBDate(event.at)}
                         </span>
@@ -4465,7 +4660,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                           }
                           title={
                             event.type !== "survey.submitted"
-                              ? "Hanya event pengiriman survey.submitted yang dapat diulang."
+                              ? "Hanya event pengiriman respons survei yang dapat diulang."
                               : undefined
                           }
                         >
@@ -4519,10 +4714,16 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                       <Code>{detailEvent.event_id}</Code>
                     </ProfileField>
                     <ProfileField label="Tipe">
-                      <Code>{detailEvent.type}</Code>
+                      {eventTypeLabel(detailEvent.type)}
+                      <span className="ms-2 text-caption text-muted-foreground">
+                        <Code>{detailEvent.type}</Code>
+                      </span>
                     </ProfileField>
                     <ProfileField label="Tujuan">
-                      <Code>{detailEvent.target}</Code>
+                      {integrationTargetLabel(detailEvent.target)}
+                      <span className="ms-2 text-caption text-muted-foreground">
+                        <Code>{detailEvent.target}</Code>
+                      </span>
                     </ProfileField>
                     <ProfileField label="Status">
                       <EventStatusBadge status={detailEvent.status} />
@@ -4572,8 +4773,10 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
             <CardHeader>
               <CardTitle>Layanan terhubung</CardTitle>
               <CardDescription>
-                Dua layanan eksternal disimulasikan pada MVP lokal; endpoint dan
-                autentikasi nyata masih perlu disepakati.
+                Integrasi berjalan dalam mode simulasi: event dicatat dan dapat diulang, tetapi
+                belum ada pengiriman HTTP ke layanan eksternal. Pengiriman nyata baru aktif
+                setelah kontrak endpoint yang disepakati dipasang dan event berhenti tercatat
+                sebagai simulasi.
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
@@ -4610,8 +4813,8 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                   <div className="min-w-0">
                     <p className="font-bold text-foreground">Konsumen data</p>
                     <p className="mt-1 text-caption text-muted-foreground">
-                      Menerima keluaran CSV wajib MVP dan membaca API
-                      survey-data schema_version 2.
+                      Membaca data survei lewat API integration dengan token per cakupan; nama
+                      konsumen dan tujuan pembacaan tercatat di log audit.
                     </p>
                     <details className="mt-2">
                       <summary className="cursor-pointer text-caption font-bold text-foreground">
@@ -4665,9 +4868,6 @@ const REQUEST_LABELS: Record<DataRequestStatus, string> = {
   handled: "Selesai",
   rejected: "Ditolak",
 };
-
-const CHANNEL_REQUIRED =
-  "Pilih kanal yang dipakai untuk membalas pemohon. Kanal ini dicatat sebagai bukti bahwa permintaan sudah dibalas.";
 
 const REQUEST_STATUS_VARIANT: Record<
   DataRequestStatus,
@@ -4750,25 +4950,32 @@ function RequestStatusSelect({
 /** Kolom tabel permintaan; tombol aksi membuka dialog tindak lanjut. */
 function requestColumns(
   onOpen: (request: DataRequest) => void,
+  organizationNames: ReadonlyMap<string, string>,
 ): ColumnDef<DataRequest>[] {
   return [
     {
-      accessorKey: "id",
+      accessorKey: "type",
       header: "Permintaan",
-      cell: ({ row }) => (
-        <div className="flex min-w-0 flex-col gap-1">
-          <Code>{row.original.id}</Code>
-          <span className="text-caption text-muted-foreground">
-            {DATA_REQUEST_TYPE_LABEL[row.original.type] ?? row.original.type}
-          </span>
-          <span className="text-caption text-muted-foreground">
-            {row.original.organization_id ? `Organisasi: ${row.original.organization_id}` : "Platform"}
-          </span>
-          <span className="break-all whitespace-normal text-body-sm text-muted-foreground">
-            {row.original.contact}
-          </span>
-        </div>
-      ),
+      cell: ({ row }) => {
+        const organization = row.original.organization_id
+          ? organizationNames.get(row.original.organization_id)
+          : null;
+        return (
+          <div className="flex min-w-0 flex-col gap-1">
+            <span className="font-bold text-foreground">
+              {DATA_REQUEST_TYPE_LABEL[row.original.type] ?? row.original.type}
+            </span>
+            <span className="text-caption text-muted-foreground">
+              {row.original.organization_id
+                ? `Organisasi: ${organization ?? "tidak dikenal"}`
+                : "Platform"}
+            </span>
+            <span className="break-all whitespace-normal text-body-sm text-muted-foreground">
+              {row.original.contact}
+            </span>
+          </div>
+        );
+      },
     },
     {
       accessorKey: "created_at",
@@ -4840,31 +5047,21 @@ function RequestForm({
 }) {
   const [status, setStatus] = useState<DataRequestStatus>(request.status);
   const [note, setNote] = useState(request.outcome_note ?? "");
-  const [channel, setChannel] = useState(request.response_channel ?? "");
-  const [channelError, setChannelError] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const notify = useToast();
   const fieldId = `request-${request.id}`;
-  const channelId = `${fieldId}-channel`;
-  // Kanal tersimpan di luar daftar (mis. teks bebas lewat API) tetap dapat dipilih agar simpan ulang tidak menggantinya.
-  const channelOptions = requestChannelOptions(request.response_channel);
 
   const save = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setSaveError(null);
-    setChannelError(null);
-    if (status === "handled" && !channel) {
-      setChannelError(CHANNEL_REQUIRED);
-      document.getElementById(channelId)?.focus();
-      return;
-    }
     const outcomeNote = note.trim();
     setBusy(true);
     void updateDataRequest(
       request.id,
       status === "handled"
-        ? { status, outcome_note: outcomeNote, response_channel: channel }
+        ? // Svara hanya membalas lewat email, jadi kanal bukti balasan selalu "email".
+          { status, outcome_note: outcomeNote, response_channel: "email" }
         : { status, outcome_note: outcomeNote },
     )
       .then(() => {
@@ -4872,14 +5069,6 @@ function RequestForm({
         onSaved();
       })
       .catch((error: unknown) => {
-        if (
-          error instanceof ApiError &&
-          error.code === "response_evidence_required"
-        ) {
-          setChannelError(CHANNEL_REQUIRED);
-          document.getElementById(channelId)?.focus();
-          return;
-        }
         setSaveError(
           error instanceof Error
             ? error.message
@@ -4930,14 +5119,13 @@ function RequestForm({
             {(aria) => (
               <Select
                 value={status}
-                onValueChange={(value) => {
-                  setStatus(value as DataRequestStatus);
-                  setChannelError(null);
-                }}
+                onValueChange={(value) =>
+                  setStatus(value as DataRequestStatus)
+                }
               >
                 <SelectTrigger
                   {...aria}
-                  aria-label={`Status permintaan ${request.id}`}
+                  aria-label={`Status permintaan ${DATA_REQUEST_TYPE_LABEL[request.type] ?? request.type}`}
                   className="h-11 w-full"
                 >
                   <SelectValue />
@@ -4953,47 +5141,18 @@ function RequestForm({
             )}
           </Field>
           {status === "handled" && (
-            <Field
-              id={channelId}
-              label="Kanal balasan"
-              required
-              hint="Cara Anda membalas pemohon."
-              error={channelError ?? undefined}
-            >
-              {(aria) => (
-                <Select
-                  value={channel}
-                  onValueChange={(value) => {
-                    setChannel(value);
-                    setChannelError(null);
-                  }}
-                >
-                  <SelectTrigger
-                    {...aria}
-                    aria-label={`Kanal balasan permintaan ${request.id}`}
-                    className="h-11 w-full"
-                  >
-                    <SelectValue placeholder="Pilih kanal">
-                      {channel ? channelLabel(channel) : undefined}
-                    </SelectValue>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {channelOptions.map(([value, label]) => (
-                      <SelectItem key={value} value={value}>
-                        {label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              )}
-            </Field>
+            // Svara membalas hanya lewat email; kanal bukti balasan dicatat otomatis.
+            <p className="text-caption text-muted-foreground sm:col-span-2">
+              Balasan dikirim lewat email ke kontak pemohon dan dicatat sebagai bukti
+              balasan.
+            </p>
           )}
           <div className="sm:col-span-2">
             <Field id={`${fieldId}-note`} label="Catatan hasil">
               {(aria) => (
                 <Input
                   {...aria}
-                  aria-label={`Catatan hasil permintaan ${request.id}`}
+                  aria-label={`Catatan hasil permintaan ${DATA_REQUEST_TYPE_LABEL[request.type] ?? request.type}`}
                   value={note}
                   onChange={(event) => setNote(event.target.value)}
                 />
@@ -5037,7 +5196,7 @@ function RequestDialog({
     <FormDialog
       open={request !== null}
       title="Tindak lanjuti permintaan"
-      description={request ? `${request.id} · ${typeLabel}` : ""}
+      description={typeLabel}
       onClose={onClose}
     >
       {request ? (
@@ -5049,7 +5208,11 @@ function RequestDialog({
 
 export function AdminRequestsPage() {
   const { state } = useScreenState("admin-requests");
-  const { dataRequests: rows, dataRequestsError: error } = useStore();
+  const {
+    dataRequests: rows,
+    dataRequestsError: error,
+    admin,
+  } = useStore();
   const [active, setActive] = useState<DataRequest | null>(null);
   const [status, setStatus] = useState<RequestFilter>("all");
   const [query, setQuery] = useState("");
@@ -5060,6 +5223,12 @@ export function AdminRequestsPage() {
   }, []);
 
   const requests = rows ?? [];
+  const organizationNames = new Map(
+    (admin?.organizations ?? []).map((organization) => [
+      organization.id,
+      organization.name,
+    ]),
+  );
   const statusCounts = requests.reduce<Record<DataRequestStatus, number>>(
     (counts, request) => {
       counts[request.status] += 1;
@@ -5071,8 +5240,12 @@ export function AdminRequestsPage() {
     status === "all"
       ? requests
       : requests.filter((request) => request.status === status);
-  const haystack = (request: DataRequest) =>
-    `${request.id} ${DATA_REQUEST_TYPE_LABEL[request.type] ?? request.type} ${request.contact} ${request.note ?? ""} ${REQUEST_LABELS[request.status]} ${formatWIBDate(request.created_at)}`;
+  const haystack = (request: DataRequest) => {
+    const organization = request.organization_id
+      ? (organizationNames.get(request.organization_id) ?? "")
+      : "Platform";
+    return `${request.id} ${DATA_REQUEST_TYPE_LABEL[request.type] ?? request.type} ${request.contact} ${request.note ?? ""} ${organization} ${REQUEST_LABELS[request.status]} ${formatWIBDate(request.created_at)}`;
+  };
   const needle = query.trim().toLowerCase();
   const visible = needle
     ? byStatus.filter((request) =>
@@ -5099,8 +5272,8 @@ export function AdminRequestsPage() {
             <CardHeader>
               <CardTitle>Daftar permintaan</CardTitle>
               <CardDescription>
-                Catat keputusan dan kanal balasan; setiap simpan tercatat di log
-                audit.
+                Catat keputusan dan hasil tindak lanjut; setiap simpan tercatat di
+                log audit.
               </CardDescription>
             </CardHeader>
             <CardContent>
@@ -5129,14 +5302,14 @@ export function AdminRequestsPage() {
                 <>
                   <div className="hidden lg:block">
                     <DataTable
-                      columns={requestColumns(setActive)}
+                      columns={requestColumns(setActive, organizationNames)}
                       data={byStatus}
-                      caption="Permintaan data: ID, pemohon, keterangan, waktu, status, dan aksi"
+                      caption="Permintaan data: jenis, pemohon, keterangan, waktu, status, dan aksi"
                       emptyMessage={emptyStatus}
                       compact
                       filter={query}
                       onFilterChange={setQuery}
-                      filterPlaceholder="Cari ID, kontak, keterangan"
+                      filterPlaceholder="Cari kontak atau keterangan"
                       filterText={haystack}
                       toolbarExtra={
                         <RequestStatusSelect
@@ -5154,7 +5327,7 @@ export function AdminRequestsPage() {
                       type="search"
                       value={query}
                       onChange={(event) => setQuery(event.target.value)}
-                      placeholder="Cari ID, kontak, keterangan"
+                      placeholder="Cari kontak atau keterangan"
                       aria-label="Cari permintaan data"
                       className="w-full"
                     />
@@ -5179,10 +5352,14 @@ export function AdminRequestsPage() {
                         >
                           <div className="flex items-start justify-between gap-3">
                             <div className="flex min-w-0 flex-col gap-1">
-                              <Code>{request.id}</Code>
-                              <span className="text-caption text-muted-foreground">
+                              <span className="font-bold text-foreground">
                                 {DATA_REQUEST_TYPE_LABEL[request.type] ??
                                   request.type}
+                              </span>
+                              <span className="text-caption text-muted-foreground">
+                                {request.organization_id
+                                  ? `Organisasi: ${organizationNames.get(request.organization_id) ?? "tidak dikenal"}`
+                                  : "Platform"}
                               </span>
                             </div>
                             <div className="flex flex-col items-end gap-1">

@@ -260,6 +260,7 @@ test('LEGAL-CHROME: tamu membuka halaman legal dengan navbar publik', () => {
   assert.match(html, /aria-label="Navigasi utama"/, 'Tamu memakai navbar publik');
   assert.doesNotMatch(html, /aria-label="Navigasi admin"/);
   assert.doesNotMatch(html, /aria-label="Navigasi organisasi"/);
+  assert.match(html, /id="kanal-permintaan-data"/, 'Tamu tetap mendapat kanal permintaan data');
 });
 
 test('UIX-25: item navigasi Ringkasan aktif memakai aria-current dan penanda selain warna', async (t) => {
@@ -330,11 +331,13 @@ test('LEGAL-CHROME: halaman legal mengikuti chrome ruang kerja saat pengguna sud
     .filter((a) => /\baria-current="page"/.test(a));
   assert.equal(active.length, 1, 'Sidebar admin harus menandai tepat satu item aktif');
   assert.match(active[0]!, />Kebijakan privasi<\/a>$/);
+  assert.doesNotMatch(admin, /id="kanal-permintaan-data"/, 'Pengguna yang sudah masuk tidak melihat kartu permintaan data');
 
   await signInAs('org_admin', t.mock);
   const org = render(createElement(TermsPage), '/terms');
   assert.match(org, /aria-label="Navigasi organisasi"/, 'Admin organisasi harus tetap di sidebar organisasi');
   assert.doesNotMatch(org, /aria-label="Navigasi utama"/, 'Halaman legal tidak boleh kembali ke navbar landing');
+  assert.doesNotMatch(org, /id="kanal-permintaan-data"/, 'Halaman ketentuan untuk pengguna masuk tanpa kartu permintaan data');
 });
 
 test('AUDIT-04/09: judul alert tidak dipotong dan tombol tutup memakai bahasa Indonesia', () => {

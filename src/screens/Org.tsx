@@ -110,7 +110,11 @@ function retentionLabel(days: number | null): string {
   return days === null ? 'tanpa batas' : `${days} hari`;
 }
 
-function auditColumns(names: Map<string, string>, onDetail: (row: OrgAuditRow) => void): ColumnDef<OrgAuditRow>[] {
+function auditColumns(
+  names: Map<string, string>,
+  emails: Map<string, string | null | undefined>,
+  onDetail: (row: OrgAuditRow) => void,
+): ColumnDef<OrgAuditRow>[] {
   return [
     {
       accessorKey: 'at',
@@ -121,7 +125,14 @@ function auditColumns(names: Map<string, string>, onDetail: (row: OrgAuditRow) =
       id: 'actor',
       header: 'Aktor',
       enableSorting: false,
-      cell: ({ row }) => <AuditActor actor={row.original.actor} names={names} integration={row.original.integration_actor} />,
+      cell: ({ row }) => (
+        <AuditActor
+          actor={row.original.actor}
+          names={names}
+          emails={emails}
+          integration={row.original.integration_actor}
+        />
+      ),
     },
     {
       accessorKey: 'action',
@@ -269,6 +280,7 @@ export function AdminOrgPage() {
   }
   const { members, audit, notices } = org;
   const memberNames = new Map(members.map((member) => [member.id, member.display_name]));
+  const memberEmails = new Map(members.map((member) => [member.id, member.email]));
   // Versi terpasang yang tidak ada di katalog tetap dapat dipilih agar pemilih tidak kosong;
   // server menolak versi di luar katalog saat penyimpanan.
   const noticeVersions = notices.some((row) => row.version === profile?.notice_version) || !profile
@@ -497,7 +509,7 @@ export function AdminOrgPage() {
             </CardHeader>
             <CardContent>
               <DataTable
-                columns={auditColumns(memberNames, setDetailAudit)}
+                columns={auditColumns(memberNames, memberEmails, setDetailAudit)}
                 data={audit}
                 caption="Log audit organisasi: waktu, aktor, tindakan, hasil, dan aksi"
                 emptyMessage="Belum ada aktivitas organisasi."
@@ -506,7 +518,12 @@ export function AdminOrgPage() {
               />
             </CardContent>
           </Card>
-          <AuditDetailSheet log={detailAudit} names={memberNames} onClose={() => setDetailAudit(null)} />
+          <AuditDetailSheet
+            log={detailAudit}
+            names={memberNames}
+            emails={memberEmails}
+            onClose={() => setDetailAudit(null)}
+          />
         </div>
       </StateView>
     </Shell>

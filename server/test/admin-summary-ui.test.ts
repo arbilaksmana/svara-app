@@ -36,6 +36,18 @@ const READY_STATS: AdminStats = {
   ],
   perCreator: [{ id: 'u_petugas', display_name: 'Petugas Lapangan', surveys: 3, responses: 120 }],
   perSurvey: [{ id: 's_demo1', title: 'Survei Kebiasaan Belajar', owner: 'Petugas Lapangan', versions: 2, responses: 120 }],
+  recentEvents: [
+    {
+      id: 'ie_demo1',
+      event_id: 'ev_demo1',
+      type: 'survey.submitted',
+      target: 'module_13',
+      status: 'delivered',
+      attempts: 1,
+      at: '2026-11-27T02:00:00.000Z',
+      simulated: true,
+    },
+  ],
 };
 
 const okStats = () => Response.json({ data: READY_STATS });
@@ -94,6 +106,12 @@ test('UIX-02: ringkasan berhasil hanya merender angka dari respons server', asyn
   // Deret `chart` dari server mengisi kartu tren: ringkasan label memuat total dan titiknya.
   assert.match(html, /Respons 30 hari terakhir \(total 345\): 26\/11 300, 27\/11 45\./);
   assert.doesNotMatch(html, /Belum ada data respons/);
+  // Kartu antrean diganti log event integrasi terbaru dengan label manusiawi.
+  assert.match(html, /Log event integrasi/);
+  assert.match(html, /Pengiriman respons survei/);
+  assert.match(html, /Layanan identitas/);
+  assert.match(html, /Terkirim/);
+  assert.doesNotMatch(html, /Antrean tindakan/);
 });
 
 test('chart: adminStats mengirim rentang yang dipilih di query', async (t) => {
@@ -106,6 +124,28 @@ test('chart: adminStats mengirim rentang yang dipilih di query', async (t) => {
   await api.adminStats('7d');
   await api.adminStats();
   assert.deepEqual(urls, ['/api/v1/admin/stats?range=7d', '/api/v1/admin/stats?range=30d']);
+});
+
+test('UIX-21: daftar respons per survei dipaginasi agar kartu tidak memanjang', async (t) => {
+  const perSurvey = Array.from({ length: 8 }, (_, index) => ({
+    id: `s_${index + 1}`,
+    title: `Survei Peringkat ${index + 1}`,
+    owner: 'Petugas Lapangan',
+    versions: 1,
+    responses: 80 - index * 10,
+  }));
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ data: { ...READY_STATS, perSurvey } }),
+  );
+  await store.loadAdminStats();
+
+  const html = render();
+  assert.match(html, /Menampilkan 1–6 dari 8 survei/);
+  for (let index = 1; index <= 6; index += 1) {
+    assert.match(html, new RegExp(`Survei Peringkat ${index}<`), `survei urutan ${index} tampil di halaman pertama`);
+  }
+  assert.doesNotMatch(html, /Survei Peringkat 7</);
+  assert.doesNotMatch(html, /Survei Peringkat 8</);
 });
 
 test('chart: mengganti rentang memuat ulang deret dengan nilai baru', async (t) => {

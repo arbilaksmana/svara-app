@@ -1099,15 +1099,15 @@ adminRouter.get('/admin/stats', async (req: AuthedRequest, res: Response) => {
         responses: await count('SELECT COUNT(*) AS count FROM responses'),
         pendingRequests: await count("SELECT COUNT(*) AS count FROM data_requests WHERE status = 'pending'"),
         chart: await all<{ point: string; responses: number }>(statsChartSql(range)),
-        perCreator: await all<{ id: string; display_name: string; surveys: number; responses: number }>(
-          `SELECT a.id, a.display_name,
+        perCreator: await all<{ id: string; display_name: string; email: string | null; surveys: number; responses: number }>(
+          `SELECT a.id, a.display_name, a.email,
                   COUNT(DISTINCT s.id) AS surveys,
                   COUNT(DISTINCT r.id) AS responses
              FROM accounts a
              LEFT JOIN surveys s ON s.owner_id = a.id
              LEFT JOIN responses r ON r.survey_id = s.id
              WHERE a.role = 'creator'
-            GROUP BY a.id, a.display_name
+            GROUP BY a.id, a.display_name, a.email
             ORDER BY a.display_name`,
         ),
         perSurvey: await all<{ id: string; title: string; owner: string; versions: number; responses: number }>(
@@ -1121,6 +1121,13 @@ adminRouter.get('/admin/stats', async (req: AuthedRequest, res: Response) => {
             GROUP BY s.id, s.title, s.updated_at, a.display_name
             ORDER BY s.updated_at DESC`,
         ),
+        recentEvents: (
+          await all<IntegrationEventRecord>(
+            `SELECT * FROM integration_events
+              ORDER BY at::timestamptz DESC, id DESC
+              LIMIT 5`,
+          )
+        ).map((event) => ({ ...normalizeIntegrationEvent(event), simulated: Boolean(event.simulated) })),
       },
     });
   } catch (error) {

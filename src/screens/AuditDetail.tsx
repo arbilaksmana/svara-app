@@ -25,16 +25,27 @@ export interface AuditDetailRow {
 }
 
 /**
- * Aktor audit: nama akun bila dikenal, dengan ID di bawahnya. Consumer integrasi diberi label
- * layanan eksternal secara eksplisit; aktor tanpa akun yang dikenal selain itu tampil sebagai ID apa adanya.
+ * Aktor sistem tanpa akun: bukan ID akun, jadi tidak pernah dirender sebagai kode mentah.
+ * `publik` berasal dari pengiriman respons anonim, `sistem` dari job internal seperti retensi.
+ */
+const SYSTEM_ACTOR_LABELS: Record<string, string> = {
+  publik: 'publik',
+  sistem: 'sistem',
+};
+
+/**
+ * Aktor audit: nama akun bila dikenal, dengan surel di bawahnya. Consumer integrasi dan aktor
+ * sistem diberi label eksplisit; aktor tanpa akun yang dikenal selain itu tampil sebagai ID apa adanya.
  */
 export function AuditActor({
   actor,
   names,
+  emails,
   integration = false,
 }: {
   actor: string;
   names: ReadonlyMap<string, string>;
+  emails?: ReadonlyMap<string, string | null | undefined>;
   integration?: boolean;
 }) {
   if (integration) {
@@ -44,14 +55,19 @@ export function AuditActor({
       </Badge>
     );
   }
+  const systemLabel = SYSTEM_ACTOR_LABELS[actor];
+  if (systemLabel) return <>{systemLabel}</>;
   const name = names.get(actor);
   if (!name) return <Code>{actor}</Code>;
+  const email = emails?.get(actor)?.trim();
   return (
     <>
       {name}
-      <span className="mt-1 block font-mono text-annotation font-normal tracking-mono text-muted-foreground">
-        <Code>{actor}</Code>
-      </span>
+      {email ? (
+        <span className="mt-1 block break-all text-annotation font-normal text-muted-foreground">
+          {email}
+        </span>
+      ) : null}
     </>
   );
 }
@@ -125,9 +141,11 @@ function DetailField({
 export function AuditDetailContent({
   log,
   names,
+  emails,
 }: {
   log: AuditDetailRow;
   names: ReadonlyMap<string, string>;
+  emails?: ReadonlyMap<string, string | null | undefined>;
 }) {
   const metadata = auditMetadataDisplay(log.metadata);
   return (
@@ -137,7 +155,7 @@ export function AuditDetailContent({
           {formatWIBTime(log.at)} · {formatWIBDate(log.at)}
         </DetailField>
         <DetailField label="Aktor">
-          <AuditActor actor={log.actor} names={names} integration={log.integration_actor} />
+          <AuditActor actor={log.actor} names={names} emails={emails} integration={log.integration_actor} />
         </DetailField>
         <DetailField label="Tindakan">{log.action}</DetailField>
         <DetailField label="Hasil">
@@ -172,10 +190,12 @@ export function AuditDetailContent({
 export function AuditDetailSheet({
   log,
   names,
+  emails,
   onClose,
 }: {
   log: AuditDetailRow | null;
   names: ReadonlyMap<string, string>;
+  emails?: ReadonlyMap<string, string | null | undefined>;
   onClose: () => void;
 }) {
   return (
@@ -192,7 +212,7 @@ export function AuditDetailSheet({
             Salinan lengkap satu catatan audit, termasuk metadata teknis yang sudah diredaksi.
           </SheetDescription>
         </SheetHeader>
-        {log && <AuditDetailContent log={log} names={names} />}
+        {log && <AuditDetailContent log={log} names={names} emails={emails} />}
       </SheetContent>
     </Sheet>
   );
