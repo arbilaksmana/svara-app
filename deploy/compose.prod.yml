@@ -223,9 +223,11 @@ services:
       S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
       S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-false}
       GUARDIAN_EVIDENCE_DIR: /app/var/guardian-evidence
+      EXPORT_FILES_DIR: /app/var/export-files
     volumes:
       # Dipakai hanya bila STORAGE_DRIVER=local; driver s3 memakai bucket yang sama dengan api.
       - svara_guardian_evidence:/app/var/guardian-evidence
+      - svara_export_files:/app/var/export-files
     networks:
       - internal
     security_opt:
