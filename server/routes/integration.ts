@@ -131,7 +131,7 @@ async function auditUnknownIntegrationCredential(): Promise<void> {
   await insertIntegrationAudit(
     UNKNOWN_INTEGRATION_ACTOR,
     'Kredensial integrasi tidak dikenal',
-    'endpoint integrasi',
+    'endpoint integrasi · kredensial tidak dikenal',
     'ditolak',
   );
 }
@@ -157,7 +157,7 @@ async function requireIntegrationCredential(req: Request): Promise<IntegrationCr
     await insertIntegrationAudit(
       consumer,
       'Kredensial integrasi kedaluwarsa',
-      scopeObject,
+      `${scopeObject} · token kedaluwarsa`,
       'ditolak',
       scope.organization_id,
     );
@@ -167,7 +167,7 @@ async function requireIntegrationCredential(req: Request): Promise<IntegrationCr
     await insertIntegrationAudit(
       consumer,
       'Cakupan kredensial integrasi tidak sah',
-      scopeObject,
+      `${scopeObject} · cakupan token tidak sah`,
       'ditolak',
       scope.organization_id,
     );
@@ -280,7 +280,7 @@ function respondEmptySurveyData(
     survey_version: version?.number ?? null,
     survey_version_status: version?.status ?? null,
     collection_modes: ['standalone', 'integrated'],
-    identity_sources: ['local', 'module_13'],
+    identity_sources: ['local', 'partner'],
     columns: [...SURVEY_DATA_COLUMNS],
     free_text_included: true,
     pagination: { limit, offset, total: 0 },
@@ -622,7 +622,7 @@ integrationRouter.get('/integration/v1/survey-data', async (req: Request, res: R
       survey_version: version.number,
       survey_version_status: version.status,
       collection_modes: ['standalone', 'integrated'],
-      identity_sources: ['local', 'module_13'],
+      identity_sources: ['local', 'partner'],
       columns: [...SURVEY_DATA_COLUMNS],
       free_text_included: true,
       pagination: { limit, offset: safeOffset, total },

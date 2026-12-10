@@ -109,7 +109,7 @@ test('UIX-02: ringkasan berhasil hanya merender angka dari respons server', asyn
   // Kartu antrean diganti log event integrasi terbaru dengan label manusiawi.
   assert.match(html, /Log event integrasi/);
   assert.match(html, /Pengiriman respons survei/);
-  assert.match(html, /Layanan identitas/);
+  assert.match(html, /Layanan mitra \(identitas\)/);
   assert.match(html, /Terkirim/);
   assert.doesNotMatch(html, /Antrean tindakan/);
 });

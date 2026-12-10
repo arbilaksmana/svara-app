@@ -278,7 +278,7 @@ Query:
   "survey_version": 1,
   "survey_version_status": "published",
   "collection_modes": ["standalone", "integrated"],
-  "identity_sources": ["local", "module_13"],
+  "identity_sources": ["local", "partner"],
   "columns": [
     "response_id",
     "respondent_id",
@@ -358,7 +358,7 @@ Setiap baris memiliki tepat field yang tercantum pada `columns`:
 
 Teks bebas **disertakan** sebagai string pada `value`; tidak ada field `text` terpisah. `free_text_included` selalu `true` pada kontrak ini. Teks bebas dapat memuat data pribadi yang ditulis responden, jadi konsumen wajib memperlakukannya sebagai data terbatas.
 
-`collection_modes` dan `identity_sources` di tingkat atas adalah daftar nilai yang dikenal kontrak (`standalone`/`integrated` dan `local`/`module_13`). Keduanya bukan nilai per baris pada schema v2.
+`collection_modes` dan `identity_sources` di tingkat atas adalah daftar nilai yang dikenal kontrak (`standalone`/`integrated` dan `local`/`partner`). Keduanya bukan nilai per baris pada schema v2.
 
 ### Versi, filter assignment, dan arti `data: []`
 

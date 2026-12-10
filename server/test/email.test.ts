@@ -314,6 +314,113 @@ test('respons baru mengantrekan notifikasi ringkas ke pemilik dan menghormati pe
   await run('UPDATE survey_settings SET response_notifications = 1 WHERE survey_id = ?', 's_demo2');
 });
 
+test('transisi handled mengantrekan tepat satu email balasan ke kontak pemohon', async () => {
+  const cookie = await login('admin@svara.local');
+  const recipient = `hasil-${Date.now()}@example.org`;
+  const requesterNote = 'Mohon hapus data saya.';
+  const created = await request('/data-requests', {
+    method: 'POST',
+    body: { type: 'deletion', contact: recipient, note: requesterNote, organization_id: 'org_smk' },
+  });
+  assert.equal(created.status, 201, created.text);
+  const id = (created.json.data as { id: string }).id;
+  const outcomeNote = 'Data operasional sudah dihapus dan salinan konfirmasi ini dikirim ke pemohon.';
+  const patched = await request(`/admin/data-requests/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    cookie,
+    body: { status: 'handled', outcome_note: outcomeNote, response_channel: 'email' },
+  });
+  assert.equal(patched.status, 200, patched.text);
+
+  const outbox = await all<{ kind: string; recipient_email: string; subject: string; text_body: string; html_body: string }>(
+    'SELECT kind, recipient_email, subject, text_body, html_body FROM email_outbox WHERE kind = ? AND recipient_email = ?',
+    'data_request_outcome',
+    recipient,
+  );
+  assert.equal(outbox.length, 1, 'transisi ke handled mengantrekan tepat satu email');
+  const mail = outbox[0]!;
+  assert.equal(mail.recipient_email, recipient);
+  assert.match(mail.subject, /Permintaan penghapusan data selesai ditangani/);
+  assert.ok(mail.text_body.includes('Permintaan penghapusan data'), 'email memuat jenis permintaan manusiawi');
+  assert.ok(mail.text_body.includes(outcomeNote), 'email memuat catatan hasil sebagai isi balasan');
+  assert.ok(mail.text_body.includes('SMK Nusantara (contoh)'), 'email memuat identitas organisasi');
+  assert.ok(mail.text_body.includes('Svara (contoh)'), 'email memuat identitas platform');
+  assert.ok(!mail.text_body.includes(requesterNote), 'catatan awal pemohon tidak ikut dalam email');
+  assert.ok(!mail.html_body.includes(requesterNote), 'catatan awal pemohon tidak ikut dalam HTML email');
+
+  const savedAgain = await request(`/admin/data-requests/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    cookie,
+    body: { status: 'handled', outcome_note: outcomeNote, response_channel: 'email' },
+  });
+  assert.equal(savedAgain.status, 200, savedAgain.text);
+  const afterSaveAgain = await all<{ id: string }>(
+    'SELECT id FROM email_outbox WHERE kind = ? AND recipient_email = ?',
+    'data_request_outcome',
+    recipient,
+  );
+  assert.equal(afterSaveAgain.length, 1, 'simpan ulang status handled tidak mengantrekan email kedua');
+});
+
+test('kontak bukan email valid menolak status handled dengan 422 tanpa antrean email', async () => {
+  const cookie = await login('admin@svara.local');
+  const beforeCount = await get<{ count: number }>("SELECT COUNT(*)::int AS count FROM email_outbox WHERE kind = 'data_request_outcome'");
+  const created = await request('/data-requests', {
+    method: 'POST',
+    body: { type: 'access', contact: '0812-0000-1111', note: 'Minta salinan data.' },
+  });
+  assert.equal(created.status, 201, created.text);
+  const id = (created.json.data as { id: string }).id;
+  const patched = await request(`/admin/data-requests/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    cookie,
+    body: { status: 'handled', outcome_note: 'Salinan data sudah disiapkan.', response_channel: 'email' },
+  });
+  assert.equal(patched.status, 422, patched.text);
+  assert.equal(patched.json.code, 'validation_error');
+  assert.match(patched.json.error ?? '', /alamat email yang valid.*bukti balasan email/);
+  const stored = await get<{ status: string }>('SELECT status FROM data_requests WHERE id = ?', id);
+  assert.equal(stored?.status, 'pending', 'validasi gagal tidak menyimpan status handled');
+  const afterCount = await get<{ count: number }>("SELECT COUNT(*)::int AS count FROM email_outbox WHERE kind = 'data_request_outcome'");
+  assert.equal(afterCount?.count, beforeCount?.count, 'validasi gagal tidak mengantrekan email');
+});
+
+test('penolakan mengantrekan email pemberitahuan ke kontak pemohon', async () => {
+  const cookie = await login('admin@svara.local');
+  const recipient = `ditolak-${Date.now()}@example.org`;
+  const created = await request('/data-requests', {
+    method: 'POST',
+    body: { type: 'deletion', contact: recipient, note: 'Mohon hapus data saya.', organization_id: 'org_smk' },
+  });
+  assert.equal(created.status, 201, created.text);
+  const id = (created.json.data as { id: string }).id;
+  const patched = await request(`/admin/data-requests/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    cookie,
+    body: { status: 'rejected', outcome_note: 'Data masih dalam masa retensi.' },
+  });
+  assert.equal(patched.status, 200, patched.text);
+  assert.equal((patched.json.data as { rejection_notified?: boolean }).rejection_notified, true);
+  const outbox = await all<{ kind: string; subject: string; text_body: string }>(
+    'SELECT kind, subject, text_body FROM email_outbox WHERE kind = ? AND recipient_email = ?',
+    'data_request_rejected',
+    recipient,
+  );
+  assert.equal(outbox.length, 1, 'satu penolakan = satu email');
+  assert.match(outbox[0]!.subject, /tidak dapat dipenuhi/);
+  assert.match(outbox[0]!.text_body, /Data masih dalam masa retensi/);
+  assert.ok(!outbox[0]!.text_body.includes('Mohon hapus data saya'), 'catatan awal pemohon tidak ikut');
+
+  // Simpan ulang status yang sama bukan transisi baru; tidak ada email kedua.
+  await request(`/admin/data-requests/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    cookie,
+    body: { status: 'rejected', outcome_note: 'Data masih dalam masa retensi.' },
+  });
+  const again = await all<{ id: string }>('SELECT id FROM email_outbox WHERE kind = ? AND recipient_email = ?', 'data_request_rejected', recipient);
+  assert.equal(again.length, 1, 'penolakan berulang tidak menggandakan email');
+});
+
 test('undangan dengan email menyimpan placeholder, mendekripsi tautan asli saat kirim, dan tidak menyimpan token mentah', async () => {
   const cookie = await login('creator.a@svara.local');
   const created = await request('/surveys/s_demo2/invitations', {

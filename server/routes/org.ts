@@ -10,7 +10,9 @@ import {
   validateOrgPrivacyPdf, writeOrgPrivacyFile,
 } from '../org-privacy.ts';
 import { redactAuditRow, revokeSessionsOnStatusChange, type AuthedRequest } from '../security.ts';
-import { asString, audit, csvDocument, fail, newId, pathParam, sendError } from '../http.ts';
+import { enqueueDataRequestOutcomeEmail, enqueueDataRequestRejectionEmail } from '../email-events.ts';
+import { recipientEmailOrNull } from '../mailer.ts';
+import { asString, audit, csvDocument, fail, insertAudit, newId, pathParam, sendError } from '../http.ts';
 import { ORGANIZATION_TYPE_SET, ORGANIZATION_TYPES } from '../organization-types.ts';
 import { statsChartSql, statsRange } from '../stats-chart.ts';
 import {
@@ -856,7 +858,10 @@ const INTEGRATION_AUDIT_ACTOR_SQL = `
       'Terbitkan ulang undangan layanan',
       'Akses integrasi di luar cakupan',
       'Kredensial integrasi kedaluwarsa',
-      'Cakupan kredensial integrasi tidak sah'
+      'Cakupan kredensial integrasi tidak sah',
+      'Terbitkan token integrasi',
+      'Cabut token integrasi',
+      'Hapus token integrasi'
     )
     OR EXISTS (
       SELECT 1 FROM integration_token_scopes consumer_scope
@@ -1182,8 +1187,8 @@ orgRouter.patch('/org/data-requests/:id', async (req: AuthedRequest, res: Respon
   try {
     const organizationId = requireOrgScope(req, 'org_admin');
     const updated = await withTx(async () => {
-      const row = await get<{ id: string }>(
-        'SELECT id FROM data_requests WHERE id = ? AND organization_id = ? FOR UPDATE',
+      const row = await get<{ id: string; status: string; type: string; contact: string }>(
+        'SELECT id, status, type, contact FROM data_requests WHERE id = ? AND organization_id = ? FOR UPDATE',
         pathParam(req, 'id'),
         organizationId,
       );
@@ -1197,6 +1202,8 @@ orgRouter.patch('/org/data-requests/:id', async (req: AuthedRequest, res: Respon
       if (status === 'handled' && !responseChannel) {
         fail(422, 'response_evidence_required', 'Status handled wajib mencatat response_channel sebagai bukti balasan.');
       }
+      // Selesai dan ditolak sama-sama memberi tahu pemohon lewat email kontak yang ia berikan.
+      const notifyAttempted = row.status !== status && (status === 'handled' || status === 'rejected');
       const at = nowIso();
       const actor = req.account!.id;
       const changed = await run(
@@ -1221,10 +1228,40 @@ orgRouter.patch('/org/data-requests/:id', async (req: AuthedRequest, res: Respon
       if (changed !== 1) fail(409, 'conflict', 'Permintaan data berubah saat diproses. Muat ulang dan coba lagi.');
       // Audit memuat status/kanal bukti, tetapi tidak contact/note/outcome_note pemohon.
       await audit(req, 'Tangani permintaan data', row.id, 'berhasil', { status, response_channel: responseChannel });
-      return get<Record<string, unknown>>(`SELECT ${DATA_REQUEST_COLUMNS} FROM data_requests WHERE id = ?`, row.id);
+      return {
+        notify:
+          notifyAttempted
+            ? {
+                rejected: status === 'rejected',
+                type: row.type,
+                outcomeNote: note,
+                recipientEmail: recipientEmailOrNull(row.contact),
+              }
+            : null,
+        row: await get<Record<string, unknown>>(`SELECT ${DATA_REQUEST_COLUMNS} FROM data_requests WHERE id = ?`, row.id),
+      };
     });
+    // Antrean email di luar transaksi agar kegagalannya tidak membatalkan status yang sudah tersimpan.
+    let notified: boolean | null = null;
+    if (updated.notify) {
+      const orgName = (await get<{ name: string }>('SELECT name FROM organizations WHERE id = ?', organizationId))?.name.trim();
+      try {
+        if (!updated.notify.recipientEmail) throw new Error('contact_not_email');
+        const payload = { ...updated.notify, recipientEmail: updated.notify.recipientEmail, responderName: orgName || 'pengelola data' };
+        if (updated.notify.rejected) await enqueueDataRequestRejectionEmail(payload);
+        else await enqueueDataRequestOutcomeEmail(payload);
+        notified = true;
+      } catch (error) {
+        notified = false;
+        await insertAudit('sistem', null, organizationId, 'Pemberitahuan permintaan data tidak terkirim', String(updated.row?.id ?? pathParam(req, 'id')), 'gagal', {
+          reason: error instanceof Error ? error.message.slice(0, 200) : 'unknown',
+        });
+      }
+    }
     res.setHeader('Cache-Control', 'no-store');
-    res.json({ data: updated });
+    res.json({
+      data: notified === null ? updated.row : { ...updated.row, rejection_notified: updated.notify?.rejected ? notified : undefined },
+    });
   } catch (error) {
     sendError(res, error);
   }

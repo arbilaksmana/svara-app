@@ -109,7 +109,6 @@ import {
   refreshAfterWrite,
   refreshBootstrap,
   saveGrants,
-  setIntegrationNote,
   useStore,
   type AdminData,
 } from "../lib/store";
@@ -131,6 +130,7 @@ import {
   integrationEventFromApiError,
   issueIntegrationToken,
   revokeIntegrationToken,
+  deleteIntegrationToken,
   updateDataRequest,
   type AdminStats,
   type ChartRange,
@@ -2839,9 +2839,6 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                           <p className="truncate font-bold text-foreground">
                             {organization.name}
                           </p>
-                          <p className="font-mono text-annotation tracking-mono text-muted-foreground">
-                            <Code>{organization.id}</Code>
-                          </p>
                         </div>
                       </div>
                       <div className="mt-auto flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
@@ -3276,7 +3273,9 @@ function auditColumnDefs(
       cell: ({ row }) => (
         <div className="flex flex-col gap-0.5">
           <span className="font-bold text-foreground">{row.original.action}</span>
-          <Code>{row.original.object}</Code>
+          {/* ID mentah (mis. `dr_demo01`) tidak membantu pengelola membaca log; objek tetap ada di
+              pencarian dan drawer detail. */}
+          {/\s/u.test(row.original.object) ? <Code>{row.original.object}</Code> : null}
         </div>
       ),
     },
@@ -3590,16 +3589,26 @@ function eventTypeLabel(type: string): string {
 }
 
 /**
- * Nama manusiawi tujuan integrasi. Kode mentah (`module_13`, `module_15`) berasal dari kontrak
- * integrasi MVP, bukan pilihan admin, jadi kode itu hanya ditampilkan sebagai keterangan kecil.
+ * Nama manusiawi tujuan integrasi. Kode tujuan berasal dari kontrak mitra, bukan pilihan admin,
+ * jadi kode mentahnya hanya ditampilkan sebagai keterangan kecil.
  */
 const INTEGRATION_TARGET_LABEL: Record<string, string> = {
-  module_13: "Layanan identitas",
-  module_15: "Konsumen data",
+  module_13: "Layanan mitra (identitas)",
+  module_15: "Layanan mitra (konsumen data)",
 };
 
 function integrationTargetLabel(target: string): string {
   return INTEGRATION_TARGET_LABEL[target] ?? target;
+}
+
+/**
+ * Penanda sumber catatan per tipe event. Pembacaan data adalah jalur nyata (konsumen memanggil API),
+ * sedangkan event outbound hanya jejak tercatat: belum ada pengiriman keluar, jadi tidak boleh
+ * diberi label "Production" seolah sudah dikirim.
+ */
+function eventDeliveryLabel(event: IntegrationEvent): string {
+  if (event.type === "survey-data.read") return "Pembacaan API";
+  return event.simulated ? "Arsip" : "Tercatat";
 }
 
 /** Penjelasan satu baris untuk tabel kejadian; baris awam tidak perlu membaca nama teknis tipe. */
@@ -3607,7 +3616,7 @@ function eventDescription(event: IntegrationEvent): string {
   const label = EVENT_TYPE_LABEL[event.type];
   const known = EVENT_TYPE_DESCRIPTION[event.type];
   if (known) return known;
-  return `${label ?? "Event"} · ${event.target}`;
+  return `${label ?? "Event"} · ${integrationTargetLabel(event.target)}`;
 }
 
 const EVENT_STATUS_VARIANT: Record<EventStatus, "success" | "warning" | "danger"> = {
@@ -3723,9 +3732,11 @@ function integrationTokenExpiryText(credential: IntegrationTokenCredential): str
 function integrationTokenColumns({
   revokeBusyId,
   onRevoke,
+  onDelete,
 }: {
   revokeBusyId: string | null;
   onRevoke: (credential: IntegrationTokenCredential) => void;
+  onDelete: (credential: IntegrationTokenCredential) => void;
 }): ColumnDef<IntegrationTokenCredential>[] {
   return [
     {
@@ -3774,18 +3785,28 @@ function integrationTokenColumns({
       header: "Aksi",
       cell: ({ row }) => {
         const credential = row.original;
-        if (credential.status !== "active") {
-          return <span className="text-caption text-muted-foreground">—</span>;
+        if (credential.status === "active") {
+          return (
+            <DashButton
+              variant="outline"
+              size="sm"
+              onClick={() => onRevoke(credential)}
+              disabled={revokeBusyId === credential.id}
+              aria-label={`Cabut token ${credential.consumer}`}
+            >
+              {revokeBusyId === credential.id ? "Mencabut…" : "Cabut"}
+            </DashButton>
+          );
         }
         return (
           <DashButton
-            variant="outline"
+            variant="ghost"
             size="sm"
-            onClick={() => onRevoke(credential)}
+            onClick={() => onDelete(credential)}
             disabled={revokeBusyId === credential.id}
-            aria-label={`Cabut token ${credential.consumer}`}
+            aria-label={`Hapus token ${credential.consumer}`}
           >
-            {revokeBusyId === credential.id ? "Mencabut…" : "Cabut"}
+            {revokeBusyId === credential.id ? "Menghapus…" : "Hapus"}
           </DashButton>
         );
       },
@@ -4109,6 +4130,47 @@ function RevokeIntegrationTokenDialog({
   );
 }
 
+/** Hapus hanya untuk token yang sudah dicabut; baris aktif dikeluarkan lebih dulu lewat tombol Cabut. */
+function DeleteIntegrationTokenDialog({
+  target,
+  busy,
+  onClose,
+  onConfirm,
+}: {
+  target: IntegrationTokenCredential | null;
+  busy: boolean;
+  onClose: () => void;
+  onConfirm: () => void;
+}) {
+  return (
+    <FormDialog
+      open={target !== null}
+      title="Hapus token integrasi?"
+      description={target ? `${target.consumer} · ${target.scope_name}` : ""}
+      onClose={() => {
+        if (!busy) onClose();
+      }}
+    >
+      {target ? (
+        <div className="mt-4 flex flex-col gap-4">
+          <p className="text-body-sm text-muted-foreground">
+            Baris token yang sudah dicabut ini dihapus dari daftar. Consumer tetap tidak dapat memakai token
+            tersebut, dan riwayat penerbitan/pencabutannya tetap ada di log audit.
+          </p>
+          <div className="flex flex-wrap justify-end gap-2">
+            <DashButton type="button" variant="outline" onClick={onClose} disabled={busy}>
+              Batal
+            </DashButton>
+            <BusyButton type="button" variant="danger" loading={busy} onClick={onConfirm}>
+              Hapus token
+            </BusyButton>
+          </div>
+        </div>
+      ) : null}
+    </FormDialog>
+  );
+}
+
 /** Kolom event integrasi; aksi ulang dinonaktifkan saat muat atau saat event itu sendiri sedang diulang. */
 function prettyPayload(raw: string | null | undefined): string {
   if (!raw) return "—";
@@ -4141,7 +4203,7 @@ function integrationColumns({
         <div className="flex flex-col gap-1">
           <span className="font-bold text-foreground">{eventTypeLabel(row.original.type)}</span>
           <span className="text-caption text-muted-foreground">
-            {row.original.simulated ? "Simulasi · belum dikirim sungguhan" : "Nyata"}
+            {eventDeliveryLabel(row.original)}
           </span>
         </div>
       ),
@@ -4247,7 +4309,6 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
   const { integrationEvents } = data;
   const { state } = useScreenState("admin-integration");
   const notify = useToast();
-  const { integrationNote } = useStore();
   const [replayed, setReplayed] = useState<string | null>(null);
   const [busyEvent, setBusyEvent] = useState<string | null>(null);
   const [status, setStatus] = useState<EventFilter>("all");
@@ -4265,6 +4326,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
   const [issueOpen, setIssueOpen] = useState(false);
   const [issuedToken, setIssuedToken] = useState<IssuedIntegrationToken | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<IntegrationTokenCredential | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<IntegrationTokenCredential | null>(null);
   const [revokeBusyId, setRevokeBusyId] = useState<string | null>(null);
 
   useEffect(() => {
@@ -4380,6 +4442,22 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
       .finally(() => setRevokeBusyId(null));
   };
 
+  const confirmTokenDelete = () => {
+    if (!deleteTarget) return;
+    const target = deleteTarget;
+    setRevokeBusyId(target.id);
+    void deleteIntegrationToken(target.id)
+      .then(() => {
+        setTokens((current) => current.filter((credential) => credential.id !== target.id));
+        setDeleteTarget(null);
+        notify(`Token untuk ${target.consumer} dihapus. Jejak auditnya tetap tersimpan.`);
+      })
+      .catch((error: unknown) => {
+        notify(error instanceof Error ? error.message : "Token integrasi gagal dihapus.", "danger");
+      })
+      .finally(() => setRevokeBusyId(null));
+  };
+
   const handleReplay = (event: IntegrationEvent) => {
     setBusyEvent(event.id);
     void replayEvent(event.id)
@@ -4460,6 +4538,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                       columns={integrationTokenColumns({
                         revokeBusyId,
                         onRevoke: setRevokeTarget,
+                        onDelete: setDeleteTarget,
                       })}
                       data={tokens}
                       caption="Kredensial integrasi: consumer, cakupan, masa berlaku, status, dan aksi"
@@ -4510,7 +4589,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                             </span>
                             <span className="tabular-nums">Berlaku: {integrationTokenExpiryText(credential)}</span>
                           </div>
-                          {credential.status === "active" && (
+                          {credential.status === "active" ? (
                             <div className="flex justify-end">
                               <DashButton
                                 variant="outline"
@@ -4520,6 +4599,18 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                                 aria-label={`Cabut token ${credential.consumer}`}
                               >
                                 {revokeBusyId === credential.id ? "Mencabut…" : "Cabut"}
+                              </DashButton>
+                            </div>
+                          ) : (
+                            <div className="flex justify-end">
+                              <DashButton
+                                variant="ghost"
+                                size="sm"
+                                onClick={() => setDeleteTarget(credential)}
+                                disabled={revokeBusyId === credential.id}
+                                aria-label={`Hapus token ${credential.consumer}`}
+                              >
+                                {revokeBusyId === credential.id ? "Menghapus…" : "Hapus"}
                               </DashButton>
                             </div>
                           )}
@@ -4549,6 +4640,12 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
             busy={revokeTarget !== null && revokeBusyId === revokeTarget.id}
             onClose={() => setRevokeTarget(null)}
             onConfirm={confirmTokenRevoke}
+          />
+          <DeleteIntegrationTokenDialog
+            target={deleteTarget}
+            busy={deleteTarget !== null && revokeBusyId === deleteTarget.id}
+            onClose={() => setDeleteTarget(null)}
+            onConfirm={confirmTokenDelete}
           />
 
           <Card>
@@ -4623,16 +4720,13 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                           </span>
                           <span className="text-caption text-muted-foreground">
                             {eventDescription(event)} ·{" "}
-                            {event.simulated ? "Simulasi" : "Nyata"}
+                            {eventDeliveryLabel(event)}
                           </span>
                         </div>
                         <EventStatusBadge status={event.status} />
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-2 text-caption text-muted-foreground">
-                        <span>
-                          Tujuan: {integrationTargetLabel(event.target)}{" "}
-                          <Code>{event.target}</Code>
-                        </span>
+                        <span>Tujuan: {integrationTargetLabel(event.target)}</span>
                         <span className="tabular-nums">
                           {formatWIBTime(event.at)} · {formatWIBDate(event.at)}
                         </span>
@@ -4721,9 +4815,6 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                     </ProfileField>
                     <ProfileField label="Tujuan">
                       {integrationTargetLabel(detailEvent.target)}
-                      <span className="ms-2 text-caption text-muted-foreground">
-                        <Code>{detailEvent.target}</Code>
-                      </span>
                     </ProfileField>
                     <ProfileField label="Status">
                       <EventStatusBadge status={detailEvent.status} />
@@ -4736,9 +4827,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                       {formatWIBDate(detailEvent.at)}
                     </ProfileField>
                     <ProfileField label="Pengiriman">
-                      {detailEvent.simulated
-                        ? "Simulasi — belum ada pengiriman HTTP nyata"
-                        : "Nyata"}
+                      {eventDeliveryLabel(detailEvent)}
                     </ProfileField>
                     <ProfileField label="Respons terkait">
                       {detailEvent.response_id ? (
@@ -4773,10 +4862,10 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
             <CardHeader>
               <CardTitle>Layanan terhubung</CardTitle>
               <CardDescription>
-                Integrasi berjalan dalam mode simulasi: event dicatat dan dapat diulang, tetapi
-                belum ada pengiriman HTTP ke layanan eksternal. Pengiriman nyata baru aktif
-                setelah kontrak endpoint yang disepakati dipasang dan event berhenti tercatat
-                sebagai simulasi.
+                Integrasi berjalan sebagai layanan produksi: API membaca data survei dan membuat
+                undangan per peserta dengan kredensial per cakupan, dan setiap peristiwa tercatat
+                di log integrasi serta audit. Mitra memantau kemajuan lewat polling endpoint status
+                dan data.
               </CardDescription>
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
@@ -4787,8 +4876,8 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                       Layanan identitas
                     </p>
                     <p className="mt-1 text-caption text-muted-foreground">
-                      Memberi identitas dan penugasan terverifikasi serta
-                      menerima status pengiriman.
+                      Layanan mitra yang memasok identitas dan penugasan
+                      terverifikasi lewat API integrasi.
                     </p>
                     <details className="mt-2">
                       <summary className="cursor-pointer text-caption font-bold text-foreground">
@@ -4796,25 +4885,26 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                       </summary>
                       <ul className="mt-2 flex list-disc flex-col gap-1 ps-4 text-caption text-muted-foreground">
                         <li>
-                          ID lokal dan kode individual dipakai selama daftar
-                          peserta belum tersedia.
+                          Identitas lokal dan kode individual dipakai bila layanan mitra belum
+                          mengirim daftar peserta.
                         </li>
                         <li>
-                          LMS mencatat tautan dibuka; sistem ini mencatat
-                          jawaban tersimpan.
+                          Layanan mitra mencatat tautan dibuka; platform ini mencatat jawaban
+                          tersimpan.
                         </li>
-                        <li>Tidak membuat identitas kedua otomatis.</li>
+                        <li>Tidak membuat identitas kedua secara otomatis.</li>
                       </ul>
                     </details>
                   </div>
-                  <Badge variant="secondary">Simulasi</Badge>
+                  <Badge variant="secondary">Production</Badge>
                 </li>
                 <li className="flex items-start justify-between gap-3 py-4">
                   <div className="min-w-0">
                     <p className="font-bold text-foreground">Konsumen data</p>
                     <p className="mt-1 text-caption text-muted-foreground">
-                      Membaca data survei lewat API integration dengan token per cakupan; nama
-                      konsumen dan tujuan pembacaan tercatat di log audit.
+                      Layanan mitra yang membaca data survei lewat API integrasi dengan
+                      kredensial per cakupan; nama consumer dan tujuan pembacaan tercatat di
+                      audit.
                     </p>
                     <details className="mt-2">
                       <summary className="cursor-pointer text-caption font-bold text-foreground">
@@ -4827,8 +4917,29 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                           nilai atau teks sesuai izin.
                         </li>
                         <li>
-                          <Code>collection_mode</Code>: standalone / integrated;{" "}
-                          <Code>identity_source</Code>: local/module_13.
+                          <Code>collection_mode</Code> — nilai yang mungkin:
+                          <ul className="mt-1 flex list-disc flex-col gap-0.5 ps-4">
+                            <li>
+                              <Code>standalone</Code>: kiriman diproses platform ini sendiri
+                              (tautan umum atau undangan yang dibuat di sini).
+                            </li>
+                            <li>
+                              <Code>integrated</Code>: kiriman diproses lewat layanan
+                              terintegrasi (identitas dan penugasan dikelola layanan mitra).
+                            </li>
+                          </ul>
+                        </li>
+                        <li>
+                          <Code>identity_source</Code> — nilai yang mungkin:
+                          <ul className="mt-1 flex list-disc flex-col gap-0.5 ps-4">
+                            <li>
+                              <Code>local</Code>: identitas peserta dibuat platform ini.
+                            </li>
+                            <li>
+                              <Code>partner</Code>: identitas datang dari penyedia identitas
+                              mitra yang terverifikasi.
+                            </li>
+                          </ul>
                         </li>
                       </ul>
                     </details>
@@ -4836,22 +4947,6 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                   <Badge variant="secondary">API final</Badge>
                 </li>
               </ul>
-              <Separator />
-              <div className="flex flex-col gap-2">
-                <Field id="integration-note" label="Kontak kontrak">
-                  {(aria) => (
-                    <Input
-                      {...aria}
-                      placeholder="Catatan untuk tim integrasi"
-                      value={integrationNote}
-                      onChange={(e) => setIntegrationNote(e.target.value)}
-                    />
-                  )}
-                </Field>
-                <p className="text-caption text-muted-foreground">
-                  Catatan tersimpan di peramban ini untuk referensi tim.
-                </p>
-              </div>
             </CardContent>
           </Card>
         </div>
@@ -5064,8 +5159,14 @@ function RequestForm({
           { status, outcome_note: outcomeNote, response_channel: "email" }
         : { status, outcome_note: outcomeNote },
     )
-      .then(() => {
-        notify("Permintaan data diperbarui. Log audit mencatat tindakan ini.");
+      .then((result) => {
+        notify(
+          result.rejection_notified === false
+            ? "Permintaan ditolak, tetapi email pemberitahuan tidak masuk antrean: kontak pemohon bukan alamat email atau antrean gagal. Log audit mencatatnya."
+            : status === "rejected"
+              ? "Permintaan ditolak dan email pemberitahuan masuk antrean ke pemohon. Log audit mencatat tindakan ini."
+              : "Permintaan data diperbarui. Log audit mencatat tindakan ini.",
+        );
         onSaved();
       })
       .catch((error: unknown) => {
@@ -5143,12 +5244,22 @@ function RequestForm({
           {status === "handled" && (
             // Svara membalas hanya lewat email; kanal bukti balasan dicatat otomatis.
             <p className="text-caption text-muted-foreground sm:col-span-2">
-              Balasan dikirim lewat email ke kontak pemohon dan dicatat sebagai bukti
-              balasan.
+              Saat permintaan ditandai Selesai, balasan dikirim lewat email ke kontak
+              pemohon dan kanal email dicatat sebagai bukti balasan.
+            </p>
+          )}
+          {status === "rejected" && (
+            <p className="text-caption text-muted-foreground sm:col-span-2">
+              Saat permintaan ditolak, email pemberitahuan berisi catatan hasil dikirim
+              ke kontak pemohon bila kontaknya alamat email.
             </p>
           )}
           <div className="sm:col-span-2">
-            <Field id={`${fieldId}-note`} label="Catatan hasil">
+            <Field
+              id={`${fieldId}-note`}
+              label="Catatan hasil"
+              hint="Untuk status Selesai atau Ditolak, isi catatan ini menjadi isi email ke pemohon."
+            >
               {(aria) => (
                 <Input
                   {...aria}
