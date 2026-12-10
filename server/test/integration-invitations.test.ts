@@ -18,6 +18,8 @@ process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
 process.env.SEED_PASSWORD = 'SvaraDemo123!';
 const SERVICE_TOKEN = 'm13-service-invitations-token-0123456789';
+/** Kredensial BeCraft yang dibatasi ke satu survei, sesuai laporan blocker reissue. */
+const SURVEY_SERVICE_TOKEN = 'm13-service-survey-scope-token-0123456789';
 
 interface Result {
   status: number;
@@ -240,6 +242,12 @@ before(async () => {
     tokenHash(SERVICE_TOKEN),
     'org_smk',
     'layanan-13',
+  );
+  await run(
+    'INSERT INTO integration_token_scopes (token_hash, survey_id, consumer) VALUES (?, ?, ?)',
+    tokenHash(SURVEY_SERVICE_TOKEN),
+    's_demo2',
+    'layanan-13-survei',
   );
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -533,6 +541,39 @@ test('POST reissue mencabut undangan aktif lama dan token baru bisa dipakai', as
 
   const submitted = await submitInvitation(second.token, 'm13-reissue-token-1');
   assert.equal(submitted.status, 201, JSON.stringify(submitted.json));
+});
+
+test('token cakupan satu survei dapat membuat lalu menerbitkan ulang undangan pada survei itu', async () => {
+  const created = await request('/integration/v1/surveys/s_demo2/invitations', {
+    method: 'POST',
+    auth: SURVEY_SERVICE_TOKEN,
+    body: { participant_ref: 'becraft-survey-scope-001', label: 'Cakupan survei' },
+    csrfHeader: false,
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  const first = invitationData(created.json.data);
+
+  // Blocker modul 13: reissue membandingkan ID assignment dengan cakupan survei sehingga 404.
+  const reissued = await request(`/integration/v1/assignments/${first.assignment_id}/invitations`, {
+    method: 'POST',
+    auth: SURVEY_SERVICE_TOKEN,
+    body: {},
+    csrfHeader: false,
+  });
+  assert.equal(reissued.status, 201, JSON.stringify(reissued.json));
+  const second = invitationData(reissued.json.data);
+  assert.equal(second.assignment_id, first.assignment_id);
+  assert.notEqual(second.invitation_id, first.invitation_id);
+
+  // Cakupan tetap ditegakkan: assignment survei lain tidak boleh terbit ulang dengan token ini.
+  const crossSurvey = await request('/integration/v1/assignments/a_demo01/invitations', {
+    method: 'POST',
+    auth: SURVEY_SERVICE_TOKEN,
+    body: {},
+    csrfHeader: false,
+  });
+  assert.equal(crossSurvey.status, 404, JSON.stringify(crossSurvey.json));
+  assert.equal(crossSurvey.json.code, 'not_found');
 });
 
 test('POST reissue setelah submit mengembalikan 409 already_submitted', async () => {
