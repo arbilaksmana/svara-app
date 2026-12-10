@@ -12,6 +12,7 @@ import { Lock } from 'runeicons-react/icons/Lock';
 import { Link2 } from 'runeicons-react/icons/Link2';
 import { LogOut } from 'runeicons-react/icons/LogOut';
 import { Shield } from 'runeicons-react/icons/Shield';
+import { Trash2 } from 'runeicons-react/icons/Trash2';
 import { Users } from 'runeicons-react/icons/Users';
 import { ChevronDown } from 'runeicons-react/icons/ChevronDown';
 import { withIconClass, type ClassIcon } from './rune-icon';
@@ -29,10 +30,12 @@ const ChevronsUpDown = withIconClass(ChevronDown);
 const KeyRound = withIconClass(Lock);
 const LogOutIcon = withIconClass(LogOut);
 const ShieldIcon = withIconClass(Shield);
+const Trash2Icon = withIconClass(Trash2);
 import { BrandMark } from './Brand';
 import { PolicyLinks } from './ui';
 import { useToast } from './Toast';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
+import { DeleteAccountDialog } from './DeleteAccountDialog';
 import { ROUTES } from '../lib/routes';
 import { ORG_PENDING_EVENT, type OrgPendingCounts } from '../lib/api';
 import { activeNavTo, type NavEntry } from '../lib/nav';
@@ -170,7 +173,10 @@ function NavUser() {
   const { session } = useStore();
   const guard = useNavigationGuard();
   const [passwordDialog, setPasswordDialog] = useState(false);
+  const [deleteDialog, setDeleteDialog] = useState(false);
   if (!session) return null;
+  // Super admin tidak memiliki penghapusan akun mandiri; server juga menolaknya.
+  const canDeleteAccount = session.role !== 'admin';
 
   const initials = session.name
     .split(/\s+/u)
@@ -213,6 +219,12 @@ function NavUser() {
               <KeyRound className="size-4" aria-hidden="true" />
               Ganti kata sandi
             </DropdownMenuItem>
+            {canDeleteAccount && (
+              <DropdownMenuItem variant="destructive" onSelect={() => setDeleteDialog(true)}>
+                <Trash2Icon className="size-4" aria-hidden="true" />
+                Hapus akun
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               variant="destructive"
               onSelect={() => {
@@ -229,6 +241,7 @@ function NavUser() {
           </DropdownMenuContent>
         </DropdownMenu>
         <ChangePasswordDialog open={passwordDialog} onClose={() => setPasswordDialog(false)} />
+        {canDeleteAccount && <DeleteAccountDialog open={deleteDialog} onClose={() => setDeleteDialog(false)} />}
       </SidebarMenuItem>
     </SidebarMenu>
   );

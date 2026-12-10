@@ -29,14 +29,17 @@ export function SurveyImageEditor({
   ownerType,
   ownerKey,
   disabled = false,
+  locked = false,
   onBeforeUpload,
   onServerChange,
 }: {
   surveyId: string;
   image: SurveyImage | undefined;
-  ownerType: 'question' | 'section';
+  ownerType: 'question' | 'survey';
   ownerKey: string;
   disabled?: boolean;
+  /** Gambar ini sudah menjadi bagian versi terbit; server tetap menjadi sumber kebenaran penolakan 409. */
+  locked?: boolean;
   onBeforeUpload?: () => Promise<boolean>;
   onServerChange?: () => void;
 }) {
@@ -108,21 +111,23 @@ export function SurveyImageEditor({
               defaultValue={image.alt_text ?? ''}
               maxLength={500}
               placeholder="Kosongkan bila gambar hanya dekoratif"
+              disabled={locked || busy}
               onBlur={(event) => {
                 const next = event.target.value.trim();
-                if (next !== (image.alt_text ?? '')) void updateImageAlt(surveyId, image.id, next || null).then(() => onServerChange?.()).catch((error) => setMessage(error instanceof Error ? error.message : 'Teks alternatif gagal disimpan.'));
+                if (!locked && next !== (image.alt_text ?? '')) void updateImageAlt(surveyId, image.id, next || null).then(() => onServerChange?.()).catch((error) => setMessage(error instanceof Error ? error.message : 'Teks alternatif gagal disimpan.'));
               }}
             />
           </label>
         </div>
       ) : null}
       <div className="mt-2 flex flex-wrap items-center gap-2">
-        <CreatorButton type="button" variant="secondary" className="min-h-10 px-3" loading={busy} disabled={unavailable} onClick={() => inputRef.current?.click()}>
+        <CreatorButton type="button" variant="secondary" className="min-h-10 px-3" loading={busy} disabled={unavailable || locked} onClick={() => inputRef.current?.click()}>
           <AddImageIcon className="size-4" /> {image ? 'Ganti gambar' : 'Tambah gambar'}
         </CreatorButton>
-        {image ? <CreatorButton type="button" variant="ghost" className="min-h-10 px-3 text-danger" disabled={busy} onClick={() => void remove()}><RemoveImageIcon className="size-4" /> Hapus gambar</CreatorButton> : null}
+        {image ? <CreatorButton type="button" variant="ghost" className="min-h-10 px-3 text-danger" disabled={busy || locked} onClick={() => void remove()}><RemoveImageIcon className="size-4" /> Hapus gambar</CreatorButton> : null}
       </div>
       {unavailable ? <p className="mt-1 text-caption text-ink-muted">Simpan draf sampai kode pertanyaan terbit sebelum menambah gambar.</p> : null}
+      {locked ? <p className="mt-1 text-caption text-ink-muted">Gambar ini sudah menjadi bagian versi yang pernah terbit, jadi tidak dapat dihapus atau diganti.</p> : null}
       {message ? <p role="status" className="mt-1 text-caption text-ink-muted">{message}</p> : null}
     </div>
   );

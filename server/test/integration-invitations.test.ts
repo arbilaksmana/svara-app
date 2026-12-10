@@ -172,7 +172,7 @@ async function submitInvitation(token: string, idempotencyKey: string): Promise<
     auth: null,
     cookie: session,
     idempotencyKey,
-    body: { consent_id: consentId, answers: DEMO2_ANSWERS },
+    body: { consent_id: consentId, respondent_email: 'responden-integrasi@example.test', answers: DEMO2_ANSWERS },
   });
 }
 
@@ -395,6 +395,7 @@ test('GET survey-data menyaring assignment_id, total ikut filter, dan tanpa filt
     idempotencyKey: 'm13-filter-assignment-1',
     body: {
       consent_id: consentId,
+      respondent_email: 'responden-undangan@example.test',
       answers: [
         { question_code: 'P01', text: '4' },
         { question_code: 'P02', text: '2' },

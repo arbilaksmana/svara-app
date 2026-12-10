@@ -32,6 +32,7 @@ import {
   settingsFor,
   sha256Hex,
   surveyProfileFor,
+  type SurveyRow,
   type VersionRow,
 } from '../http.ts';
 import { summaryFor, summaryForAllVersions } from '../summary.ts';
@@ -42,6 +43,12 @@ import { SURVEY_FIELD_LIMIT } from '../survey-field-limits.ts';
 import { sanitizeRichTextInput, sanitizeRichTextOrNull, stripRichText } from '../rich-text.ts';
 import { cleanupUnreferencedImageObjects, copySurveyImages, imageObjectKey, imagesForVersion, newImageId, publicImageShape, validateImageUpload, type SurveyImageRow } from '../survey-images.ts';
 import { objectStorage, pipeStoredObject } from '../storage.ts';
+import {
+  createExportArtifact,
+  enqueueExportArtifactEmail,
+  exportArtifactMaxBytes,
+  assertArtifactSize,
+} from '../export-artifacts.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
@@ -107,6 +114,7 @@ interface ResponseDbRow {
   version_id: string;
   assignment_id: string | null;
   respondent_id: string;
+  respondent_email: string | null;
   collection_mode: string;
   identity_source: string;
   submitted_at: string;
@@ -1449,16 +1457,19 @@ async function responseBatch(surveyId: string, versionIds: string[], after: Resp
   const marks = versionIds.map(() => '?').join(',');
   if (!after) {
     return all<ResponseDbRow>(
-      `SELECT * FROM responses WHERE survey_id = ? AND version_id IN (${marks}) ORDER BY submitted_at, id LIMIT ?`,
+      `SELECT r.*, p.email AS respondent_email
+         FROM responses r LEFT JOIN respondents p ON p.id = r.respondent_id
+        WHERE r.survey_id = ? AND r.version_id IN (${marks}) ORDER BY r.submitted_at, r.id LIMIT ?`,
       surveyId,
       ...versionIds,
       EXPORT_BATCH_SIZE,
     );
   }
   return all<ResponseDbRow>(
-    `SELECT * FROM responses
-      WHERE survey_id = ? AND version_id IN (${marks}) AND (submitted_at, id) > (?, ?)
-      ORDER BY submitted_at, id LIMIT ?`,
+    `SELECT r.*, p.email AS respondent_email
+       FROM responses r LEFT JOIN respondents p ON p.id = r.respondent_id
+      WHERE r.survey_id = ? AND r.version_id IN (${marks}) AND (r.submitted_at, r.id) > (?, ?)
+      ORDER BY r.submitted_at, r.id LIMIT ?`,
     surveyId,
     ...versionIds,
     after.submitted_at,
@@ -1585,6 +1596,119 @@ function exportColumnChanged(column: ExportColumn): boolean {
     }),
   );
   return signatures.size > 1;
+}
+
+function csvExportHeader(allVersions: boolean, exportColumns: ExportColumn[]): unknown[] {
+  return [
+    'response_id',
+    'respondent_id',
+    'respondent_email',
+    'survey_id',
+    allVersions ? 'versi' : 'survey_version',
+    'assignment_id',
+    'collection_mode',
+    'identity_source',
+    'submitted_at',
+    'organisasi',
+    'cara_masuk',
+    ...exportColumns.map((question) => question.code),
+  ];
+}
+
+function csvResponseValues(
+  response: ResponseDbRow,
+  answers: AnswerDbRow[],
+  versionNumbers: Map<string, number>,
+  fallbackVersionNumber: number,
+  organisasi: string,
+  exportColumns: ExportColumn[],
+  includeText: boolean,
+): unknown[] {
+  const byCode = new Map(answers.map((answer) => [answer.question_code, answer]));
+  return [
+    response.id,
+    response.respondent_id,
+    response.respondent_email ?? '',
+    response.survey_id,
+    versionNumbers.get(response.version_id) ?? fallbackVersionNumber,
+    response.assignment_id ?? '',
+    response.collection_mode,
+    response.identity_source,
+    response.submitted_at,
+    organisasi,
+    response.assignment_id === null ? 'tautan_umum' : 'undangan',
+    ...exportColumns.map((column) => {
+      const versionQuestion = column.questionsByVersion.get(response.version_id);
+      if (!versionQuestion) return '';
+      const answer = byCode.get(column.code);
+      if (!answer || answer.skipped === 1) return '';
+      if (versionQuestion.type === 'short_text') return includeText ? answer.text ?? '' : '';
+      if (answer.value !== null && answer.value !== undefined) return answer.value;
+      const options = column.optionsByQuestion.get(versionQuestion.id) ?? [];
+      const position = options.findIndex((option) => option.id === answer.option_id);
+      return position >= 0 ? position + 1 : '';
+    }),
+  ];
+}
+
+async function buildCsvArtifactContent(input: {
+  surveyId: string;
+  exportVersions: VersionRow[];
+  versionNumbers: Map<string, number>;
+  fallbackVersionNumber: number;
+  organisasi: string;
+  exportColumns: ExportColumn[];
+  includeText: boolean;
+  allVersions: boolean;
+}): Promise<Buffer> {
+  const maxBytes = exportArtifactMaxBytes();
+  const parts = [`${CSV_BOM}${csvLine(csvExportHeader(input.allVersions, input.exportColumns))}${CSV_EOL}`];
+  let bytes = Buffer.byteLength(parts[0], 'utf8');
+  for (let after: ResponseDbRow | undefined; ; ) {
+    const batch = await responseBatch(input.surveyId, input.exportVersions.map((row) => row.id), after);
+    const answersByResponse = await answersForResponses(batch.map((response) => response.id));
+    for (const response of batch) {
+      const line = `${csvLine(csvResponseValues(
+        response,
+        answersByResponse.get(response.id) ?? [],
+        input.versionNumbers,
+        input.fallbackVersionNumber,
+        input.organisasi,
+        input.exportColumns,
+        input.includeText,
+      ))}${CSV_EOL}`;
+      bytes += Buffer.byteLength(line, 'utf8');
+      if (bytes > maxBytes) assertArtifactSize(bytes);
+      parts.push(line);
+    }
+    if (batch.length < EXPORT_BATCH_SIZE) break;
+    after = batch[batch.length - 1];
+  }
+  return Buffer.from(parts.join(''), 'utf8');
+}
+
+/**
+ * CSV lengkap untuk artefak ekspor-before-delete akun individu. Pemilik survei selalu berhak
+ * membaca teks bebas dan seluruh versi terbit, jadi tidak ada grant/settings yang perlu dinilai.
+ * Mengembalikan null bila survei belum pernah terbit (tidak ada respons untuk diekspor).
+ */
+export async function buildIndividualSurveyCsvContent(survey: SurveyRow): Promise<{ filename: string; content: Buffer } | null> {
+  const exportVersions = await everPublishedVersions(survey.id);
+  if (exportVersions.length === 0) return null;
+  const fallback = exportVersions[exportVersions.length - 1]!;
+  const versionNumbers = new Map(exportVersions.map((row) => [row.id, row.number]));
+  const exportColumns = await exportColumnsForVersions(exportVersions, true);
+  const content = await buildCsvArtifactContent({
+    surveyId: survey.id,
+    exportVersions,
+    versionNumbers,
+    fallbackVersionNumber: fallback.number,
+    organisasi: survey.organization_id ?? 'publik',
+    exportColumns,
+    includeText: true,
+    allVersions: true,
+  });
+  return { filename: `hasil-${survey.id}-semua-versi.csv`, content };
 }
 
 surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Response) => {
@@ -1729,19 +1853,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
     // `surveys` dibaca sekali per ekspor; batch berikutnya hanya membaca `responses`.
     // `organisasi` = id organisasi pemilik survei atau literal `publik`, `cara_masuk` = asal kiriman.
     const organisasi = survey.organization_id ?? 'publik';
-    const header = [
-      'response_id',
-      'respondent_id',
-      'survey_id',
-      allVersions ? 'versi' : 'survey_version',
-      'assignment_id',
-      'collection_mode',
-      'identity_source',
-      'submitted_at',
-      'organisasi',
-      'cara_masuk',
-      ...exportColumns.map((question) => question.code),
-    ];
+    const header = csvExportHeader(Boolean(allVersions), exportColumns);
     const object = allVersions ? `${survey.id} · semua versi` : `${survey.id} · v${version.number}`;
     const filename = allVersions ? `hasil-${survey.id}-semua-versi.csv` : `hasil-${survey.id}-v${version.number}.csv`;
     // KP-03/BF-07: `context` wajib ada pada jalur CSV; konteks ditulis di setiap baris audit ekspor.
@@ -1759,8 +1871,16 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
       purpose: context.purpose,
       request_accept: requestAccept(req),
     });
+    // Survei individu juga mengirim tautan unduh bertoken ke email akun. Byte CSV yang sama
+    // ditangkap selama streaming, bukan lewat pass baca kedua: unduhan langsung tetap satu pass,
+    // chunked, dan berhenti saat klien memutus koneksi. Penangkapan dibatasi ukuran artifact email.
+    const artifactMaxBytes = survey.organization_id === null ? exportArtifactMaxBytes() : 0;
+    const headerText = `${CSV_BOM}${csvLine(header)}${CSV_EOL}`;
+    let artifactParts: string[] | null = survey.organization_id === null ? [headerText] : null;
+    let artifactBytes = artifactParts ? Buffer.byteLength(headerText, 'utf8') : 0;
+    res.setHeader('X-Svara-Export-Email', artifactParts ? 'queued' : 'not_applicable');
     // Baris ditulis per batch; header HTTP baru terkirim bersama batch pertama sehingga galat sebelumnya tetap JSON.
-    let text = `${CSV_BOM}${csvLine(header)}${CSV_EOL}`;
+    let text = headerText;
     let rows = 0;
     let stopped: string | undefined;
     // PERF-12/NEW-PO-03: shutdown menandai ekspor berjalan agar berkas terpotong tetap tercatat 'gagal'.
@@ -1784,32 +1904,18 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
         streamAudit.rows = rows;
         for (const response of batch) {
           const answers = answersByResponse.get(response.id) ?? [];
-          const byCode = new Map(answers.map((answer) => [answer.question_code, answer]));
-          text += `${csvLine([
-            response.id,
-            response.respondent_id,
-            response.survey_id,
-            versionNumbers.get(response.version_id) ?? version.number,
-            response.assignment_id ?? '',
-            response.collection_mode,
-            response.identity_source,
-            response.submitted_at,
-            organisasi,
-            response.assignment_id === null ? 'tautan_umum' : 'undangan',
-            ...exportColumns.map((column) => {
-              const versionQuestion = column.questionsByVersion.get(response.version_id);
-              if (!versionQuestion) return '';
-              const answer = byCode.get(column.code);
-              if (!answer || answer.skipped === 1) return '';
-              if (versionQuestion.type === 'short_text') return includeText ? answer.text ?? '' : '';
-              if (answer.value !== null && answer.value !== undefined) return answer.value;
-              // Instrumen lama dapat menyimpan option.value NULL. Ringkasan memperlakukan jawaban itu
-              // terjawab, jadi CSV mengekspor nilai efektif posisional yang sama dengan validasi publish.
-              const options = column.optionsByQuestion.get(versionQuestion.id) ?? [];
-              const position = options.findIndex((option) => option.id === answer.option_id);
-              return position >= 0 ? position + 1 : '';
-            }),
-          ])}${CSV_EOL}`;
+          const line = `${csvLine(csvResponseValues(response, answers, versionNumbers, version.number, organisasi, exportColumns, includeText))}${CSV_EOL}`;
+          text += line;
+          if (artifactParts) {
+            const lineBytes = Buffer.byteLength(line, 'utf8');
+            if (artifactBytes + lineBytes > artifactMaxBytes) {
+              // Ukuran email dibatasi; unduhan langsung tetap lanjut tanpa artifact.
+              artifactParts = null;
+            } else {
+              artifactParts.push(line);
+              artifactBytes += lineBytes;
+            }
+          }
         }
         if (!res.headersSent) {
           res.setHeader('Content-Type', 'text/csv; charset=utf-8');
@@ -1846,6 +1952,31 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
       return;
     }
     await audit(req, 'Ekspor CSV', object, 'berhasil', metadata);
+    // Artifact memakai byte yang sudah ditangkap dari stream yang sama; tidak ada pembacaan
+    // ulang respons. Bila melewati batas ukuran email, unduhan langsung sudah selesai dan
+    // artifact sengaja dilewati dengan catatan operator.
+    const captured = artifactParts;
+    if (captured) {
+      try {
+        const artifact = await createExportArtifact({
+          surveyId: survey.id,
+          purpose: 'survey_export',
+          filename,
+          content: Buffer.from(captured.join(''), 'utf8'),
+          createdBy: req.account.id,
+        });
+        await enqueueExportArtifactEmail({
+          recipientEmail: req.account.email,
+          surveyId: survey.id,
+          surveyTitle: survey.title,
+          artifact,
+        });
+      } catch (error) {
+        console.error('[api] artifact ekspor tidak dapat dibuat atau dikirim', error instanceof Error ? error.message : error);
+      }
+    } else if (survey.organization_id === null) {
+      console.error('[api] artifact ekspor dilewati: melebihi batas ukuran email');
+    }
     res.end();
   } catch (error) {
     if (res.headersSent) {
@@ -1896,8 +2027,10 @@ surveysRouter.get('/surveys/:id/responses', async (req: AuthedRequest, res: Resp
         ...ids,
       ))?.count ?? 0;
       const rows = await all<ResponseDbRow>(
-        `SELECT * FROM responses WHERE survey_id = ? AND version_id IN (${marks})
-          ORDER BY submitted_at DESC, id DESC LIMIT ? OFFSET ?`,
+        `SELECT r.*, p.email AS respondent_email
+           FROM responses r LEFT JOIN respondents p ON p.id = r.respondent_id
+          WHERE r.survey_id = ? AND r.version_id IN (${marks})
+          ORDER BY r.submitted_at DESC, r.id DESC LIMIT ? OFFSET ?`,
         survey.id,
         ...ids,
         limit,
@@ -1929,7 +2062,9 @@ surveysRouter.get('/surveys/:id/responses', async (req: AuthedRequest, res: Resp
       version.id,
     ))?.count ?? 0;
     const rows = await all<ResponseDbRow>(
-      `SELECT * FROM responses WHERE survey_id = ? AND version_id = ? ORDER BY submitted_at DESC, id DESC LIMIT ? OFFSET ?`,
+      `SELECT r.*, p.email AS respondent_email
+         FROM responses r LEFT JOIN respondents p ON p.id = r.respondent_id
+        WHERE r.survey_id = ? AND r.version_id = ? ORDER BY r.submitted_at DESC, r.id DESC LIMIT ? OFFSET ?`,
       survey.id,
       version.id,
       limit,
@@ -1956,18 +2091,51 @@ surveysRouter.get('/surveys/:id/responses', async (req: AuthedRequest, res: Resp
   }
 });
 
-function parseImageUploadBody(body: unknown): { ownerType: 'question' | 'section'; ownerKey: string; altText: string | null; bytes: Buffer } {
+function parseImageUploadBody(body: unknown): { ownerType: 'question' | 'survey'; ownerKey: string; altText: string | null; bytes: Buffer } {
   const row = (body ?? {}) as Record<string, unknown>;
-  const ownerType = row.owner_type === 'question' || row.owner_type === 'section' ? row.owner_type : null;
-  if (!ownerType) fail(422, 'validation_error', 'owner_type harus question atau section.', { field: 'owner_type' });
+  if (row.owner_type === 'section') {
+    fail(422, 'section_images_deprecated', 'Gambar pada tab Bagian tidak lagi tersedia. Gunakan gambar pertanyaan atau banner survei.', { field: 'owner_type' });
+  }
+  const ownerType = row.owner_type === 'question' || row.owner_type === 'survey' ? row.owner_type : null;
+  if (!ownerType) fail(422, 'validation_error', 'owner_type harus question atau survey.', { field: 'owner_type' });
   const ownerKey = typeof row.owner_key === 'string' ? row.owner_key.trim() : '';
   if (!ownerKey || ownerKey.length > 120) fail(422, 'validation_error', 'owner_key wajib diisi.', { field: 'owner_key' });
+  if (ownerType === 'survey' && ownerKey !== 'banner') {
+    fail(422, 'validation_error', "Banner survei memakai owner_key 'banner'.", { field: 'owner_key' });
+  }
   const altText = typeof row.alt_text === 'string' ? row.alt_text.trim().slice(0, 500) : null;
   const encoded = typeof row.file_base64 === 'string' ? row.file_base64.replace(/^data:[^,]+,/, '').replace(/\s/gu, '') : '';
   if (!encoded) fail(422, 'validation_error', 'file_base64 wajib diisi.', { field: 'file' });
   const bytes = Buffer.from(encoded, 'base64');
   if (!bytes.length) fail(422, 'validation_error', 'file_base64 bukan base64 yang valid.', { field: 'file' });
   return { ownerType, ownerKey, altText: altText || null, bytes };
+}
+
+/**
+ * Gambar yang byte-nya sudah menjadi bagian versi terbit tidak boleh dihapus/diganti pada draf lanjutan.
+ * Metadata draf memakai id baru setelah copy, jadi storage_key + owner adalah identitas yang stabil.
+ */
+async function imageLockedByPublishedVersion(row: SurveyImageRow): Promise<boolean> {
+  const locked = await get<{ locked: number }>(
+    `SELECT 1 AS locked
+       FROM survey_images published_image
+       JOIN survey_versions published_version ON published_version.id = published_image.version_id
+      WHERE published_image.survey_id = ?
+        AND published_image.owner_type = ?
+        AND published_image.owner_key = ?
+        AND published_image.storage_key = ?
+        AND published_version.published_at IS NOT NULL
+      LIMIT 1`,
+    row.survey_id,
+    row.owner_type,
+    row.owner_key,
+    row.storage_key,
+  );
+  return locked !== undefined;
+}
+
+function failPublishedImageLocked(): never {
+  fail(409, 'published_image_locked', 'Gambar ini sudah menjadi bagian versi yang pernah terbit dan tidak dapat dihapus atau diganti. Tambahkan gambar baru pada pertanyaan baru atau gunakan banner lain sebelum publikasi pertama.', { retryable: false });
 }
 
 async function ensureEditableImageDraft(survey: { id: string; current_version_id: string | null }, noticeVersion: string): Promise<string> {
@@ -1995,11 +2163,12 @@ surveysRouter.post('/surveys/:id/images', async (req: AuthedRequest, res: Respon
     const now = nowIso();
     const row = await withTx(async () => {
       const versionId = await ensureEditableImageDraft(survey, notice.notice_version);
-      const exists = input.ownerType === 'question'
-        ? await get('SELECT id FROM questions WHERE version_id = ? AND code = ?', versionId, input.ownerKey)
-        : await get('SELECT id FROM survey_sections WHERE version_id = ? AND section_key = ?', versionId, input.ownerKey);
-      if (!exists) fail(422, 'image_owner_not_found', 'Pertanyaan atau bagian tujuan gambar tidak ditemukan. Simpan draf lalu coba lagi.');
+      const exists = input.ownerType === 'survey'
+        ? { id: 'survey' }
+        : await get('SELECT id FROM questions WHERE version_id = ? AND code = ?', versionId, input.ownerKey);
+      if (!exists) fail(422, 'image_owner_not_found', 'Pertanyaan tujuan gambar tidak ditemukan. Simpan draf lalu coba lagi.');
       const previous = await get<SurveyImageRow>('SELECT * FROM survey_images WHERE version_id = ? AND owner_type = ? AND owner_key = ?', versionId, input.ownerType, input.ownerKey);
+      if (previous && await imageLockedByPublishedVersion(previous)) failPublishedImageLocked();
       replacedStorageKey = previous?.storage_key ?? null;
       if (previous) await run('DELETE FROM survey_images WHERE id = ?', previous.id);
       await objectStorage().put(storageKey, input.bytes, { contentType: inspected.mimeType });
@@ -2026,6 +2195,13 @@ surveysRouter.patch('/surveys/:id/images/:imageId', async (req: AuthedRequest, r
     const survey = await requireManageSurvey(req.account, req.params.id);
     const altText = typeof req.body?.alt_text === 'string' && req.body.alt_text.trim() ? req.body.alt_text.trim().slice(0, 500) : null;
     await withTx(async () => {
+      const existing = await get<SurveyImageRow>(
+        `SELECT * FROM survey_images WHERE id = ? AND survey_id = ?
+         AND version_id IN (SELECT id FROM survey_versions WHERE survey_id = ? AND status = 'draft')`,
+        req.params.imageId, survey.id, survey.id,
+      );
+      if (!existing) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
+      if (await imageLockedByPublishedVersion(existing)) failPublishedImageLocked();
       const rows = await all<SurveyImageRow>(
         `UPDATE survey_images SET alt_text = ?, updated_at = ? WHERE id = ? AND survey_id = ?
          AND version_id IN (SELECT id FROM survey_versions WHERE survey_id = ? AND status = 'draft')
@@ -2054,6 +2230,7 @@ surveysRouter.delete('/surveys/:id/images/:imageId', async (req: AuthedRequest, 
         req.params.imageId, survey.id, survey.id,
       );
       if (!row) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
+      if (await imageLockedByPublishedVersion(row)) failPublishedImageLocked();
       storageKey = row.storage_key;
       await run('DELETE FROM survey_images WHERE id = ?', row.id);
       await run('UPDATE surveys SET updated_at = ? WHERE id = ?', nowIso(), survey.id);

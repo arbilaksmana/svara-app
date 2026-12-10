@@ -140,6 +140,7 @@ async function respond(token: string, key: string, answers: [string, string]): P
   const sent = await request(`/public/surveys/${token}/responses`, {
     body: {
       consent_id: (consent.json.data as { consent_id: string }).consent_id,
+      respondent_email: 'responden-kecil@example.test',
       answers: [{ question_code: 'LY01', text: answers[0] }, { question_code: 'LY02', text: answers[1] }],
     },
     headers: { Cookie: consent.headers.get('set-cookie')!.split(';')[0]!, 'Idempotency-Key': key },

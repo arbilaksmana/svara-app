@@ -1,6 +1,8 @@
 import nodemailer from 'nodemailer';
 
 export const INVITATION_URL_PLACEHOLDER = '{{INVITATION_URL}}';
+export const EXPORT_ARTIFACT_URL_PLACEHOLDER = '{{EXPORT_ARTIFACT_URL}}';
+export const ACCOUNT_DELETION_URL_PLACEHOLDER = '{{ACCOUNT_DELETION_URL}}';
 
 /** Pesan lengkap yang disimpan antrean dan diserahkan ke driver pengirim. */
 export interface EmailMessage {
@@ -231,4 +233,48 @@ Satu undangan hanya dapat dipakai untuk satu respons final.`;
       <p style="margin:0 0 12px">${escapeHtml(expiry)}</p>
       <p style="margin:0">Satu undangan hanya dapat dipakai untuk satu respons final.</p>`;
   return { subject, text, html: htmlShell('Undangan survei', body, footer) };
+}
+
+/**
+ * Tautan konfirmasi hapus akun. Token mentah tidak pernah masuk body antrean: template hanya memuat
+ * placeholder dan worker email menggantinya tepat sebelum pengiriman. Email ini tidak memuat nama
+ * responden, judul survei, atau isi jawaban.
+ */
+export function accountDeletionEmail(input: {
+  mode: 'delete_now' | 'export_first';
+  expiresAt: string;
+  deletionUrl: string;
+}): { subject: string; text: string; html: string } {
+  const modeLabel = input.mode === 'export_first' ? 'Ekspor data lalu hapus akun' : 'Hapus akun sekarang';
+  const expires = jakartaTime(input.expiresAt);
+  const subject = 'Konfirmasi penghapusan akun Svara';
+  const text = `Halo,
+
+Kami menerima permintaan untuk menghapus akun Svara yang memakai alamat email ini.
+
+Mode: ${modeLabel}
+Tautan berlaku sampai: ${expires}
+
+Konfirmasi penghapusan: ${input.deletionUrl}
+
+Setelah dikonfirmasi:
+- Survei individu milik akun ini beserta respons dan data respondennya dihapus.
+- Survei organisasi dialihkan ke admin organisasi lain yang aktif; bila tidak ada admin lain, penghapusan ditolak.
+- Bila Anda memilih ekspor lebih dulu, tautan unduhan CSV tetap berlaku sampai masa berlakunya berakhir.
+
+Jika Anda tidak meminta penghapusan, abaikan email ini. Akun tidak berubah tanpa konfirmasi dari tautan di atas.`;
+  const footer = 'Email ini dikirim karena ada permintaan penghapusan akun dari sesi yang masuk ke akun ini.';
+  const body = `
+      <p style="margin:0 0 12px">Halo,</p>
+      <p style="margin:0 0 12px">Kami menerima permintaan untuk menghapus akun Svara yang memakai alamat email ini.</p>
+      <p style="margin:0 0 12px"><strong>Mode:</strong> ${escapeHtml(modeLabel)}<br><strong>Tautan berlaku sampai:</strong> ${escapeHtml(expires)}</p>
+      ${button(input.deletionUrl, 'Konfirmasi penghapusan')}
+      <p style="margin:0 0 8px">Setelah dikonfirmasi:</p>
+      <ul style="margin:0 0 12px;padding-inline-start:20px">
+        <li>Survei individu milik akun ini beserta respons dan data respondennya dihapus.</li>
+        <li>Survei organisasi dialihkan ke admin organisasi lain yang aktif; bila tidak ada admin lain, penghapusan ditolak.</li>
+        <li>Bila Anda memilih ekspor lebih dulu, tautan unduhan CSV tetap berlaku sampai masa berlakunya berakhir.</li>
+      </ul>
+      <p style="margin:0">Jika Anda tidak meminta penghapusan, abaikan email ini. Akun tidak berubah tanpa konfirmasi dari tautan di atas.</p>`;
+  return { subject, text, html: htmlShell('Konfirmasi penghapusan akun', body, footer) };
 }

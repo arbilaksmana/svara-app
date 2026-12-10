@@ -618,7 +618,12 @@ test('AC05/AC06/AC07: consent server-side, validasi, satu undangan satu respons,
     method: 'POST',
     cookie,
     idempotencyKey: 'kunci-validasi-001',
-    body: { consent_id: consent.consent_id, version_id: 'v_demo1_1', answers: [] },
+    body: {
+      consent_id: consent.consent_id,
+      version_id: 'v_demo1_1',
+      respondent_email: 'peserta-uji@example.test',
+      answers: [],
+    },
   });
   assert.equal(missingAnswers.status, 422);
   const issues = (missingAnswers.json as { details: { fields: string[] } }).details.fields;
@@ -627,6 +632,7 @@ test('AC05/AC06/AC07: consent server-side, validasi, satu undangan satu respons,
   const body = {
     consent_id: consent.consent_id,
     version_id: 'v_demo1_1',
+    respondent_email: 'peserta-uji@example.test',
     answers: [
       { question_code: 'AD01', option_id: 'q_ad01_opt3' },
       { question_code: 'TS01', option_id: 'q_ts01_opt2' },
@@ -1188,14 +1194,14 @@ test('AC09/AC11: hasil, CSV, codebook, izin ekspor, dan audit akses', async () =
   const header = officerCsv.text.replace('\uFEFF', '').split('\r\n')[0]!;
   assert.equal(
     header,
-    'response_id,respondent_id,survey_id,survey_version,assignment_id,collection_mode,identity_source,submitted_at,organisasi,cara_masuk,AD01,TS01,K02',
+    'response_id,respondent_id,respondent_email,survey_id,survey_version,assignment_id,collection_mode,identity_source,submitted_at,organisasi,cara_masuk,AD01,TS01,K02',
   );
   // Kolom pembeda tetap di akhir daftar kolom tetap: organisasi pemilik atau `publik`, lalu asal kiriman.
   const dataRows = officerCsv.text.replace('\uFEFF', '').trim().split('\r\n').slice(1).map((line) => line.split(','));
   assert.ok(dataRows.length > 0);
   for (const row of dataRows) {
-    assert.equal(row[8], 'org_smk', 'organisasi = id organisasi pemilik survei');
-    assert.equal(row[9], row[4] ? 'undangan' : 'tautan_umum', 'cara_masuk mengikuti assignment_id');
+    assert.equal(row[9], 'org_smk', 'organisasi = id organisasi pemilik survei');
+    assert.equal(row[10], row[5] ? 'undangan' : 'tautan_umum', 'cara_masuk mengikuti assignment_id');
   }
   assert.ok(!header.toLowerCase().includes('token'));
   assert.ok(!header.toLowerCase().includes('name'));
@@ -1273,6 +1279,7 @@ test('AC09: formula, kutip, dan baris baru dinetralkan tanpa mengubah nilai ters
     idempotencyKey: 'kunci-formula-0001',
     body: {
       consent_id: consent.consent_id,
+      respondent_email: 'peserta-formula@example.test',
       answers: [
         { question_code: 'AD01', option_id: 'q_ad01_opt3' },
         { question_code: 'TS01', option_id: 'q_ts01_opt2' },
@@ -1884,7 +1891,11 @@ test('Retry identik setelah publish berikutnya tetap mengembalikan bukti yang sa
   const consentId = data<{ consent_id: string }>(consent).consent_id;
   const respondent = consentCookie(consent);
   const key = 'retry-identik-publish-0001';
-  const body = { consent_id: consentId, answers: [{ question_code: 'Q1', text: 'Jawaban tetap' }] };
+  const body = {
+    consent_id: consentId,
+    respondent_email: 'peserta-retry@example.test',
+    answers: [{ question_code: 'Q1', text: 'Jawaban tetap' }],
+  };
   const first = await call(`/public/surveys/${token}/responses`, {
     method: 'POST', cookie: respondent, idempotencyKey: key, body,
   });
@@ -1945,6 +1956,7 @@ test('AC13: 30 kiriman paralel pada satu tautan umum masing-masing menghasilkan 
         idempotencyKey: `beban-kunci-${index}-abcdef`,
         body: {
           consent_id: consentId,
+          respondent_email: `responden-beban-${index}@example.test`,
           answers: [
             { question_code: 'P01', option_id: 'q_p01_opt3' },
             { question_code: 'P02', option_id: 'q_p02_opt2' },
@@ -3324,7 +3336,11 @@ test('Tautan umum stabil menyajikan versi terbit terbaru dan menyimpan respons p
 
     const submitted = await call(`${oldPath}/responses`, {
       method: 'POST', cookie: respondent, idempotencyKey: key,
-      body: { consent_id, answers: [{ question_code: 'Q2', text: 'Jawaban versi dua' }] },
+      body: {
+        consent_id,
+        respondent_email: 'peserta-versi-dua@example.test',
+        answers: [{ question_code: 'Q2', text: 'Jawaban versi dua' }],
+      },
     });
     assert.equal(submitted.status, 201, submitted.text);
     const { response_id } = data<{ response_id: string }>(submitted);

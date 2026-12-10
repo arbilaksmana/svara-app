@@ -924,7 +924,7 @@ test('CFB-12-17: Hasil memakai ikon ekspor, kartu individual ringkas, banner awa
   assert.match(dataSource, /label="Unduh kodebook"/);
   assert.match(dataSource, /size="icon"/);
   assert.match(dataSource, /Muat jawaban untuk melihat isian setiap responden satu per satu\./);
-  assert.match(dataSource, /Satu file untuk semua versi\. Nama responden tidak ikut diekspor\./);
+  assert.match(dataSource, /Satu file untuk semua versi\. CSV memuat email responden; nama responden tidak ikut diekspor\./);
   assert.doesNotMatch(dataSource, /Teks bebas dan jawaban individual memerlukan izin terpisah; aktivitas ekspor tercatat/);
   assert.doesNotMatch(dataSource, /Akses ini memerlukan izin membaca jawaban individual/);
   assert.match(dataSource, /Izin baca individual diperlukan/, 'penjelasan izin tetap tampil saat akses tidak dimiliki');

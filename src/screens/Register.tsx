@@ -3,6 +3,7 @@
 import { useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { BrandMark } from '../components/Brand';
 import { Shell } from '../components/Shell';
 import {
@@ -24,9 +25,11 @@ import { GoogleLogo } from '../components/icons-local';
 
 export function RegisterPage() {
   const { state } = useScreenState('register');
+  const searchParams = useSearchParams();
   const notify = useToast();
   const [name, setName] = useState('');
-  const [email, setEmail] = useState('');
+  // Login meneruskan email yang sudah diketik lewat ?email= agar pendaftaran tidak mengulang input.
+  const [email, setEmail] = useState(() => searchParams.get('email')?.trim() ?? '');
   const [password, setPassword] = useState('');
   const [confirmation, setConfirmation] = useState('');
   const [inviteCode, setInviteCode] = useState('');
@@ -246,6 +249,9 @@ export function RegisterPage() {
                       <GoogleLogo size={18} />
                       Daftar dengan Google
                     </Button>
+                    <p className="text-caption text-ink-muted">
+                      Akun Google dibuat tanpa kata sandi Svara; setelah dibuat, masuk kembali lewat tombol Google dengan email yang sama.
+                    </p>
                   </>
                 )}
               </form>

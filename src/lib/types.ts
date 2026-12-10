@@ -158,7 +158,7 @@ export interface SurveyImage {
   id: string;
   survey_id?: string;
   version_id: string;
-  owner_type: 'question' | 'section';
+  owner_type: 'question' | 'section' | 'survey';
   owner_key: string;
   mime_type: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif';
   size_bytes: number;
@@ -187,6 +187,7 @@ export interface Response {
   survey_id: string;
   assignment_id: string | null;
   respondent_id: string;
+  respondent_email: string | null;
   collection_mode: CollectionMode;
   identity_source: IdentitySource;
   submitted_at: string;

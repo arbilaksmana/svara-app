@@ -10,6 +10,8 @@ import { surveysRouter } from './routes/surveys.ts';
 import { adminRouter } from './routes/admin.ts';
 import { integrationRouter } from './routes/integration.ts';
 import { orgRouter } from './routes/org.ts';
+import { exportArtifactsRouter } from './routes/export-artifacts.ts';
+import { accountRouter } from './routes/account.ts';
 import { get } from './db.ts';
 import { sendError } from './http.ts';
 import { HSTS_VALUE, hstsEnabled } from './security-headers.ts';
@@ -178,6 +180,10 @@ app.get('/api/v1/health', async (_req: Request, res: Response) => {
 app.use('/api/v1', authRouter);
 app.use('/api/v1', publicRouter);
 app.use('/api/v1', integrationRouter);
+app.use('/api/v1', exportArtifactsRouter);
+// Rute hapus akun memasang requireAuth per handler: pratinjau/konfirmasi token harus tetap
+// dapat diakses dari tautan email tanpa sesi.
+app.use('/api/v1', accountRouter);
 app.use('/api/v1', requireAuth, orgRouter);
 app.use('/api/v1', requireAuth, surveysRouter);
 app.use('/api/v1', requireAuth, adminRouter);

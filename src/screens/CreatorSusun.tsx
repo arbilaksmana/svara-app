@@ -23,7 +23,7 @@ import { QuestionChoiceOptions, groupQuestionsBySection, sectionDisplayName } fr
 import { RichTextEditor } from '../components/RichTextEditor';
 import { SurveyImageFigure } from '../components/SurveyImage';
 import { SurveyImageEditor } from './survey-image-editor';
-import { editorVersionFor, findSurvey, surveyImages } from '../lib/fixtures/surveys';
+import { editorVersionFor, findSurvey, surveyImages, versionsFor } from '../lib/fixtures/surveys';
 import { ApiError, managerSurveyImageUrl } from '../lib/api';
 import { canManageAs, saveDraftWithDetail, useStore } from '../lib/store';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../lib/editor-sync';
@@ -655,7 +655,14 @@ export function SusunPage({ id }: { id: string }) {
   const sectionKeys = sections.map((section) => section.key);
   const editorVersion = editorVersionFor(id);
   const versionImages = surveyImages.filter((image) => image.version_id === editorVersion?.id);
-  const imageFor = (ownerType: 'question' | 'section', ownerKey: string | undefined) => ownerKey ? versionImages.find((image) => image.owner_type === ownerType && image.owner_key === ownerKey) : undefined;
+  const imageFor = (ownerType: 'question' | 'section' | 'survey', ownerKey: string | undefined) => ownerKey ? versionImages.find((image) => image.owner_type === ownerType && image.owner_key === ownerKey) : undefined;
+  const publishedByVersion = new Map(versionsFor(id).map((version) => [version.id, version.published_at !== null]));
+  const imageLocked = (image: (typeof versionImages)[number] | undefined) => Boolean(image && surveyImages.some((candidate) =>
+    candidate.owner_type === image.owner_type
+    && candidate.owner_key === image.owner_key
+    && candidate.sha256 === image.sha256
+    && publishedByVersion.get(candidate.version_id) === true,
+  ));
 
   function renameSection(oldKey: string, name: string) {
     mutate((current) => ({ ...current, questions: current.questions.map((question) => question.section === oldKey ? { ...question, section: name } : question) }));
@@ -850,9 +857,26 @@ export function SusunPage({ id }: { id: string }) {
 
       <main className="mx-auto mt-5 flex w-full max-w-[720px] flex-col gap-5 pb-6">
         <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
+          {(() => {
+            const banner = imageFor('survey', 'banner');
+            return banner ? <SurveyImageFigure image={banner} src={managerSurveyImageUrl(id, banner.id)} className="mb-4 h-40 w-full rounded-xl object-cover object-center sm:h-56" /> : null;
+          })()}
           <InlineInput value={draft.title} maxLength={SURVEY_FIELD_LIMIT.title} ariaLabel="Judul survei" placeholder="Judul survei" multiline onChange={(value) => mutate((current) => ({ ...current, title: value }))} className="text-h1 font-bold text-ink md:text-h1" />
           <div className="mt-3"><RichTextEditor value={draft.purpose} ariaLabel="Tujuan survei" placeholder="Tujuan survei" onChange={(value) => mutate((current) => ({ ...current, purpose: value }))} textClassName="text-body text-ink md:text-body" /></div>
           <div className="mt-3"><RichTextEditor value={draft.instructions} ariaLabel="Petunjuk pengisian" placeholder="Petunjuk pengisian" onChange={(value) => mutate((current) => ({ ...current, instructions: value }))} textClassName="text-body-sm text-ink-muted md:text-body-sm" /></div>
+          <div className="mt-4 border-t border-n200 pt-4">
+            <h2 className="text-body-sm font-bold text-ink">Banner survei</h2>
+            <p className="mt-1 text-caption text-ink-muted">Banner tampil memenuhi lebar wadah di alur responden tanpa mengubah pertanyaan.</p>
+            <SurveyImageEditor
+              surveyId={id}
+              image={imageFor('survey', 'banner')}
+              ownerType="survey"
+              ownerKey="banner"
+              locked={imageLocked(imageFor('survey', 'banner'))}
+              onBeforeUpload={persist}
+              onServerChange={syncServerUpdatedAt}
+            />
+          </div>
         </section>
 
         {sections.map((section, sectionIndex) => (
@@ -905,12 +929,13 @@ export function SusunPage({ id }: { id: string }) {
             {(() => {
               const sectionKey = section.questions[0]?.section_key;
               const image = imageFor('section', sectionKey);
-              return (
+              // Gambar section lama tetap dirender agar versi legacy tidak berubah, tetapi tab Bagian
+              // tidak lagi menyediakan kontrol upload/edit. Upload baru juga ditolak server.
+              return image ? (
                 <div className="px-1">
-                  {image ? <SurveyImageFigure image={image} src={managerSurveyImageUrl(id, image.id)} className="max-h-72 w-auto" /> : null}
-                  <SurveyImageEditor surveyId={id} image={image} ownerType="section" ownerKey={sectionKey ?? ''} onBeforeUpload={persist} onServerChange={syncServerUpdatedAt} />
+                  <SurveyImageFigure image={image} src={managerSurveyImageUrl(id, image.id)} className="max-h-72 w-auto" />
                 </div>
-              );
+              ) : null;
             })()}
 
             {section.questions.map((question) => {
@@ -943,7 +968,7 @@ export function SusunPage({ id }: { id: string }) {
                         const image = imageFor('question', question.code);
                         return image ? <SurveyImageFigure image={image} src={managerSurveyImageUrl(id, image.id)} className="mb-3 max-h-72 w-auto" /> : null;
                       })()}
-                      {isSelected ? <SurveyImageEditor surveyId={id} image={imageFor('question', question.code)} ownerType="question" ownerKey={question.code} onBeforeUpload={persist} onServerChange={syncServerUpdatedAt} /> : null}
+                      {isSelected ? <SurveyImageEditor surveyId={id} image={imageFor('question', question.code)} ownerType="question" ownerKey={question.code} locked={imageLocked(imageFor('question', question.code))} onBeforeUpload={persist} onServerChange={syncServerUpdatedAt} /> : null}
                       {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${questionIndex + 1}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
                         <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={question.type === 'single_choice' ? (option, optionIndex) => (
                           <InlineOptionInput value={option.label} align={QUESTION_TYPE_CONFIG[question.type].optionAlign} ariaLabel={`Label opsi ${optionIndex + 1} pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />

@@ -61,6 +61,7 @@ services:
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
       GUARDIAN_EVIDENCE_DIR: /app/var/guardian-evidence
       ORG_PRIVACY_DIR: /app/var/org-privacy
+      EXPORT_FILES_DIR: /app/var/export-files
       # Driver penyimpanan berkas: local (default, volume di bawah) atau s3 (bucket privat S3-compatible).
       STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
       S3_ENDPOINT: ${S3_ENDPOINT:-}
@@ -73,6 +74,7 @@ services:
     volumes:
       - svara_guardian_evidence:/app/var/guardian-evidence
       - svara_org_privacy:/app/var/org-privacy
+      - svara_export_files:/app/var/export-files
     healthcheck:
       test:
         [
@@ -127,3 +129,4 @@ volumes:
   svara_pgdata:
   svara_guardian_evidence:
   svara_org_privacy:
+  svara_export_files:

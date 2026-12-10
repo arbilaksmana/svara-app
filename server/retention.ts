@@ -155,7 +155,24 @@ async function deleteExpired(
   cutoff: string,
 ): Promise<{ responses: number; consents: number }> {
   const clause = expiredClause(scope);
+  // responses.respondent_id adalah referensi historis tanpa FK, jadi retensi harus membersihkan
+  // respondent satu-kali-pakai secara eksplisit. Hanya id yang terhubung ke respons kedaluwarsa
+  // yang dipertimbangkan; respondent yang masih dipakai respons lain tetap ada.
+  const respondentIds = (await all<{ respondent_id: string }>(
+    `SELECT DISTINCT respondent_id FROM responses WHERE ${clause.where} AND submitted_at < ?`,
+    ...clause.params,
+    cutoff,
+  )).map((row) => row.respondent_id);
   const responses = await run(`DELETE FROM responses WHERE ${clause.where} AND submitted_at < ?`, ...clause.params, cutoff);
+  if (respondentIds.length > 0) {
+    const marks = respondentIds.map(() => '?').join(',');
+    await run(
+      `DELETE FROM respondents p
+        WHERE p.id IN (${marks})
+          AND NOT EXISTS (SELECT 1 FROM responses r WHERE r.respondent_id = p.id)`,
+      ...respondentIds,
+    );
+  }
   const consents = await run(`DELETE FROM consent_records WHERE ${clause.where} AND recorded_at < ?`, ...clause.params, cutoff);
   return { responses, consents };
 }

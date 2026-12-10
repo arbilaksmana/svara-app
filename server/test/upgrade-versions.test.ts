@@ -342,7 +342,8 @@ async function historical() {
               respondent_session_hash, response_id
          FROM consent_records ORDER BY id`,
     ),
-    respondents: await sql('SELECT * FROM respondents ORDER BY id'),
+    // 044 menambah email responden; yang harus utuh adalah kolom historis sebelum kolom itu ada.
+    respondents: await sql('SELECT id, source, external_ref, created_at FROM respondents ORDER BY id'),
     attempts: await sql('SELECT * FROM submission_attempts ORDER BY id'),
     assignments: await sql('SELECT * FROM assignments ORDER BY id'),
     // SEC-10: kolom `token` mentah dihapus 022; sisanya harus utuh.
@@ -444,6 +445,7 @@ test('upgrade main → 019: tautan v1 survei yang terbit dua kali menyajikan v2 
 
   const submitted = await request(`/public/surveys/${TOKENS.layananV1}/responses`, 'POST', {
     consent_id: consentId,
+    respondent_email: 'responden-upgrade@example.test',
     answers: [{ question_code: 'Q1', text: '2' }, { question_code: 'Q2', text: 'Ruang tunggu lebih tenang' }],
   }, { Cookie: session, 'Idempotency-Key': 'upgrade-019-layanan-v1' });
   assert.equal(submitted.status, 201, `kiriman lewat tautan v1: ${JSON.stringify(submitted.json)}`);
@@ -554,6 +556,7 @@ test('B1: 019 tidak gagal karena expires_at tak terurai pada tautan aktif', asyn
       '041_auth_email_redaction.sql',
       '042_retention_file_deletions.sql',
       '043_invite_onboarding_dismissed.sql',
+      '044_product_revisions.sql',
     ],
     'migrasi 019-041 tetap berjalan',
   );
