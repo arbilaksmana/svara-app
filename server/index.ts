@@ -10,18 +10,25 @@ import { abortRunningExports } from './routes/surveys.ts';
 import { shutdownForceExitMs } from './shutdown-policy.ts';
 import { storageConfigurationProblem } from './storage.ts';
 import { startEmailWorker, stopEmailWorker } from './email-queue.ts';
+import { emailDisabledWarning, publicLinkKeyProblem, sessionTtlProblem } from './runtime-config.ts';
 
+// Larangan seed produksi dievaluasi sebelum validasi lain agar operator melihat kesalahan deployment
+// yang paling berbahaya lebih dulu, termasuk pada env produksi yang belum lengkap (mis. tanpa kunci tautan).
+const demoSeed = demoSeedEnabled();
 const placeholderSecrets = placeholderSecretsProblem(process.env);
 if (placeholderSecrets) throw new Error(placeholderSecrets);
+const sessionTtl = sessionTtlProblem(process.env);
+if (sessionTtl) throw new Error(sessionTtl);
+const publicLinkKey = publicLinkKeyProblem(process.env);
+if (publicLinkKey) throw new Error(publicLinkKey);
 const storageProblem = storageConfigurationProblem(process.env);
 if (storageProblem) throw new Error(storageProblem);
-// Larangan seed produksi dievaluasi sebelum validasi auth agar operator melihat kesalahan deployment
-// yang paling berbahaya lebih dulu, termasuk pada env produksi yang belum lengkap.
-const demoSeed = demoSeedEnabled();
 const authProblem = betterAuthConfigurationProblem(process.env);
 if (authProblem) throw new Error(authProblem);
 const httpsWarning = productionWithoutHttpsWarning();
 if (httpsWarning) console.warn(httpsWarning);
+const emailWarning = emailDisabledWarning();
+if (emailWarning) console.warn(emailWarning);
 const forceExitMs = shutdownForceExitMs();
 // OPS-07: kegagalan migrasi berarti start harus berhenti dengan pesan yang bisa dibaca operator,
 // bukan stack trace. Penolakan karena DB berisi tabel asing / checksum berbeda sampai di sini.
