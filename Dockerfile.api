@@ -37,7 +37,7 @@ COPY --from=deps --chown=node:node /app/node_modules ./node_modules
 COPY --chown=node:node package.json ./
 COPY --chown=node:node server ./server
 # Direktori objek lokal milik `node` agar volume bernama bisa ditulis tanpa root.
-RUN mkdir -p /app/var/guardian-evidence /app/var/org-privacy /app/var/survey-images && chown -R node:node /app/var
+RUN mkdir -p /app/var/guardian-evidence /app/var/org-privacy /app/var/survey-images /app/var/export-files && chown -R node:node /app/var
 USER node
 EXPOSE 3001
 STOPSIGNAL SIGTERM
