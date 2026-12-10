@@ -169,7 +169,7 @@ export interface SurveyImage {
 }
 
 export type CollectionMode = 'standalone' | 'integrated';
-export type IdentitySource = 'local' | 'module_13';
+export type IdentitySource = 'local' | 'partner';
 
 export interface Answer {
   question_code: string;

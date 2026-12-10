@@ -164,6 +164,40 @@ test('pembacaan status assignment dalam-scope tampil dengan metadata operasional
   assert.match(statusRead.metadata ?? '', /"submitted":true/, 'redaksi tidak menghapus status kiriman');
 });
 
+test('penghapusan token tercabut tidak menghilangkan label integrasi pada audit lama', async () => {
+  const admin = await login('admin@svara.local');
+  const revoked = await fetch(`${base}/admin/integration/tokens`, {
+    method: 'POST',
+    headers: { Cookie: admin, 'Content-Type': 'application/json', 'X-Svara-Client': 'web' },
+    body: JSON.stringify({ consumer: CONSUMER_ORG, organization_id: 'org_smk', expires_at: null }),
+  });
+  assert.equal(revoked.status, 201, await revoked.clone().text());
+  const created = ((await revoked.json()) as { data: { credential: { id: string }; token: string } }).data;
+  const used = await integration('/integration/v1/survey-data?survey_id=s_demo1&version=1', created.token);
+  assert.equal(used.status, 200, used.text);
+
+  const removed = await fetch(`${base}/admin/integration/tokens/${encodeURIComponent(created.credential.id)}`, {
+    method: 'DELETE',
+    headers: { Cookie: admin, 'X-Svara-Client': 'web' },
+  });
+  assert.equal(removed.status, 409, 'token aktif harus dicabut dulu');
+
+  const revoke = await fetch(`${base}/admin/integration/tokens/${encodeURIComponent(created.credential.id)}/revoke`, {
+    method: 'POST',
+    headers: { Cookie: admin, 'X-Svara-Client': 'web' },
+  });
+  assert.equal(revoke.status, 200, await revoke.clone().text());
+  const deleted = await fetch(`${base}/admin/integration/tokens/${encodeURIComponent(created.credential.id)}`, {
+    method: 'DELETE',
+    headers: { Cookie: admin, 'X-Svara-Client': 'web' },
+  });
+  assert.equal(deleted.status, 200, await deleted.clone().text());
+
+  const rows = await orgAudit(await login('orgadmin@svara.local'));
+  const history = rows.find((row) => row.actor === CONSUMER_ORG && row.action === 'Ambil data survei' && row.object === 's_demo1 · v1' && row.integration_actor);
+  assert.ok(history, 'audit lama dari consumer tetap terlabeli setelah baris token dihapus');
+});
+
 test('penolakan integrasi yang terpetakan ke org tampil tanpa bocor lintas org; penolakan tak dikenal tetap tersembunyi', async () => {
   const orgCross = await integration('/integration/v1/survey-data?survey_id=s_demo3', ORG_TOKEN);
   assert.equal(orgCross.status, 404, orgCross.text);
@@ -173,7 +207,7 @@ test('penolakan integrasi yang terpetakan ke org tampil tanpa bocor lintas org; 
   await run(
     `INSERT INTO audit_logs (id, actor, action, object, outcome, at, metadata, account_id, organization_id)
      VALUES
-       ('log_orgvis_unknown_denial', 'integrasi-tak-dikenal', 'Kredensial integrasi tidak dikenal', 'endpoint integrasi', 'ditolak', ?, NULL, NULL, NULL),
+       ('log_orgvis_unknown_denial', 'integrasi-tak-dikenal', 'Kredensial integrasi tidak dikenal', 'endpoint integrasi · kredensial tidak dikenal', 'ditolak', ?, NULL, NULL, NULL),
        ('log_orgvis_public_not_integration', 'publik', 'Baca jawaban individual', 's_demo1', 'berhasil', ?, NULL, NULL, NULL),
        ('log_orgvis_legacy_user_not_integration', 'u_creator_a', 'Baca jawaban individual', 's_demo1', 'berhasil', ?, NULL, NULL, NULL)`,
     new Date().toISOString(),

@@ -10,7 +10,7 @@ export interface EnqueueEmailInput {
   subject: string;
   text: string;
   html: string;
-  kind?: 'generic' | 'response_notification' | 'invitation' | 'auth' | 'export_artifact' | 'account_deletion';
+  kind?: 'generic' | 'response_notification' | 'invitation' | 'auth' | 'export_artifact' | 'account_deletion' | 'data_request_outcome' | 'data_request_rejected';
   surveyId?: string | null;
   invitationId?: string | null;
   responseId?: string | null;

@@ -68,7 +68,9 @@ const VERSIONS = [
   '041_auth_email_redaction.sql',
   '042_retention_file_deletions.sql',
   '043_invite_onboarding_dismissed.sql',
+  '044_email_outbox_data_request_outcome.sql',
   '044_product_revisions.sql',
+  '045_email_outbox_kind_union.sql',
 ];
 
 test('migrasi membuat 41 tabel aplikasi dan mencatat versi', async () => {
@@ -617,7 +619,7 @@ test('model terbaru tidak memiliki kolom masa tenggang accept_until', async () =
       "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'survey_versions' AND column_name = 'accept_until'",
     );
     assert.deepEqual(columns.rows, [], 'masa tenggang 24 jam dihapus atas keputusan owner');
-    assert.equal((await appliedVersions()).at(-1), '044_product_revisions.sql');
+    assert.equal((await appliedVersions()).at(-1), '045_email_outbox_kind_union.sql');
   } finally {
     await client.end();
   }
@@ -649,7 +651,7 @@ test('033: satu tautan aktif per survei dan tautan aktif lama menjadi alias supe
     await client.end();
   }
 
-  assert.deepEqual(await migrate(), ['033_single_public_link_per_survey.sql', '034_consent_required_context.sql', '035_invitation_token_ciphertext.sql', '037_email_outbox.sql', '038_survey_rich_text_images.sql', '040_better_auth.sql', '041_auth_email_redaction.sql', '042_retention_file_deletions.sql', '043_invite_onboarding_dismissed.sql', '044_product_revisions.sql']);
+  assert.deepEqual(await migrate(), ['033_single_public_link_per_survey.sql', '034_consent_required_context.sql', '035_invitation_token_ciphertext.sql', '037_email_outbox.sql', '038_survey_rich_text_images.sql', '040_better_auth.sql', '041_auth_email_redaction.sql', '042_retention_file_deletions.sql', '043_invite_onboarding_dismissed.sql', '044_email_outbox_data_request_outcome.sql', '044_product_revisions.sql', '045_email_outbox_kind_union.sql']);
   assert.equal(await indexExists('ux_public_links_one_active_survey'), true);
   const verify = new Client({ connectionString: databaseUrl });
   await verify.connect();
@@ -691,7 +693,7 @@ test('041: email autentikasi lama berpindah kind dan body terminal bertoken dire
     await client.end();
   }
 
-  assert.deepEqual(await migrate(), ['041_auth_email_redaction.sql', '042_retention_file_deletions.sql', '043_invite_onboarding_dismissed.sql', '044_product_revisions.sql']);
+  assert.deepEqual(await migrate(), ['041_auth_email_redaction.sql', '042_retention_file_deletions.sql', '043_invite_onboarding_dismissed.sql', '044_email_outbox_data_request_outcome.sql', '044_product_revisions.sql', '045_email_outbox_kind_union.sql']);
   const verify = new Client({ connectionString: databaseUrl });
   await verify.connect();
   try {

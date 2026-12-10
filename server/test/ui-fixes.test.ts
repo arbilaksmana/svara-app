@@ -99,7 +99,8 @@ const renderRequests = () => render(createElement(AdminRequestsPage), '/admin/re
 
 function request(id: string, overrides: Partial<DataRequest> = {}): DataRequest {
   return {
-    id, type: 'access', contact: 'pemohon@contoh.test', note: null, status: 'pending', outcome_note: null,
+    // ID tidak lagi tampil di UI, jadi surel pemohon dipakai sebagai penanda baris unik di test.
+    id, type: 'access', contact: `${id}@contoh.test`, note: null, status: 'pending', outcome_note: null,
     handled_by: null, created_at: '2026-11-15T04:00:00Z', updated_at: '2026-11-15T04:00:00Z', ...overrides,
   };
 }
@@ -172,7 +173,7 @@ test('M2: body updateDataRequest untuk status Selesai diterima server dan tercat
   const sent: Array<{ method: string; path: string; body: unknown }> = [];
   routeToServer(t.mock, sent);
   await store.loadDataRequests();
-  assert.doesNotMatch(row(renderRequests(), id).replace(/<[^>]+>/g, ' '), /Kanal balasan/, 'Permintaan baru (Menunggu) belum menampilkan kanal');
+  assert.doesNotMatch(row(renderRequests(), 'wali.siswa@contoh.test').replace(/<[^>]+>/g, ' '), /Kanal balasan/, 'Permintaan baru (Menunggu) belum menampilkan kanal');
 
   const note = 'Data dihapus; konfirmasi dikirim ke email pemohon.';
   const failure = await rejection(updateDataRequest(id, { status: 'handled', outcome_note: note, response_channel: 'email' }));
@@ -192,7 +193,7 @@ test('M2: body updateDataRequest untuk status Selesai diterima server dan tercat
 
   // Antrean dimuat ulang dari server: kanal tersimpan terbaca kembali oleh UI.
   await store.loadDataRequests();
-  assert.match(row(renderRequests(), id).replace(/<[^>]+>/g, ' '), /Email/, 'Kanal tersimpan terbaca kembali oleh UI');
+  assert.match(row(renderRequests(), 'wali.siswa@contoh.test').replace(/<[^>]+>/g, ' '), /Email/, 'Kanal tersimpan terbaca kembali oleh UI');
 
   // Setiap kanal yang ditawarkan UI diterima server apa adanya.
   for (const [value, label] of requestChannelOptions('email')) {
