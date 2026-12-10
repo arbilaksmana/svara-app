@@ -1,0 +1,35 @@
+# Override Svara STAGING di VPS esalab — terpisah penuh dari produksi.
+#
+#   /opt/svara-staging/staging.sh up      # nyalakan db + api + web + retention (±700 MB RAM)
+#   /opt/svara-staging/staging.sh down    # hentikan & hapus container; RAM 0, volume+data tetap
+#
+# Dipakai bersama:
+#   docker compose -p svara-staging --env-file deploy/.env.staging \
+#     -f deploy/compose.prod.yml -f deploy/compose.esalab.yaml -f deploy/compose.staging.yaml \
+#     up -d --no-build api web retention db
+#
+# Isolasi dari produksi (terverifikasi 2026-12-10):
+# - Project Compose sendiri (`svara-staging`) → network, volume, container terpisah.
+# - Postgres SENDIRI (`db` dari compose.prod.yml), volume `svara-staging_svara_pgdata`.
+#   Role + database `svara_staging` dibuat `docker/postgres/init/01-app-role.sh` saat volume kosong.
+# - Image tag sendiri (`:staging`) → deploy staging tidak pernah menimpa `:prod` milik produksi.
+#   Tag awal disalin dari produksi: `docker tag svara-api:prod svara-api:staging`.
+# - Email mati (`SMTP_PASS` kosong → driver disabled); storage lokal; BETTER_AUTH_SECRET,
+#   PUBLIC_LINK_TOKEN_KEY, POSTGRES_ADMIN_PASSWORD, dan sandi admin dibuat khusus staging.
+#
+# Port web ditulis LITERAL 3200, bukan lewat ${SVARA_WEB_PORT}. Interpolasi itu tidak terbaca
+# dari --env-file, sehingga jatuh ke default 3000 — port yang dipakai becraft di VPS ini.
+services:
+  db:
+    restart: unless-stopped
+
+  api:
+    image: svara-api:staging
+
+  web:
+    image: svara-web:staging
+    ports:
+      - "127.0.0.1:3200:3000"
+
+  retention:
+    image: svara-api:staging
