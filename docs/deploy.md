@@ -1,6 +1,7 @@
 # Deploy produksi Svara: VPS Hostinger + Cloudflare
 
 Dokumen ini menyiapkan deployment satu VPS dengan Docker Compose: `db` PostgreSQL, `api` Express, `web` Next.js, `proxy` Caddy, scheduler retensi, dan backup harian terenkripsi ke Cloudflare R2. Hanya port **80/tcp** dan **443/tcp** yang dipublikasi; database, API, dan web tidak dibuka ke host publik.
+Bila VPS sudah memakai Caddy sistem (mis. esalab), lewati service `proxy` dan ikuti bagian 17.
 
 Arsitektur ringkas:
 
@@ -193,6 +194,23 @@ BOOTSTRAP_ADMIN_EMAIL=admin@example.com
 ```
 
 Pastikan `DATABASE_URL` tetap cocok dengan `APP_DB_USER`, `APP_DB_PASSWORD`, dan `APP_DB_NAME`. Script generator sudah menyamakannya; bila mengganti manual, password di URL harus di-URL-encode.
+
+### 6.1 Pemeriksaan env saat start
+
+`api` memeriksa konfigurasi sebelum menerima permintaan. Kegagalan berhenti cepat dengan pesan yang hanya menyebut nama variabel, tidak pernah nilainya:
+
+| Variabel | Wajib | Perilaku bermasalah |
+| --- | --- | --- |
+| `DATABASE_URL` | ya | start berhenti: `DATABASE_URL wajib diisi` |
+| `BETTER_AUTH_SECRET` | ya (produksi) | berhenti bila kosong, < 32 karakter, atau nilai development |
+| `BETTER_AUTH_URL` / `APP_ORIGIN` | salah satu (produksi) | berhenti bila keduanya kosong |
+| `PUBLIC_LINK_TOKEN_KEY` | ya (produksi) | berhenti bila kosong atau bukan 32 byte base64 |
+| `STORAGE_DRIVER=s3` → `S3_ENDPOINT`, `S3_REGION`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | ya bila driver s3 | berhenti dan menyebut variabel yang kosong |
+| `SESSION_TTL_HOURS` | tidak | berhenti bila diisi di luar 1-168 |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | tidak | berhenti bila hanya satu diisi |
+| `SMTP_*` | tidak | **tidak** berhenti: email nonaktif, satu peringatan di log, antrean menumpuk |
+
+Bila log menampilkan `[email] email nonaktif: ...`, lengkapi SMTP lalu `up -d api`; antrean yang sudah tersimpan akan dikirim ulang.
 
 Konfirmasi permission:
 
@@ -439,3 +457,128 @@ curl -fsS http://localhost:8080/api/v1/health
 S3Mock hanya untuk uji lokal, tidak dipublish ke host, dan tidak dipakai produksi. Kredensial R2/SMTP/Google nyata serta sertifikat Origin Cloudflare hanya dapat diverifikasi di akun dan VPS nyata.
 
 Saat membersihkan uji lokal, sertakan profilnya — `docker compose --env-file deploy/.env -f deploy/compose.prod.yml --profile local-s3 down` (atau tambahkan `--remove-orphans`). `down` tanpa profil membiarkan container s3mock hidup sehingga network tidak ikut terhapus.
+
+## 17. Deploy di VPS dengan Caddy sistem
+
+Jalur ini dipakai bila VPS esalab sudah menjalankan Caddy native yang memegang :80/:443 untuk situs lain.
+Container `proxy` dari `compose.prod.yml` digantikan Caddy sistem: hanya `web` yang dibuka ke loopback
+(`127.0.0.1:3000`), `api`/`db` tetap tertutup.
+
+Tidak ada DNS Cloudflare di jalur ini: zona `esalab.tech` dikelola di panel Hostinger.
+
+### 17.1 Ambil kode tanpa SSH key
+
+Repo publik, jadi clone lewat HTTPS (tidak perlu menaruh kunci SSH di VPS):
+
+```bash
+sudo mkdir -p /opt/svara
+sudo chown deploy:deploy /opt/svara
+git clone --depth 1 --branch main https://github.com/arbilaksmana/svara-app.git /opt/svara
+cd /opt/svara
+```
+
+Update berikutnya: `git pull --ff-only` di folder yang sama, lalu build ulang (bagian 14).
+
+### 17.2 Isi `deploy/.env`
+
+```bash
+cd /opt/svara
+deploy/scripts/generate-secrets.sh deploy/.env
+nano deploy/.env
+```
+
+Isi minimal untuk jalur ini (sisanya mengikuti bagian 3.3, 4, dan 5):
+
+```text
+DOMAIN=svara.esalab.tech
+APP_ORIGIN=https://svara.esalab.tech
+BETTER_AUTH_URL=https://svara.esalab.tech
+HTTP_BIND=127.0.0.1
+HTTPS_BIND=127.0.0.1
+```
+
+`HTTP_PORT`/`HTTPS_PORT` (8080/8443) hanya relevan bila container `proxy` ikut dijalankan; pada jalur
+override ini `web` dipublikasi di `127.0.0.1:3000` dan container `proxy` tidak dijalankan, sehingga port
+80/443 tetap milik Caddy sistem. Nilai acak `BETTER_AUTH_SECRET`, `PUBLIC_LINK_TOKEN_KEY`, password
+Postgres, dan kunci age sudah diisi generator; lengkapi `SMTP_*`, `S3_*`, `BACKUP_S3_BUCKET`,
+`BOOTSTRAP_ADMIN_EMAIL`, dan `GOOGLE_*` sesuai bagian 3-5.
+
+### 17.3 Jalankan service tanpa container proxy
+
+`deploy/compose.esalab.yaml` adalah override:
+
+- `web` mendapat port `127.0.0.1:3000:3000` dan `API_INTERNAL_URL=http://api:3001`;
+- build `web` memakai `API_ORIGIN=http://api:3001` (nama service di network Compose, bukan localhost);
+- service `proxy` diberi profil `standalone-proxy`, jadi tidak ikut `up` tanpa profil itu.
+
+Service disebut eksplisit:
+
+```bash
+cd /opt/svara
+docker compose -p svara-prod --env-file deploy/.env \
+  -f deploy/compose.prod.yml -f deploy/compose.esalab.yaml build
+docker compose -p svara-prod --env-file deploy/.env \
+  -f deploy/compose.prod.yml -f deploy/compose.esalab.yaml up -d db api web backup retention
+docker compose -p svara-prod --env-file deploy/.env \
+  -f deploy/compose.prod.yml -f deploy/compose.esalab.yaml ps
+```
+
+Cek daftar service yang akan dijalankan (harus tanpa `proxy`):
+
+```bash
+docker compose -p svara-prod --env-file deploy/.env \
+  -f deploy/compose.prod.yml -f deploy/compose.esalab.yaml config --services
+# db api backup retention web
+```
+
+Lalu bootstrap admin seperti bagian 8 (tambahkan `-p svara-prod` dan kedua `-f` pada perintahnya), dan
+health dari host:
+
+```bash
+curl -fsS http://127.0.0.1:3000/api/v1/health
+```
+
+### 17.4 Caddy sistem
+
+Blok situs (ganti `<domain>`):
+
+```caddyfile
+svara.<domain> {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:3000
+}
+```
+
+`web` Next memakai rewrite `/api/*` ke `api:3001`, jadi Caddy cukup meneruskan semua permintaan ke `web`;
+tidak perlu blok `/api/*` terpisah.
+
+Terapkan tanpa menyentuh situs lain. Reload, bukan restart, agar situs di Caddyfile yang sama tidak putus.
+
+```bash
+sudo cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.before-svara
+sudo nano /etc/caddy/Caddyfile        # tambahkan blok svara.esalab.tech
+sudo caddy validate --config /etc/caddy/Caddyfile
+sudo systemctl reload caddy
+```
+
+`caddy validate` wajib sukses sebelum reload. Bila gagal, kembalikan `Caddyfile.before-svara` dan jangan
+reload. Caddy native menerbitkan sertifikat Let's Encrypt sendiri, jadi port 80 harus terjangkau dari
+internet untuk validasi ACME.
+
+### 17.5 DNS di Hostinger
+
+1. Buka panel Hostinger -> DNS zone `esalab.tech` (bukan Cloudflare).
+2. Tambah record `A` untuk host `svara` menunjuk IP publik VPS. Tanpa proxy (Hostinger tidak mem-proxy).
+3. Tunggu propagasi, lalu verifikasi `dig +short svara.esalab.tech` mengembalikan IP VPS.
+4. Setelah DNS benar, cek `curl -I https://svara.esalab.tech/auth/login` (HTTP 200, redirect dari HTTP ke
+   HTTPS oleh Caddy).
+
+### 17.6 Batasan jalur ini
+
+- Backup berjalan dan tersimpan di R2, tetapi **tidak ada pembaca backup di VPS**. Restore dilakukan dari
+  mesin lokal dengan `BACKUP_AGE_SECRET_KEY` (bagian 11), bukan dari container di VPS.
+- Firewall hanya membuka 22/80/443; port 3000 terikat ke loopback sehingga tidak bisa diakses dari luar VPS.
+- `TRUST_PROXY=uniquelocal` di `deploy/.env` ditulis untuk topologi container `proxy`. Pada jalur ini
+  `api` hanya menerima koneksi dari `web` di network privat Compose, sehingga header `X-Forwarded-*` dari
+  Caddy tidak sampai ke `api`. Biarkan nilainya; `COOKIE_SECURE=1`/`ENABLE_HSTS=1` tetap memaksa cookie dan
+  HSTS untuk deploy HTTPS. Jangan `TRUST_PROXY=*`.
