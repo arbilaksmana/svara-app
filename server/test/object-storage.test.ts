@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { after, test } from 'node:test';
+import { randomBytes } from 'node:crypto';
 import { createObjectStorage, storageConfigurationProblem } from '../storage.ts';
 import { databaseUrl } from './test-db.ts';
 import { startFakeS3, type FakeS3Server } from './fake-s3.ts';
@@ -98,6 +99,10 @@ test('startup API dengan STORAGE_DRIVER=s3 produksi yang tidak lengkap berhenti 
       S3_ACCESS_KEY_ID: 'access-yang-tidak-boleh-tampil',
       S3_SECRET_ACCESS_KEY: secret,
       SEED_DEMO: '0',
+      // Variabel wajib produksi lain dipenuhi agar kegagalan yang diuji benar-benar berasal dari konfigurasi S3.
+      BETTER_AUTH_SECRET: `ci-${randomBytes(24).toString('hex')}`,
+      APP_ORIGIN: 'https://api.example.org',
+      PUBLIC_LINK_TOKEN_KEY: randomBytes(32).toString('base64'),
     },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
