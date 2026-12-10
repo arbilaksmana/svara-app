@@ -28,6 +28,7 @@ import { enqueueResponseNotification } from '../email-events.ts';
 import { imagesForVersion, publicImageShape, type SurveyImageRow } from '../survey-images.ts';
 import { objectStorage, pipeStoredObject } from '../storage.ts';
 import { decryptLinkToken } from '../link-token-crypto.ts';
+import { recipientEmailOrNull } from '../mailer.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
@@ -1012,6 +1013,17 @@ publicRouter.post('/public/invitations/resolve', async (req: AuthedRequest, res:
   }
 });
 
+function respondentEmailInput(raw: unknown): string {
+  if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) {
+    fail(422, 'respondent_email_required', 'Email responden wajib diisi sebelum mengirim jawaban.', { field: 'respondent_email' });
+  }
+  const email = recipientEmailOrNull(raw);
+  if (!email) {
+    fail(422, 'respondent_email_invalid', 'Email responden tidak valid. Gunakan format nama@domain tanpa spasi atau baris baru.', { field: 'respondent_email' });
+  }
+  return email;
+}
+
 publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest, res: Response) => {
   let auditObject = 'respons';
   try {
@@ -1022,6 +1034,7 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
     if (key.length < 8 || key.length > 128) {
       fail(422, 'idempotency_key_required', 'Header Idempotency-Key wajib diisi (8–128 karakter).');
     }
+    const respondentEmail = respondentEmailInput(req.body?.respondent_email);
     let context = await resolvePublicContext(pathParam(req, 'token'));
     auditObject = `${context.survey.id} · v${context.version.number}`;
     const scope = context.kind === 'invitation' ? `invitation:${context.invitation!.id}` : `public:${context.link!.id}`;
@@ -1051,6 +1064,7 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
         const answers = await parseAnswers(attemptContext, req.body?.answers);
         const hash = payloadHash({
           consent_id: attemptConsent.id,
+          respondent_email: respondentEmail,
           answers: answers.map((answer) => ({
             code: answer.question.code,
             option_id: answer.option?.id ?? null,
@@ -1079,6 +1093,7 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
       const answers = await parseAnswers(context, req.body?.answers);
       const hash = payloadHash({
         consent_id: consent.id,
+        respondent_email: respondentEmail,
         answers: answers.map((answer) => ({
           code: answer.question.code,
           option_id: answer.option?.id ?? null,
@@ -1140,9 +1155,10 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
       if (!window.open) failSubmissionClosed(context, window.reason);
       if (staleIntendedVersion) await failSurveyUpdated(context, consent.version_id);
       await run(
-        'INSERT INTO respondents (id, source, external_ref, created_at) VALUES (?, ?, NULL, ?)',
+        'INSERT INTO respondents (id, source, external_ref, email, created_at) VALUES (?, ?, NULL, ?, ?)',
         respondentId,
         context.kind === 'invitation' ? 'invitation' : 'public_link',
+        respondentEmail,
         now,
       );
       await run(

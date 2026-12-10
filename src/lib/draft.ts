@@ -18,6 +18,7 @@ const DRAFT_PREFIX = 'svara.draft.';
 const CONSENT_PREFIX = 'svara.consent.';
 const IDEMPOTENCY_PREFIX = 'svara.idempotency.';
 const RECEIPT_PREFIX = 'svara.receipt.';
+const RESPONDENT_EMAIL_PREFIX = 'svara.respondent-email.';
 const FLOW_PREFIX = 'svara.flow.';
 
 function readJson(key: string): unknown {
@@ -136,8 +137,19 @@ export function consumeConsentRenewal(token: string): boolean {
  * masih tersimpan. Pengantar memakai ini untuk menawarkan "lanjutkan" atau "responden baru" alih-alih meneruskan
  * isian orang sebelumnya diam-diam.
  */
+export function readRespondentEmail(token: string): string {
+  const value = readJson(RESPONDENT_EMAIL_PREFIX + token);
+  return typeof value === 'string' ? value : '';
+}
+
+export function writeRespondentEmail(token: string, email: string): void {
+  if (email) writeJson(RESPONDENT_EMAIL_PREFIX + token, email);
+  else removeKey(RESPONDENT_EMAIL_PREFIX + token);
+}
+
 export function hasUnsentAttempt(token: string): boolean {
   return readConsent(token) !== null
+    || readRespondentEmail(token) !== ''
     || versionKeys(DRAFT_PREFIX, token).length > 0
     || versionKeys(IDEMPOTENCY_PREFIX, token).length > 0;
 }
@@ -173,6 +185,7 @@ export function attemptGateNeeded(token: string): boolean {
  */
 export function discardAttempt(token: string): void {
   removeKey(CONSENT_PREFIX + token);
+  removeKey(RESPONDENT_EMAIL_PREFIX + token);
   removeVersions(DRAFT_PREFIX, token);
   removeVersions(IDEMPOTENCY_PREFIX, token);
   removeKey(FLOW_PREFIX + token);

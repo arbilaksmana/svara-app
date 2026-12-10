@@ -80,6 +80,8 @@ export const ROUTES = {
   adminOrgMembers: '/admin/org/anggota',
   adminOrgEvidence: '/admin/org/evidence',
   adminOrgDataRequests: '/admin/org/permintaan-data',
+  /** Tautan konfirmasi hapus akun dari email; token dibaca dari query. */
+  accountDeletionConfirm: '/akun/hapus/konfirmasi',
   privacy: '/privacy',
   terms: '/terms',
   integrationDocs: '/integration',

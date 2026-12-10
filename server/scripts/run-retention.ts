@@ -5,22 +5,36 @@
 import { closePool } from '../db.ts';
 import { anonymizeExpiredDataRequests } from '../data-request-retention.ts';
 import { purgeExpiredResponses, type PurgeResult } from '../retention.ts';
+import { cleanupExpiredExportArtifacts } from '../export-artifacts.ts';
+import { cleanupExpiredAccountDeletionRequests } from '../account-deletion.ts';
 
 export interface RetentionRunSummary {
   dataRequests: { days: number; anonymized: number };
   responses: PurgeResult;
+  exportArtifacts: { artifacts: number; filesFailed: number };
+  accountDeletion: { requests: number; emails: number };
 }
 
 export async function runRetentionJobs(): Promise<RetentionRunSummary> {
   const dataRequests = await anonymizeExpiredDataRequests();
   const responses = await purgeExpiredResponses({ dryRun: false });
-  return { dataRequests, responses };
+  const exportArtifacts = await cleanupExpiredExportArtifacts();
+  const accountDeletion = await cleanupExpiredAccountDeletionRequests();
+  return { dataRequests, responses, exportArtifacts, accountDeletion };
 }
 
 export function logRetentionSummary(summary: RetentionRunSummary): void {
   console.log(
     `[retensi] ${summary.dataRequests.anonymized} permintaan data dianonimkan ` +
       `(masa simpan ${summary.dataRequests.days} hari).`,
+  );
+  console.log(
+    `[retensi] ${summary.exportArtifacts.artifacts} artifact ekspor kedaluwarsa dihapus; ` +
+      `${summary.exportArtifacts.filesFailed} penghapusan berkas gagal.`,
+  );
+  console.log(
+    `[retensi] ${summary.accountDeletion.requests} permintaan hapus akun kedaluwarsa dihapus; ` +
+      `${summary.accountDeletion.emails} email terkait dibersihkan.`,
   );
   if (summary.responses.scopes.length === 0) {
     console.log('[retensi] tidak ada sumber kebijakan dengan masa simpan respons aktif.');

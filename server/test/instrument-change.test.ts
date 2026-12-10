@@ -88,6 +88,7 @@ async function submit(token: string, key: string) {
   }, {});
   await call(`/public/surveys/${token}/responses`, 'POST', {
     consent_id: consent.data.consent_id,
+    respondent_email: 'responden-instrumen@example.test',
     answers: [{ question_code: 'Q1', text: '0' }, { question_code: 'Q2', text: '1' }],
   }, { Cookie: consent.headers.get('set-cookie')!.split(';')[0]!, 'Idempotency-Key': key });
 }

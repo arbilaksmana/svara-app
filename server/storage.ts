@@ -13,7 +13,7 @@ import {
 } from '@aws-sdk/client-s3';
 
 /** Namespace object storage aplikasi. Prefix ini juga menjadi prefix key di bucket S3. */
-export type StorageArea = 'guardian-evidence' | 'org-privacy' | 'survey-images';
+export type StorageArea = 'guardian-evidence' | 'org-privacy' | 'survey-images' | 'export-files';
 
 export interface PutStorageObjectOptions {
   contentType?: string;
@@ -137,13 +137,19 @@ export function storageConfigurationProblem(env: NodeJS.ProcessEnv = process.env
 
 /** Root driver local per namespace; default dan variabel env sama dengan perilaku penyimpanan lama. */
 export function localStorageRoot(area: StorageArea, env: NodeJS.ProcessEnv = process.env): string {
-  const configured = area === 'guardian-evidence'
-    ? env.GUARDIAN_EVIDENCE_DIR?.trim()
-    : area === 'org-privacy'
-      ? env.ORG_PRIVACY_DIR?.trim()
-      : env.SURVEY_IMAGES_DIR?.trim();
-  const fallback = area === 'guardian-evidence' ? './var/guardian-evidence' : area === 'org-privacy' ? './var/org-privacy' : './var/survey-images';
-  return resolve(configured || fallback);
+  const configured: Record<StorageArea, string | undefined> = {
+    'guardian-evidence': env.GUARDIAN_EVIDENCE_DIR?.trim(),
+    'org-privacy': env.ORG_PRIVACY_DIR?.trim(),
+    'survey-images': env.SURVEY_IMAGES_DIR?.trim(),
+    'export-files': env.EXPORT_FILES_DIR?.trim(),
+  };
+  const fallback: Record<StorageArea, string> = {
+    'guardian-evidence': './var/guardian-evidence',
+    'org-privacy': './var/org-privacy',
+    'survey-images': './var/survey-images',
+    'export-files': './var/export-files',
+  };
+  return resolve(configured[area] || fallback[area]);
 }
 
 export function storageObjectKey(area: StorageArea, objectName: string): string {
@@ -176,7 +182,7 @@ function assertSafeStorageKey(key: string): { area: StorageArea; parts: string[]
   }
   const parts = key.split('/');
   const [area, ...objectParts] = parts;
-  if ((area !== 'guardian-evidence' && area !== 'org-privacy' && area !== 'survey-images') || objectParts.length === 0) {
+  if ((area !== 'guardian-evidence' && area !== 'org-privacy' && area !== 'survey-images' && area !== 'export-files') || objectParts.length === 0) {
     throw new Error('Object storage key tidak valid.');
   }
   for (const part of parts) {

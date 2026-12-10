@@ -463,7 +463,7 @@ export async function saveSettings(
 }
 
 export interface SurveyImageUploadInput {
-  owner_type: 'question' | 'section';
+  owner_type: 'question' | 'survey';
   owner_key: string;
   alt_text?: string | null;
   file_base64: string;
@@ -560,6 +560,7 @@ export interface ResponseAnswer {
 export interface IndividualResponse {
   id: string;
   respondent_id: string;
+  respondent_email: string | null;
   submitted_at: string;
   collection_mode: string;
   identity_source: string;
@@ -931,12 +932,18 @@ export async function submitResponse(
   consentId: string,
   answers: AnswerPayload[],
   versionId?: string,
+  respondentEmail?: string,
 ): Promise<ReceiptData> {
   if (isDemoSurveyToken(token)) return demoSubmitResponse(idempotencyKey);
   return call<ReceiptData>(`/public/surveys/${encodeURIComponent(token)}/responses`, {
     method: 'POST',
     headers: { 'Idempotency-Key': idempotencyKey },
-    body: { consent_id: consentId, answers, ...(versionId ? { version_id: versionId } : {}) },
+    body: {
+      consent_id: consentId,
+      answers,
+      ...(versionId ? { version_id: versionId } : {}),
+      ...(respondentEmail ? { respondent_email: respondentEmail } : {}),
+    },
   });
 }
 
@@ -1150,4 +1157,74 @@ export function guardianEvidenceFileUrl(consentId: string): string {
 
 export function guardianEvidencePreviewUrl(consentId: string): string {
   return `${guardianEvidenceFileUrl(consentId)}?preview=1`;
+}
+
+/* ---------------- Hapus akun mandiri ---------------- */
+
+export type AccountDeletionMode = 'delete_now' | 'export_first';
+
+export interface AccountDeletionBlocker {
+  organization_id: string;
+  organization_name: string;
+  surveys: number;
+}
+
+export interface AccountDeletionSummary {
+  individual_surveys: number;
+  organization_surveys: number;
+  responses: number;
+  can_delete: boolean;
+  reason?: 'super_admin';
+  blockers: AccountDeletionBlocker[];
+}
+
+export interface AccountDeletionRequestResult {
+  request_id: string;
+  email_masked: string;
+  mode: AccountDeletionMode;
+  expires_at: string;
+  summary: AccountDeletionSummary;
+}
+
+export interface AccountDeletionPreview {
+  email_masked: string;
+  mode: AccountDeletionMode;
+  expires_at: string;
+  summary: AccountDeletionSummary;
+}
+
+export interface AccountDeletionResult {
+  surveys_deleted: number;
+  responses_deleted: number;
+  surveys_reassigned: number;
+  export_artifacts: number;
+}
+
+export async function getAccountDeletionSummary(): Promise<AccountDeletionSummary> {
+  return call<AccountDeletionSummary>('/account/deletion/summary');
+}
+
+/**
+ * Permintaan hapus akun tidak langsung menghapus: server mengirim tautan konfirmasi ke email akun.
+ * Token mentah tidak pernah dikembalikan di respons ini.
+ */
+export async function requestAccountDeletion(input: {
+  mode: AccountDeletionMode;
+  current_password?: string;
+}): Promise<AccountDeletionRequestResult> {
+  return call<AccountDeletionRequestResult>('/account/deletion/request', {
+    method: 'POST',
+    body: {
+      mode: input.mode,
+      ...(input.current_password ? { current_password: input.current_password } : {}),
+    },
+  });
+}
+
+export async function previewAccountDeletion(token: string): Promise<AccountDeletionPreview> {
+  return call<AccountDeletionPreview>(`/account/deletion/confirm?token=${encodeURIComponent(token)}`);
+}
+
+export async function confirmAccountDeletion(token: string): Promise<AccountDeletionResult> {
+  return call<AccountDeletionResult>('/account/deletion/confirm', { method: 'POST', body: { token } });
 }

@@ -261,6 +261,8 @@ test('Pilihan tunggal memakai opsi radio, dan teks lama tetap dianggap belum dij
   const legacyAnswer = { optionId: null, text: 'teks dari formulir lama' };
   sessionStorage.setItem(`svara.draft.${token}.3`, JSON.stringify({ Q02: legacyAnswer }));
   storage.markFlowEntry(token);
+  // Email responden kini wajib; isi dulu agar petunjuk tinjauan menguji pertanyaan yang belum dijawab.
+  storage.writeRespondentEmail(token, 'pilihan@example.test');
 
   const form = renderPage(respondent.FormPage, 'form');
   assert.equal(count(form, /<input[^>]*type="radio"/g), 2);

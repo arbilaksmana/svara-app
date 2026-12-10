@@ -664,6 +664,13 @@ export function ResultsPage({ id }: { id: string }) {
       cell: ({ row }) => <span className="font-mono text-caption text-foreground">{row.original.id}</span>,
     },
     {
+      accessorKey: 'respondent_email',
+      header: 'Email responden',
+      cell: ({ row }) => row.original.respondent_email
+        ? <span className="break-all text-body-sm text-foreground">{row.original.respondent_email}</span>
+        : <span className="text-muted-foreground">—</span>,
+    },
+    {
       accessorKey: 'version_number',
       header: 'Versi',
       cell: ({ row }) => `v${row.original.version_number ?? '?'}`,
@@ -942,7 +949,7 @@ export function ResultsPage({ id }: { id: string }) {
                     emptyMessage="Belum ada jawaban individual."
                     compact
                     filterPlaceholder="Cari respons…"
-                    filterText={(response) => `${response.id} v${response.version_number ?? ''} ${response.collection_mode} ${response.answers.map((answer) => answer.question_code).join(' ')}`}
+                    filterText={(response) => `${response.id} v${response.version_number ?? ''} ${response.respondent_email ?? ''} ${response.collection_mode} ${response.answers.map((answer) => answer.question_code).join(' ')}`}
                   />
                 </TooltipProvider>
                 <ResponsesPaginationControl shown={responses.length} total={responsesTotal ?? responses.length} busy={responsesBusy} onLoadMore={loadMoreResponses} />
@@ -966,7 +973,7 @@ export function ResultsPage({ id }: { id: string }) {
               </CreatorBanner>
             ) : (
               <CreatorBanner tone="info" title="Ekspor diizinkan">
-                Satu file untuk semua versi. Nama responden tidak ikut diekspor.
+                Satu file untuk semua versi. CSV memuat email responden; nama responden tidak ikut diekspor.
               </CreatorBanner>
             )}
             <div className="grid gap-3 sm:grid-cols-2">
@@ -1043,6 +1050,7 @@ export function ResultsPage({ id }: { id: string }) {
             <div className="flex flex-col gap-4 px-4 pb-6">
               <dl className="grid gap-3 rounded-lg border border-border p-4 sm:grid-cols-2">
                 <ProfileField label="ID respons"><span className="font-mono">{selectedResponse.id}</span></ProfileField>
+                <ProfileField label="Email responden">{selectedResponse.respondent_email ?? '—'}</ProfileField>
                 <ProfileField label="Dikirim">{formatWIB(selectedResponse.submitted_at)}</ProfileField>
                 <ProfileField label="Jalur pengisian">{COLLECTION_MODE_LABEL[selectedResponse.collection_mode] ?? selectedResponse.collection_mode}</ProfileField>
                 <ProfileField label="Jumlah jawaban">{selectedResponse.answers.length}</ProfileField>

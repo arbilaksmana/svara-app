@@ -1,7 +1,7 @@
 import { get, nowIso, run, withTx } from './db.ts';
 import { newId } from './http.ts';
 import { decryptLinkToken } from './link-token-crypto.ts';
-import { absoluteAppUrl, createMailSender, INVITATION_URL_PLACEHOLDER, mailerConfig, recipientEmailOrNull, type MailSender } from './mailer.ts';
+import { absoluteAppUrl, ACCOUNT_DELETION_URL_PLACEHOLDER, createMailSender, EXPORT_ARTIFACT_URL_PLACEHOLDER, INVITATION_URL_PLACEHOLDER, mailerConfig, recipientEmailOrNull, type MailSender } from './mailer.ts';
 
 export type EmailOutboxStatus = 'queued' | 'sending' | 'sent' | 'logged' | 'failed';
 
@@ -10,10 +10,12 @@ export interface EnqueueEmailInput {
   subject: string;
   text: string;
   html: string;
-  kind?: 'generic' | 'response_notification' | 'invitation' | 'auth';
+  kind?: 'generic' | 'response_notification' | 'invitation' | 'auth' | 'export_artifact' | 'account_deletion';
   surveyId?: string | null;
   invitationId?: string | null;
   responseId?: string | null;
+  exportArtifactId?: string | null;
+  accountDeletionRequestId?: string | null;
   maxAttempts?: number;
   nextAttemptAt?: string | null;
 }
@@ -44,6 +46,8 @@ interface OutboxRow {
   max_attempts: number;
   kind: string;
   invitation_id: string | null;
+  export_artifact_id: string | null;
+  account_deletion_request_id: string | null;
 }
 
 const CLAIM_MS = 2 * 60 * 1000;
@@ -73,8 +77,9 @@ export async function enqueueEmail(input: EnqueueEmailInput): Promise<string> {
   const now = nowIso();
   await run(
     `INSERT INTO email_outbox (id, kind, recipient_email, subject, text_body, html_body, status, attempts, max_attempts,
-       next_attempt_at, created_at, updated_at, survey_id, invitation_id, response_id)
-     VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?, ?, ?, ?, ?)`,
+       next_attempt_at, created_at, updated_at, survey_id, invitation_id, response_id, export_artifact_id,
+       account_deletion_request_id)
+     VALUES (?, ?, ?, ?, ?, ?, 'queued', 0, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     input.kind ?? 'generic',
     recipient,
@@ -88,6 +93,8 @@ export async function enqueueEmail(input: EnqueueEmailInput): Promise<string> {
     input.surveyId ?? null,
     input.invitationId ?? null,
     input.responseId ?? null,
+    input.exportArtifactId ?? null,
+    input.accountDeletionRequestId ?? null,
   );
   return id;
 }
@@ -110,7 +117,8 @@ async function claimNext(now: Date, dailyLimit: number): Promise<Claim> {
   const iso = now.toISOString();
   return withTx(async () => {
     const row = await get<OutboxRow>(
-      `SELECT id, recipient_email, subject, text_body, html_body, attempts, max_attempts, kind, invitation_id
+      `SELECT id, recipient_email, subject, text_body, html_body, attempts, max_attempts, kind, invitation_id,
+              export_artifact_id, account_deletion_request_id
          FROM email_outbox
         WHERE (status = 'queued' AND next_attempt_at IS NOT NULL AND next_attempt_at <= ?)
            OR (status = 'sending' AND claim_expires_at IS NOT NULL AND claim_expires_at <= ?)
@@ -157,25 +165,65 @@ function sanitizeError(error: unknown): string {
 
 class PermanentEmailError extends Error {}
 
-/** Token undangan tidak disimpan dalam body antrean; buka ciphertext tepat sebelum SMTP send. */
+/** Token undangan/artifact tidak disimpan dalam body antrean; buka ciphertext tepat sebelum SMTP send. */
 async function materializeEmail(row: OutboxRow): Promise<{ subject: string; text: string; html: string }> {
-  if (row.kind !== 'invitation') return { subject: row.subject, text: row.text_body, html: row.html_body };
-  if (!row.invitation_id) throw new PermanentEmailError('Undangan email tidak memiliki referensi undangan.');
-  const invitation = await get<{ status: string; token_ciphertext: string | null }>(
-    'SELECT status, token_ciphertext FROM invitations WHERE id = ?',
-    row.invitation_id,
-  );
-  if (!invitation || invitation.status !== 'active' || !invitation.token_ciphertext) {
-    throw new PermanentEmailError('Undangan tidak aktif atau tidak memiliki tautan tersimpan.');
+  if (row.kind === 'invitation') {
+    if (!row.invitation_id) throw new PermanentEmailError('Undangan email tidak memiliki referensi undangan.');
+    const invitation = await get<{ status: string; token_ciphertext: string | null }>(
+      'SELECT status, token_ciphertext FROM invitations WHERE id = ?',
+      row.invitation_id,
+    );
+    if (!invitation || invitation.status !== 'active' || !invitation.token_ciphertext) {
+      throw new PermanentEmailError('Undangan tidak aktif atau tidak memiliki tautan tersimpan.');
+    }
+    const token = decryptLinkToken(invitation.token_ciphertext);
+    if (!token) throw new Error('Tautan undangan tidak dapat dibuka dengan kunci konfigurasi saat ini.');
+    const url = absoluteAppUrl(`/s/${token}`);
+    return {
+      subject: row.subject,
+      text: row.text_body.replaceAll(INVITATION_URL_PLACEHOLDER, url),
+      html: row.html_body.replaceAll(INVITATION_URL_PLACEHOLDER, url),
+    };
   }
-  const token = decryptLinkToken(invitation.token_ciphertext);
-  if (!token) throw new Error('Tautan undangan tidak dapat dibuka dengan kunci konfigurasi saat ini.');
-  const url = absoluteAppUrl(`/s/${token}`);
-  return {
-    subject: row.subject,
-    text: row.text_body.replaceAll(INVITATION_URL_PLACEHOLDER, url),
-    html: row.html_body.replaceAll(INVITATION_URL_PLACEHOLDER, url),
-  };
+  if (row.kind === 'account_deletion') {
+    if (!row.account_deletion_request_id) throw new PermanentEmailError('Email hapus akun tidak memiliki referensi permintaan.');
+    const request = await get<{ status: string; expires_at: string; token_ciphertext: string }>(
+      'SELECT status, expires_at, token_ciphertext FROM account_deletion_requests WHERE id = ?',
+      row.account_deletion_request_id,
+    );
+    if (!request || request.status !== 'pending') {
+      throw new PermanentEmailError('Permintaan hapus akun sudah dibatalkan atau dipakai.');
+    }
+    const expiresAt = Date.parse(request.expires_at);
+    if (!Number.isFinite(expiresAt) || expiresAt <= Date.now()) {
+      throw new PermanentEmailError('Permintaan hapus akun sudah kedaluwarsa.');
+    }
+    const token = decryptLinkToken(request.token_ciphertext);
+    if (!token) throw new Error('Token hapus akun tidak dapat dibuka dengan kunci konfigurasi saat ini.');
+    const url = absoluteAppUrl(`/akun/hapus/konfirmasi?token=${encodeURIComponent(token)}`);
+    return {
+      subject: row.subject,
+      text: row.text_body.replaceAll(ACCOUNT_DELETION_URL_PLACEHOLDER, url),
+      html: row.html_body.replaceAll(ACCOUNT_DELETION_URL_PLACEHOLDER, url),
+    };
+  }
+  if (row.kind === 'export_artifact') {
+    if (!row.export_artifact_id) throw new PermanentEmailError('Email artifact ekspor tidak memiliki referensi artifact.');
+    const artifact = await get<{ token_ciphertext: string }>(
+      'SELECT token_ciphertext FROM export_artifacts WHERE id = ?',
+      row.export_artifact_id,
+    );
+    if (!artifact) throw new PermanentEmailError('Artifact ekspor sudah tidak tersedia.');
+    const token = decryptLinkToken(artifact.token_ciphertext);
+    if (!token) throw new Error('Token artifact ekspor tidak dapat dibuka dengan kunci konfigurasi saat ini.');
+    const url = absoluteAppUrl(`/api/v1/export-artifacts/${encodeURIComponent(row.export_artifact_id)}/download?token=${encodeURIComponent(token)}`);
+    return {
+      subject: row.subject,
+      text: row.text_body.replaceAll(EXPORT_ARTIFACT_URL_PLACEHOLDER, url),
+      html: row.html_body.replaceAll(EXPORT_ARTIFACT_URL_PLACEHOLDER, url),
+    };
+  }
+  return { subject: row.subject, text: row.text_body, html: row.html_body };
 }
 
 async function finishSuccess(row: OutboxRow, mode: 'smtp' | 'log', now: Date): Promise<void> {

@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -263,6 +264,13 @@ test('Auth: input kata sandi di halaman masuk dan daftar memiliki toggle tampil/
   const loginToggles = loginHtml.match(/<button\b[^>]*\baria-label="Tampilkan kata sandi"[^>]*\baria-pressed="false"[^>]*>/g) ?? [];
   assert.equal(loginToggles.length, 1, 'Halaman masuk harus memiliki tepat satu toggle kata sandi');
   assert.match(loginHtml, /<button\b[^>]*>Lupa kata sandi\?<\/button>/, 'Lupa kata sandi menjadi tombol inline di section kiri, bukan tautan ke halaman baru');
+  assert.match(loginHtml, /Baru di Svara\? Buat akun untuk menyusun dan mengelola survei\./, 'login harus menjelaskan jalur pengguna baru');
+  assert.match(loginHtml, /href="\/auth\/register"[^>]*>Buat akun<\/a>/, 'login harus memiliki CTA daftar yang jelas');
+  const loginSource = readFileSync(new URL('../../src/screens/Public.tsx', import.meta.url), 'utf8');
+  assert.match(loginSource, /Email atau kata sandi tidak cocok|Periksa kembali alamat email dan kata sandi Anda/, 'galat login tetap generik');
+  assert.match(loginSource, /atur ulang kata sandi/, 'bantuan gagal login memuat jalur lupa sandi');
+  assert.match(loginSource, /buat akun/, 'bantuan gagal login memuat jalur buat akun');
+  assert.doesNotMatch(loginSource, /email tidak terdaftar|akun tidak ditemukan|belum terdaftar/iu, 'UI login tidak boleh menyatakan email terdaftar atau tidak terdaftar');
 
   const forgotHtml = render(createElement(LoginPage), ROUTES.login, 'forgot=1');
   assert.match(forgotHtml, /<h1\b[^>]*>Lupa kata sandi<\/h1>/);

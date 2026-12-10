@@ -13,6 +13,7 @@ import { signOut, useStore } from '../lib/store';
 import { activeNavTo, navPath, type NavEntry } from '../lib/nav';
 import { AdminShell, CreatorShell, OrgAdminShell } from './AdminSidebar';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
+import { DeleteAccountDialog } from './DeleteAccountDialog';
 
 type ShellKind = 'public' | 'creator' | 'admin' | 'respondent';
 export type { NavEntry };
@@ -203,6 +204,7 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
   const current = guestOnly ? null : session;
   const [menuOpen, setMenuOpen] = useState(false);
   const [passwordDialog, setPasswordDialog] = useState(false);
+  const [deleteDialog, setDeleteDialog] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLElement>(null);
   const bp = DESKTOP_NAV[nav.length > GUEST_NAV.length ? 'long' : 'short'];
@@ -311,6 +313,15 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
                   Ganti kata sandi
                 </button>
               )}
+              {workspaceAccount && current.role !== 'admin' && (
+                <button
+                  type="button"
+                  onClick={() => setDeleteDialog(true)}
+                  className={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-[18px] corner-squircle px-4 text-body-sm font-semibold text-n200 ${PRESS_BUTTON} hover:text-n0`}
+                >
+                  Hapus akun
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleSignOut}
@@ -371,6 +382,18 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
                         Ganti kata sandi
                       </button>
                     )}
+                    {workspaceAccount && current.role !== 'admin' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setDeleteDialog(true);
+                        }}
+                        className="flex min-h-[44px] w-full items-center justify-center rounded-[10px] px-3 text-body-sm font-semibold text-danger hover:bg-danger-soft"
+                      >
+                        Hapus akun
+                      </button>
+                    )}
                     <button
                       type="button"
                       onClick={handleSignOut}
@@ -399,6 +422,9 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
           </nav>
         )}
         <ChangePasswordDialog open={passwordDialog} onClose={() => setPasswordDialog(false)} />
+        {current && current.role !== 'admin' && (
+          <DeleteAccountDialog open={deleteDialog} onClose={() => setDeleteDialog(false)} />
+        )}
       </div>
     </header>
   );
