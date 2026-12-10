@@ -36,6 +36,9 @@ const ORG_CHROME_PATHS = new Set<string>([
   ROUTES.creatorOrg,
 ]);
 
+/** Dokumen legal memakai chrome ruang kerja hanya bila sesinya sudah diketahui; tamu tetap publik. */
+const LEGAL_CHROME_PATHS = new Set<string>([ROUTES.privacy, ROUTES.terms]);
+
 /* Tamu memakai tautan bagian landing; anchor absolut agar tetap benar dari halaman lain. */
 const GUEST_NAV: NavEntry[] = [
   { to: `${ROUTES.home}#kemampuan`, label: 'Kemampuan' },
@@ -513,8 +516,11 @@ export function Shell({
   // Selama bootstrap belum selesai (`ready` false) chrome admin langsung dipakai agar sidebar tidak
   // berkedip pill lama lebih dulu; peran diverifikasi begitu sesi tersedia.
   const workspacePath = navPath(pathname);
+  const isLegalChrome = LEGAL_CHROME_PATHS.has(workspacePath);
   const usesAdminChrome = Boolean(
-    kind === 'admin' && (!ready || session?.role === 'admin') && ADMIN_CHROME_PATHS.has(workspacePath),
+    kind === 'admin' &&
+      (ADMIN_CHROME_PATHS.has(workspacePath) || isLegalChrome) &&
+      (!ready || session?.role === 'admin'),
   );
   // Ruang organisasi memakai chrome dasbor yang sama, dengan menu org_admin dan label peran.
   // Path khusus org (/admin/org*, /creator/org) boleh optimistis selama bootstrap karena server memang
@@ -522,6 +528,7 @@ export function Shell({
   const usesOrgChrome = Boolean(
     (kind === 'creator' || kind === 'admin') &&
       ((ORG_CHROME_PATHS.has(workspacePath) && (!ready || session?.role === 'org_admin')) ||
+        (isLegalChrome && session?.role === 'org_admin') ||
         (ready && session?.role === 'org_admin' && workspacePath.startsWith(`${ROUTES.creator}/surveys/`))),
   );
 

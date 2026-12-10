@@ -754,7 +754,13 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
   const routeId = which;
   const { state } = useScreenState(routeId);
   const { session } = useStore();
-  const isCreator = session?.role === 'creator';
+  // Pengguna yang sudah masuk tetap berada di chrome ruang kerjanya; halaman legal tidak boleh
+  // kembali ke navbar landing. Tamu (belum ada sesi) tetap memakai chrome publik.
+  const shellKind = session?.role === 'creator'
+    ? 'creator'
+    : session?.role === 'admin' || session?.role === 'org_admin'
+      ? 'admin'
+      : 'public';
   const isPrivacy = which === 'privacy';
   const title = isPrivacy ? 'Kebijakan privasi' : 'Ketentuan layanan';
   const sections = isPrivacy ? PRIVACY_SECTIONS : TERMS_SECTIONS;
@@ -809,7 +815,7 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
     : sections.map((section) => ({ id: legalAnchorId(which, section.title), label: section.title }));
 
   return (
-    <Shell kind={isCreator ? 'creator' : 'public'} title={title} hideHeading>
+    <Shell kind={shellKind} title={title} hideHeading>
       <div className="flex flex-col gap-10 pb-16 lg:gap-14">
         <header className="flex flex-col items-start gap-4">
           <p className="rounded-full bg-action-soft px-3 py-1 text-caption font-semibold text-action">Dokumen hukum</p>

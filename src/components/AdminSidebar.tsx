@@ -72,6 +72,17 @@ import {
 
 export type WorkspaceNavGroup = { label: string; items: Array<NavEntry & { icon: ClassIcon; badgeKey?: keyof OrgPendingCounts }> };
 
+/** Grup legal dipakai ketiga ruang kerja agar dokumen tidak kembali ke chrome publik saat sudah masuk. */
+function legalNavGroup(privacyHref: string): WorkspaceNavGroup {
+  return {
+    label: 'Informasi legal',
+    items: [
+      { to: privacyHref, label: 'Kebijakan privasi', icon: ShieldIcon },
+      { to: ROUTES.terms, label: 'Ketentuan layanan', icon: FileTextIcon },
+    ],
+  };
+}
+
 const ADMIN_NAV_GROUPS: WorkspaceNavGroup[] = [
   {
     label: 'Platform',
@@ -86,6 +97,7 @@ const ADMIN_NAV_GROUPS: WorkspaceNavGroup[] = [
       { to: ROUTES.adminRequests, label: 'Permintaan data', icon: InboxIcon },
     ],
   },
+  legalNavGroup(ROUTES.privacy),
 ];
 
 /** Navigasi ruang organisasi untuk org_admin: ringkasan, pengaturan, bukti pendukung, dan daftar survei. */
@@ -370,16 +382,7 @@ export function CreatorShell({ privacyHref = ROUTES.privacy, ...props }: AdminSh
   return (
     <AdminShell
       {...props}
-      navGroups={[
-        ...CREATOR_NAV_GROUPS,
-        {
-          label: 'Informasi legal',
-          items: [
-            { to: privacyHref, label: 'Kebijakan privasi', icon: ShieldIcon },
-            { to: ROUTES.terms, label: 'Ketentuan layanan', icon: FileTextIcon },
-          ],
-        },
-      ]}
+      navGroups={[...CREATOR_NAV_GROUPS, legalNavGroup(privacyHref)]}
       navLabel="Navigasi kreator"
       brandLabel="Kreator"
       homeTo={ROUTES.creator}
@@ -406,7 +409,7 @@ export function OrgAdminShell(props: AdminShellProps) {
   return (
     <AdminShell
       {...props}
-      navGroups={ORG_NAV_GROUPS}
+      navGroups={[...ORG_NAV_GROUPS, legalNavGroup(props.privacyHref ?? ROUTES.privacy)]}
       navBadges={orgPendingCounts ?? undefined}
       navLabel="Navigasi organisasi"
       brandLabel="Admin organisasi"
