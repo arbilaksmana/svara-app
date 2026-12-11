@@ -22,7 +22,7 @@ import { CreatorActionLink, CreatorBanner, CreatorCard, CreatorConfirmDialog, Ic
 import { useScreenState } from '../lib/state';
 import { ROUTES } from '../lib/routes';
 import { findSurvey, surveys, versionsFor } from '../lib/fixtures/surveys';
-import { formatWIB } from '../lib/summary';
+import { StackedWIB } from './CreatorData';
 import { STATUS_LABEL } from '../lib/labels';
 import { useToast } from '../components/Toast';
 import type { SurveyScope } from '../lib/api';
@@ -157,7 +157,7 @@ export function CreatorListPage() {
     {
       accessorKey: 'updated_at',
       header: 'Diperbarui',
-      cell: ({ row }) => formatWIB(row.original.updated_at),
+      cell: ({ row }) => <StackedWIB iso={row.original.updated_at} />,
     },
     {
       id: 'actions',
