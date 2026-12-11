@@ -391,6 +391,21 @@ docker system df
 
 ## 14. Update versi aplikasi
 
+### Auto-deploy (bawaan sejak workflow `deploy.yml`) — model pull
+
+Push ke `main` yang lulus CI otomatis terdeploy ke produksi; push ke branch `staging` otomatis terdeploy ke staging. Tidak ada langkah manual. Arsitekturnya **pull**: watcher `deploy/scripts/deploy-watch.sh` berjalan tiap menit lewat cron di VPS dan memeriksa ref GitHub — tidak ada koneksi masuk ke VPS yang dibutuhkan sama sekali (tahan filtering jaringan upstream; koneksi keluar ke github.com sudah cukup). Rantai keamanannya:
+
+- Produksi hanya men-deploy commit yang lulus CI: workflow `deploy.yml` (terpicu `workflow_run` CI success di `main`) menyalin sha yang hijau ke branch `deploy/production` memakai `GITHUB_TOKEN` bawaan — tanpa secret tambahan, tanpa kunci SSH. Watcher produksi hanya mengikuti ref itu, sehingga kode gagal tes tidak pernah terdeploy.
+- Staging tidak bergerbang: watcher mengikuti `refs/heads/staging` langsung.
+- `deploy/scripts/deploy-production.sh`: posisikan repo di sha target → backup pra-update → build → `up -d` → tunggu healthcheck `api` (gagal = deploy dianggap gagal). `deploy/scripts/deploy-staging.sh` sama tanpa backup.
+- Watcher memakai `flock` (deploy tidak pernah tumpang tindih), menyalin script ke `/tmp` sebelum menjalankannya (git reset dapat mengubah script yang sedang dibaca bash), dan tidak mencoba ulang sha yang sama sebelum 15 menit setelah kegagalan. Log di `/var/log/svara-deploy-watch.log`; sha terdeploy tercatat di `/var/lib/svara-deployed-<nama>`.
+- Kegagalan deploy tidak lagi terlihat sebagai silang merah di GitHub — pantau `/var/log/svara-deploy-watch.log` di VPS.
+- Peninggalan jalur darurat: kunci SSH forced-command (`/opt/deploy-dispatch.sh`) tetap terpasang di VPS dan bisa memicu deploy manual dari luar bila watcher bermasalah.
+
+Prosedur manual di bawah tetap berlaku sebagai cadangan bila auto-deploy tidak tersedia (mis. GitHub Actions down) atau untuk deploy darurat.
+
+### Update manual (cadangan)
+
 Ambil backup manual tepat sebelum update:
 
 ```bash

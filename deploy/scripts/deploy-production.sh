@@ -1,24 +1,20 @@
 #!/bin/bash
-# Deploy produksi Svara — dipicu otomatis oleh GitHub Actions setelah CI main hijau,
-# atau bisa dijalankan manual di VPS. Prosedur sama dengan docs/deploy.md bagian 14:
-# backup -> pull -> build -> up -d -> verifikasi kesehatan.
-#
-# Script ini sengaja menyalin dirinya ke /tmp sebelum jalan (lewat deploy-dispatch.sh)
-# karena `git pull` bisa mengubah isi script ini sendiri saat sedang dieksekusi.
+# Deploy produksi Svara — dipanggil deploy-watch.sh dengan sha target ($1),
+# atau manual: bash deploy-production.sh [sha]  (tanpa sha = origin/main terbaru).
+# Urutan: posisikan repo di sha -> backup -> build -> up -d -> verifikasi kesehatan.
 set -euo pipefail
 cd /opt/svara
 
+TARGET="${1:-$(git rev-parse origin/main)}"
+echo "[deploy-prod] $(date -u +%Y-%m-%dT%H:%M:%SZ) mulai — target ${TARGET:0:7}"
+
+git fetch -q origin || true
+git checkout -q main
+git reset --hard -q "$TARGET"
+echo "[deploy-prod] repo di $(git log -1 --format=%h) — backup pra-update"
+
 DC=(docker compose --env-file deploy/.env -f deploy/compose.prod.yml -f deploy/compose.esalab.yaml)
-
-echo "[deploy-prod] $(date -u +%Y-%m-%dT%H:%M:%SZ) mulai — backup pra-update"
 "${DC[@]}" exec -T backup svara-backup
-
-echo "[deploy-prod] menarik kode main terbaru"
-git fetch --all --prune
-git checkout main
-git pull --ff-only
-HEAD_NOW=$(git log -1 --format='%h')
-echo "[deploy-prod] HEAD: $HEAD_NOW"
 
 echo "[deploy-prod] build image"
 "${DC[@]}" build
@@ -35,11 +31,9 @@ for i in $(seq 1 45); do
 done
 
 if [ "$SEHAT" != "1" ]; then
-  echo "[deploy-prod] ERROR: api tidak sehat dalam 90 detik — periksa: docker logs svara-prod-api-1" >&2
+  echo "[deploy-prod] ERROR: api tidak sehat dalam 90 detik" >&2
   docker logs svara-prod-api-1 --tail 20 >&2 || true
   exit 1
 fi
 
-echo "[deploy-prod] log api terakhir:"
-docker logs svara-prod-api-1 --tail 5 2>&1 || true
-echo "[deploy-prod] $(date -u +%Y-%m-%dT%H:%M:%SZ) selesai — $HEAD_NOW live"
+echo "[deploy-prod] $(date -u +%Y-%m-%dT%H:%M:%SZ) selesai — ${TARGET:0:7} live"
