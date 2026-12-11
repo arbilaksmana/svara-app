@@ -27,13 +27,13 @@ cooldown() {
 }
 
 tandai_gagal() { printf '%s\n' "$1" > "/var/run/svara-deploy-fail-$2"; }
-bersihkan_gagal() { rm -f "/var/run/svara-deploy-fail-$2"; }
+bersihkan_gagal() { rm -f "/var/run/svara-deploy-fail-$1"; }
 
 deploy_satu() {
   # $1 nama, $2 dir repo, $3 ref target, $4 script deploy
   local nama="$1" dir="$2" ref="$3" script="$4"
   [ -d "$dir/.git" ] || { log "$nama: $dir bukan repo git — dilewati"; return; }
-  git -C "$dir" fetch -q origin "$ref" 2>/dev/null || { log "$nama: fetch gagal (jaringan?) — coba lagi menit depan"; return; }
+  git -C "$dir" fetch -q origin 2>/dev/null || { log "$nama: fetch gagal (jaringan?) — coba lagi menit depan"; return; }
   local target deployed
   target=$(git -C "$dir" rev-parse "origin/$ref" 2>/dev/null) || { log "$nama: ref $ref belum ada di origin — dilewati"; return; }
   deployed=$(cat "/var/lib/svara-deployed-$nama" 2>/dev/null || echo none)
