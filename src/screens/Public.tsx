@@ -366,10 +366,9 @@ export function LoginPage() {
               )}
             </form>
 
-            <div className="rounded-lg border border-n200 bg-n50 p-4 text-center">
-              <p className="text-body-sm text-ink-muted">Baru di Svara? Buat akun untuk menyusun dan mengelola survei.</p>
-              <ActionLink to={registerHref} variant="secondary" weight="medium" block className="mt-3">Buat akun</ActionLink>
-            </div>
+            <p className="text-center text-body-sm text-ink-muted">
+              Belum punya akun? <PlainLink to={registerHref} className="min-h-[44px] font-normal text-ink hover:text-ink">Daftar</PlainLink>
+            </p>
               </>
             )}
 

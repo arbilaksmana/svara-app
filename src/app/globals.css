@@ -177,6 +177,13 @@
 button:not(:disabled), label[for] { cursor: pointer; }
 button:disabled { cursor: not-allowed; }
 
+/* Edge/Chromium menampilkan tombol intip sandi bawaan (::-ms-reveal) saat input password fokus.
+   PasswordInput sudah punya toggle sendiri — bawaan browser dimatikan agar tidak ganda. */
+input::-ms-reveal,
+input::-ms-clear {
+  display: none;
+}
+
 html {
   font-family: var(--font-sans);
   scroll-padding-block-start: 160px;
