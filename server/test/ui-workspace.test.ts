@@ -438,7 +438,9 @@ test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bu
 
   const list = row(render(createElement(CreatorListPage), '/creator'), 'Survei s_tanggal');
   assert.doesNotMatch(list, ISO_DATE, 'Daftar survei tidak boleh menampilkan tanggal ISO');
-  assert.match(list, /14 November 2026 pukul 16\.00 WIB/);
+  assert.match(list, /14 Nov 2026/, 'sel daftar survei menumpuk tanggal di baris atas');
+  assert.match(list, /16\.00 WIB/, 'sel daftar survei menumpuk jam di baris bawah');
+  assert.doesNotMatch(list, /pukul 16/, 'sel daftar survei tidak lagi satu baris panjang');
 
   const share = render(createElement(SharePage, { id: 's_tanggal' }), '/creator/surveys/s_tanggal/share');
   assert.match(share, /type="date"/, 'pemilih tanggal memakai input date native browser');
