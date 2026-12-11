@@ -132,6 +132,7 @@ services:
       API_INTERNAL_URL: ${API_INTERNAL_URL:-http://api:3001}
       APP_ORIGIN: ${APP_ORIGIN:-}
       ENABLE_HSTS: ${ENABLE_HSTS:-}
+      FEEDBACK_SURVEY_TOKEN: ${FEEDBACK_SURVEY_TOKEN:-}
     networks:
       - internal
     security_opt:

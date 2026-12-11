@@ -316,3 +316,15 @@ test('Landing contoh formulir: token link-umum-demo berjalan client-side tanpa p
   assert.equal(cleared.option, undefined);
   assert.equal(cleared.answer, null);
 });
+
+test('W3: contoh formulir landing mengikuti token feedback env, tanpa env tetap demo lokal', () => {
+  const denganEnv = render(createElement(HomePage, { feedbackToken: 'pl_UmpanBalik123' }));
+  assert.match(denganEnv, /href="\/s\/pl_UmpanBalik123"/, 'Env terisi: contoh formulir mengarah ke survei kepuasan platform');
+  assert.doesNotMatch(denganEnv, /link-umum-demo/, 'Env terisi: tautan demo lokal tidak dipakai');
+
+  const tanpaEnv = render(createElement(HomePage, { feedbackToken: null }));
+  assert.match(tanpaEnv, /href="\/s\/link-umum-demo"/, 'Tanpa env: contoh formulir tetap ke demo lokal');
+
+  const envKosong = render(createElement(HomePage, { feedbackToken: '   ' }));
+  assert.match(envKosong, /href="\/s\/link-umum-demo"/, 'Env hanya spasi diperlakukan sebagai tidak ada');
+});

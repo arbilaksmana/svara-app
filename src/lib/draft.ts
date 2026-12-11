@@ -21,7 +21,8 @@ const IDEMPOTENCY_PREFIX = 'svara.idempotency.';
 const RECEIPT_PREFIX = 'svara.receipt.';
 const RESPONDENT_EMAIL_PREFIX = 'svara.respondent-email.';
 const RESPONDENT_IDENTITY_PREFIX = 'svara.respondent-identity.';
-const FLOW_PREFIX = 'svara.flow.';
+const FLOW_PREFIX = 'svara.flow.'
+const FEEDBACK_PENDING_KEY = 'svara.feedback-pending';
 
 function readJson(key: string): unknown {
   try {
@@ -233,6 +234,24 @@ export function submissionKey(token: string, versionNumber: number, retryOnly: b
   } catch {
     return retryOnly ? null : crypto.randomUUID();
   }
+}
+
+/**
+ * Bendera satu kali: pengiriman BARU saja selesai untuk token ini. Ditulis tepat sebelum
+ * berpindah ke halaman bukti dan dikonsumsi saat halaman bukti token yang sama terbuka,
+ * agar popup survei kepuasan hanya tampil pada momen pengiriman baru — bukan saat bukti
+ * lama dibuka ulang.
+ */
+export function markFeedbackPending(token: string): void {
+  writeJson(FEEDBACK_PENDING_KEY, token);
+}
+
+/** Mengembalikan true dan membersihkan bendera hanya bila benderanya memang milik token ini. */
+export function consumeFeedbackPending(token: string): boolean {
+  const stored = readJson(FEEDBACK_PENDING_KEY);
+  if (stored !== token) return false;
+  removeKey(FEEDBACK_PENDING_KEY);
+  return true;
 }
 
 export function readReceipt(token: string): StoredReceipt | null {

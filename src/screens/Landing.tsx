@@ -550,9 +550,12 @@ const FLOW_STEPS: FeatureStep[] = [
   { id: 'hasil', name: 'Baca hasil', description: 'Ringkasan gabungan langsung tersedia, lalu unduh CSV sesuai izin.', visual: <SurveyObject stage="results" /> },
 ];
 
-export function HomePage() {
+export function HomePage({ feedbackToken }: { feedbackToken?: string | null }) {
   const { state } = useScreenState('home');
   const { session } = useStore();
+  // Token survei kepuasan platform dari env deployment (FEEDBACK_SURVEY_TOKEN, dibaca server-side).
+  // Tanpa env itu tautan contoh tetap ke formulir demo lokal agar dev/staging tidak rusak.
+  const exampleFormHref = ROUTES.respondentIntro(feedbackToken?.trim() ? feedbackToken.trim() : 'link-umum-demo');
 
   // Tautan navbar tamu memakai hash; gulir manual saat hash berubah.
   useEffect(() => {
@@ -586,7 +589,7 @@ export function HomePage() {
       title: 'Mulai',
       links: [
         { label: primaryCta.label, href: primaryCta.href },
-        { label: 'Lihat contoh formulir', href: ROUTES.respondentIntro('link-umum-demo') },
+        { label: 'Lihat contoh formulir', href: exampleFormHref },
         { label: 'Punya kode undangan?', href: ROUTES.respondentCode },
       ],
     },
@@ -644,7 +647,7 @@ export function HomePage() {
                 {primaryCta.label}
               </Link>
               <Link
-                href={ROUTES.respondentIntro('link-umum-demo')}
+                href={exampleFormHref}
                 className="inline-flex min-h-[48px] items-center justify-center rounded-full bg-white px-6 text-body font-semibold text-ink no-underline transition-[transform,background-color] duration-150 ease-out hover:bg-n100 motion-safe:active:scale-[0.97]"
               >
                 Lihat contoh formulir
@@ -745,7 +748,7 @@ export function HomePage() {
                 </Link>
               </Magnetic>
               <Link
-                href={ROUTES.respondentIntro('link-umum-demo')}
+                href={exampleFormHref}
                 className="inline-flex min-h-[48px] items-center justify-center rounded-full border border-n200 bg-white px-6 text-body font-semibold text-ink no-underline transition-[transform,background-color] duration-150 ease-out hover:bg-n100 motion-safe:active:scale-[0.97]"
               >
                 Lihat contoh formulir

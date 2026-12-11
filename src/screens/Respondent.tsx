@@ -40,16 +40,19 @@ import { QuestionChoiceOptions, QuestionHeading, QuestionHint, SurveySectionHead
 import { RichText } from '../components/RichText';
 import { SURVEY_BANNER_CLASS, SurveyImageFigure } from '../components/SurveyImage';
 import { RespondentIdentity } from '../components/RespondentIdentity';
+import { FeedbackPopup } from '../components/FeedbackPopup';
 import { CONSENT_BASIS_LABEL, RECEIPT_STATUS_LABEL } from '../lib/labels';
 import {
   attemptGateNeeded,
   clearFlowEntry,
   completeSubmission,
+  consumeFeedbackPending,
   discardAttempt,
   hasDraft,
   hasUnsentAttempt,
   invalidateConsent,
   markConsentRenewal,
+  markFeedbackPending,
   markFlowEntry,
   markSurveyUpdated,
   markSurveyUpdatedQuestions,
@@ -1444,6 +1447,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
     void submitResponse(token, key, consent.consent_id, answers, identityData, ctx.consent_version)
       .then((receipt) => {
         completeSubmission(token, receipt, key);
+        markFeedbackPending(token);
         notify('Jawaban terkirim. Bukti pengiriman siap dilihat.');
         router.push(link(ROUTES.respondentReceipt(token)));
       })
@@ -1635,7 +1639,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
 
 /* ---------------- Bukti ---------------- */
 
-export function ReceiptPage({ token }: { token: string }) {
+export function ReceiptPage({ token, feedbackToken }: { token: string; feedbackToken?: string | null }) {
   const { ctx, loading, loadError, reload } = usePublicPage(token);
   const [stored, setStored] = useState<StoredReceipt | null | undefined>(undefined);
 
@@ -1646,7 +1650,7 @@ export function ReceiptPage({ token }: { token: string }) {
   if (loading || stored === undefined) return <PublicLoading />;
   if (loadError) return <PublicLoadError token={token} error={loadError} onRetry={reload} />;
   if (!ctx) return <MissingToken />;
-  return <ReceiptView key={token} token={token} ctx={ctx} stored={stored} />;
+  return <ReceiptView key={token} token={token} ctx={ctx} stored={stored} feedbackToken={feedbackToken} />;
 }
 
 /** Ilustrasi lencana sukses dengan centang SVG yang tergambar halus saat halaman bukti dibuka. */
@@ -1688,7 +1692,7 @@ function ReceiptSuccessIllustration() {
 }
 
 /** Halaman bukti untuk satu token; `stored` adalah bukti token ini yang tersimpan di tab, bila ada. */
-export function ReceiptView({ token, ctx, stored }: { token: string; ctx: PublicContextData; stored: StoredReceipt | null }) {
+export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: string; ctx: PublicContextData; stored: StoredReceipt | null; feedbackToken?: string | null }) {
   const notify = useToast();
   const reduced = useReducedMotion();
   const { state, link } = useScreenState('respondent-receipt');
@@ -1701,6 +1705,16 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
   const [recoverId, setRecoverId] = useState('');
   const [recoverKey, setRecoverKey] = useState('');
   const [recoverChecked, setRecoverChecked] = useState(false);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
+
+  // Popup kepuasan hanya untuk pengiriman BARU: bendera ditulis tepat sebelum navigasi ke bukti
+  // dan dikonsumsi di sini. Bila survei yang baru diselesaikan adalah survei kepuasan itu sendiri,
+  // popup tidak pernah tampil (anti-lingkar); bila env tidak diisi, fitur padam tanpa permintaan sia-sia.
+  useEffect(() => {
+    const normalized = feedbackToken?.trim();
+    if (!normalized || normalized === token) return;
+    if (consumeFeedbackPending(token)) setFeedbackOpen(true);
+  }, [token, feedbackToken]);
 
   const recover = (responseId: string, key: string) => {
     setBusy(true);
@@ -1971,6 +1985,9 @@ export function ReceiptView({ token, ctx, stored }: { token: string; ctx: Public
           </div>
         </StateView>
       </div>
+      {feedbackToken?.trim() && feedbackToken.trim() !== token && (
+        <FeedbackPopup token={feedbackToken.trim()} open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
+      )}
     </Shell>
   );
 }

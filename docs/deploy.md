@@ -259,6 +259,21 @@ Perintah ini membaca `BOOTSTRAP_ADMIN_*` dari `deploy/.env` lewat service `boots
 
 Setelah login pertama berhasil, pertimbangkan mengosongkan `BOOTSTRAP_ADMIN_PASSWORD` dari `deploy/.env` dan menyimpannya hanya di password manager.
 
+## 8.1 Survei kepuasan platform (opsional)
+
+`FEEDBACK_SURVEY_TOKEN` menunjuk satu survei yang berperan sebagai survei kepuasan platform:
+
+1. Buat (atau pilih) survei kepuasan — misalnya "Survei Kemudahan Penggunaan Sistem" — dan terbitkan.
+2. Buka tab **Bagikan** survei itu, salin bagian token dari tautan umumnya (potongan setelah `/s/`, misalnya `pl_AbCdEf`).
+3. Isi di `deploy/.env` pada service `web` maupun `api` bila keduanya membacanya: `FEEDBACK_SURVEY_TOKEN=pl_AbCdEf` lalu `docker compose --env-file deploy/.env -f deploy/compose.prod.yml up -d --force-recreate web`.
+
+Efeknya:
+
+- Tombol **Lihat contoh formulir** di landing mengarah ke survei ini (tanpa env, tetap ke formulir demo lokal).
+- Setelah responden menyelesaikan survei apa pun, halaman bukti menampilkan popup kepuasan berisi survei ini. Popup tidak pernah tampil saat survei yang diselesaikan adalah survei kepuasan itu sendiri, dan tidak tampil saat halaman bukti lama dibuka ulang.
+
+Catatan instrumen: sebaiknya survei kepuasan tidak mewajibkan unggah bukti persetujuan — langkah itu tidak masuk akal di dalam modal; bila diwajibkan, popup jujur menawarkan membuka formulir di tab baru.
+
 ## 9. Verifikasi produksi
 
 Dari laptop/operator:
