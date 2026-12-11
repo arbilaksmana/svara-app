@@ -733,7 +733,7 @@ test('SUSUN-TYPE-01: ganti ke isian meminta konfirmasi bila opsi akan terbuang; 
 });
 
 test('SUSUN-PUBLISH-01: pemeriksaan sebelum terbit menolak metadata kosong, item tidak lengkap, dan kode duplikat', () => {
-  const base = { title: 'Judul', purpose: 'Tujuan', object_label: 'Siswa', instructions: '', questions: [{
+  const base = { title: 'Judul', purpose: 'Tujuan', object_label: 'Siswa', instructions: '', identity_gender_enabled: false, identity_age_enabled: false, questions: [{
     key: 'q1', code: 'Q1', type: 'likert' as const, required: true, section: 'Bagian 1', label: 'Label', hint: '', dimension_code: '', direction: null,
     options: [{ key: 'o1', label: 'A', value: 1 }, { key: 'o2', label: 'B', value: 2 }],
   }] };
@@ -749,7 +749,7 @@ test('SUSUN-PUBLISH-01: pemeriksaan sebelum terbit menolak metadata kosong, item
 });
 
 test('GAP-3B: pemeriksaan draf menolak label opsi kembar dan menyebut pertanyaannya', () => {
-  const base = { title: 'Judul', purpose: 'Tujuan', object_label: 'Siswa', instructions: '', questions: [{
+  const base = { title: 'Judul', purpose: 'Tujuan', object_label: 'Siswa', instructions: '', identity_gender_enabled: false, identity_age_enabled: false, questions: [{
     key: 'q1', code: 'Q1', type: 'likert' as const, required: true, section: 'Bagian 1', label: 'Label', hint: '', dimension_code: '', direction: null,
     options: [
       { key: 'o1', label: '  Setuju  ', value: 1 },
@@ -954,6 +954,8 @@ test('SUSUN-SEC-01: nama bagian kembar ditolak agar dua bagian tidak tergabung d
 
 test('SUSUN-EXPORT-01: payload UI Susun tidak lagi mengisi group_code', () => {
   const payload = susunPayloadFor({
+    identity_gender_enabled: false,
+    identity_age_enabled: false,
     title: 'Survei uji',
     purpose: 'Menguji payload',
     object_label: 'Layanan',
@@ -1182,12 +1184,14 @@ test('AUDIT-M3-02: pratinjau memuat pengantar responden dan keterangan bukti waj
   });
   const html = render(createElement(PreviewCanvas, {
     surveyId: 's_prev_m3',
-    draft: { title: 'Survei s_prev_m3', purpose: 'Menilai layanan.', object_label: 'Siswa', instructions: '', questions: [] },
+    draft: { title: 'Survei s_prev_m3', purpose: 'Menilai layanan.', object_label: 'Siswa', instructions: '', identity_gender_enabled: true, identity_age_enabled: false, questions: [] },
   }), '/creator/surveys/s_prev_m3/susun');
   assert.match(html, /Pratinjau pengantar responden/, 'langkah pengantar menjadi langkah awal pratinjau');
   assert.match(html, /Jenis akses/);
   assert.match(html, /Tautan umum/);
   assert.match(html, /Penggunaan data Anda/, 'bagian pemberitahuan tampil');
+  assert.match(html, /jenis kelamin \(opsional\)/);
+  assert.doesNotMatch(html, /usia \(opsional\)/);
   assert.match(html, /Pemberitahuan versi 2\.1/, 'versi notice yang berlaku tampil');
   assert.match(html, /SMK Pratinjau/, 'penyelenggara tampil');
   assert.match(html, /Wajib diunggah/, 'keterangan bukti pendukung tampil untuk survei wajib_upload');
@@ -1200,9 +1204,13 @@ test('AUDIT-M3-02: pratinjau memuat pengantar responden dan keterangan bukti waj
 
   const formHtml = render(createElement(PreviewCanvas, {
     surveyId: 's_prev_m3', initialStep: 'form',
-    draft: { title: 'Survei s_prev_m3', purpose: 'Menilai layanan.', object_label: 'Siswa', instructions: 'Isi dengan jujur.', questions: [] },
+    draft: { title: 'Survei s_prev_m3', purpose: 'Menilai layanan.', object_label: 'Siswa', instructions: 'Isi dengan jujur.', identity_gender_enabled: false, identity_age_enabled: true, questions: [] },
   }), '/creator/surveys/s_prev_m3/susun');
   assert.match(formHtml, /Isi dengan jujur/, 'langkah Formulir tetap menampilkan isi survei');
+  assert.match(formHtml, /Nama responden/);
+  assert.match(formHtml, /Email responden/);
+  assert.match(formHtml, /Usia \(opsional\)/);
+  assert.doesNotMatch(formHtml, /Jenis kelamin \(opsional\)/);
   assert.doesNotMatch(formHtml, /Pemberitahuan versi 2\.1/, 'notice tidak dirender ulang di langkah Formulir');
 });
 

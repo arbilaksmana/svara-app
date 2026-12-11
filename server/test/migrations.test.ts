@@ -71,6 +71,7 @@ const VERSIONS = [
   '044_product_revisions.sql',
   '045_password_change_required.sql',
   '046_email_outbox_data_request_outcome.sql',
+  '047_respondent_identity.sql',
 ];
 
 test('migrasi membuat 41 tabel aplikasi dan mencatat versi', async () => {
@@ -85,6 +86,27 @@ test('migrasi kedua idempoten dan tidak menerapkan ulang', async () => {
   assert.deepEqual(applied, []);
   assert.equal(await tableCount(), 41);
   assert.deepEqual(await appliedVersions(), VERSIONS);
+});
+
+test('047 mempertahankan email lama dan menonaktifkan kolom opsional pada versi lama', async () => {
+  const { migrate, resetSchema } = await import('../migrate.ts');
+  await resetSchema();
+  await migrate({ to: '046' });
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    await client.query("INSERT INTO respondents (id, source, email, created_at) VALUES ('p_identity_legacy', 'public_link', 'lama@example.test', '2026-01-01T00:00:00Z')");
+    assert.deepEqual(await migrate(), ['047_respondent_identity.sql']);
+    const result = await client.query("SELECT email, name, gender, age FROM respondents WHERE id = 'p_identity_legacy'");
+    assert.deepEqual(result.rows, [{ email: 'lama@example.test', name: null, gender: null, age: null }]);
+    const columns = await client.query("SELECT column_name, column_default, is_nullable FROM information_schema.columns WHERE table_name = 'survey_versions' AND column_name IN ('identity_gender_enabled', 'identity_age_enabled') ORDER BY column_name");
+    assert.deepEqual(columns.rows, [
+      { column_name: 'identity_age_enabled', column_default: 'false', is_nullable: 'NO' },
+      { column_name: 'identity_gender_enabled', column_default: 'false', is_nullable: 'NO' },
+    ]);
+  } finally {
+    await client.end();
+  }
 });
 
 test('upgrade path 001 → terbaru mempertahankan data dan menambah indeks operasional', async () => {
@@ -620,7 +642,6 @@ test('model terbaru tidak memiliki kolom masa tenggang accept_until', async () =
       "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'survey_versions' AND column_name = 'accept_until'",
     );
     assert.deepEqual(columns.rows, [], 'masa tenggang 24 jam dihapus atas keputusan owner');
-    assert.equal((await appliedVersions()).at(-1), '046_email_outbox_data_request_outcome.sql');
   } finally {
     await client.end();
   }
@@ -652,7 +673,7 @@ test('033: satu tautan aktif per survei dan tautan aktif lama menjadi alias supe
     await client.end();
   }
 
-  assert.deepEqual(await migrate(), ['033_single_public_link_per_survey.sql', '034_consent_required_context.sql', '035_invitation_token_ciphertext.sql', '037_email_outbox.sql', '038_survey_rich_text_images.sql', '040_better_auth.sql', '041_auth_email_redaction.sql', '042_retention_file_deletions.sql', '043_invite_onboarding_dismissed.sql', '044_product_revisions.sql', '045_password_change_required.sql', '046_email_outbox_data_request_outcome.sql']);
+  assert.deepEqual(await migrate(), VERSIONS.slice(VERSIONS.indexOf('033_single_public_link_per_survey.sql')));
   assert.equal(await indexExists('ux_public_links_one_active_survey'), true);
   const verify = new Client({ connectionString: databaseUrl });
   await verify.connect();
@@ -694,7 +715,7 @@ test('041: email autentikasi lama berpindah kind dan body terminal bertoken dire
     await client.end();
   }
 
-  assert.deepEqual(await migrate(), ['041_auth_email_redaction.sql', '042_retention_file_deletions.sql', '043_invite_onboarding_dismissed.sql', '044_product_revisions.sql', '045_password_change_required.sql', '046_email_outbox_data_request_outcome.sql']);
+  assert.deepEqual(await migrate(), VERSIONS.slice(VERSIONS.indexOf('041_auth_email_redaction.sql')));
   const verify = new Client({ connectionString: databaseUrl });
   await verify.connect();
   try {
@@ -746,7 +767,7 @@ test('046: constraint kind email_outbox memuat gabungan 8 jenis, aman di atas ba
     await client.end();
   }
 
-  assert.deepEqual(await migrate(), ['046_email_outbox_data_request_outcome.sql'], '046 terpasang di atas baris jenis 044');
+  assert.deepEqual(await migrate({ to: '046' }), ['046_email_outbox_data_request_outcome.sql'], '046 terpasang di atas baris jenis 044');
   const file046 = migrationFiles().find((file) => file.version === '046_email_outbox_data_request_outcome.sql');
   assert.ok(file046);
   const verify = new Client({ connectionString: databaseUrl });
@@ -782,5 +803,5 @@ test('046: constraint kind email_outbox memuat gabungan 8 jenis, aman di atas ba
   } finally {
     await verify.end();
   }
-  assert.deepEqual(await appliedVersions(), VERSIONS);
+  assert.equal((await appliedVersions()).at(-1), '046_email_outbox_data_request_outcome.sql');
 });

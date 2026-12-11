@@ -40,6 +40,7 @@ import { allocateQuestionCodes } from '../question-codes.ts';
 import { CONTINUABLE_CLOSE_REASONS, requirePublishableNotice } from './public.ts';
 import { encryptLinkToken } from '../link-token-crypto.ts';
 import { SURVEY_FIELD_LIMIT } from '../survey-field-limits.ts';
+import { RESPONDENT_GENDER_LABELS, type IdentityFields } from '../respondent-identity.ts';
 import { sanitizeRichTextInput, sanitizeRichTextOrNull, stripRichText } from '../rich-text.ts';
 import { cleanupUnreferencedImageObjects, copySurveyImages, imageObjectKey, imagesForVersion, newImageId, publicImageShape, validateImageUpload, type SurveyImageRow } from '../survey-images.ts';
 import { objectStorage, pipeStoredObject } from '../storage.ts';
@@ -54,15 +55,7 @@ type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
 type ExportFormat = 'csv' | 'codebook';
 
-interface VersionDbRow {
-  id: string;
-  survey_id: string;
-  number: number;
-  status: string;
-  notice_version: string;
-  published_at: string | null;
-  closed_at: string | null;
-}
+type VersionDbRow = VersionRow;
 
 interface QuestionDbRow {
   id: string;
@@ -115,6 +108,9 @@ interface ResponseDbRow {
   assignment_id: string | null;
   respondent_id: string;
   respondent_email: string | null;
+  respondent_name: string | null;
+  respondent_gender: string | null;
+  respondent_age: number | null;
   collection_mode: string;
   identity_source: string;
   submitted_at: string;
@@ -426,7 +422,22 @@ async function writeDraftQuestions(versionId: string, questions: QuestionInput[]
   }
 }
 
-async function createDraft(surveyId: string, noticeVersion: string): Promise<VersionDbRow> {
+const DEFAULT_IDENTITY_FIELDS: IdentityFields = { identity_gender_enabled: false, identity_age_enabled: false };
+
+function identityFieldInput(raw: unknown, field: keyof IdentityFields, fallback: boolean): boolean {
+  if (raw === undefined) return fallback;
+  if (typeof raw !== 'boolean') fail(422, 'validation_error', `${field} wajib berupa boolean.`, { field });
+  return raw;
+}
+
+async function updateDraftIdentity(versionId: string, fields: IdentityFields): Promise<void> {
+  await run(
+    'UPDATE survey_versions SET identity_gender_enabled = ?, identity_age_enabled = ? WHERE id = ?',
+    fields.identity_gender_enabled, fields.identity_age_enabled, versionId,
+  );
+}
+
+async function createDraft(surveyId: string, noticeVersion: string, fields: IdentityFields = DEFAULT_IDENTITY_FIELDS): Promise<VersionDbRow> {
   // Kunci baris survei agar dua penyimpanan serentak tidak membuat nomor versi yang sama.
   await get<{ id: string }>('SELECT id FROM surveys WHERE id = ? FOR UPDATE', surveyId);
   const max =
@@ -435,12 +446,14 @@ async function createDraft(surveyId: string, noticeVersion: string): Promise<Ver
   const id = newId('v');
   const now = nowIso();
   await run(
-    'INSERT INTO survey_versions (id, survey_id, number, status, notice_version, published_at, closed_at) VALUES (?, ?, ?, ?, ?, NULL, NULL)',
+    'INSERT INTO survey_versions (id, survey_id, number, status, notice_version, published_at, closed_at, identity_gender_enabled, identity_age_enabled) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?)',
     id,
     surveyId,
     max + 1,
     'draft',
     noticeVersion,
+    fields.identity_gender_enabled,
+    fields.identity_age_enabled,
   );
   await run('UPDATE surveys SET current_version_id = ?, updated_at = ? WHERE id = ?', id, now, surveyId);
   return {
@@ -451,6 +464,8 @@ async function createDraft(surveyId: string, noticeVersion: string): Promise<Ver
     notice_version: noticeVersion,
     published_at: null,
     closed_at: null,
+    identity_gender_enabled: fields.identity_gender_enabled,
+    identity_age_enabled: fields.identity_age_enabled,
   };
 }
 
@@ -682,15 +697,24 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
         }
       }
       const change = { changed, affectedResponses };
+      const source = draft ?? published;
+      const currentFields = source ?? DEFAULT_IDENTITY_FIELDS;
+      const fields: IdentityFields = {
+        identity_gender_enabled: identityFieldInput(req.body?.identity_gender_enabled, 'identity_gender_enabled', currentFields.identity_gender_enabled),
+        identity_age_enabled: identityFieldInput(req.body?.identity_age_enabled, 'identity_age_enabled', currentFields.identity_age_enabled),
+      };
       if (preview) return change;
-      let target = draft ?? published;
-      const savedQuestions = draftQuestions ?? baseline;
-      if (JSON.stringify(questions) !== JSON.stringify(savedQuestions)) {
-        const copySource = target?.id;
-        const hadDraft = Boolean(draft);
-        target = draft ?? (await createDraft(survey.id, notice.notice_version));
+      const identityChanged = fields.identity_gender_enabled !== currentFields.identity_gender_enabled
+        || fields.identity_age_enabled !== currentFields.identity_age_enabled;
+      const questionsChanged = JSON.stringify(questions) !== JSON.stringify(draftQuestions ?? baseline);
+      let target = source;
+      if (draft) {
+        if (identityChanged) await updateDraftIdentity(draft.id, fields);
+        if (questionsChanged) await writeDraftQuestions(draft.id, questions);
+      } else if (questionsChanged || identityChanged) {
+        target = await createDraft(survey.id, notice.notice_version, fields);
         await writeDraftQuestions(target.id, questions);
-        if (!hadDraft && copySource) await copySurveyImages(copySource, target.id, survey.id);
+        if (source) await copySurveyImages(source.id, target.id, survey.id);
       }
       const status = survey.status === 'published' || survey.status === 'closed' ? survey.status : target?.status === 'draft' ? 'draft' : survey.status;
       await run(
@@ -755,7 +779,7 @@ surveysRouter.post('/surveys/:id/duplicate', async (req: AuthedRequest, res: Res
         sourceSettings?.allow_results ?? 1,
         sourceSettings?.allow_individual ?? 0,
       );
-      const draft = await createDraft(id, notice.notice_version);
+      const draft = await createDraft(id, notice.notice_version, sourceVersion);
       const questions = await questionRows(sourceVersion.id);
       const copies: QuestionInput[] = [];
       for (const question of questions) {
@@ -938,9 +962,10 @@ surveysRouter.post('/surveys/:id/versions/:versionId/restore', async (req: Authe
       }
       const questions = await questionInputsFor(source.id);
       const { draft: existingDraft } = await currentOrDraft(survey.id);
-      const target = existingDraft ?? await createDraft(survey.id, source.notice_version);
+      const target = existingDraft ?? await createDraft(survey.id, source.notice_version, source);
       if (existingDraft) {
         replacedImageKeys = (await all<{ storage_key: string }>('SELECT storage_key FROM survey_images WHERE version_id = ?', target.id)).map((row) => row.storage_key);
+        await updateDraftIdentity(target.id, source);
       }
       await writeDraftQuestions(target.id, questions);
       await copySurveyImages(source.id, target.id, survey.id);
@@ -1452,12 +1477,14 @@ surveysRouter.get('/surveys/:id/summary', async (req: AuthedRequest, res: Respon
   }
 });
 
+const RESPONSE_IDENTITY_SQL = 'p.email AS respondent_email, p.name AS respondent_name, p.gender AS respondent_gender, p.age AS respondent_age';
+
 /** Satu batch respons ekspor; keyset `(submitted_at, id)` mengikuti urutan `ORDER BY submitted_at, id`. */
 async function responseBatch(surveyId: string, versionIds: string[], after: ResponseDbRow | undefined): Promise<ResponseDbRow[]> {
   const marks = versionIds.map(() => '?').join(',');
   if (!after) {
     return all<ResponseDbRow>(
-      `SELECT r.*, p.email AS respondent_email
+      `SELECT r.*, ${RESPONSE_IDENTITY_SQL}
          FROM responses r LEFT JOIN respondents p ON p.id = r.respondent_id
         WHERE r.survey_id = ? AND r.version_id IN (${marks}) ORDER BY r.submitted_at, r.id LIMIT ?`,
       surveyId,
@@ -1466,7 +1493,7 @@ async function responseBatch(surveyId: string, versionIds: string[], after: Resp
     );
   }
   return all<ResponseDbRow>(
-    `SELECT r.*, p.email AS respondent_email
+    `SELECT r.*, ${RESPONSE_IDENTITY_SQL}
        FROM responses r LEFT JOIN respondents p ON p.id = r.respondent_id
       WHERE r.survey_id = ? AND r.version_id IN (${marks}) AND (r.submitted_at, r.id) > (?, ?)
       ORDER BY r.submitted_at, r.id LIMIT ?`,
@@ -1598,11 +1625,35 @@ function exportColumnChanged(column: ExportColumn): boolean {
   return signatures.size > 1;
 }
 
-function csvExportHeader(allVersions: boolean, exportColumns: ExportColumn[]): unknown[] {
+const IDENTITY_COLUMNS = [
+  { key: 'respondent_email', label: 'Email', type: 'email', required: true, flag: null },
+  { key: 'respondent_name', label: 'Nama', type: 'text', required: true, flag: null },
+  { key: 'respondent_gender', label: 'Jenis kelamin', type: 'single_choice', required: false, flag: 'identity_gender_enabled' },
+  { key: 'respondent_age', label: 'Usia', type: 'integer', required: false, flag: 'identity_age_enabled' },
+] as const;
+type IdentityColumn = (typeof IDENTITY_COLUMNS)[number];
+
+function exportIdentityColumns(versions: VersionRow[]): IdentityColumn[] {
+  return IDENTITY_COLUMNS.filter(({ flag }) => flag === null || versions.some((version) => version[flag]));
+}
+
+function identityCodebookRows(versions: VersionRow[], combined: boolean): unknown[][] {
+  return exportIdentityColumns(versions).flatMap(({ key, label, type, required, flag }) => {
+    const present = versions.filter((version) => flag === null || version[flag]);
+    const values = key === 'respondent_gender' ? Object.entries(RESPONDENT_GENDER_LABELS) : [['', '']];
+    const emptyMeaning = required ? 'Tidak tercatat pada respons lama' : 'Tidak diisi atau tidak diminta pada versi ini';
+    return values.map(([value, valueLabel]) => {
+      const row = [key, label, type, required ? 1 : 0, 'Identitas responden', '', '', '', value, valueLabel, emptyMeaning];
+      return combined ? [...row, present.map((version) => version.number).join('|'), false] : [versions[0]!.number, ...row];
+    });
+  });
+}
+
+function csvExportHeader(allVersions: boolean, exportColumns: ExportColumn[], identityColumns: IdentityColumn[]): unknown[] {
   return [
     'response_id',
     'respondent_id',
-    'respondent_email',
+    ...identityColumns.map(({ key }) => key),
     'survey_id',
     allVersions ? 'versi' : 'survey_version',
     'assignment_id',
@@ -1623,12 +1674,13 @@ function csvResponseValues(
   organisasi: string,
   exportColumns: ExportColumn[],
   includeText: boolean,
+  identityColumns: IdentityColumn[],
 ): unknown[] {
   const byCode = new Map(answers.map((answer) => [answer.question_code, answer]));
   return [
     response.id,
     response.respondent_id,
-    response.respondent_email ?? '',
+    ...identityColumns.map(({ key }) => response[key] ?? ''),
     response.survey_id,
     versionNumbers.get(response.version_id) ?? fallbackVersionNumber,
     response.assignment_id ?? '',
@@ -1662,7 +1714,8 @@ async function buildCsvArtifactContent(input: {
   allVersions: boolean;
 }): Promise<Buffer> {
   const maxBytes = exportArtifactMaxBytes();
-  const parts = [`${CSV_BOM}${csvLine(csvExportHeader(input.allVersions, input.exportColumns))}${CSV_EOL}`];
+  const identityColumns = exportIdentityColumns(input.exportVersions);
+  const parts = [`${CSV_BOM}${csvLine(csvExportHeader(input.allVersions, input.exportColumns, identityColumns))}${CSV_EOL}`];
   let bytes = Buffer.byteLength(parts[0], 'utf8');
   for (let after: ResponseDbRow | undefined; ; ) {
     const batch = await responseBatch(input.surveyId, input.exportVersions.map((row) => row.id), after);
@@ -1676,6 +1729,7 @@ async function buildCsvArtifactContent(input: {
         input.organisasi,
         input.exportColumns,
         input.includeText,
+        identityColumns,
       ))}${CSV_EOL}`;
       bytes += Buffer.byteLength(line, 'utf8');
       if (bytes > maxBytes) assertArtifactSize(bytes);
@@ -1754,6 +1808,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
     if (format === 'codebook' && allVersions) {
       const rows: unknown[][] = [
         ['code', 'label', 'type', 'required', 'section', 'group_code', 'dimension_code', 'direction', 'value', 'value_label', 'empty_meaning', 'versions', 'changed'],
+        ...identityCodebookRows(exportVersions, true),
       ];
       for (const column of combinedColumns) {
         const present = [...column.questionsByVersion.keys()].map((id) => versionNumbers.get(id) ?? 0).sort((a, b) => a - b);
@@ -1808,6 +1863,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
         : questions.filter((question) => question.type !== 'short_text');
       const rows: unknown[][] = [
         ['survey_version', 'code', 'label', 'type', 'required', 'section', 'group_code', 'dimension_code', 'direction', 'value', 'value_label', 'empty_meaning'],
+        ...identityCodebookRows(exportVersions, false),
       ];
       for (const question of questionsGroupedBySection(codebookQuestions)) {
         const options = await optionRows(question.id);
@@ -1853,7 +1909,8 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
     // `surveys` dibaca sekali per ekspor; batch berikutnya hanya membaca `responses`.
     // `organisasi` = id organisasi pemilik survei atau literal `publik`, `cara_masuk` = asal kiriman.
     const organisasi = survey.organization_id ?? 'publik';
-    const header = csvExportHeader(Boolean(allVersions), exportColumns);
+    const identityColumns = exportIdentityColumns(exportVersions);
+    const header = csvExportHeader(Boolean(allVersions), exportColumns, identityColumns);
     const object = allVersions ? `${survey.id} · semua versi` : `${survey.id} · v${version.number}`;
     const filename = allVersions ? `hasil-${survey.id}-semua-versi.csv` : `hasil-${survey.id}-v${version.number}.csv`;
     // KP-03/BF-07: `context` wajib ada pada jalur CSV; konteks ditulis di setiap baris audit ekspor.
@@ -1904,7 +1961,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
         streamAudit.rows = rows;
         for (const response of batch) {
           const answers = answersByResponse.get(response.id) ?? [];
-          const line = `${csvLine(csvResponseValues(response, answers, versionNumbers, version.number, organisasi, exportColumns, includeText))}${CSV_EOL}`;
+          const line = `${csvLine(csvResponseValues(response, answers, versionNumbers, version.number, organisasi, exportColumns, includeText, identityColumns))}${CSV_EOL}`;
           text += line;
           if (artifactParts) {
             const lineBytes = Buffer.byteLength(line, 'utf8');
@@ -2027,7 +2084,7 @@ surveysRouter.get('/surveys/:id/responses', async (req: AuthedRequest, res: Resp
         ...ids,
       ))?.count ?? 0;
       const rows = await all<ResponseDbRow>(
-        `SELECT r.*, p.email AS respondent_email
+        `SELECT r.*, ${RESPONSE_IDENTITY_SQL}
            FROM responses r LEFT JOIN respondents p ON p.id = r.respondent_id
           WHERE r.survey_id = ? AND r.version_id IN (${marks})
           ORDER BY r.submitted_at DESC, r.id DESC LIMIT ? OFFSET ?`,
@@ -2062,7 +2119,7 @@ surveysRouter.get('/surveys/:id/responses', async (req: AuthedRequest, res: Resp
       version.id,
     ))?.count ?? 0;
     const rows = await all<ResponseDbRow>(
-      `SELECT r.*, p.email AS respondent_email
+      `SELECT r.*, ${RESPONSE_IDENTITY_SQL}
          FROM responses r LEFT JOIN respondents p ON p.id = r.respondent_id
         WHERE r.survey_id = ? AND r.version_id = ? ORDER BY r.submitted_at DESC, r.id DESC LIMIT ? OFFSET ?`,
       survey.id,
@@ -2144,7 +2201,7 @@ async function ensureEditableImageDraft(survey: { id: string; current_version_id
   if (draft) return draft.id;
   const source = versions.findLast((version) => version.published_at !== null) ?? versions.find((version) => version.id === survey.current_version_id) ?? versions.at(-1);
   if (!source) fail(409, 'no_version', 'Survei belum memiliki versi.');
-  const target = await createDraft(survey.id, noticeVersion);
+  const target = await createDraft(survey.id, noticeVersion, source);
   await writeDraftQuestions(target.id, await questionInputsFor(source.id));
   await copySurveyImages(source.id, target.id, survey.id);
   return target.id;

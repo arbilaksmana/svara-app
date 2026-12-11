@@ -30,6 +30,7 @@ import type {
   SurveyVersion,
 } from './types';
 import { mockResponse } from './mock-preview';
+import type { IdentityFields, RespondentIdentityPayload } from './respondent-identity';
 import {
   demoCreateConsent,
   demoPublicContext,
@@ -373,7 +374,7 @@ export interface QuestionPayload {
   options: Array<{ label: string; value: number }>;
 }
 
-export interface SurveyPayload {
+export interface SurveyPayload extends Partial<IdentityFields> {
   title: string;
   purpose: string;
   object_label: string;
@@ -583,6 +584,9 @@ export interface IndividualResponse {
   id: string;
   respondent_id: string;
   respondent_email: string | null;
+  respondent_name: string | null;
+  respondent_gender: string | null;
+  respondent_age: number | null;
   submitted_at: string;
   collection_mode: string;
   identity_source: string;
@@ -840,7 +844,7 @@ export interface PublicContextData {
   guardianRequired: boolean;
   retryOnly?: true;
   survey: Pick<Survey, 'title' | 'purpose' | 'object_label' | 'instructions' | 'organization_id'>;
-  version: Pick<SurveyVersion, 'number' | 'notice_version'>;
+  version: Pick<SurveyVersion, 'number' | 'notice_version'> & IdentityFields;
   /** Token buram versi yang dirender; wajib dikirim balik saat mencatat persetujuan. */
   consent_version: string;
   questions: Omit<Question, 'version_id'>[];
@@ -957,8 +961,8 @@ export async function submitResponse(
   idempotencyKey: string,
   consentId: string,
   answers: AnswerPayload[],
+  identity: RespondentIdentityPayload,
   versionId?: string,
-  respondentEmail?: string,
 ): Promise<ReceiptData> {
   if (isDemoSurveyToken(token)) return demoSubmitResponse(idempotencyKey);
   return call<ReceiptData>(`/public/surveys/${encodeURIComponent(token)}/responses`, {
@@ -968,7 +972,7 @@ export async function submitResponse(
       consent_id: consentId,
       answers,
       ...(versionId ? { version_id: versionId } : {}),
-      ...(respondentEmail ? { respondent_email: respondentEmail } : {}),
+      ...identity,
     },
   });
 }

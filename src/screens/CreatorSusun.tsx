@@ -22,6 +22,7 @@ import { MoreHorizontalLocal } from '../components/icons-local';
 import { QuestionChoiceOptions, groupQuestionsBySection, sectionDisplayName } from '../components/survey-render';
 import { RichTextEditor } from '../components/RichTextEditor';
 import { SurveyImageFigure } from '../components/SurveyImage';
+import { RespondentIdentity } from '../components/RespondentIdentity';
 import { SurveyImageEditor } from './survey-image-editor';
 import { editorVersionFor, findSurvey, surveyImages, versionsFor } from '../lib/fixtures/surveys';
 import { ApiError, managerSurveyImageUrl } from '../lib/api';
@@ -878,6 +879,23 @@ export function SusunPage({ id }: { id: string }) {
             />
           </div>
         </section>
+
+        <RespondentIdentity id="editor-respondent" fields={draft}>
+          <div className="mt-3 flex flex-wrap gap-x-4" role="group" aria-label="Kolom identitas opsional">
+            {([
+              ['identity_gender_enabled', 'Jenis kelamin'],
+              ['identity_age_enabled', 'Usia'],
+            ] as const).map(([key, label]) => (
+              <label key={key} className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-body-sm font-medium text-ink">
+                <input type="checkbox" role="switch" className="size-4 accent-action" checked={draft[key]} onChange={(event) => {
+                  const checked = event.target.checked;
+                  mutate((current) => ({ ...current, [key]: checked }));
+                }} />
+                {label}
+              </label>
+            ))}
+          </div>
+        </RespondentIdentity>
 
         {sections.map((section, sectionIndex) => (
           <section key={section.questions[0]?.key ?? section.key} aria-label={`Bagian ${sectionIndex + 1}`} className={cn('flex flex-col gap-4 rounded-lg transition-[transform,box-shadow,border-color] duration-200 ease-out', dragSectionKey === section.key && 'relative z-10 shadow-overlay motion-safe:scale-[1.01]', dragSectionKey && dragOverSectionKey && dragShiftDirection(sections.map((item) => item.key), dragSectionKey, dragOverSectionKey, section.key) === 'up' && 'motion-safe:-translate-y-4', dragSectionKey && dragOverSectionKey && dragShiftDirection(sections.map((item) => item.key), dragSectionKey, dragOverSectionKey, section.key) === 'down' && 'motion-safe:translate-y-4')} onDragOver={(event) => { if (!dragSectionKey) return; event.preventDefault(); setDragOverSectionKey(section.key); }} onDrop={() => { if (dragSectionKey) moveSectionTo(dragSectionKey, sectionIndex); setDragSectionKey(null); setDragOverSectionKey(null); }}>

@@ -642,7 +642,7 @@ test('CTF-19: hasil tidak lagi memiliki pilihan versi dan penanda perubahan mema
 });
 
 test('CTF-19: kartu ringkasan menggabungkan jawaban dan menandai opsi lama', () => {
-  const Card = member<(props: { item: unknown; index: number }) => ReactNode>(CreatorDataModule, 'CombinedSummaryItemCard');
+  const Card = member<(props: { item: unknown; index: number; showPresence: boolean }) => ReactNode>(CreatorDataModule, 'CombinedSummaryItemCard');
   assert.equal(typeof Card, 'function', 'kartu ringkasan lintas versi harus tersedia sebagai seam SSR');
   if (typeof Card !== 'function') return;
   const item = {
@@ -654,13 +654,17 @@ test('CTF-19: kartu ringkasan menggabungkan jawaban dan menandai opsi lama', () 
     ],
     present_in: [1, 2], changed: true, changed_at: '2026-11-03T03:00:00Z',
   };
-  const html = render(createElement(Card, { item, index: 0 }), '/creator/surveys/s/results');
+  const html = render(createElement(Card, { item, index: 0, showPresence: true }), '/creator/surveys/s/results');
   assert.match(html, /Diubah 3 November 2026 pukul 10\.00 WIB/);
   assert.match(html, /Ada di v1–v2/);
   assert.match(html, /opsi lama/);
   assert.match(html, /Lama/);
   assert.match(html, /Baru/);
   assert.doesNotMatch(html, /v1: 10 terjawab|v2: 8 terjawab|Pertanyaan di v1/);
+  const singleVersionHtml = render(createElement(Card, {
+    item: { ...item, present_in: [1], changed: false, changed_at: null }, index: 0, showPresence: false,
+  }), '/creator/surveys/s/results');
+  assert.doesNotMatch(singleVersionHtml, /Ada di v1/);
 });
 
 test('CTF-19-followup: layar hasil memanggil bentuk gabungan server tanpa parameter versi', () => {
@@ -924,7 +928,6 @@ test('CFB-12-17: Hasil memakai ikon ekspor, kartu individual ringkas, banner awa
   assert.match(dataSource, /label="Unduh kodebook"/);
   assert.match(dataSource, /size="icon"/);
   assert.match(dataSource, /Muat jawaban untuk melihat isian setiap responden satu per satu\./);
-  assert.match(dataSource, /Satu file untuk semua versi\. CSV memuat email responden; nama responden tidak ikut diekspor\./);
   assert.doesNotMatch(dataSource, /Teks bebas dan jawaban individual memerlukan izin terpisah; aktivitas ekspor tercatat/);
   assert.doesNotMatch(dataSource, /Akses ini memerlukan izin membaca jawaban individual/);
   assert.match(dataSource, /Izin baca individual diperlukan/, 'penjelasan izin tetap tampil saat akses tidak dimiliki');
