@@ -68,6 +68,8 @@ export interface SurveyVersion {
   status: VersionStatus;
   notice_version: string;
   published_at: string | null;
+  identity_gender_enabled: boolean;
+  identity_age_enabled: boolean;
   closed_at: string | null;
   question_ids: string[];
 }
@@ -188,6 +190,9 @@ export interface Response {
   assignment_id: string | null;
   respondent_id: string;
   respondent_email: string | null;
+  respondent_name: string | null;
+  respondent_gender: string | null;
+  respondent_age: number | null;
   collection_mode: CollectionMode;
   identity_source: IdentitySource;
   submitted_at: string;

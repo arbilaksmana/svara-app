@@ -29,6 +29,7 @@ import { imagesForVersion, publicImageShape, type SurveyImageRow } from '../surv
 import { objectStorage, pipeStoredObject } from '../storage.ts';
 import { decryptLinkToken } from '../link-token-crypto.ts';
 import { recipientEmailOrNull } from '../mailer.ts';
+import { optionalRespondentIdentity, respondentNameInput } from '../respondent-identity.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
@@ -599,6 +600,8 @@ function publicPayload(context: PublicContext, includeQuestions = false) {
     version: {
       number: context.version.number,
       notice_version: context.version.notice_version,
+      identity_gender_enabled: context.version.identity_gender_enabled,
+      identity_age_enabled: context.version.identity_age_enabled,
     },
     consent_version: consentVersionToken(context.version.id),
     questions: includeQuestions ? context.questions : [],
@@ -731,10 +734,17 @@ async function failSurveyUpdated(context: PublicContext, previousVersionId?: str
   });
 }
 
-function validateCrossVersionConsent(context: PublicContext, consent: ConsentRow): void {
+async function validateCrossVersionConsent(context: PublicContext, consent: ConsentRow): Promise<void> {
   if (consent.version_id === context.version.id) return;
   if (consent.notice_version !== context.version.notice_version || consent.consent_required !== context.survey.consent_required) {
     fail(409, 'consent_renewal_required', 'Pemberitahuan atau syarat persetujuan berubah. Baca pengantar terbaru lalu setujui kembali.');
+  }
+  if (context.version.identity_gender_enabled || context.version.identity_age_enabled) {
+    const prior = await get<VersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', consent.version_id, context.survey.id);
+    if ((context.version.identity_gender_enabled && !prior?.identity_gender_enabled)
+      || (context.version.identity_age_enabled && !prior?.identity_age_enabled)) {
+      fail(409, 'consent_renewal_required', 'Survei meminta data identitas tambahan. Baca pengantar terbaru lalu setujui kembali.');
+    }
   }
 }
 
@@ -947,7 +957,7 @@ async function loadPublicForm(req: AuthedRequest, res: Response, allowRetry: boo
     if (!retryOnly) {
       if (!owned) await requireConsent(context, req, req.query.consent_id);
       if (!owned) fail(409, 'consent_context_mismatch', 'Buka kembali pengantar dan catat persetujuan untuk sesi ini.');
-      validateCrossVersionConsent(context, owned);
+      await validateCrossVersionConsent(context, owned);
       // Review adalah gerbang final: responden harus memuat ulang dan menyatakan versi terbaru.
       // Form selalu menampilkan versi terbaru agar jawaban dapat dibawa per kode pertanyaan.
       if (allowRetry && owned.version_id !== context.version.id && !intendedVersionMatches(context, req.query.version_id)) {
@@ -1062,9 +1072,13 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
           fail(409, 'consent_context_mismatch', 'Buka kembali pengantar dan catat persetujuan untuk sesi ini.');
         }
         const answers = await parseAnswers(attemptContext, req.body?.answers);
+        const name = req.body?.respondent_name;
+        const legacyRetry = (name === undefined || name === '')
+          && !attemptContext.version.identity_gender_enabled && !attemptContext.version.identity_age_enabled;
         const hash = payloadHash({
           consent_id: attemptConsent.id,
           respondent_email: respondentEmail,
+          ...(legacyRetry ? {} : { respondent_name: respondentNameInput(name), ...optionalRespondentIdentity(attemptContext.version, req.body) }),
           answers: answers.map((answer) => ({
             code: answer.question.code,
             option_id: answer.option?.id ?? null,
@@ -1077,6 +1091,7 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
         }
         return { receipt: await receiptFor(existingAttempt.response_id), created: false };
       }
+      const respondentName = respondentNameInput(req.body?.respondent_name);
       const consentId = typeof req.body?.consent_id === 'string' ? req.body.consent_id.trim() : '';
       if (!consentId) fail(403, 'consent_required', 'Persetujuan belum tercatat. Buka pengantar dan setujui pemberitahuan.');
       const session = respondentSession(req);
@@ -1085,15 +1100,18 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
       if (!consent) fail(409, 'consent_context_mismatch', 'Buka kembali pengantar dan catat persetujuan untuk sesi ini.');
       const initialWindow = submissionWindow(context, consent, context.version);
       if (!initialWindow.open) failSubmissionClosed(context, initialWindow.reason);
-      validateCrossVersionConsent(context, consent);
+      await validateCrossVersionConsent(context, consent);
       const staleIntendedVersion = !intendedVersionMatches(context, req.body?.version_id) && consent.version_id !== context.version.id;
       // Versi lama harus memicu muat ulang sebelum jawaban lama divalidasi terhadap instrumen baru;
       // kalau tidak, pertanyaan wajib yang baru ditambahkan keliru menutupi survey_updated.
       if (staleIntendedVersion) await failSurveyUpdated(context, consent.version_id);
       const answers = await parseAnswers(context, req.body?.answers);
+      const identity = optionalRespondentIdentity(context.version, req.body);
       const hash = payloadHash({
         consent_id: consent.id,
         respondent_email: respondentEmail,
+        respondent_name: respondentName,
+        ...identity,
         answers: answers.map((answer) => ({
           code: answer.question.code,
           option_id: answer.option?.id ?? null,
@@ -1155,10 +1173,13 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
       if (!window.open) failSubmissionClosed(context, window.reason);
       if (staleIntendedVersion) await failSurveyUpdated(context, consent.version_id);
       await run(
-        'INSERT INTO respondents (id, source, external_ref, email, created_at) VALUES (?, ?, NULL, ?, ?)',
+        'INSERT INTO respondents (id, source, external_ref, email, name, gender, age, created_at) VALUES (?, ?, NULL, ?, ?, ?, ?, ?)',
         respondentId,
         context.kind === 'invitation' ? 'invitation' : 'public_link',
         respondentEmail,
+        respondentName,
+        identity.respondent_gender,
+        identity.respondent_age,
         now,
       );
       await run(

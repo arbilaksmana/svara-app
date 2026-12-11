@@ -145,11 +145,10 @@ test('Ekspor CSV dan codebook hanya memuat isi versi yang diminta', async () => 
   assert.ok(v2Header.includes('V2A') && v2Header.includes('V2B'), `header versi 2 kurang: ${v2Header.join(',')}`);
 
   const v1Codebook = await call(`/surveys/${surveyId}/export?format=codebook&version=${firstVersion}`, { cookie: creator });
-  assert.deepEqual(new Set(csvRows(v1Codebook.text).slice(1).map((row) => row[1])).size, 1);
-  assert.ok(csvRows(v1Codebook.text).slice(1).every((row) => row[1] === 'V1A'));
+  assert.deepEqual([...new Set(csvRows(v1Codebook.text).slice(1).map((row) => row[1]))], ['respondent_email', 'respondent_name', 'V1A']);
 
   const v2Codebook = await call(`/surveys/${surveyId}/export?format=codebook&version=${secondVersion}`, { cookie: creator });
-  assert.deepEqual([...new Set(csvRows(v2Codebook.text).slice(1).map((row) => row[1]))].sort(), ['V2A', 'V2B']);
+  assert.deepEqual([...new Set(csvRows(v2Codebook.text).slice(1).map((row) => row[1]))], ['respondent_email', 'respondent_name', 'V2A', 'V2B']);
 
   // Tanpa filter versi, ekspor memakai gabungan semua versi dan tetap membawa kolom versi.
   const latest = await call(`/surveys/${surveyId}/export?recipient=Uji%20KP-03&purpose=Uji%20ekspor`, { cookie: creator });
@@ -190,7 +189,7 @@ test('Ekspor mengelompokkan kolom menurut Bagian tanpa memakai group_code', asyn
 
   const codebook = await call(`/surveys/${surveyId}/export?format=codebook&version=${versionId}`, { cookie: creator });
   const order = [...new Set(csvRows(codebook.text).slice(1).map((row) => row[1]))];
-  assert.deepEqual(order, ['SA', 'SC', 'SB']);
+  assert.deepEqual(order, ['respondent_email', 'respondent_name', 'SA', 'SC', 'SB']);
 });
 
 test('SEC-03: izin ekspor grant tidak melewati allow_individual', async () => {

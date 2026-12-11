@@ -67,6 +67,7 @@ async function submitPublic(idempotencyKey: string, freeText: string): Promise<R
     idempotencyKey,
     body: {
       consent_id: consentId,
+      respondent_name: 'Peserta Uji',
       respondent_email: 'responden-email@example.test',
       answers: [
         { question_code: 'P01', text: '4' },

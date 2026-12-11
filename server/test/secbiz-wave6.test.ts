@@ -227,6 +227,7 @@ test('SEC-16: ringkasan menyembunyikan hitungan kelompok kecil', async () => {
       idempotencyKey: `kanon-${index}-${Date.now()}`,
       body: {
         consent_id: form.consent.consent_id,
+        respondent_name: 'Peserta Uji',
         respondent_email: `responden-kanon-${index}@example.test`,
         answers: [
           { question_code: 'Q1', option_id: q1.option_ids[0] },

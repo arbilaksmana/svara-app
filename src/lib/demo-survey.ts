@@ -117,6 +117,8 @@ export function demoPublicContext(): PublicContextData {
     version: {
       number: 1,
       notice_version: '1.0',
+      identity_gender_enabled: false,
+      identity_age_enabled: false,
     },
     consent_version: 'v_demo_contoh_1',
     questions: DEMO_QUESTIONS,

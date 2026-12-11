@@ -2,14 +2,18 @@
 
 import { useRef, useState } from 'react';
 import { Image as ImageIcon } from 'runeicons-react/icons/Image';
+import { Pencil } from 'runeicons-react/icons/Pencil';
 import { Trash2 } from 'runeicons-react/icons/Trash2';
 import { withIconClass } from '../components/rune-icon';
-import { Input } from '../components/ui/input';
+import { SURVEY_BANNER_CLASS, SurveyImageFigure } from '../components/SurveyImage';
+import { Button } from '../components/ui/button';
+import { managerSurveyImageUrl } from '../lib/api';
 import { CreatorButton } from './creator-ui';
-import { deleteImage, updateImageAlt, uploadImage } from '../lib/store';
+import { deleteImage, uploadImage } from '../lib/store';
 import type { SurveyImage } from '../lib/types';
 
 const AddImageIcon = withIconClass(ImageIcon);
+const ReplaceImageIcon = withIconClass(Pencil);
 const RemoveImageIcon = withIconClass(Trash2);
 const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 const IMAGE_TYPES = new Set(['image/jpeg', 'image/png', 'image/webp', 'image/gif']);
@@ -28,6 +32,7 @@ export function SurveyImageEditor({
   image,
   ownerType,
   ownerKey,
+  label,
   disabled = false,
   locked = false,
   onBeforeUpload,
@@ -37,6 +42,7 @@ export function SurveyImageEditor({
   image: SurveyImage | undefined;
   ownerType: 'question' | 'survey';
   ownerKey: string;
+  label: string;
   disabled?: boolean;
   /** Gambar ini sudah menjadi bagian versi terbit; server tetap menjadi sumber kebenaran penolakan 409. */
   locked?: boolean;
@@ -47,6 +53,7 @@ export function SurveyImageEditor({
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const unavailable = disabled || !ownerKey;
+  const subject = ownerType === 'survey' ? 'banner' : 'gambar';
 
   async function choose(file: File | undefined) {
     if (!file) return;
@@ -93,42 +100,38 @@ export function SurveyImageEditor({
   }
 
   return (
-    <div className="mt-3 rounded-lg border border-n200 bg-n50 p-3" onClick={(event) => event.stopPropagation()}>
+    <div onClick={(event) => event.stopPropagation()}>
       <input
         ref={inputRef}
         type="file"
         accept="image/jpeg,image/png,image/webp,image/gif"
-        className="sr-only"
-        aria-label={image ? 'Ganti gambar' : 'Tambah gambar'}
-        onChange={(event) => void choose(event.target.files?.[0])}
+        hidden
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          event.target.value = '';
+          void choose(file);
+        }}
       />
       {image ? (
-        <div className="flex flex-col gap-3">
-          <label className="flex flex-col gap-1 text-caption text-n600">
-            <span className="font-bold">Teks alternatif <span className="font-normal text-ink-muted">(opsional)</span></span>
-            <Input
-              key={`${image.id}:${image.alt_text ?? ''}`}
-              defaultValue={image.alt_text ?? ''}
-              maxLength={500}
-              placeholder="Kosongkan bila gambar hanya dekoratif"
-              disabled={locked || busy}
-              onBlur={(event) => {
-                const next = event.target.value.trim();
-                if (!locked && next !== (image.alt_text ?? '')) void updateImageAlt(surveyId, image.id, next || null).then(() => onServerChange?.()).catch((error) => setMessage(error instanceof Error ? error.message : 'Teks alternatif gagal disimpan.'));
-              }}
-            />
-          </label>
+        <div className={`relative max-w-full min-w-28 rounded-md bg-n50 ${ownerType === 'survey' ? 'w-full' : 'w-fit'}`}>
+          <SurveyImageFigure image={image} src={managerSurveyImageUrl(surveyId, image.id)} fallbackAlt={label} className={ownerType === 'survey' ? SURVEY_BANNER_CLASS : 'max-h-72 w-auto'} />
+          <div className="absolute end-2 top-2 flex gap-1">
+            <Button type="button" variant="outline" size="icon" className="size-11 bg-n0" aria-label={`Ganti ${subject}`} title={`Ganti ${subject}`} disabled={busy || locked || unavailable} onClick={() => inputRef.current?.click()}>
+              <ReplaceImageIcon aria-hidden="true" className="size-4" />
+            </Button>
+            <Button type="button" variant="outline" size="icon" className="size-11 bg-n0 text-danger" aria-label={`Hapus ${subject}`} title={`Hapus ${subject}`} disabled={busy || locked || unavailable} onClick={() => void remove()}>
+              <RemoveImageIcon aria-hidden="true" className="size-4" />
+            </Button>
+          </div>
         </div>
-      ) : null}
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        <CreatorButton type="button" variant="secondary" className="min-h-10 px-3" loading={busy} disabled={unavailable || locked} onClick={() => inputRef.current?.click()}>
-          <AddImageIcon className="size-4" /> {image ? 'Ganti gambar' : 'Tambah gambar'}
+      ) : (
+        <CreatorButton type="button" variant="secondary" className="min-h-10 px-3" loading={busy} disabled={unavailable} onClick={() => inputRef.current?.click()}>
+          <AddImageIcon aria-hidden="true" className="size-4" /> Tambah {subject}
         </CreatorButton>
-        {image ? <CreatorButton type="button" variant="ghost" className="min-h-10 px-3 text-danger" disabled={busy || locked} onClick={() => void remove()}><RemoveImageIcon className="size-4" /> Hapus gambar</CreatorButton> : null}
-      </div>
-      {unavailable ? <p className="mt-1 text-caption text-ink-muted">Simpan draf sampai kode pertanyaan terbit sebelum menambah gambar.</p> : null}
-      {locked ? <p className="mt-1 text-caption text-ink-muted">Gambar ini sudah menjadi bagian versi yang pernah terbit, jadi tidak dapat dihapus atau diganti.</p> : null}
-      {message ? <p role="status" className="mt-1 text-caption text-ink-muted">{message}</p> : null}
+      )}
+      {unavailable ? <p className="mt-1 text-caption text-ink-muted">Simpan draf untuk mendapatkan kode pertanyaan sebelum menambah gambar.</p> : null}
+      {locked ? <p className="mt-1 text-caption text-ink-muted">Gambar versi terbit tidak dapat diganti atau dihapus.</p> : null}
+      {busy || message ? <p role="status" className="mt-1 text-caption text-ink-muted">{busy ? 'Menyimpan perubahan gambar…' : message}</p> : null}
     </div>
   );
 }
