@@ -264,8 +264,9 @@ test('Auth: input kata sandi di halaman masuk dan daftar memiliki toggle tampil/
   const loginToggles = loginHtml.match(/<button\b[^>]*\baria-label="Tampilkan kata sandi"[^>]*\baria-pressed="false"[^>]*>/g) ?? [];
   assert.equal(loginToggles.length, 1, 'Halaman masuk harus memiliki tepat satu toggle kata sandi');
   assert.match(loginHtml, /<button\b[^>]*>Lupa kata sandi\?<\/button>/, 'Lupa kata sandi menjadi tombol inline di section kiri, bukan tautan ke halaman baru');
-  assert.match(loginHtml, /Baru di Svara\? Buat akun untuk menyusun dan mengelola survei\./, 'login harus menjelaskan jalur pengguna baru');
-  assert.match(loginHtml, /href="\/auth\/register"[^>]*>Buat akun<\/a>/, 'login harus memiliki CTA daftar yang jelas');
+  assert.match(loginHtml, /Belum punya akun\?/, 'login harus menjelaskan jalur pengguna baru');
+  assert.match(loginHtml, /href="\/auth\/register"[^>]*>Daftar<\/a>/, 'login harus memiliki tautan daftar yang jelas');
+  assert.doesNotMatch(loginHtml, /Baru di Svara\?/, 'jalur daftar di login tetap baris teks sederhana, bukan kartu');
   const loginSource = readFileSync(new URL('../../src/screens/Public.tsx', import.meta.url), 'utf8');
   assert.match(loginSource, /Email atau kata sandi tidak cocok|Periksa kembali alamat email dan kata sandi Anda/, 'galat login tetap generik');
   assert.match(loginSource, /atur ulang kata sandi/, 'bantuan gagal login memuat jalur lupa sandi');
