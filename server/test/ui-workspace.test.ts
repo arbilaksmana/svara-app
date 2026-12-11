@@ -843,15 +843,6 @@ test('SUSUN-CHROME-01: chrome workspace sama di Susun, Bagikan, dan Hasil', asyn
     { key: 'share', label: 'Bagikan', html: render(createElement(SharePage, { id: 's_demo1' }), '/creator/surveys/s_demo1/share') },
     { key: 'results', label: 'Hasil', html: render(createElement(ResultsPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/results') },
   ];
-  const sequence = [
-    'data-survey-workspace="title"',
-    'data-survey-workspace="version-chips"',
-    'data-survey-workspace="actions"',
-    'data-survey-workspace="save-indicator"',
-    'data-survey-workspace="publish-button"',
-    'data-survey-workspace="tabs"',
-  ];
-
   for (const page of pages) {
     assert.match(page.html, /Ruang kerja survei/, `${page.label} memakai judul shell workspace yang sama`);
     assert.match(page.html, /data-survey-workspace="chrome"/, `${page.label} merender chrome bersama`);
@@ -861,7 +852,22 @@ test('SUSUN-CHROME-01: chrome workspace sama di Susun, Bagikan, dan Hasil', asyn
     assert.match(page.html, /Tersimpan/, `${page.label} menyimpan ruang indikator autosave`);
     assert.match(page.html, /Pratinjau tampilan responden/, `${page.label} menampilkan aksi pratinjau`);
     assert.match(page.html, /Menu survei/, `${page.label} menampilkan menu survei`);
-    const positions = sequence.map((needle) => page.html.indexOf(needle));
+    // Keputusan QA staging: pill versi pindah ke kanvas editor Susun (kanan, sticky),
+    // jadi chrome Susun tidak lagi memuat slot version-chips; Bagikan/Hasil tetap di kepala.
+    const positions = [
+      'data-survey-workspace="title"',
+      ...(page.key === 'susun' ? [] : ['data-survey-workspace="version-chips"']),
+      'data-survey-workspace="actions"',
+      'data-survey-workspace="save-indicator"',
+      'data-survey-workspace="publish-button"',
+      'data-survey-workspace="tabs"',
+    ].map((needle) => page.html.indexOf(needle));
+    if (page.key === 'susun') {
+      assert.ok(
+        page.html.indexOf('data-survey-workspace="version-chips"') > page.html.indexOf('data-survey-workspace="tabs"'),
+        'pill versi Susun berada di kanvas editor, sesudah chrome',
+      );
+    }
     assert.ok(positions.every((position) => position >= 0), `${page.label} memuat seluruh slot chrome`);
     assert.deepEqual([...positions].sort((a, b) => a - b), positions, `${page.label} memakai urutan slot chrome yang sama`);
     const active = new RegExp(`<span data-survey-workspace="tab"[^>]*><a[^>]*aria-current="page"[^>]*>${page.label}</a>`);
