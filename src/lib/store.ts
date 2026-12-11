@@ -56,6 +56,7 @@ export interface Session {
   serverRole: Role;
   organizationId: string | null;
   inviteOnboardingDismissedAt?: string | null;
+  passwordChangeRequired?: boolean;
 }
 
 export interface SettingsState {
@@ -213,6 +214,7 @@ function mapSession(account: (Account & { email?: string }) | null): Session | n
     serverRole: account.role,
     organizationId: account.organization_id ?? null,
     inviteOnboardingDismissedAt: account.invite_onboarding_dismissed_at ?? null,
+    passwordChangeRequired: account.password_change_required === true,
   };
 }
 
@@ -356,8 +358,12 @@ export async function signIn(email: string, password: string): Promise<Session> 
   const result = await api.login(email, password);
   session = mapSession(result.account);
   if (!session) throw new Error('Akun tidak dikenali.');
-  const data = await api.bootstrap();
-  hydrate(data);
+  // Akun provisioned memang tidak boleh membaca bootstrap sampai sandinya dirotasi. Jangan ubah
+  // login yang sah menjadi kegagalan; dialog forced dari interceptor API memandu langkah berikutnya.
+  if (!session.passwordChangeRequired) {
+    const data = await api.bootstrap();
+    hydrate(data);
+  }
   ready = true;
   error = null;
   emit();
@@ -392,6 +398,13 @@ export async function dismissInviteOnboarding(): Promise<Session> {
   if (!session) throw new Error('Akun tidak dikenali.');
   emit();
   return session;
+}
+
+/** Dipanggil setelah endpoint ganti sandi berhasil; bootstrap berikutnya sudah boleh dibaca. */
+export function markPasswordChangeCompleted(): void {
+  if (!session) return;
+  session = { ...session, passwordChangeRequired: false };
+  emit();
 }
 
 export async function signOut(): Promise<void> {

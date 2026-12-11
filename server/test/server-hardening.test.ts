@@ -215,11 +215,11 @@ test('L-04: akun ditangguhkan lalu diaktifkan kembali lewat /admin/accounts: coo
   const phone = await login('creator.b@svara.local');
   assert.deepEqual([await me(laptop), await me(phone)], [200, 200]);
 
-  const suspended = await call('/admin/accounts/u_creator_b', { method: 'PATCH', cookie: admin, body: { status: 'suspended' } });
+  const suspended = await call('/admin/accounts/u_creator_b', { method: 'PATCH', cookie: admin, body: { status: 'suspended', step_up_password: 'SvaraDemo123!' } });
   assert.equal(suspended.status, 200, suspended.text.slice(0, 200));
   assert.deepEqual([await me(laptop), await me(phone)], [401, 401]);
 
-  const reactivated = await call('/admin/accounts/u_creator_b', { method: 'PATCH', cookie: admin, body: { status: 'active' } });
+  const reactivated = await call('/admin/accounts/u_creator_b', { method: 'PATCH', cookie: admin, body: { status: 'active', step_up_password: 'SvaraDemo123!' } });
   assert.equal(reactivated.status, 200, reactivated.text.slice(0, 200));
   assert.deepEqual([await me(laptop), await me(phone)], [401, 401], 'aktivasi ulang tidak menghidupkan sesi lama');
 

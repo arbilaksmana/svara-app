@@ -319,6 +319,12 @@ export const auth = betterAuth({
         required: false,
         input: false,
       },
+      password_change_required: {
+        type: 'boolean',
+        required: true,
+        defaultValue: false,
+        input: false,
+      },
       consent_version: {
         type: 'string',
         required: false,
@@ -405,6 +411,7 @@ export const auth = betterAuth({
               status: 'active',
               organization_id: null,
               invite_onboarding_dismissed_at: null,
+              password_change_required: false,
             },
           };
         },
@@ -426,6 +433,7 @@ export const auth = betterAuth({
           if (endpointPath(context) !== '/reset-password') return;
           if (!verification.identifier.startsWith('reset-password:')) return;
           if (new Date(verification.expiresAt).getTime() <= Date.now()) return;
+          await run('UPDATE accounts SET password_change_required = false, updated_at = CURRENT_TIMESTAMP WHERE id = ?', verification.value);
           await auditAuthEvent(verification.value, 'Reset sandi', 'berhasil', verification.value, { sessionsRevoked: true });
         },
       },

@@ -71,6 +71,7 @@ const VERSIONS = [
   '044_email_outbox_data_request_outcome.sql',
   '044_product_revisions.sql',
   '045_email_outbox_kind_union.sql',
+  '045_password_change_required.sql',
 ];
 
 test('migrasi membuat 41 tabel aplikasi dan mencatat versi', async () => {
@@ -116,13 +117,14 @@ test('upgrade path 001 → terbaru mempertahankan data dan menambah indeks opera
   const verify = new Client({ connectionString: databaseUrl });
   await verify.connect();
   try {
-    const row = await verify.query<{ email: string; consent_version: string | null; consent_accepted_at: string | null }>(
-      'SELECT email, consent_version, consent_accepted_at FROM accounts WHERE id = $1',
+    const row = await verify.query<{ email: string; consent_version: string | null; consent_accepted_at: string | null; password_change_required: boolean }>(
+      'SELECT email, consent_version, consent_accepted_at, password_change_required FROM accounts WHERE id = $1',
       ['u_upgrade'],
     );
     assert.equal(row.rows[0]?.email, 'upgrade@example.org', 'data lama tetap ada setelah upgrade');
     assert.equal(row.rows[0]?.consent_version, null, 'akun lama tidak memiliki bukti persetujuan versi baru');
     assert.equal(row.rows[0]?.consent_accepted_at, null);
+    assert.equal(row.rows[0]?.password_change_required, false, 'akun lama tidak pernah dipaksa rotasi sandi');
 
     const tenancy = await verify.query<{ organization_id: string | null }>(
       'SELECT organization_id FROM accounts WHERE id = $1',
@@ -619,7 +621,7 @@ test('model terbaru tidak memiliki kolom masa tenggang accept_until', async () =
       "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'survey_versions' AND column_name = 'accept_until'",
     );
     assert.deepEqual(columns.rows, [], 'masa tenggang 24 jam dihapus atas keputusan owner');
-    assert.equal((await appliedVersions()).at(-1), '045_email_outbox_kind_union.sql');
+    assert.equal((await appliedVersions()).at(-1), '045_password_change_required.sql');
   } finally {
     await client.end();
   }
@@ -651,7 +653,7 @@ test('033: satu tautan aktif per survei dan tautan aktif lama menjadi alias supe
     await client.end();
   }
 
-  assert.deepEqual(await migrate(), ['033_single_public_link_per_survey.sql', '034_consent_required_context.sql', '035_invitation_token_ciphertext.sql', '037_email_outbox.sql', '038_survey_rich_text_images.sql', '040_better_auth.sql', '041_auth_email_redaction.sql', '042_retention_file_deletions.sql', '043_invite_onboarding_dismissed.sql', '044_email_outbox_data_request_outcome.sql', '044_product_revisions.sql', '045_email_outbox_kind_union.sql']);
+  assert.deepEqual(await migrate(), ['033_single_public_link_per_survey.sql', '034_consent_required_context.sql', '035_invitation_token_ciphertext.sql', '037_email_outbox.sql', '038_survey_rich_text_images.sql', '040_better_auth.sql', '041_auth_email_redaction.sql', '042_retention_file_deletions.sql', '043_invite_onboarding_dismissed.sql', '044_email_outbox_data_request_outcome.sql', '044_product_revisions.sql', '045_email_outbox_kind_union.sql', '045_password_change_required.sql']);
   assert.equal(await indexExists('ux_public_links_one_active_survey'), true);
   const verify = new Client({ connectionString: databaseUrl });
   await verify.connect();
@@ -693,7 +695,7 @@ test('041: email autentikasi lama berpindah kind dan body terminal bertoken dire
     await client.end();
   }
 
-  assert.deepEqual(await migrate(), ['041_auth_email_redaction.sql', '042_retention_file_deletions.sql', '043_invite_onboarding_dismissed.sql', '044_email_outbox_data_request_outcome.sql', '044_product_revisions.sql', '045_email_outbox_kind_union.sql']);
+  assert.deepEqual(await migrate(), ['041_auth_email_redaction.sql', '042_retention_file_deletions.sql', '043_invite_onboarding_dismissed.sql', '044_email_outbox_data_request_outcome.sql', '044_product_revisions.sql', '045_email_outbox_kind_union.sql', '045_password_change_required.sql']);
   const verify = new Client({ connectionString: databaseUrl });
   await verify.connect();
   try {

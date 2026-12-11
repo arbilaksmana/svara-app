@@ -48,10 +48,11 @@ async function signInAs(role: 'creator' | 'super_admin' | 'org_admin', mock: Tes
   return pathname;
 }
 
-function form(state: Partial<ChangePasswordFormState> = {}, handlers: Partial<ChangePasswordFormHandlers> = {}): string {
+function form(state: Partial<ChangePasswordFormState> = {}, handlers: Partial<ChangePasswordFormHandlers> = {}, forced = false): string {
   return renderToStaticMarkup(
     createElement(ChangePasswordForm, {
       state: { ...INITIAL_CHANGE_PASSWORD_FORM, ...state },
+      forced,
       handlers: {
         onCurrent: () => {}, onNext: () => {}, onConfirm: () => {}, onSubmit: () => {}, onCancel: () => {},
         ...handlers,
@@ -111,6 +112,12 @@ test('saat mengirim, tombol simpan sibuk dan batal tidak bisa ditekan', () => {
   assert.match(submit, /aria-busy="true"/, 'tombol simpan menandai sibuk');
   assert.match(submit, /\sdisabled(?:="")?(?=\s|>)/, 'tombol simpan nonaktif saat mengirim');
   assert.match(html, /<button[^>]*type="button"[^>]*disabled(?:="")?[^>]*>Batal<\/button>/, 'batal nonaktif selama mengirim');
+});
+
+test('mode forced tidak menyediakan jalan batal sebelum sandi baru tersimpan', () => {
+  const html = form({}, {}, true);
+  assert.doesNotMatch(html, />Batal<\/button>/, 'mode forced tidak boleh bisa dibatalkan');
+  assert.match(html, />Simpan kata sandi<\/button>/, 'satu-satunya aksi adalah menyimpan sandi baru');
 });
 
 test('mismatch konfirmasi dan sandi kosong ditolak di klien sebelum kirim', () => {
