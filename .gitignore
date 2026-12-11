@@ -30,3 +30,7 @@ tmp/
 deploy/certs/*
 !deploy/certs/.gitkeep
 deploy/backups/
+api-qab.log
+web-qab.log
+start-qab-api.bat
+start-qab-web.bat

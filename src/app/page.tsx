@@ -9,5 +9,5 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ n
     const { next } = await searchParams;
     redirect(postLoginDestination(account, typeof next === 'string' ? next : null));
   }
-  return <HomePage />;
+  return <HomePage feedbackToken={process.env.FEEDBACK_SURVEY_TOKEN ?? null} />;
 }

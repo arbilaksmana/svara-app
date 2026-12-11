@@ -1246,3 +1246,26 @@ test('RT-RENDER-01: renderer bersama meng-escape teks lama dan mempertahankan HT
   assert.match(hostile, /<strong>aman<\/strong>/);
   assert.doesNotMatch(hostile, /script|onclick|javascript:/);
 });
+
+test('UIX-21: toolbar filter daftar survei tetap tampil saat hasil filter kosong', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [survey('s_arsip', { status: 'archived' })],
+    versions: [],
+  });
+
+  // Filter bawaan "Aktif" menyaring satu-satunya survei (arsip): tabel kosong, tetapi
+  // kontrol filter tidak boleh ikut hilang — tanpanya pengguna tidak bisa berpindah filter.
+  const html = render(createElement(CreatorListPage), '/creator');
+  assert.match(html, /Cari judul…/, 'isian pencarian tetap tampil saat hasil filter kosong');
+  assert.match(html, /aria-label="Filter status"/, 'pemilih status tetap tampil saat hasil filter kosong');
+  assert.match(html, /Semua survei disembunyikan sebagai arsip/, 'pesan kosong menjelaskan cara melihat arsip');
+});
+
+test('UIX-21: toolbar filter daftar survei tetap tampil saat belum ada survei sama sekali', async (t) => {
+  await hydrate(t.mock, { surveys: [], versions: [] });
+
+  const html = render(createElement(CreatorListPage), '/creator');
+  assert.match(html, /Cari judul…/, 'isian pencarian tetap tampil saat daftar kosong');
+  assert.match(html, /aria-label="Filter status"/, 'pemilih status tetap tampil saat daftar kosong');
+  assert.match(html, /Belum memiliki survei/, 'pesan kosong pertama tetap informatif');
+});

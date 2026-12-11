@@ -9,11 +9,9 @@ import { ChartLine } from 'runeicons-react/icons/ChartLine';
 import { Pencil } from 'runeicons-react/icons/Pencil';
 import { Plus } from 'runeicons-react/icons/Plus';
 import { Shell } from '../components/Shell';
-import { EmptyState } from '../components/ui';
 import { StateView, SuccessBanner } from '../components/StateView';
 import { DataTable } from '../components/data-table';
 import { BusyButton } from '../components/BusyButton';
-import { Button as UiButton } from '../components/ui/button';
 import { Badge as UiBadge } from '../components/ui/badge';
 import { Card as UiCard, CardContent as UiCardContent, CardDescription as UiCardDescription, CardHeader as UiCardHeader, CardTitle as UiCardTitle } from '../components/ui/card';
 import { Label as UiLabel } from '../components/ui/label';
@@ -113,13 +111,16 @@ export function CreatorListPage() {
     return s.status === filter;
   });
   const listEmptyMessage =
-    filter === 'aktif' && visible.some((s) => s.status === 'archived') && rows.length === 0
-      ? 'Semua survei disembunyikan sebagai arsip. Pilih filter Arsip untuk melihatnya.'
-      : 'Tidak ada survei yang cocok.';
+    visible.length === 0
+      ? 'Belum memiliki survei. Buat draf pertama untuk mulai menyusun pertanyaan dan skala.'
+      : query.trim()
+        ? 'Tidak ada survei yang cocok dengan pencarian dan filter ini.'
+        : filter === 'aktif' && visible.some((s) => s.status === 'archived')
+          ? 'Semua survei disembunyikan sebagai arsip. Pilih filter Arsip untuk melihatnya.'
+          : 'Tidak ada survei pada status ini. Ubah filter status untuk melihat survei lain.';
   const [deleteTarget, setDeleteTarget] = useState<(typeof visible)[number] | null>(null);
   const [deleting, setDeleting] = useState(false);
   const listFocusRef = useRef<HTMLDivElement | null>(null);
-  const hasSearchMatch = rows.some((s) => query.trim() === '' || s.title.toLowerCase().includes(query.trim().toLowerCase()));
 
   const anyManageable = rows.some((s) => canManageAs(session, s));
   const anyDeletable = rows.some((s) => canManageAs(session, s) && surveyNeverPublished(versionsFor(s.id)));
@@ -278,61 +279,38 @@ export function CreatorListPage() {
             </UiCardContent>
           </UiCard>
 
-          {rows.length === 0 ? (
-            <EmptyState
-              title={
-                visible.length === 0
-                  ? 'Belum memiliki survei'
-                  : filter === 'aktif' && visible.every((s) => s.status === 'archived')
-                    ? 'Semua survei tersembunyi sebagai arsip'
-                    : 'Tidak ada survei pada status ini'
-              }
-            >
-              {visible.length === 0
-                ? 'Buat draf pertama untuk mulai menyusun pertanyaan dan skala.'
-                : filter === 'aktif' && visible.every((s) => s.status === 'archived')
-                  ? 'Pilih filter Arsip untuk melihatnya.'
-                  : 'Ubah filter status untuk melihat survei lain.'}
-            </EmptyState>
-          ) : query.trim() !== '' && !hasSearchMatch ? (
-            <div className="rounded-lg border border-dashed border-border bg-muted/40 p-6">
-              <p className="text-h3 font-bold text-foreground">Hasil pencarian kosong</p>
-              <p className="mt-1 text-body-sm text-muted-foreground">Tidak ada survei yang cocok dengan “{query}”.</p>
-              <UiButton type="button" variant="outline" className="mt-3" onClick={() => setQuery('')}>
-                Hapus kata kunci
-              </UiButton>
-            </div>
-          ) : (
-            <TooltipProvider>
-              <DataTable
-                columns={columns}
-                data={rows}
-                caption="Daftar survei yang dapat Anda kelola atau baca"
-                emptyMessage={listEmptyMessage}
-                title="Survei"
-                compact
-                filter={query}
-                onFilterChange={setQuery}
-                filterPlaceholder="Cari judul…"
-                filterText={(s) => s.title}
-                toolbarExtra={(
-                  <Select value={filter} onValueChange={(value) => setFilter(value as typeof filter)}>
-                    <SelectTrigger aria-label="Filter status" className="h-11 w-40">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="aktif">Aktif</SelectItem>
-                      <SelectItem value="draft">Draf</SelectItem>
-                      <SelectItem value="published">Terbit</SelectItem>
-                      <SelectItem value="closed">Ditutup</SelectItem>
-                      <SelectItem value="archived">Arsip</SelectItem>
-                      <SelectItem value="semua">Semua</SelectItem>
-                    </SelectContent>
-                  </Select>
-                )}
-              />
-            </TooltipProvider>
-          )}
+          {/* Bilah kontrol (pencarian, filter status, kolom) hidup di dalam DataTable dan harus selalu
+              ter-render — termasuk saat filter menghasilkan nol baris — agar pengguna tidak terjebak
+              di layar kosong tanpa cara mengembalikan filternya. */}
+          <TooltipProvider>
+            <DataTable
+              columns={columns}
+              data={rows}
+              caption="Daftar survei yang dapat Anda kelola atau baca"
+              emptyMessage={listEmptyMessage}
+              title="Survei"
+              compact
+              filter={query}
+              onFilterChange={setQuery}
+              filterPlaceholder="Cari judul…"
+              filterText={(s) => s.title}
+              toolbarExtra={(
+                <Select value={filter} onValueChange={(value) => setFilter(value as typeof filter)}>
+                  <SelectTrigger aria-label="Filter status" className="h-11 w-40">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="aktif">Aktif</SelectItem>
+                    <SelectItem value="draft">Draf</SelectItem>
+                    <SelectItem value="published">Terbit</SelectItem>
+                    <SelectItem value="closed">Ditutup</SelectItem>
+                    <SelectItem value="archived">Arsip</SelectItem>
+                    <SelectItem value="semua">Semua</SelectItem>
+                  </SelectContent>
+                </Select>
+              )}
+            />
+          </TooltipProvider>
           <div ref={listFocusRef} tabIndex={-1} aria-label="Daftar survei" className="outline-none" />
           <CreatorConfirmDialog
             open={deleteTarget !== null}
