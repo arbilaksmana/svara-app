@@ -110,7 +110,7 @@ test('UIX-09: landing konsisten untuk semua pengunjung — tidak ada panel versi
       consent_required: 'tidak',
     }],
     versions: [
-      { id: 'v_kantin_1', survey_id: 's_demo1', number: 1, status: 'published', notice_version: 'N-7', published_at: '2026-11-02T00:00:00Z', closed_at: null, question_ids: ['q_k1', 'q_k2', 'q_k3', 'q_k4'] },
+      { id: 'v_kantin_1', survey_id: 's_demo1', number: 1, status: 'published', notice_version: 'N-7', published_at: '2026-11-02T00:00:00Z', closed_at: null, question_ids: ['q_k1', 'q_k2', 'q_k3', 'q_k4'], identity_gender_enabled: false, identity_age_enabled: false },
     ],
     questions: ['q_k1', 'q_k2', 'q_k3', 'q_k4'].map((id, index) => ({
       id, version_id: 'v_kantin_1', code: `K0${index + 1}`, order: index + 1, type: 'short_text' as const, required: false, section: 'Umum',
@@ -135,7 +135,7 @@ const PUBLIC_CTX: PublicContextData = {
   canSubmit: true,
   guardianRequired: false,
   survey: { title: 'Survei Kebiasaan Membaca', purpose: 'Memahami kebiasaan membaca siswa', object_label: 'Siswa kelas 8', instructions: '' },
-  version: { number: 3, notice_version: 'N-2' },
+  version: { number: 3, notice_version: 'N-2', identity_gender_enabled: false, identity_age_enabled: false },
   consent_version: 'djM',
   questions: [],
   options: [],
@@ -204,7 +204,7 @@ test('NEW-UX-E: pratinjau isian singkat wajib sama dengan formulir responden (la
       object_label: 'Siswa', instructions: '', status: 'draft', created_at: '2026-11-20T00:00:00Z', updated_at: '2026-11-21T00:00:00Z', current_version_id: null,
       consent_required: 'tidak',
     }],
-    versions: [{ id: 'v_baca_draf', survey_id: 's_baca', number: 1, status: 'draft', notice_version: 'N-2', published_at: null, closed_at: null, question_ids: questions.map((q) => q.id) }],
+    versions: [{ id: 'v_baca_draf', survey_id: 's_baca', number: 1, status: 'draft', notice_version: 'N-2', published_at: null, closed_at: null, question_ids: questions.map((q) => q.id), identity_gender_enabled: false, identity_age_enabled: false }],
     questions: questions.map((q) => ({
       ...q, version_id: 'v_baca_draf', type: 'short_text' as const, section: 'Kebiasaan', hint: null, group_code: null, dimension_code: null, option_ids: [],
     })),
@@ -261,8 +261,7 @@ test('Pilihan tunggal memakai opsi radio, dan teks lama tetap dianggap belum dij
   const legacyAnswer = { optionId: null, text: 'teks dari formulir lama' };
   sessionStorage.setItem(`svara.draft.${token}.3`, JSON.stringify({ Q02: legacyAnswer }));
   storage.markFlowEntry(token);
-  // Email responden kini wajib; isi dulu agar petunjuk tinjauan menguji pertanyaan yang belum dijawab.
-  storage.writeRespondentEmail(token, 'pilihan@example.test');
+  storage.writeRespondentIdentity(token, { name: 'Peserta Uji', email: 'pilihan@example.test', gender: '', age: '' });
 
   const form = renderPage(respondent.FormPage, 'form');
   assert.equal(count(form, /<input[^>]*type="radio"/g), 2);
@@ -562,7 +561,7 @@ test('UPD-CLIENT-01: survey_updated memuat konteks terbaru, menandai formulir, d
     SK1: { optionId: 'opt_sering', text: '', questionType: 'single_choice', optionLabel: 'Sering', optionValue: 1 },
     SR1: { optionId: null, text: 'Jawaban yang masih valid', questionType: 'short_text' },
   }));
-  const latest: PublicContextData = { ...PUBLIC_CTX, version: { number: 4, notice_version: 'N-2' }, consent_version: 'djQ' };
+  const latest: PublicContextData = { ...PUBLIC_CTX, version: { ...PUBLIC_CTX.version, number: 4 }, consent_version: 'djQ' };
   t.mock.method(globalThis, 'fetch', async () => Response.json({ data: latest }));
   const target = await respondent.prepareUpdatedSurveyRedirect(token, new ApiError(409, { code: 'survey_updated', error: 'Survei baru saja diperbarui.' }));
   assert.equal(target, 'form');
@@ -729,7 +728,7 @@ test('UPD-CLIENT-03: survey_updated dari tinjau langsung ke formulir, jawaban te
   ];
   const latest: PublicContextData = {
     ...PUBLIC_CTX,
-    version: { number: 2, notice_version: 'N-2' },
+    version: { ...PUBLIC_CTX.version, number: 2 },
     consent_version: 'djJ',
     questions: [q1, q2, q3],
     options,

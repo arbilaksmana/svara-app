@@ -110,6 +110,7 @@ async function submitOne(token: string, email: string, key: string, text = 'Jawa
     body: {
       consent_id: consent.json.data.consent_id,
       respondent_email: email,
+      respondent_name: 'Peserta Uji',
       answers: [{ question_code: 'Q01', text }],
     },
   });

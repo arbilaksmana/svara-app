@@ -458,11 +458,6 @@ export async function uploadImage(surveyId: string, input: api.SurveyImageUpload
   await refreshAfterWrite();
 }
 
-export async function updateImageAlt(surveyId: string, imageId: string, altText: string | null): Promise<void> {
-  await api.updateSurveyImageAlt(surveyId, imageId, altText);
-  await refreshAfterWrite();
-}
-
 export async function deleteImage(surveyId: string, imageId: string): Promise<void> {
   await api.deleteSurveyImage(surveyId, imageId);
   await refreshAfterWrite();

@@ -22,45 +22,47 @@ function answer(questionCode: string, value: number | null, text: string | null 
   };
 }
 
+const legacyIdentity = { respondent_email: null, respondent_name: null, respondent_gender: null, respondent_age: null };
+
 export const responses: Response[] = [
   {
     id: 'r_demo01', version_id: 'v_demo1_1', survey_id: 's_demo1', assignment_id: 'a_demo01',
-    respondent_email: null,
+    ...legacyIdentity,
     respondent_id: 'p_demo01', collection_mode: 'standalone', identity_source: 'local',
     submitted_at: '2026-11-09T05:00:00Z', idempotency_key: 'key-demo01',
     answers: [answer('AD01', 4), answer('TS01', 2), answer('K02', null, 'Perlu panduan singkat.')],
   },
   {
     id: 'r_demo02', version_id: 'v_demo1_1', survey_id: 's_demo1', assignment_id: 'a_demo02',
-    respondent_email: null,
+    ...legacyIdentity,
     respondent_id: 'p_demo02', collection_mode: 'standalone', identity_source: 'local',
     submitted_at: '2026-11-09T05:04:00Z', idempotency_key: 'key-demo02',
     answers: [answer('AD01', 2), answer('TS01', 3), answer('K02', null, null)],
   },
   {
     id: 'r_demo03', version_id: 'v_demo1_1', survey_id: 's_demo1', assignment_id: 'a_demo03',
-    respondent_email: null,
+    ...legacyIdentity,
     respondent_id: 'p_demo03', collection_mode: 'standalone', identity_source: 'local',
     submitted_at: '2026-11-09T05:08:00Z', idempotency_key: 'key-demo03',
     answers: [answer('AD01', 4), answer('TS01', 5), answer('K02', null, 'Koneksi lambat.')],
   },
   {
     id: 'r_demo04', version_id: 'v_demo1_1', survey_id: 's_demo1', assignment_id: 'a_demo04',
-    respondent_email: null,
+    ...legacyIdentity,
     respondent_id: 'p_demo04', collection_mode: 'standalone', identity_source: 'local',
     submitted_at: '2026-11-09T05:12:00Z', idempotency_key: 'key-demo04',
     answers: [answer('AD01', 5), answer('TS01', 1), answer('K02', null, null)],
   },
   {
     id: 'r_demo05', version_id: 'v_demo1_1', survey_id: 's_demo1', assignment_id: 'a_demo05',
-    respondent_email: null,
+    ...legacyIdentity,
     respondent_id: 'p_demo05', collection_mode: 'standalone', identity_source: 'local',
     submitted_at: '2026-11-09T05:16:00Z', idempotency_key: 'key-demo05',
     answers: [answer('AD01', 3), answer('TS01', 4), answer('K02', null, null)],
   },
   {
     id: 'r_perpus01', version_id: 'v_demo2_1', survey_id: 's_demo2', assignment_id: 'a_perpus01',
-    respondent_email: null,
+    ...legacyIdentity,
     respondent_id: 'p_perpus01', collection_mode: 'standalone', identity_source: 'local',
     submitted_at: '2026-11-10T03:10:00Z', idempotency_key: 'key-perpus01',
     answers: [

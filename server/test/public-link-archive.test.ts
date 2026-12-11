@@ -112,6 +112,7 @@ async function consentAndSubmit(token: string, key: string) {
   const consentId = (consent.json.data as { consent_id: string }).consent_id;
   return request(`/public/surveys/${token}/responses`, 'POST', {
     consent_id: consentId,
+    respondent_name: 'Peserta Uji',
     respondent_email: 'responden-arsip@example.test',
     answers: [{ question_code: 'Q1', text: '0' }, { question_code: 'Q2', text: '1' }],
   }, { Cookie: session, 'Idempotency-Key': key });

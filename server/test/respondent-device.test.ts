@@ -64,7 +64,7 @@ const CTX: PublicContextData = {
   canSubmit: true,
   guardianRequired: false,
   survey: { title: 'Survei Kebiasaan Belajar', purpose: 'Uji', object_label: 'Siswa', instructions: '' },
-  version: { number: 1, notice_version: 'N-1' },
+  version: { number: 1, notice_version: 'N-1', identity_gender_enabled: false, identity_age_enabled: false },
   consent_version: 'djE',
   questions: [],
   options: [],

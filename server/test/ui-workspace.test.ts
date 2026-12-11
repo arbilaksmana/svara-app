@@ -453,7 +453,8 @@ test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bu
   assert.match(share, /Ganti tautan/, 'satu tautan umum menawarkan aksi ganti tautan');
   const invitation = row(share, 'Kelas XI');
   assert.doesNotMatch(invitation, ISO_DATE, 'Tabel undangan tidak boleh menampilkan tanggal ISO');
-  assert.match(invitation, /12 November 2026 pukul 09\.15 WIB/);
+  assert.match(invitation, /12 Nov 2026/, 'sel undangan menumpuk tanggal di baris atas');
+  assert.match(invitation, /09\.15 WIB/, 'sel undangan menumpuk jam di baris bawah');
   // Batas waktu diisi tanggal saja; server menyimpannya sebagai akhir hari UTC. Tabel harus
   // menampilkan tanggal pilihan pengguna, bukan geseran WIB ke 1 Januari 2027.
   assert.match(invitation, /31 Desember 2026 \(akhir hari\)/, 'Batas waktu undangan harus tanggal yang dipilih');
@@ -733,7 +734,7 @@ test('SUSUN-TYPE-01: ganti ke isian meminta konfirmasi bila opsi akan terbuang; 
 });
 
 test('SUSUN-PUBLISH-01: pemeriksaan sebelum terbit menolak metadata kosong, item tidak lengkap, dan kode duplikat', () => {
-  const base = { title: 'Judul', purpose: 'Tujuan', object_label: 'Siswa', instructions: '', questions: [{
+  const base = { title: 'Judul', purpose: 'Tujuan', object_label: 'Siswa', instructions: '', identity_gender_enabled: false, identity_age_enabled: false, questions: [{
     key: 'q1', code: 'Q1', type: 'likert' as const, required: true, section: 'Bagian 1', label: 'Label', hint: '', dimension_code: '', direction: null,
     options: [{ key: 'o1', label: 'A', value: 1 }, { key: 'o2', label: 'B', value: 2 }],
   }] };
@@ -749,7 +750,7 @@ test('SUSUN-PUBLISH-01: pemeriksaan sebelum terbit menolak metadata kosong, item
 });
 
 test('GAP-3B: pemeriksaan draf menolak label opsi kembar dan menyebut pertanyaannya', () => {
-  const base = { title: 'Judul', purpose: 'Tujuan', object_label: 'Siswa', instructions: '', questions: [{
+  const base = { title: 'Judul', purpose: 'Tujuan', object_label: 'Siswa', instructions: '', identity_gender_enabled: false, identity_age_enabled: false, questions: [{
     key: 'q1', code: 'Q1', type: 'likert' as const, required: true, section: 'Bagian 1', label: 'Label', hint: '', dimension_code: '', direction: null,
     options: [
       { key: 'o1', label: '  Setuju  ', value: 1 },
@@ -842,15 +843,6 @@ test('SUSUN-CHROME-01: chrome workspace sama di Susun, Bagikan, dan Hasil', asyn
     { key: 'share', label: 'Bagikan', html: render(createElement(SharePage, { id: 's_demo1' }), '/creator/surveys/s_demo1/share') },
     { key: 'results', label: 'Hasil', html: render(createElement(ResultsPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/results') },
   ];
-  const sequence = [
-    'data-survey-workspace="title"',
-    'data-survey-workspace="version-chips"',
-    'data-survey-workspace="actions"',
-    'data-survey-workspace="save-indicator"',
-    'data-survey-workspace="publish-button"',
-    'data-survey-workspace="tabs"',
-  ];
-
   for (const page of pages) {
     assert.match(page.html, /Ruang kerja survei/, `${page.label} memakai judul shell workspace yang sama`);
     assert.match(page.html, /data-survey-workspace="chrome"/, `${page.label} merender chrome bersama`);
@@ -860,7 +852,22 @@ test('SUSUN-CHROME-01: chrome workspace sama di Susun, Bagikan, dan Hasil', asyn
     assert.match(page.html, /Tersimpan/, `${page.label} menyimpan ruang indikator autosave`);
     assert.match(page.html, /Pratinjau tampilan responden/, `${page.label} menampilkan aksi pratinjau`);
     assert.match(page.html, /Menu survei/, `${page.label} menampilkan menu survei`);
-    const positions = sequence.map((needle) => page.html.indexOf(needle));
+    // Keputusan QA staging: pill versi pindah ke kanvas editor Susun (kanan, sticky),
+    // jadi chrome Susun tidak lagi memuat slot version-chips; Bagikan/Hasil tetap di kepala.
+    const positions = [
+      'data-survey-workspace="title"',
+      ...(page.key === 'susun' ? [] : ['data-survey-workspace="version-chips"']),
+      'data-survey-workspace="actions"',
+      'data-survey-workspace="save-indicator"',
+      'data-survey-workspace="publish-button"',
+      'data-survey-workspace="tabs"',
+    ].map((needle) => page.html.indexOf(needle));
+    if (page.key === 'susun') {
+      assert.ok(
+        page.html.indexOf('data-survey-workspace="version-chips"') > page.html.indexOf('data-survey-workspace="tabs"'),
+        'pill versi Susun berada di kanvas editor, sesudah chrome',
+      );
+    }
     assert.ok(positions.every((position) => position >= 0), `${page.label} memuat seluruh slot chrome`);
     assert.deepEqual([...positions].sort((a, b) => a - b), positions, `${page.label} memakai urutan slot chrome yang sama`);
     const active = new RegExp(`<span data-survey-workspace="tab"[^>]*><a[^>]*aria-current="page"[^>]*>${page.label}</a>`);
@@ -954,6 +961,8 @@ test('SUSUN-SEC-01: nama bagian kembar ditolak agar dua bagian tidak tergabung d
 
 test('SUSUN-EXPORT-01: payload UI Susun tidak lagi mengisi group_code', () => {
   const payload = susunPayloadFor({
+    identity_gender_enabled: false,
+    identity_age_enabled: false,
     title: 'Survei uji',
     purpose: 'Menguji payload',
     object_label: 'Layanan',
@@ -1182,12 +1191,14 @@ test('AUDIT-M3-02: pratinjau memuat pengantar responden dan keterangan bukti waj
   });
   const html = render(createElement(PreviewCanvas, {
     surveyId: 's_prev_m3',
-    draft: { title: 'Survei s_prev_m3', purpose: 'Menilai layanan.', object_label: 'Siswa', instructions: '', questions: [] },
+    draft: { title: 'Survei s_prev_m3', purpose: 'Menilai layanan.', object_label: 'Siswa', instructions: '', identity_gender_enabled: true, identity_age_enabled: false, questions: [] },
   }), '/creator/surveys/s_prev_m3/susun');
   assert.match(html, /Pratinjau pengantar responden/, 'langkah pengantar menjadi langkah awal pratinjau');
   assert.match(html, /Jenis akses/);
   assert.match(html, /Tautan umum/);
   assert.match(html, /Penggunaan data Anda/, 'bagian pemberitahuan tampil');
+  assert.match(html, /jenis kelamin \(opsional\)/);
+  assert.doesNotMatch(html, /usia \(opsional\)/);
   assert.match(html, /Pemberitahuan versi 2\.1/, 'versi notice yang berlaku tampil');
   assert.match(html, /SMK Pratinjau/, 'penyelenggara tampil');
   assert.match(html, /Wajib diunggah/, 'keterangan bukti pendukung tampil untuk survei wajib_upload');
@@ -1200,9 +1211,13 @@ test('AUDIT-M3-02: pratinjau memuat pengantar responden dan keterangan bukti waj
 
   const formHtml = render(createElement(PreviewCanvas, {
     surveyId: 's_prev_m3', initialStep: 'form',
-    draft: { title: 'Survei s_prev_m3', purpose: 'Menilai layanan.', object_label: 'Siswa', instructions: 'Isi dengan jujur.', questions: [] },
+    draft: { title: 'Survei s_prev_m3', purpose: 'Menilai layanan.', object_label: 'Siswa', instructions: 'Isi dengan jujur.', identity_gender_enabled: false, identity_age_enabled: true, questions: [] },
   }), '/creator/surveys/s_prev_m3/susun');
   assert.match(formHtml, /Isi dengan jujur/, 'langkah Formulir tetap menampilkan isi survei');
+  assert.match(formHtml, /Nama responden/);
+  assert.match(formHtml, /Email responden/);
+  assert.match(formHtml, /Usia \(opsional\)/);
+  assert.doesNotMatch(formHtml, /Jenis kelamin \(opsional\)/);
   assert.doesNotMatch(formHtml, /Pemberitahuan versi 2\.1/, 'notice tidak dirender ulang di langkah Formulir');
 });
 

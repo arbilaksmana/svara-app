@@ -108,7 +108,7 @@ async function runJourney(step: string): Promise<void> {
         } as never);
       }
       if (stepName === 'form') return call('GET', `/public/surveys/${token}/form?consent_id=${encodeURIComponent(consentId)}`);
-      return call('POST', `/public/surveys/${token}/responses`, { consent_id: consentId, respondent_email: 'perf05@example.test', answers }, `perf05-${step}`);
+      return call('POST', `/public/surveys/${token}/responses`, { consent_id: consentId, respondent_name: 'Peserta Uji', respondent_email: 'perf05@example.test', answers }, `perf05-${step}`);
     });
     assert.equal(recorded.result.status, stepName === 'intro' || stepName === 'form' ? 200 : 201, `${step} ${stepName}: ${JSON.stringify(recorded.result.json)}`);
     journeyQueries += recorded.queries.length;

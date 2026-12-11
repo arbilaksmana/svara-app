@@ -154,6 +154,8 @@ try {
         key: `ac16-demo-${index + 1}-abcdef`,
         body: {
           consent_id: consent.consent_id,
+          respondent_name: `Responden demo ${index + 1}`,
+          respondent_email: `responden-${index + 1}@example.test`,
           answers: [
             { question_code: 'AD01', option_id: optionId('AD01', pattern.AD01) },
             { question_code: 'TS01', option_id: optionId('TS01', pattern.TS01) },

@@ -158,6 +158,8 @@ try {
         key: `ac13-${index}-${String(performance.now())}`,
         body: {
           consent_id: consentId,
+          respondent_name: `Responden uji ${index + 1}`,
+          respondent_email: `responden-${index + 1}@example.test`,
           version_id: published.version.id,
           answers: questions.map((question) => ({
             question_code: question.code,

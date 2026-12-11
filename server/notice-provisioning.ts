@@ -118,22 +118,22 @@ export async function provisionNoticesForNewOrganization(
 
 /** Versi notice platform awal; sama dengan default organizations.notice_version (005). */
 const PLATFORM_TEMPLATE_VERSION = '1.0';
-const TEMPLATE_MARK = '[Templat awal: wajib ditinjau pengelola platform; bukan teks hukum final]';
 
 /**
- * Teks notice platform awal. Sengaja generik dan bertanda templat: kategori responden (dewasa, anak, wali)
- * ditetapkan per organisasi, jadi templat tidak memuat ketentuan persetujuan wali atau data anak.
+ * Teks notice platform. Konten final: migrasi 048 menggantikan teks templat awal pada instalasi yang
+ * sudah berjalan, ketentuan yang sama dipakai di sini agar instalasi baru tidak pernah melihat templat.
+ * Persis sama dengan nilai pada migrasi 048 — bila mengubah salah satu, ubah keduanya.
  */
 const PLATFORM_TEMPLATE_NOTICE = {
-  purpose: 'Tujuan pengumpulan data dinyatakan oleh pembuat survei pada setiap instrumen.',
-  data_categories: 'Jawaban survei, kode acak peserta, waktu pengiriman, dan catatan persetujuan.',
-  module15_usage: 'Ringkasan dan data yang diizinkan dapat diteruskan ke konsumen analitik melalui API terbatas.',
-  retention_text: 'Masa retensi belum ditetapkan pengelola.',
-  recipients: 'Pembuat survei dan petugas berizin pada survei ini.',
-  contact: 'Kanal kontak pengelola belum ditetapkan.',
-  rights: 'Akses, koreksi, penarikan persetujuan, dan penghapusan melalui kanal resmi pengelola.',
-  child_data_text: 'Ketentuan khusus kategori responden belum ditetapkan pengelola.',
-  cross_border_text: 'Ketentuan transfer lintas negara belum ditetapkan pengelola.',
+  purpose: 'Tanggapan Anda dikumpulkan untuk tujuan yang dijelaskan pembuat survei pada pengantar survei ini. Platform mengolahnya menjadi ringkasan hasil bagi pembuat survei.',
+  data_categories: 'Nama, alamat email, jawaban survei, waktu pengiriman, dan catatan persetujuan Anda. Bila pembuat survei mengaktifkannya, juga jenis kelamin dan usia. Bila survei mewajibkannya, juga bukti pendukung persetujuan yang Anda unggah.',
+  module15_usage: 'Bila pemilik survei menghubungkan sistem lain, ringkasan hasil dan jawaban yang diizinkannya dapat dibaca sistem tersebut melalui API dengan token akses terbatas.',
+  retention_text: 'Tanggapan disimpan selama diperlukan untuk tujuan survei. Bila pengelola menetapkan masa retensi, tanggapan dan berkas bukti persetujuan dihapus otomatis setelah masa itu berakhir.',
+  recipients: 'Pembuat survei dan petugas berizin pada survei ini. Pengelola platform mengakses data hanya untuk operasional, keamanan, dan kewajiban hukum.',
+  contact: 'Ajukan pertanyaan atau permintaan data Anda melalui formulir permintaan data pada halaman kebijakan privasi. Setiap permintaan mendapat kode pelacakan untuk memantau tindak lanjutnya.',
+  rights: 'Anda berhak mengakses, memperbaiki, menarik persetujuan, dan meminta penghapusan data Anda melalui kanal permintaan data. Menarik persetujuan tidak membatalkan pemrosesan yang sudah berlangsung sebelumnya.',
+  child_data_text: 'Bila Anda berusia di bawah 18 tahun, persetujuan diisi oleh orang tua atau wali Anda, atau sesuai pengaturan organisasi yang menerbitkan survei ini.',
+  cross_border_text: 'Data Anda disimpan pada infrastruktur komputasi awan yang dapat berada di luar Indonesia. Data tidak dialihkan kepada pihak lain di luar penerima yang disebutkan di atas.',
 };
 
 export interface PlatformDefaults {
@@ -160,7 +160,6 @@ export async function provisionPlatformDefaults(): Promise<PlatformDefaults | nu
       now,
     );
     if (profileCreated === 0) return null;
-    const text = (value: string) => `${TEMPLATE_MARK} ${value}`;
     const noticeCreated = await run(
       `INSERT INTO platform_notices (id, version, effective_date, purpose, data_categories, module15_usage,
          retention_text, recipients, contact, rights, child_data_text, cross_border_text, created_at)
@@ -169,15 +168,15 @@ export async function provisionPlatformDefaults(): Promise<PlatformDefaults | nu
       `pn_${PLATFORM_TEMPLATE_VERSION.replace('.', '_')}`,
       PLATFORM_TEMPLATE_VERSION,
       now.slice(0, 10),
-      text(PLATFORM_TEMPLATE_NOTICE.purpose),
-      text(PLATFORM_TEMPLATE_NOTICE.data_categories),
-      text(PLATFORM_TEMPLATE_NOTICE.module15_usage),
-      text(PLATFORM_TEMPLATE_NOTICE.retention_text),
-      text(PLATFORM_TEMPLATE_NOTICE.recipients),
-      text(PLATFORM_TEMPLATE_NOTICE.contact),
-      text(PLATFORM_TEMPLATE_NOTICE.rights),
-      text(PLATFORM_TEMPLATE_NOTICE.child_data_text),
-      text(PLATFORM_TEMPLATE_NOTICE.cross_border_text),
+      PLATFORM_TEMPLATE_NOTICE.purpose,
+      PLATFORM_TEMPLATE_NOTICE.data_categories,
+      PLATFORM_TEMPLATE_NOTICE.module15_usage,
+      PLATFORM_TEMPLATE_NOTICE.retention_text,
+      PLATFORM_TEMPLATE_NOTICE.recipients,
+      PLATFORM_TEMPLATE_NOTICE.contact,
+      PLATFORM_TEMPLATE_NOTICE.rights,
+      PLATFORM_TEMPLATE_NOTICE.child_data_text,
+      PLATFORM_TEMPLATE_NOTICE.cross_border_text,
       now,
     );
     return { notice_version: PLATFORM_TEMPLATE_VERSION, notice_created: noticeCreated > 0 };

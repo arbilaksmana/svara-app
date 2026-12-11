@@ -296,7 +296,7 @@ test('Landing contoh formulir: token link-umum-demo berjalan client-side tanpa p
   const form = await publicForm(DEMO_SURVEY_TOKEN, consent.consent_id, 'form');
   assert.equal(form.consent.consent_id, consent.consent_id);
 
-  const receipt = await submitResponse(DEMO_SURVEY_TOKEN, 'idem_demo_1', consent.consent_id, []);
+  const receipt = await submitResponse(DEMO_SURVEY_TOKEN, 'idem_demo_1', consent.consent_id, [], { respondent_name: 'Peserta Uji', respondent_email: 'uji@example.test' });
   assert.equal(receipt.status, 'recorded');
 
   const fetchedReceipt = await getReceipt(DEMO_SURVEY_TOKEN, receipt.response_id, 'idem_demo_1');

@@ -84,6 +84,8 @@ export interface VersionRow {
   notice_version: string;
   published_at: string | null;
   closed_at: string | null;
+  identity_gender_enabled: boolean;
+  identity_age_enabled: boolean;
   /** Batas akhir masa tenggang kiriman untuk versi closed; NULL berarti tidak ada masa tenggang. */
 }
 

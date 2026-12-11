@@ -285,7 +285,7 @@ test('diff survey_updated menandai kode pertanyaan saat gambar/format tampilan b
 });
 
 
-test('editor gambar Susun tidak merender gambar kedua di samping kanvas', async () => {
+test('editor gambar Susun menampilkan satu gambar dengan alt otomatis dan aksi ikon yang bernama', async () => {
   const { createElement } = await import('react');
   const { renderToStaticMarkup } = await import('react-dom/server');
   const { SurveyImageEditor } = await import('../../src/screens/survey-image-editor.tsx');
@@ -294,10 +294,13 @@ test('editor gambar Susun tidak merender gambar kedua di samping kanvas', async 
     mime_type: 'image/png' as const, size_bytes: 10, width: 320, height: 180, alt_text: null, sha256: 'x',
   };
   const html = renderToStaticMarkup(createElement(SurveyImageEditor, {
-    surveyId: 's_ui', image, ownerType: 'question', ownerKey: 'Q01', onBeforeUpload: async () => true,
+    surveyId: 's_ui', image, ownerType: 'question', ownerKey: 'Q01', label: 'Apa tanggapan Anda?', onBeforeUpload: async () => true,
   }));
-  assert.equal((html.match(/<img\b/g) ?? []).length, 0, 'gambar sudah dirender sekali oleh kanvas');
-  assert.match(html, /Teks alternatif/);
+  assert.equal((html.match(/<img\b/g) ?? []).length, 1);
+  assert.match(html, /alt="Apa tanggapan Anda\?"/);
+  assert.match(html, /aria-label="Ganti gambar"/);
+  assert.match(html, /aria-label="Hapus gambar"/);
+  assert.doesNotMatch(html, /Teks alternatif/);
 });
 
 test('gambar instrumen tidak meregang di wadah flex sehingga kanvas Susun dan responden sama ukurannya', async () => {

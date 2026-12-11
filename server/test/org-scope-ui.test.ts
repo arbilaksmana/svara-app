@@ -144,7 +144,7 @@ test('ORS-01: org_admin membaca jawaban individual dan ekspor pada survei organi
   const html = render(createElement(ResultsPage, { id: IN_ORG_X.id }));
   assert.match(html, /Muat jawaban individual/);
   assert.doesNotMatch(html, /Izin baca individual diperlukan/);
-  assert.match(html, /Ekspor diizinkan/);
+  assert.doesNotMatch(html, /Ekspor diizinkan/, 'Izin ekspor cukup tercermin dari tombol aktif, tanpa banner');
 });
 
 test('ORS-01: creator memegang survei sendiri tetapi tidak mendapat hak kelola survei organisasi lain', async (t) => {

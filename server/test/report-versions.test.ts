@@ -138,7 +138,7 @@ test('Ringkasan per versi tidak memuat kiriman atau pertanyaan versi lain', asyn
       method: 'POST',
       cookie: consent.headers.get('set-cookie')?.split(';')[0],
       headers: { 'Idempotency-Key': key },
-      body: { consent_id: consentId, respondent_email: 'responden-laporan@example.test', answers: Object.entries(answers).map(([code, value]) => ({ question_code: code, text: String(value) })) },
+      body: { consent_id: consentId, respondent_name: 'Peserta Uji', respondent_email: 'responden-laporan@example.test', answers: Object.entries(answers).map(([code, value]) => ({ question_code: code, text: String(value) })) },
     });
   };
 

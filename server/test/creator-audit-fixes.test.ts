@@ -535,6 +535,7 @@ test('AUDIT-M2-04: ringkasan tampil tanpa ambang untuk pemilik dan pemegang gran
   const kp02 = form.questions.find((question) => question.code === 'KP02')!;
   const submit = await request(`/public/surveys/${token}/responses`, 'POST', {
     consent_id: form.consent.consent_id,
+    respondent_name: 'Peserta Uji',
     respondent_email: 'responden-audit@example.test',
     answers: [
       { question_code: 'KP01', option_id: kp01.option_ids[0] },

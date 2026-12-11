@@ -5,6 +5,10 @@ import type { Server } from 'node:http';
 import { after, before, test } from 'node:test';
 import { Client } from 'pg';
 import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
+import * as serverIdentity from '../respondent-identity.ts';
+import * as clientIdentity from '../../src/lib/respondent-identity.ts';
+import type { IndividualResponse, PublicContextData, SurveyDetail } from '../../src/lib/api.ts';
+import { payloadHash } from '../http.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
@@ -59,7 +63,7 @@ function cookieFrom(result: Result): string {
   return raw.split(';')[0]!;
 }
 
-async function createPublishedSurvey(title: string): Promise<{ surveyId: string; token: string; versionId: string }> {
+async function createPublishedSurvey(title: string, identityEnabled = false) {
   const created = await req('/surveys', { cookie, body: { title, owner_scope: 'individual' } });
   assert.equal(created.status, 201, created.text);
   const survey = data<any>(created).survey;
@@ -68,6 +72,8 @@ async function createPublishedSurvey(title: string): Promise<{ surveyId: string;
     purpose: 'Menguji email responden',
     object_label: 'Responden',
     instructions: 'Isi dengan jujur.',
+    identity_gender_enabled: identityEnabled,
+    identity_age_enabled: identityEnabled,
     questions: [{
       code: 'Q01',
       type: 'short_text',
@@ -90,6 +96,7 @@ async function createPublishedSurvey(title: string): Promise<{ surveyId: string;
     surveyId: survey.id,
     token: published.json.data.publicLink.token,
     versionId: published.json.data.version.id,
+    payload,
   };
 }
 
@@ -113,6 +120,9 @@ async function submitResponse(input: {
   cookie: string;
   idempotencyKey: string;
   email?: string;
+  name?: string | null;
+  gender?: unknown;
+  age?: unknown;
   answerText?: string;
 }): Promise<Result> {
   return req(`/public/surveys/${input.token}/responses`, {
@@ -122,6 +132,9 @@ async function submitResponse(input: {
       consent_id: input.consentId,
       answers: [{ question_code: 'Q01', text: input.answerText ?? 'Jawaban uji.' }],
       ...(input.email === undefined ? {} : { respondent_email: input.email }),
+      respondent_name: input.name === null ? undefined : input.name ?? 'Peserta Uji',
+      respondent_gender: input.gender,
+      respondent_age: input.age,
     },
   });
 }
@@ -252,6 +265,140 @@ test('jawaban individual dan CSV memuat email responden sedangkan audit tidak', 
   );
   const serialized = JSON.stringify(audits?.rows ?? []);
   assert.equal(serialized.includes('peserta.csv@example.test'), false, 'audit tidak boleh memuat email responden');
+});
+
+test('batas nama, usia, dan opsi jenis kelamin sama di klien dan server', () => {
+  assert.equal(clientIdentity.RESPONDENT_NAME_MAX, serverIdentity.RESPONDENT_NAME_MAX);
+  assert.equal(clientIdentity.RESPONDENT_AGE_MIN, serverIdentity.RESPONDENT_AGE_MIN);
+  assert.equal(clientIdentity.RESPONDENT_AGE_MAX, serverIdentity.RESPONDENT_AGE_MAX);
+  assert.deepEqual(clientIdentity.RESPONDENT_GENDER_LABELS, serverIdentity.RESPONDENT_GENDER_LABELS);
+});
+
+test('identitas mengikuti versi terbit pada submit, jawaban individual, CSV, dan kodebook', async () => {
+  const { surveyId, token, versionId, payload } = await createPublishedSurvey('Uji identitas berversi', true);
+  const createDraft = await req(`/surveys/${surveyId}`, {
+    cookie, method: 'PUT', body: { ...payload, identity_gender_enabled: false, identity_age_enabled: false },
+  });
+  const versions = data<SurveyDetail>(createDraft).versions;
+  assert.equal(versions.length, 2);
+  assert.equal(versions.find((v) => v.id === versionId)?.identity_gender_enabled, true);
+  const draft = versions.find((v) => v.status === 'draft');
+  assert.ok(draft);
+  assert.equal(draft.identity_age_enabled, false);
+  const intro = data<PublicContextData>(await req(`/public/surveys/${token}`));
+  assert.equal(intro.version.identity_age_enabled, true);
+  const first = await consentFor(token, 'identity-active');
+  const form = data<PublicContextData>(await req(`/public/surveys/${token}/form?consent_id=${first.consentId}`, { cookie: first.cookie }));
+  assert.equal(form.version.identity_gender_enabled, true);
+  assert.equal(form.version.identity_age_enabled, true);
+  const input = { token, ...first, email: 'identitas@example.test', idempotencyKey: 'identitas-aktif-1' };
+
+  for (const [fields, code] of [
+    [{ name: null }, 'respondent_name_required'],
+    [{ name: '  ' }, 'respondent_name_required'],
+    [{ name: 'p'.repeat(121) }, 'respondent_name_invalid'],
+    [{ name: 'A\u0000B' }, 'respondent_name_invalid'],
+    [{ gender: 'constructor' }, 'respondent_gender_invalid'],
+    [{ age: 2.5 }, 'respondent_age_invalid'],
+    [{ age: 0 }, 'respondent_age_invalid'],
+    [{ age: 121 }, 'respondent_age_invalid'],
+    [{ age: '22' }, 'respondent_age_invalid'],
+  ] as const) {
+    const rejected = await submitResponse({ ...input, ...fields });
+    assert.equal(rejected.status, 422, rejected.text);
+    assert.equal(rejected.json.code, code);
+  }
+
+  const activeInput = { ...input, name: '  Ani Uji  ', gender: 'perempuan', age: 120 };
+  const active = await submitResponse(activeInput);
+  assert.equal(active.status, 201, active.text);
+  const conflict = await submitResponse({ ...activeInput, age: 1 });
+  assert.equal(conflict.status, 409, conflict.text);
+  assert.equal(conflict.json.code, 'idempotency_conflict');
+
+  const optional = await submitResponse({ token, ...await consentFor(token, 'identity-optional'), email: input.email, idempotencyKey: 'identitas-opsional' });
+  assert.equal(optional.status, 201, optional.text);
+  const published = await req(`/surveys/${surveyId}/publish`, { cookie, method: 'POST' });
+  assert.equal(published.status, 200, published.text);
+  const replay = await submitResponse(activeInput);
+  assert.equal(replay.status, 200, replay.text);
+  assert.equal(replay.json.data.response_id, active.json.data.response_id);
+  const current = data<PublicContextData>(await req(`/public/surveys/${token}`));
+  assert.equal(current.version.identity_gender_enabled, false);
+  assert.equal(current.version.identity_age_enabled, false);
+  const inactive = await submitResponse({
+    token, ...await consentFor(token, 'identity-inactive'), email: input.email, idempotencyKey: 'identitas-nonaktif', gender: 'perempuan', age: 18,
+  });
+  assert.equal(inactive.status, 201, inactive.text);
+
+  const rows = data<IndividualResponse[]>(await req(`/surveys/${surveyId}/responses`, { cookie }));
+  const identityFor = (result: Result) => {
+    const row = rows.find((item) => item.id === result.json.data.response_id);
+    assert.ok(row);
+    return [row.respondent_id, row.respondent_name, row.respondent_gender, row.respondent_age];
+  };
+  const [activeId, ...activeIdentity] = identityFor(active);
+  const [optionalId, ...optionalIdentity] = identityFor(optional);
+  const [inactiveId, ...inactiveIdentity] = identityFor(inactive);
+  assert.deepEqual(activeIdentity, ['Ani Uji', 'perempuan', 120]);
+  assert.deepEqual(optionalIdentity, ['Peserta Uji', null, null]);
+  assert.deepEqual(inactiveIdentity, ['Peserta Uji', null, null]);
+  assert.equal(new Set([activeId, optionalId, inactiveId]).size, 3);
+
+  const exportBase = `/surveys/${surveyId}/export?recipient=QA&purpose=Verifikasi`;
+  const csv = await req(exportBase, { cookie });
+  assert.equal(csv.status, 200, csv.text);
+  assert.match(csv.text, /respondent_email,respondent_name,respondent_gender,respondent_age,/u);
+  assert.match(csv.text, /identitas@example\.test,Ani Uji,perempuan,120,/u);
+  const csvV2 = await req(`${exportBase}&version=${draft.id}`, { cookie });
+  assert.equal(csvV2.status, 200, csvV2.text);
+  assert.match(csvV2.text, /respondent_email,respondent_name,survey_id,/u);
+  const codebook = await req(`${exportBase}&format=codebook`, { cookie });
+  assert.equal(codebook.status, 200, codebook.text);
+  assert.match(codebook.text, /respondent_gender,Jenis kelamin,single_choice,0,Identitas responden,,,,perempuan,Perempuan,[^\r\n]+,1,false/u);
+  const codebookV2 = await req(`${exportBase}&format=codebook&version=${draft.id}`, { cookie });
+  assert.equal(codebookV2.status, 200, codebookV2.text);
+  assert.match(codebookV2.text, /2,respondent_name,Nama,text,1,/u);
+  assert.doesNotMatch(codebookV2.text, /respondent_(?:gender|age)/u);
+
+  const restored = data<SurveyDetail>(await req(`/surveys/${surveyId}/versions/${versionId}/restore`, { cookie, method: 'POST' }));
+  assert.equal(restored.versions.find((v) => v.status === 'draft')?.identity_gender_enabled, true);
+  const duplicate = data<SurveyDetail>(await req(`/surveys/${surveyId}/duplicate`, { cookie, method: 'POST' }));
+  assert.equal(duplicate.versions[0]?.identity_age_enabled, true);
+});
+
+test('persetujuan lama tidak membuka kolom identitas yang baru diaktifkan', async () => {
+  const { surveyId, token, payload } = await createPublishedSurvey('Uji perubahan pemberitahuan identitas');
+  const consent = await consentFor(token, 'identity-before-publish');
+  data(await req(`/surveys/${surveyId}`, { cookie, method: 'PUT', body: { ...payload, identity_age_enabled: true } }));
+  data(await req(`/surveys/${surveyId}/publish`, { cookie, method: 'POST' }));
+  const form = await req(`/public/surveys/${token}/form?consent_id=${consent.consentId}`, { cookie: consent.cookie });
+  assert.equal(form.status, 409, form.text);
+  assert.equal(form.json.code, 'consent_renewal_required');
+  const submit = await submitResponse({ token, ...consent, email: 'renewal@example.test', age: 18, idempotencyKey: 'identity-consent-renewal' });
+  assert.equal(submit.status, 409, submit.text);
+  assert.equal(submit.json.code, 'consent_renewal_required');
+});
+
+test('retry kiriman sebelum migrasi tetap mengembalikan bukti tanpa menulis nama', async () => {
+  const { token } = await createPublishedSurvey('Uji bukti kiriman lama');
+  const consent = await consentFor(token, 'legacy-retry');
+  const input = { token, ...consent, email: 'legacy-retry@example.test', idempotencyKey: 'identity-legacy-retry' };
+  const submitted = await submitResponse(input);
+  assert.equal(submitted.status, 201, submitted.text);
+  const responseId = submitted.json.data.response_id;
+  const hash = payloadHash({
+    consent_id: consent.consentId,
+    respondent_email: input.email,
+    answers: [{ code: 'Q01', option_id: null, text: 'Jawaban uji.', skipped: false }],
+  });
+  await scalar('UPDATE submission_attempts SET payload_hash = $1 WHERE response_id = $2', [hash, responseId]);
+  await scalar('UPDATE respondents SET name = NULL WHERE id = (SELECT respondent_id FROM responses WHERE id = $1)', [responseId]);
+  const retry = await submitResponse({ ...input, name: null });
+  assert.equal(retry.status, 200, retry.text);
+  assert.equal(retry.json.data.response_id, responseId);
+  const legacy = await scalar<{ name: string | null }>('SELECT name FROM respondents WHERE id = (SELECT respondent_id FROM responses WHERE id = $1)', [responseId]);
+  assert.equal(legacy?.name, null);
 });
 
 test('retry idempoten memperlakukan email sebagai bagian payload yang sama', async () => {

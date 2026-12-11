@@ -445,6 +445,7 @@ test('upgrade main → 019: tautan v1 survei yang terbit dua kali menyajikan v2 
 
   const submitted = await request(`/public/surveys/${TOKENS.layananV1}/responses`, 'POST', {
     consent_id: consentId,
+    respondent_name: 'Peserta Uji',
     respondent_email: 'responden-upgrade@example.test',
     answers: [{ question_code: 'Q1', text: '2' }, { question_code: 'Q2', text: 'Ruang tunggu lebih tenang' }],
   }, { Cookie: session, 'Idempotency-Key': 'upgrade-019-layanan-v1' });
@@ -559,8 +560,10 @@ test('B1: 019 tidak gagal karena expires_at tak terurai pada tautan aktif', asyn
       '044_product_revisions.sql',
       '045_password_change_required.sql',
       '046_email_outbox_data_request_outcome.sql',
+      '047_respondent_identity.sql',
+      '048_platform_notice_content.sql',
     ],
-    'migrasi 019-046 tetap berjalan',
+    'migrasi 019 sampai terbaru tetap berjalan',
   );
   assert.deepEqual(await linkState(TUNGGAL, 1), { status: 'active', closed_reason: null }, 'tautan survei tunggal tidak tersentuh');
   // Tanggal tak terurai diperlakukan seperti resolver publik: belum kedaluwarsa, jadi ikut ditutup sebagai superseded.

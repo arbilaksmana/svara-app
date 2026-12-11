@@ -3,7 +3,6 @@
 import { useRef, useState } from 'react';
 import { usePathname, useRouter } from 'next/navigation';
 import type { ColumnDef } from '@tanstack/react-table';
-import { FilePlus as FilePlusRune } from 'runeicons-react/icons/FilePlus';
 import { Trash2 as Trash2Rune } from 'runeicons-react/icons/Trash2';
 import { Copy } from 'runeicons-react/icons/Copy';
 import { ChartLine } from 'runeicons-react/icons/ChartLine';
@@ -49,7 +48,6 @@ const CopyIcon = withIconClass(Copy);
 const ChartLineIcon = withIconClass(ChartLine);
 const PencilIcon = withIconClass(Pencil);
 const PlusIcon = withIconClass(Plus);
-const FilePlus = withIconClass(FilePlusRune);
 const Trash2 = withIconClass(Trash2Rune);
 
 export function inaccessibleSurveySubtitle(survey: unknown): string {
@@ -225,25 +223,14 @@ export function CreatorListPage() {
           )}
           {state === 'closed' && <CreatorBanner tone="warning" title="Ada versi yang ditutup">Survei dengan versi tertutup masih dapat dibaca riwayatnya.</CreatorBanner>}
 
-          <UiCard className="@container/create-survey gap-0 overflow-hidden py-0">
-            <UiCardHeader className="flex items-start gap-3 border-s-4 border-s-primary px-4 py-5 @md/create-survey:items-center @md/create-survey:px-6">
-              <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
-                <FilePlus aria-hidden="true" className="size-5" />
-              </span>
-              <div className="min-w-0 space-y-1.5">
-                <UiCardTitle className="text-lg leading-tight">
-                  <h2>Buat survei baru</h2>
-                </UiCardTitle>
-                <UiCardDescription>
-                  Draf selalu dimulai sebagai versi baru sebelum dapat diterbitkan.
-                </UiCardDescription>
-              </div>
+          <UiCard className="@container/create-survey gap-4">
+            <UiCardHeader>
+              <UiCardTitle><h2>Buat survei baru</h2></UiCardTitle>
+              <UiCardDescription>Draf selalu dimulai sebagai versi baru sebelum dapat diterbitkan.</UiCardDescription>
             </UiCardHeader>
-            <UiCardContent className={`border-t border-border bg-muted/35 px-4 py-4 @md/create-survey:px-6 ${
-              session?.organizationId
-                ? 'grid min-w-0 gap-x-4 gap-y-2 @md/create-survey:grid-cols-[minmax(0,1fr)_auto] @md/create-survey:items-center @3xl/create-survey:grid-cols-[minmax(12rem,17rem)_minmax(0,1fr)_auto]'
-                : 'flex justify-end'
-            }`}>
+            <UiCardContent className={session?.organizationId
+              ? 'grid min-w-0 gap-x-4 gap-y-2 @md/create-survey:grid-cols-[minmax(0,1fr)_auto] @md/create-survey:items-center @3xl/create-survey:grid-cols-[minmax(12rem,17rem)_minmax(0,1fr)_auto]'
+              : 'flex justify-end'}>
               {session?.organizationId && (
                 <>
                   <UiLabel htmlFor="new-survey-scope" className="@md/create-survey:col-start-1 @md/create-survey:row-start-1">
@@ -264,7 +251,7 @@ export function CreatorListPage() {
                   </Select>
                   <p
                     id="new-survey-scope-hint"
-                    className="max-w-[46ch] text-sm leading-snug text-muted-foreground @md/create-survey:col-span-2 @md/create-survey:row-start-3 @3xl/create-survey:col-span-1 @3xl/create-survey:col-start-2 @3xl/create-survey:row-start-2 @3xl/create-survey:border-s @3xl/create-survey:border-border @3xl/create-survey:ps-4"
+                    className="max-w-[46ch] text-sm leading-snug text-muted-foreground @md/create-survey:col-span-2 @md/create-survey:row-start-3 @3xl/create-survey:col-span-1 @3xl/create-survey:col-start-2 @3xl/create-survey:row-start-2"
                   >
                     {scopeHint}
                   </p>

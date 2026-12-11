@@ -161,7 +161,7 @@ const RECEIPT_CTX: PublicContextData = {
   survey: {
     title: 'Survei Organisasi', purpose: 'Uji', object_label: 'Siswa', instructions: '', organization_id: 'org_smk',
   },
-  version: { number: 1, notice_version: '1.2' },
+  version: { number: 1, notice_version: '1.2', identity_gender_enabled: false, identity_age_enabled: false },
   consent_version: 'djE',
   questions: [],
   options: [],

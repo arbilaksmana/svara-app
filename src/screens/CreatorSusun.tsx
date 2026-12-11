@@ -22,8 +22,9 @@ import { MoreHorizontalLocal } from '../components/icons-local';
 import { QuestionChoiceOptions, groupQuestionsBySection, sectionDisplayName } from '../components/survey-render';
 import { RichTextEditor } from '../components/RichTextEditor';
 import { SurveyImageFigure } from '../components/SurveyImage';
+import { RespondentIdentity } from '../components/RespondentIdentity';
 import { SurveyImageEditor } from './survey-image-editor';
-import { editorVersionFor, findSurvey, surveyImages, versionsFor } from '../lib/fixtures/surveys';
+import { editorVersionFor, findSurvey, publishedVersionFor, surveyImages, versionsFor } from '../lib/fixtures/surveys';
 import { ApiError, managerSurveyImageUrl } from '../lib/api';
 import { canManageAs, saveDraftWithDetail, useStore } from '../lib/store';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../lib/editor-sync';
@@ -35,8 +36,10 @@ import {
   QUESTION_TYPE_CONFIG,
   SurveyWorkspaceChrome,
   TYPE_OPTIONS,
+  VersionChipPills,
   loadDraft,
   payloadFor,
+  versionChipsFor,
   type EditDraft,
   type EditOption,
   type EditQuestion,
@@ -654,6 +657,7 @@ export function SusunPage({ id }: { id: string }) {
   const sections = groupQuestionsBySection(draft.questions);
   const sectionKeys = sections.map((section) => section.key);
   const editorVersion = editorVersionFor(id);
+  const versionChips = versionChipsFor(publishedVersionFor(id), editorVersion);
   const versionImages = surveyImages.filter((image) => image.version_id === editorVersion?.id);
   const imageFor = (ownerType: 'question' | 'section' | 'survey', ownerKey: string | undefined) => ownerKey ? versionImages.find((image) => image.owner_type === ownerType && image.owner_key === ownerKey) : undefined;
   const publishedByVersion = new Map(versionsFor(id).map((version) => [version.id, version.published_at !== null]));
@@ -855,29 +859,66 @@ export function SusunPage({ id }: { id: string }) {
         </div>
       )}
 
-      <main className="mx-auto mt-5 flex w-full max-w-[720px] flex-col gap-5 pb-6">
-        <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
-          {(() => {
-            const banner = imageFor('survey', 'banner');
-            return banner ? <SurveyImageFigure image={banner} src={managerSurveyImageUrl(id, banner.id)} className="mb-4 h-40 w-full rounded-xl object-cover object-center sm:h-56" /> : null;
-          })()}
+      <main className="mx-auto mt-5 flex w-full max-w-[720px] flex-col gap-5 pb-6" onClick={(event) => {
+        // Klik di luar kartu pertanyaan menutup panel pengaturan yang terbuka; klik di dalam kartu
+        // (termasuk kontrolnya) tidak mengubah seleksi karena artikel menangani sendiri.
+        if (!(event.target as Element).closest('article[data-question-key]')) setSelectedKey(null);
+      }}>
+        {versionChips.length > 0 && (
+          <div className="pointer-events-none sticky top-28 z-10 flex justify-end">
+            <VersionChipPills chips={versionChips} className="pointer-events-auto rounded-full bg-n0/90 p-1 shadow-raised backdrop-blur" />
+          </div>
+        )}
+        <section className="relative rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
+          {!imageFor('survey', 'banner') && (
+            <div className="absolute end-4 top-4 sm:end-5 sm:top-5">
+              <SurveyImageEditor
+                surveyId={id}
+                image={undefined}
+                ownerType="survey"
+                ownerKey="banner"
+                label="Banner survei"
+                onBeforeUpload={persist}
+                onServerChange={syncServerUpdatedAt}
+                compactTrigger
+              />
+            </div>
+          )}
+          {imageFor('survey', 'banner') && (
+            <div className="mb-4">
+              <SurveyImageEditor
+                surveyId={id}
+                image={imageFor('survey', 'banner')}
+                ownerType="survey"
+                ownerKey="banner"
+                label="Banner survei"
+                locked={imageLocked(imageFor('survey', 'banner'))}
+                onBeforeUpload={persist}
+                onServerChange={syncServerUpdatedAt}
+              />
+            </div>
+          )}
           <InlineInput value={draft.title} maxLength={SURVEY_FIELD_LIMIT.title} ariaLabel="Judul survei" placeholder="Judul survei" multiline onChange={(value) => mutate((current) => ({ ...current, title: value }))} className="text-h1 font-bold text-ink md:text-h1" />
           <div className="mt-3"><RichTextEditor value={draft.purpose} ariaLabel="Tujuan survei" placeholder="Tujuan survei" onChange={(value) => mutate((current) => ({ ...current, purpose: value }))} textClassName="text-body text-ink md:text-body" /></div>
           <div className="mt-3"><RichTextEditor value={draft.instructions} ariaLabel="Petunjuk pengisian" placeholder="Petunjuk pengisian" onChange={(value) => mutate((current) => ({ ...current, instructions: value }))} textClassName="text-body-sm text-ink-muted md:text-body-sm" /></div>
-          <div className="mt-4 border-t border-n200 pt-4">
-            <h2 className="text-body-sm font-bold text-ink">Banner survei</h2>
-            <p className="mt-1 text-caption text-ink-muted">Banner tampil memenuhi lebar wadah di alur responden tanpa mengubah pertanyaan.</p>
-            <SurveyImageEditor
-              surveyId={id}
-              image={imageFor('survey', 'banner')}
-              ownerType="survey"
-              ownerKey="banner"
-              locked={imageLocked(imageFor('survey', 'banner'))}
-              onBeforeUpload={persist}
-              onServerChange={syncServerUpdatedAt}
-            />
-          </div>
         </section>
+
+        <RespondentIdentity id="editor-respondent" fields={draft}>
+          <div className="mt-3 flex flex-wrap gap-x-4" role="group" aria-label="Kolom identitas opsional">
+            {([
+              ['identity_gender_enabled', 'Jenis kelamin'],
+              ['identity_age_enabled', 'Usia'],
+            ] as const).map(([key, label]) => (
+              <label key={key} className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-body-sm font-medium text-ink">
+                <input type="checkbox" role="switch" className="size-4 accent-action" checked={draft[key]} onChange={(event) => {
+                  const checked = event.target.checked;
+                  mutate((current) => ({ ...current, [key]: checked }));
+                }} />
+                {label}
+              </label>
+            ))}
+          </div>
+        </RespondentIdentity>
 
         {sections.map((section, sectionIndex) => (
           <section key={section.questions[0]?.key ?? section.key} aria-label={`Bagian ${sectionIndex + 1}`} className={cn('flex flex-col gap-4 rounded-lg transition-[transform,box-shadow,border-color] duration-200 ease-out', dragSectionKey === section.key && 'relative z-10 shadow-overlay motion-safe:scale-[1.01]', dragSectionKey && dragOverSectionKey && dragShiftDirection(sections.map((item) => item.key), dragSectionKey, dragOverSectionKey, section.key) === 'up' && 'motion-safe:-translate-y-4', dragSectionKey && dragOverSectionKey && dragShiftDirection(sections.map((item) => item.key), dragSectionKey, dragOverSectionKey, section.key) === 'down' && 'motion-safe:translate-y-4')} onDragOver={(event) => { if (!dragSectionKey) return; event.preventDefault(); setDragOverSectionKey(section.key); }} onDrop={() => { if (dragSectionKey) moveSectionTo(dragSectionKey, sectionIndex); setDragSectionKey(null); setDragOverSectionKey(null); }}>
@@ -941,6 +982,7 @@ export function SusunPage({ id }: { id: string }) {
             {section.questions.map((question) => {
               const questionIndex = draft.questions.findIndex((item) => item.key === question.key);
               const isSelected = selectedKey === question.key;
+              const questionImage = imageFor('question', question.code);
               const questionShift = dragKey && dragOverKey ? dragShiftDirection(draft.questions.map((item) => item.key), dragKey, dragOverKey, question.key) : null;
               return (
                 <article key={question.key} data-question-key={question.key} onClick={() => setSelectedKey(question.key)} onFocusCapture={() => setSelectedKey(question.key)} onDragOver={(event) => { if (!dragKey) return; event.preventDefault(); setDragOverKey(question.key); }} onDrop={() => {
@@ -962,85 +1004,94 @@ export function SusunPage({ id }: { id: string }) {
                       <div className="flex items-start gap-1 text-body font-bold text-ink">
                         <span>{questionIndex + 1}.</span>
                         <InlineLabelInput value={question.label} ariaLabel={`Label pertanyaan ${questionIndex + 1}`} placeholder="Tulis pertanyaan" required={question.required} onChange={(value) => updateQuestion(question.key, { label: value })} />
+                        {!questionImage && isSelected && (
+                          <span className="ms-auto shrink-0" onClick={(event) => event.stopPropagation()}>
+                            <SurveyImageEditor surveyId={id} image={undefined} ownerType="question" ownerKey={question.code} label={question.label || 'Gambar pertanyaan'} onBeforeUpload={persist} onServerChange={syncServerUpdatedAt} compactTrigger />
+                          </span>
+                        )}
                       </div>
-                      <div className="mb-3 mt-1"><RichTextEditor value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" onChange={(value) => updateQuestion(question.key, { hint: value })} textClassName="text-caption text-ink-muted md:text-caption" /></div>
-                      {(() => {
-                        const image = imageFor('question', question.code);
-                        return image ? <SurveyImageFigure image={image} src={managerSurveyImageUrl(id, image.id)} className="mb-3 max-h-72 w-auto" /> : null;
-                      })()}
-                      {isSelected ? <SurveyImageEditor surveyId={id} image={imageFor('question', question.code)} ownerType="question" ownerKey={question.code} locked={imageLocked(imageFor('question', question.code))} onBeforeUpload={persist} onServerChange={syncServerUpdatedAt} /> : null}
-                      {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${questionIndex + 1}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
-                        <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={question.type === 'single_choice' ? (option, optionIndex) => (
-                          <InlineOptionInput value={option.label} align={QUESTION_TYPE_CONFIG[question.type].optionAlign} ariaLabel={`Label opsi ${optionIndex + 1} pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />
-                        ) : undefined} renderOptionSuffix={question.type === 'single_choice' ? ((option, optionIndex) => isSelected ? (
-                          <OptionEditControls
-                            questionIndex={questionIndex}
-                            optionIndex={optionIndex}
-                            optionKey={option.id}
-                            direction="vertical"
-                            canDelete={question.options.length > 2}
-                            canMoveUp={optionIndex > 0}
-                            canMoveDown={optionIndex < question.options.length - 1}
-                            onMoveUp={() => moveOption(question.key, optionIndex, -1)}
-                            onMoveDown={() => moveOption(question.key, optionIndex, 1)}
-                            onDelete={() => deleteOption(question.key, option.id)}
-                          />
-                        ) : null) : undefined} />
-                      )}
-                      {isSelected && question.type === 'likert' && (
-                        <ScaleRangeEditor
-                          question={question}
-                          questionIndex={questionIndex}
-                          onRangeChange={(start, end) => changeScaleRange(question, start, end)}
-                          onEndpointLabelChange={(end, value) => changeScaleEndpointLabel(question, end, value)}
-                          onNormalize={() => normalizeScale(question)}
-                        />
-                      )}
-                      {isSelected && question.type === 'single_choice' && <div className="mt-2"><CreatorButton variant="ghost" className="min-h-10 px-3" data-add-option={question.key} onClick={() => mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues([...item.options, { key: nextKey('o'), label: `Opsi ${item.options.length + 1}`, value: 0 }]) } : item) }))}><PlusIcon className="size-4" /> Tambah opsi</CreatorButton></div>}
-                      {isSelected && (
-                        <div className="mt-4 border-t border-n200 pt-4" onClick={(event) => event.stopPropagation()}>
-                          <div className="grid gap-3 sm:grid-cols-3">
-                            <label className="flex flex-col gap-1 text-caption text-n600"><span className="font-bold">Tipe jawaban</span>
-                              <Select value={question.type} onValueChange={(value) => changeQuestionType(question, value as QuestionType)}>
-                                <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{TYPE_OPTIONS.map((type) => <SelectItem key={type.value} value={type.value}>{type.label}</SelectItem>)}</SelectContent>
-                              </Select>
-                            </label>
-                            <label className="flex flex-col gap-1 text-caption text-n600"><span className="font-bold">Bagian</span>
-                              <Select value={question.section} onValueChange={(value) => updateQuestion(question.key, { section: value, section_key: stableSectionKey(draftRef.current, value) })}>
-                                <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{sectionKeys.map((key, index) => <SelectItem key={key} value={key}>{sectionDisplayName(key) ? `Bagian ${index + 1} · ${sectionDisplayName(key)}` : `Bagian ${index + 1}`}</SelectItem>)}</SelectContent>
-                              </Select>
-                            </label>
-                            <label className="flex flex-col gap-1 text-caption text-n600"><span className="font-bold">Dimensi <span className="font-normal text-ink-muted">(opsional)</span></span>
-                              <Input value={question.dimension_code} placeholder="contoh: adopsi" onChange={(event) => updateQuestion(question.key, { dimension_code: event.target.value })} />
-                              <span className="text-ink-muted">Tema yang diukur — dipakai saat analisis. Tidak terlihat responden.</span>
-                            </label>
+                      <div className={cn('grid', dragKey ? '[grid-template-rows:0fr]' : '[grid-template-rows:1fr]', 'motion-safe:transition-[grid-template-rows] motion-safe:duration-200 motion-safe:ease-out')}>
+                        <div className="min-h-0 overflow-hidden">
+                        <div className="mb-3 mt-1"><RichTextEditor value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" onChange={(value) => updateQuestion(question.key, { hint: value })} textClassName="text-caption text-ink-muted md:text-caption" /></div>
+                        {questionImage && (
+                          <div className="mb-3">
+                            <SurveyImageEditor surveyId={id} image={questionImage} ownerType="question" ownerKey={question.code} label={question.label || 'Gambar pertanyaan'} locked={imageLocked(questionImage)} onBeforeUpload={persist} onServerChange={syncServerUpdatedAt} />
                           </div>
-                          {question.type !== 'likert' && nonSequentialOptionValues(question) && (
-                            <OptionSequenceNotice
-                              values={nonSequentialOptionValues(question)!}
-                              onReorder={() => mutate((current) => ({
-                                ...current,
-                                questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues(item.options) } : item),
-                              }))}
+                        )}
+                        {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${questionIndex + 1}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
+                          <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={question.type === 'single_choice' ? (option, optionIndex) => (
+                            <InlineOptionInput value={option.label} align={QUESTION_TYPE_CONFIG[question.type].optionAlign} ariaLabel={`Label opsi ${optionIndex + 1} pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />
+                          ) : undefined} renderOptionSuffix={question.type === 'single_choice' ? ((option, optionIndex) => isSelected ? (
+                            <OptionEditControls
+                              questionIndex={questionIndex}
+                              optionIndex={optionIndex}
+                              optionKey={option.id}
+                              direction="vertical"
+                              canDelete={question.options.length > 2}
+                              canMoveUp={optionIndex > 0}
+                              canMoveDown={optionIndex < question.options.length - 1}
+                              onMoveUp={() => moveOption(question.key, optionIndex, -1)}
+                              onMoveDown={() => moveOption(question.key, optionIndex, 1)}
+                              onDelete={() => deleteOption(question.key, option.id)}
                             />
-                          )}
-                          <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-n200 pt-3">
-                            <div className="flex items-center gap-0.5">
-                              <IconButton label="Naikkan pertanyaan" icon={UpIcon} disabled={questionIndex === 0} onClick={() => moveQuestion(question.key, -1)} />
-                              <IconButton label="Turunkan pertanyaan" icon={DownIcon} disabled={questionIndex === draft.questions.length - 1} onClick={() => moveQuestion(question.key, 1)} />
-                              <IconButton label="Duplikat pertanyaan" icon={CopyIcon} onClick={() => duplicateQuestion(question.key)} />
-                              <IconButton label="Hapus pertanyaan" icon={TrashIcon} danger onClick={() => deleteQuestion(question.key)} />
+                          ) : null) : undefined} />
+                        )}
+                        {isSelected && question.type === 'likert' && (
+                          <ScaleRangeEditor
+                            question={question}
+                            questionIndex={questionIndex}
+                            onRangeChange={(start, end) => changeScaleRange(question, start, end)}
+                            onEndpointLabelChange={(end, value) => changeScaleEndpointLabel(question, end, value)}
+                            onNormalize={() => normalizeScale(question)}
+                          />
+                        )}
+                        {isSelected && question.type === 'single_choice' && <div className="mt-2"><CreatorButton variant="ghost" className="min-h-10 px-3" data-add-option={question.key} onClick={() => mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues([...item.options, { key: nextKey('o'), label: `Opsi ${item.options.length + 1}`, value: 0 }]) } : item) }))}><PlusIcon className="size-4" /> Tambah opsi</CreatorButton></div>}
+                        {isSelected && (
+                          <div className="mt-4 border-t border-n200 pt-4" onClick={(event) => event.stopPropagation()}>
+                            <div className="grid gap-3 sm:grid-cols-3">
+                              <label className="flex flex-col gap-1 text-caption text-n600"><span className="font-bold">Tipe jawaban</span>
+                                <Select value={question.type} onValueChange={(value) => changeQuestionType(question, value as QuestionType)}>
+                                  <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{TYPE_OPTIONS.map((type) => <SelectItem key={type.value} value={type.value}>{type.label}</SelectItem>)}</SelectContent>
+                                </Select>
+                              </label>
+                              <label className="flex flex-col gap-1 text-caption text-n600"><span className="font-bold">Bagian</span>
+                                <Select value={question.section} onValueChange={(value) => updateQuestion(question.key, { section: value, section_key: stableSectionKey(draftRef.current, value) })}>
+                                  <SelectTrigger><SelectValue /></SelectTrigger><SelectContent>{sectionKeys.map((key, index) => <SelectItem key={key} value={key}>{sectionDisplayName(key) ? `Bagian ${index + 1} · ${sectionDisplayName(key)}` : `Bagian ${index + 1}`}</SelectItem>)}</SelectContent>
+                                </Select>
+                              </label>
+                              <label className="flex flex-col gap-1 text-caption text-n600"><span className="font-bold">Dimensi <span className="font-normal text-ink-muted">(opsional)</span></span>
+                                <Input value={question.dimension_code} placeholder="contoh: adopsi" onChange={(event) => updateQuestion(question.key, { dimension_code: event.target.value })} />
+                                <span className="text-ink-muted">Tema yang diukur — dipakai saat analisis. Tidak terlihat responden.</span>
+                              </label>
                             </div>
-                            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-body-sm text-ink"><input type="checkbox" checked={question.required} onChange={(event) => updateQuestion(question.key, { required: event.target.checked })} className="peer sr-only" /><span className="relative h-6 w-11 rounded-full bg-n200 transition peer-checked:bg-action peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring/50 after:absolute after:left-1 after:top-1 after:size-4 after:rounded-full after:bg-white after:transition peer-checked:after:translate-x-5" />Wajib dijawab</label>
+                            {question.type !== 'likert' && nonSequentialOptionValues(question) && (
+                              <OptionSequenceNotice
+                                values={nonSequentialOptionValues(question)!}
+                                onReorder={() => mutate((current) => ({
+                                  ...current,
+                                  questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues(item.options) } : item),
+                                }))}
+                              />
+                            )}
+                            <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-n200 pt-3">
+                              <div className="flex items-center gap-0.5">
+                                <IconButton label="Naikkan pertanyaan" icon={UpIcon} disabled={questionIndex === 0} onClick={() => moveQuestion(question.key, -1)} />
+                                <IconButton label="Turunkan pertanyaan" icon={DownIcon} disabled={questionIndex === draft.questions.length - 1} onClick={() => moveQuestion(question.key, 1)} />
+                                <IconButton label="Duplikat pertanyaan" icon={CopyIcon} onClick={() => duplicateQuestion(question.key)} />
+                                <IconButton label="Hapus pertanyaan" icon={TrashIcon} danger onClick={() => deleteQuestion(question.key)} />
+                              </div>
+                              <label className="flex min-h-11 cursor-pointer items-center gap-2 text-body-sm text-ink"><input type="checkbox" checked={question.required} onChange={(event) => updateQuestion(question.key, { required: event.target.checked })} className="peer sr-only" /><span className="relative h-6 w-11 rounded-full bg-n200 transition peer-checked:bg-action peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring/50 after:absolute after:left-1 after:top-1 after:size-4 after:rounded-full after:bg-white after:transition peer-checked:after:translate-x-5" />Wajib dijawab</label>
+                            </div>
                           </div>
+                        )}
                         </div>
-                      )}
+                      </div>
                     </div>
                   </div>
                 </article>
               );
             })}
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-n200 bg-n50 p-3">
+            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-n200 bg-n50 p-3" onClick={(event) => event.stopPropagation()}>
               <span className="text-body-sm font-bold text-ink-muted">Tambah pertanyaan:</span>
               {TYPE_OPTIONS.map((type) => <CreatorButton key={type.value} variant="primary" className="min-h-10 px-3" onClick={() => addQuestion(section.key, type.value)}><PlusIcon className="size-4" /> {type.label}</CreatorButton>)}
             </div>

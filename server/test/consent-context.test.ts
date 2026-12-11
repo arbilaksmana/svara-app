@@ -89,6 +89,7 @@ async function issueGuardianConsent(token: string, existingCookie?: string) {
 function submit(token: string, consent: { id: string; cookie: string }, key: string) {
   return call<{ response_id: string }>(`${token}/responses`, { Cookie: consent.cookie, 'Idempotency-Key': key }, {
     consent_id: consent.id,
+    respondent_name: 'Peserta Uji',
     respondent_email: 'peserta-consent@example.test',
     answers: [
       { question_code: 'AD01', option_id: 'q_ad01_opt3' },
@@ -193,6 +194,7 @@ test('SEC-08/BF-02: memuat ulang review setelah pengiriman hanya membuka retry u
       'Idempotency-Key': key,
     }, {
       consent_id: consent.id,
+      respondent_name: 'Peserta Uji',
       respondent_email: 'peserta-consent@example.test',
       answers: [
         { question_code: 'AD01', option_id: 'q_ad01_opt3' },

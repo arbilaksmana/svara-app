@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ConsentPayload, ReceiptData } from './api';
+import type { IdentityDraft } from './respondent-identity';
 
 export type DraftValue = {
   optionId: string | null;
@@ -19,6 +20,7 @@ const CONSENT_PREFIX = 'svara.consent.';
 const IDEMPOTENCY_PREFIX = 'svara.idempotency.';
 const RECEIPT_PREFIX = 'svara.receipt.';
 const RESPONDENT_EMAIL_PREFIX = 'svara.respondent-email.';
+const RESPONDENT_IDENTITY_PREFIX = 'svara.respondent-identity.';
 const FLOW_PREFIX = 'svara.flow.';
 
 function readJson(key: string): unknown {
@@ -132,24 +134,37 @@ export function consumeConsentRenewal(token: string): boolean {
   return value;
 }
 
-/**
- * Pengisian dimulai di tab ini tetapi belum menghasilkan bukti: persetujuan, draft, atau kunci kirim token ini
- * masih tersimpan. Pengantar memakai ini untuk menawarkan "lanjutkan" atau "responden baru" alih-alih meneruskan
- * isian orang sebelumnya diam-diam.
- */
-export function readRespondentEmail(token: string): string {
-  const value = readJson(RESPONDENT_EMAIL_PREFIX + token);
-  return typeof value === 'string' ? value : '';
+export function readRespondentIdentity(token: string): IdentityDraft {
+  const stored = readJson(RESPONDENT_IDENTITY_PREFIX + token) as Partial<IdentityDraft> | null;
+  const legacyEmail = stored === null ? readJson(RESPONDENT_EMAIL_PREFIX + token) : null;
+  return {
+    name: typeof stored?.name === 'string' ? stored.name : '',
+    email: typeof stored?.email === 'string' ? stored.email : typeof legacyEmail === 'string' ? legacyEmail : '',
+    gender: typeof stored?.gender === 'string' ? stored.gender : '',
+    age: typeof stored?.age === 'string' ? stored.age : '',
+  };
 }
 
-export function writeRespondentEmail(token: string, email: string): void {
-  if (email) writeJson(RESPONDENT_EMAIL_PREFIX + token, email);
-  else removeKey(RESPONDENT_EMAIL_PREFIX + token);
+export function writeRespondentIdentity(token: string, identity: IdentityDraft): void {
+  removeKey(RESPONDENT_EMAIL_PREFIX + token);
+  if (Object.values(identity).some(Boolean)) writeJson(RESPONDENT_IDENTITY_PREFIX + token, identity);
+  else removeKey(RESPONDENT_IDENTITY_PREFIX + token);
+}
+
+export function useRespondentIdentity(token: string) {
+  const [draft, setDraft] = useState(() => readRespondentIdentity(token));
+  useEffect(() => { setDraft(readRespondentIdentity(token)); }, [token]);
+  const setField = (key: keyof IdentityDraft, value: string) => {
+    const next = { ...draft, [key]: value };
+    setDraft(next);
+    writeRespondentIdentity(token, next);
+  };
+  return [draft, setField] as const;
 }
 
 export function hasUnsentAttempt(token: string): boolean {
   return readConsent(token) !== null
-    || readRespondentEmail(token) !== ''
+    || Object.values(readRespondentIdentity(token)).some(Boolean)
     || versionKeys(DRAFT_PREFIX, token).length > 0
     || versionKeys(IDEMPOTENCY_PREFIX, token).length > 0;
 }
@@ -186,6 +201,7 @@ export function attemptGateNeeded(token: string): boolean {
 export function discardAttempt(token: string): void {
   removeKey(CONSENT_PREFIX + token);
   removeKey(RESPONDENT_EMAIL_PREFIX + token);
+  removeKey(RESPONDENT_IDENTITY_PREFIX + token);
   removeVersions(DRAFT_PREFIX, token);
   removeVersions(IDEMPOTENCY_PREFIX, token);
   removeKey(FLOW_PREFIX + token);

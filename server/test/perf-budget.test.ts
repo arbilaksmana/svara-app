@@ -203,7 +203,7 @@ test('PERF-13: query per perjalanan responden di bawah anggaran', async () => {
       if (step === 'intro') return call('GET', `/public/surveys/${token}`);
       if (step === 'consent') return consent(version);
       if (step === 'form') return call('GET', `/public/surveys/${token}/form?consent_id=${encodeURIComponent(consentId)}`);
-      return call('POST', `/public/surveys/${token}/responses`, { consent_id: consentId, respondent_email: 'perf13@example.test', answers }, 'perf13-submit');
+      return call('POST', `/public/surveys/${token}/responses`, { consent_id: consentId, respondent_name: 'Peserta Uji', respondent_email: 'perf13@example.test', answers }, 'perf13-submit');
     });
     assert.equal(recorded.result.status, step === 'consent' || step === 'submit' ? 201 : 200, `${step}: ${JSON.stringify(recorded.result.json)}`);
     queries += recorded.queries.length;

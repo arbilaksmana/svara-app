@@ -120,6 +120,7 @@ async function consentAndSubmit(token: string, key: string) {
   const session = consent.headers.get('set-cookie')!.split(';')[0]!;
   const response = await request(`/public/surveys/${token}/responses`, 'POST', {
     consent_id: (consent.json.data as { consent_id: string }).consent_id,
+    respondent_name: 'Peserta Uji',
     respondent_email: 'responden-lifecycle@example.test',
     answers: [{ question_code: 'KP01', text: '4' }, { question_code: 'KP02', text: '2' }],
   }, { Cookie: session, 'Idempotency-Key': key });

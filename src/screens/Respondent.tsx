@@ -38,7 +38,8 @@ import { GuardianEvidenceSummary } from '../components/GuardianEvidence';
 import { formatBytes, formatWIB } from '../lib/summary';
 import { QuestionChoiceOptions, QuestionHeading, QuestionHint, SurveySectionHeader, groupQuestionsBySection } from '../components/survey-render';
 import { RichText } from '../components/RichText';
-import { SurveyImageFigure } from '../components/SurveyImage';
+import { SURVEY_BANNER_CLASS, SurveyImageFigure } from '../components/SurveyImage';
+import { RespondentIdentity } from '../components/RespondentIdentity';
 import { CONSENT_BASIS_LABEL, RECEIPT_STATUS_LABEL } from '../lib/labels';
 import {
   attemptGateNeeded,
@@ -57,13 +58,12 @@ import {
   consumeSurveyUpdatedQuestions,
   readConsent,
   readReceipt,
-  readRespondentEmail,
   saveReceipt,
   submissionKey,
   updateConsentVersion,
   useDraft,
   writeConsent,
-  writeRespondentEmail,
+  useRespondentIdentity,
   type DraftValue,
   type StoredReceipt,
 } from '../lib/draft';
@@ -81,7 +81,7 @@ import {
   type ReceiptData,
 } from '../lib/api';
 import { isDemoSurveyToken } from '../lib/demo-survey';
-import { normalizeRespondentEmail, respondentEmailError } from '../lib/respondent-email';
+import { identityPayload, validateIdentity, RESPONDENT_GENDER_LABELS, type IdentityDraft, type IdentityFields } from '../lib/respondent-identity';
 
 /** Batas unggahan bukti pendukung sama dengan server: 5 MB dan empat jenis berkas. */
 const ArrowLeft = withIconClass(ArrowLeftRune);
@@ -99,7 +99,9 @@ function PublicSurveyBanner({ token, images }: { token: string; images?: PublicC
     <SurveyImageFigure
       image={banner}
       src={publicSurveyImageUrl(token, banner.id)}
-      className="h-40 w-full rounded-xl object-cover object-center sm:h-56"
+      className={SURVEY_BANNER_CLASS}
+      fallbackAlt="Banner survei"
+      priority
     />
   );
 }
@@ -543,7 +545,7 @@ function NoticeDetailsAccordion({ notice }: { notice: { module15_usage: string; 
   );
 }
 /** Bagian pemberitahuan penggunaan data pada pengantar responden; dipakai ulang oleh pratinjau creator. */
-export function RespondentNoticeSection({ notice, contact, privacyHref }: { notice: { version: string; effective_date: string; data_categories: string; purpose: string; rights: string; module15_usage: string; retention_text: string; recipients: string; child_data_text: string; cross_border_text: string }; contact: string | null; privacyHref: string }) {
+export function RespondentNoticeSection({ notice, contact, privacyHref, identity }: { notice: { version: string; effective_date: string; data_categories: string; purpose: string; rights: string; module15_usage: string; retention_text: string; recipients: string; child_data_text: string; cross_border_text: string }; contact: string | null; privacyHref: string; identity?: IdentityFields }) {
   return (
   <section aria-labelledby="survey-notice-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-7">
     <div>
@@ -554,6 +556,7 @@ export function RespondentNoticeSection({ notice, contact, privacyHref }: { noti
       <div className="min-w-0">
         <dt className="text-body-sm font-semibold text-ink">Data yang dikumpulkan</dt>
         <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{notice.data_categories}</dd>
+        {identity && <dd className="mt-1 text-body-sm text-ink-muted">Identitas: nama dan email (wajib){identity.identity_gender_enabled ? ', jenis kelamin (opsional)' : ''}{identity.identity_age_enabled ? ', usia (opsional)' : ''}.</dd>}
       </div>
       <div className="min-w-0">
         <dt className="text-body-sm font-semibold text-ink">Untuk apa data digunakan</dt>
@@ -597,6 +600,7 @@ export function RespondentIntroPreview({
   contact,
   guardianRequired,
   privacyHref,
+  identity,
 }: {
   title: string;
   purpose: string;
@@ -607,13 +611,14 @@ export function RespondentIntroPreview({
   contact: string | null;
   guardianRequired: boolean;
   privacyHref: string;
+  identity: IdentityFields;
 }) {
   return (
     <div className="flex flex-col gap-5 sm:gap-6">
-      <section aria-label="Kartu pengantar" className="rounded-2xl border border-action-subtle bg-linear-to-br from-action-soft via-n0 to-n0 p-5 sm:p-8">
-        <p className="wrap-break-word text-h2 font-bold text-ink">{title}</p>
+      <section aria-label="Kartu pengantar" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
+        <p className="wrap-break-word text-h1 font-bold text-ink">{title}</p>
         {purpose.trim() && <RichText value={purpose} className="mt-3 max-w-[58ch] text-body text-ink-muted" />}
-        <dl className="mt-5 grid gap-x-6 gap-y-4 border-t border-action-subtle pt-4 text-body-sm sm:grid-cols-2">
+        <dl className="mt-5 grid gap-x-6 gap-y-3 border-t border-n200 pt-4 text-body-sm sm:grid-cols-3">
           {organizer && (
             <div className="min-w-0">
               <dt className="text-caption font-bold text-ink-muted">{organizationScoped ? 'Penyelenggara' : 'Pengendali data'}</dt>
@@ -638,7 +643,7 @@ export function RespondentIntroPreview({
           )}
         </dl>
       </section>
-      <RespondentNoticeSection notice={notice} contact={contact} privacyHref={privacyHref} />
+      <RespondentNoticeSection notice={notice} contact={contact} privacyHref={privacyHref} identity={identity} />
       <section aria-label="Persetujuan" className="overflow-hidden rounded-2xl border border-n200 bg-n0">
         <div className="flex flex-col gap-4 p-5 sm:p-7">
           <p className="text-h3 font-bold text-ink">Persetujuan</p>
@@ -774,7 +779,7 @@ export function IntroView({
             {effectiveState === 'success' && <SuccessBanner title="Persetujuan tercatat">Lanjutkan ke formulir.</SuccessBanner>}
             {effectiveState === 'validation' && <Banner tone="warning" title="Persetujuan belum lengkap">Lengkapi konfirmasi dan persetujuan di bawah.</Banner>}
 
-<RespondentNoticeSection notice={notice} contact={profileContact} privacyHref={privacyHref} />
+            <RespondentNoticeSection notice={notice} contact={profileContact} privacyHref={privacyHref} identity={ctx.version} />
             {!blocked && (choosing ? (
               <UnsentAttemptChoice
                 token={token}
@@ -989,16 +994,18 @@ export function QuestionField({
   options,
   image,
   imageSrc,
+  preview = false,
 }: {
   q: PublicContextData['questions'][number];
   token: string;
   value: { optionId: string | null; text: string };
-  setOption: (code: string, optionId: string | null, meta?: { questionType: string; optionLabel?: string; optionValue?: number | null }) => void;
-  setText: (code: string, text: string, questionType?: string) => void;
+  setOption?: (code: string, optionId: string | null, meta?: { questionType: string; optionLabel?: string; optionValue?: number | null }) => void;
+  setText?: (code: string, text: string, questionType?: string) => void;
   highlightEmpty: boolean;
   options: Array<{ id: string; value: number | null; label: string }>;
   image?: { width: number; height: number; alt_text: string | null };
   imageSrc?: string;
+  preview?: boolean;
 }) {
   const fieldsetRef = useRef<HTMLFieldSetElement>(null);
   const isChoice = q.type !== 'short_text';
@@ -1012,7 +1019,7 @@ export function QuestionField({
       <fieldset ref={fieldsetRef} className="min-w-0" aria-describedby={showError && isChoice ? `err-${q.id}` : undefined}>
         <QuestionHeading order={q.order} label={q.label} required={q.required} />
         <QuestionHint hint={q.hint} className="mt-1" />
-        {image && imageSrc ? <SurveyImageFigure image={image} src={imageSrc} className="mt-3 max-h-72 w-auto" /> : null}
+        {image && imageSrc ? <SurveyImageFigure image={image} src={imageSrc} fallbackAlt={q.label} className="mt-3 max-h-72 w-auto" /> : null}
         {isChoice ? (
           <div className={`mt-4 flex flex-col ${isLikert ? 'gap-1' : 'gap-2'}`}>
             <QuestionChoiceOptions
@@ -1020,9 +1027,10 @@ export function QuestionField({
               options={options}
               name={`${token}-${q.id}`}
               selectedId={value.optionId}
+              interactive={!preview}
               onSelect={(optionId) => {
                 const selected = options.find((option) => option.id === optionId);
-                setOption(q.code, optionId, { questionType: q.type, optionLabel: selected?.label, optionValue: selected?.value });
+                setOption?.(q.code, optionId, { questionType: q.type, optionLabel: selected?.label, optionValue: selected?.value });
               }}
               ariaRequired={q.required}
               ariaInvalid={showError}
@@ -1035,7 +1043,7 @@ export function QuestionField({
                 className={`self-end px-2 text-body-sm text-danger hover:bg-danger-soft ${isLikert ? 'py-1' : ''}`}
                 onClick={() => {
                   fieldsetRef.current?.querySelector<HTMLInputElement>('input[type="radio"]:checked')?.focus();
-                  setOption(q.code, null, { questionType: q.type });
+                  setOption?.(q.code, null, { questionType: q.type });
                 }}
               >
                 Hapus pilihan
@@ -1055,8 +1063,9 @@ export function QuestionField({
               label={q.label}
               hint={null}
               error={showError ? 'Item wajib ini belum diisi.' : undefined}
+              disabled={preview}
               value={value.text}
-              onChange={(text) => setText(q.code, text, q.type)}
+              onChange={(text) => setText?.(q.code, text, q.type)}
             />
           </div>
         )}
@@ -1107,6 +1116,18 @@ export function ShortTextAnswer({
   );
 }
 
+export function RespondentFormHeading({ title, instructions }: { title: string; instructions: string }) {
+  return (
+    <section aria-labelledby="form-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
+      <h1 id="form-title" className="wrap-break-word text-h1 font-bold text-ink">{title}</h1>
+      <div className="mt-4 border-t border-n200 pt-4">
+        <h2 className="text-body-sm font-semibold text-ink">Petunjuk pengisian</h2>
+        <RichText value={instructions.trim() || 'Jawab setiap pertanyaan sesuai petunjuk. Pertanyaan bertanda * wajib dijawab.'} className="mt-1 text-body-sm text-ink-muted" />
+      </div>
+    </section>
+  );
+}
+
 export function FormPage({ token, initialContext, initialConsent }: { token: string; initialContext?: PublicContextData; initialConsent?: ConsentPayload }) {
   const { ctx, loading, loadError, reload } = usePublicPage(token, 'form', initialContext);
   const { state, link } = useScreenState('respondent-form');
@@ -1114,8 +1135,8 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   const reducedMotion = useReducedMotion();
   const items = ctx ? [...ctx.questions].sort((a, b) => a.order - b.order) : [];
   const { draft, setOption, setText } = useDraft(token, ctx?.version.number ?? null, items.map((q) => q.code));
-  const [respondentEmail, setRespondentEmailState] = useState(() => readRespondentEmail(token));
-  const [emailTouched, setEmailTouched] = useState(false);
+  const [identity, setIdentity] = useRespondentIdentity(token);
+  const [touched, setTouched] = useState<Partial<Record<keyof IdentityDraft, boolean>>>({});
   const [checks, setChecks] = useState(0);
   const checked = checks > 0;
   const [consent, setConsent] = useState<ConsentPayload | null>(initialConsent ?? null);
@@ -1128,7 +1149,6 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
 
   useEffect(() => {
     setConsent(readConsent(token));
-    setRespondentEmailState(readRespondentEmail(token));
     setConsentReady(true);
   }, [token]);
 
@@ -1146,16 +1166,15 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   const resolvedOptionByCode = new Map(answers.map(({ q, option }) => [q.code, option]));
   const emptyRequired = answers.filter(({ q, answer }) => q.required && !answer);
   const answeredCount = answers.filter(({ answer }) => answer !== null).length;
-  const emailProblem = respondentEmailError(respondentEmail);
-  const visibleEmailError = (emailTouched || checked) ? emailProblem : null;
-  const setRespondentEmail = (value: string) => {
-    setRespondentEmailState(value);
-    writeRespondentEmail(token, value);
-  };
+  const identityErrors = validateIdentity(identity, ctx?.version);
+  const firstIdentityError = (Object.keys(identityErrors) as Array<keyof IdentityDraft>)[0];
+  const visibleIdentityErrors = checked ? identityErrors : Object.fromEntries(
+    Object.entries(identityErrors).filter(([key]) => touched[key as keyof IdentityDraft]),
+  );
   useEffect(() => {
     if (checks === 0) return;
-    if (emailProblem) {
-      document.getElementById('respondent-email')?.focus();
+    if (firstIdentityError) {
+      document.getElementById(`respondent-${firstIdentityError}`)?.focus();
       return;
     }
     const firstMissing = emptyRequired[0]?.q;
@@ -1171,8 +1190,8 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   if (!ctx) return <MissingToken hideFooter />;
   if (!consentReady) return <PublicLoading hideFooter />;
   const { survey } = ctx;
-  const reviewHint = emailProblem
-    ? 'Isi email responden yang valid sebelum meninjau jawaban.'
+  const reviewHint = firstIdentityError
+    ? identityErrors[firstIdentityError]
     : emptyRequired.length > 0
       ? `Jawab ${emptyRequired.length} pertanyaan wajib yang masih kosong sebelum meninjau.`
       : 'Isian siap ditinjau.';
@@ -1206,43 +1225,17 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
     <Shell kind="respondent" title={survey.title} hideHeading hideFooter>
       <div className="flex flex-col gap-5 sm:gap-6">
         <PublicSurveyBanner token={token} images={ctx.images} />
-        <section aria-labelledby="form-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
-          <h1 id="form-title" className="wrap-break-word text-h1 font-bold text-ink">{survey.title}</h1>
-          <div className="mt-4 border-t border-n200 pt-4">
-            <h2 className="text-body-sm font-semibold text-ink">Petunjuk pengisian</h2>
-            <RichText value={survey.instructions.trim() || 'Jawab setiap pertanyaan sesuai petunjuk. Pertanyaan bertanda * wajib dijawab.'} className="mt-1 text-body-sm text-ink-muted" />
-          </div>
-        </section>
+        <RespondentFormHeading title={survey.title} instructions={survey.instructions} />
         <StateView routeId="respondent-form" state={effectiveState} permissionDetail="Konteks akses untuk tautan ini tidak valid.">
           <div className="flex flex-col gap-8 sm:gap-10">
             {usedInvite && <Banner tone="warning" title="Undangan individual sudah dipakai">Satu undangan hanya menerima satu respons final. Buka tautan bukti bila perlu memeriksa pengiriman sebelumnya.</Banner>}
-            <section aria-labelledby="respondent-identity-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-6">
-              <h2 id="respondent-identity-title" className="text-h3 font-bold text-ink">Identitas responden</h2>
-              <p className="mt-1 text-body-sm text-ink-muted">Email ini disimpan sebagai metadata responden bersama jawaban Anda.</p>
-              <div className="mt-4">
-                <Field
-                  id="respondent-email"
-                  label="Email responden"
-                  hint="Gunakan email aktif dengan format nama@domain."
-                  error={visibleEmailError ?? undefined}
-                  required
-                >
-                  {(aria) => (
-                    <TextInput
-                      {...aria}
-                      type="email"
-                      autoComplete="email"
-                      inputMode="email"
-                      maxLength={254}
-                      value={respondentEmail}
-                      onBlur={() => setEmailTouched(true)}
-                      onChange={(event) => setRespondentEmail(event.target.value)}
-                      placeholder="nama@domain"
-                    />
-                  )}
-                </Field>
-              </div>
-            </section>
+            <RespondentIdentity
+              fields={ctx.version}
+              value={identity}
+              errors={visibleIdentityErrors}
+              onChange={setIdentity}
+              onBlur={(key) => setTouched((current) => ({ ...current, [key]: true }))}
+            />
             {state === 'success' && <SuccessBanner title="Isian tersimpan sementara">Lanjut ke tinjauan sebelum kirim.</SuccessBanner>}
             {surveyUpdatedAlert && (
               <div role="alert" className="rounded-xl border border-warning bg-warning-soft px-4 py-3 text-body-sm font-semibold text-ink">
@@ -1309,13 +1302,13 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                     to={ROUTES.respondentReview(token)}
                     weight="medium"
                     className="w-full px-4 text-body-sm sm:w-auto"
-                    disabled={blocked || emptyRequired.length > 0 || emailProblem !== null}
+                    disabled={blocked || emptyRequired.length > 0 || Boolean(firstIdentityError)}
                     disabledReason={blocked ? undefined : reviewHint}
                     onClick={() => markFlowEntry(token)}
                   >
                     Tinjau jawaban <ArrowRight aria-hidden="true" className="size-4 shrink-0" />
                   </ActionLink>
-                  {emptyRequired.length > 0 && (
+                  {(emptyRequired.length > 0 || firstIdentityError) && (
                     <Button
                       variant="secondary"
                       weight="medium"
@@ -1363,14 +1356,13 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [consent, setConsent] = useState<ConsentPayload | null>(initialConsent ?? null);
-  const [respondentEmail, setRespondentEmailState] = useState(() => readRespondentEmail(token));
+  const [identity] = useRespondentIdentity(token);
   const [consentReady, setConsentReady] = useState(initialConsent !== undefined);
   // Sama dengan formulir: gerbang hanya untuk kedatangan langsung dengan isian tertinggal.
   const [attemptGate, setAttemptGate] = useState(() => attemptGateNeeded(token));
 
   useEffect(() => {
     setConsent(readConsent(token));
-    setRespondentEmailState(readRespondentEmail(token));
     setConsentReady(true);
   }, [token]);
 
@@ -1403,8 +1395,11 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
   const { survey, version } = ctx;
   const effectiveState = state === 'default' && !retryOnly ? serverState(ctx) : state;
   const usedInvite = isInvitationUsed(ctx);
-  const normalizedRespondentEmail = normalizeRespondentEmail(respondentEmail);
-  const blocked = ['closed', 'expired', 'revoked', 'permission-denied', 'error', 'loading', 'conflict'].includes(effectiveState) || !consent || normalizedRespondentEmail === null || (usedInvite && !retryOnly);
+  const identityErrors = validateIdentity(identity, version);
+  const legacyRetry = retryOnly && !identity.name && !version.identity_gender_enabled && !version.identity_age_enabled;
+  const identityError = legacyRetry ? identityErrors.email : Object.values(identityErrors)[0];
+  const identityData = identityPayload(identity, version);
+  const blocked = ['closed', 'expired', 'revoked', 'permission-denied', 'error', 'loading', 'conflict'].includes(effectiveState) || !consent || Boolean(identityError) || (usedInvite && !retryOnly);
 
   if (attemptGate && consent && effectiveState === 'default') {
     return (
@@ -1434,8 +1429,8 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
       setSubmitError('Persetujuan tidak ditemukan. Buka kembali pengantar dan lengkapi persetujuan.');
       return;
     }
-    if (!normalizedRespondentEmail) {
-      setSubmitError('Email responden wajib diisi dengan format yang valid. Kembali ke formulir untuk memperbaikinya.');
+    if (identityError) {
+      setSubmitError(`${identityError} Kembali ke formulir untuk memperbaikinya.`);
       return;
     }
     const key = submissionKey(token, version.number, retryOnly);
@@ -1446,7 +1441,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
     setSubmitting(true);
     setSubmitError(null);
     const answers = rows.flatMap(({ answer }) => answer ? [answer] : []);
-    void submitResponse(token, key, consent.consent_id, answers, ctx.consent_version, normalizedRespondentEmail)
+    void submitResponse(token, key, consent.consent_id, answers, identityData, ctx.consent_version)
       .then((receipt) => {
         completeSubmission(token, receipt, key);
         notify('Jawaban terkirim. Bukti pengiriman siap dilihat.');
@@ -1478,8 +1473,8 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
       .finally(() => setSubmitting(false));
   };
   const answeredCount = rows.filter(({ answer }) => answer !== null).length;
-  const submissionNote = !normalizedRespondentEmail
-    ? 'Email responden wajib diisi dengan format yang valid. Kembali ke formulir untuk memperbaikinya.'
+  const submissionNote = identityError
+    ? `${identityError} Kembali ke formulir untuk memperbaikinya.`
     : blocked
       ? 'Pengiriman belum tersedia. Periksa status akses atau persetujuan di atas.'
       : emptyCount > 0
@@ -1514,6 +1509,23 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
             {effectiveState === 'validation' && (
               <Banner tone="warning" title="Periksa jawaban Anda">Periksa jawaban yang ditandai sebelum mengirim.</Banner>
             )}
+
+            <section aria-labelledby="review-identity-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-7">
+              <h2 id="review-identity-title" className="text-h3 font-bold text-ink">Identitas responden</h2>
+              <dl className="mt-4 grid gap-4 text-body-sm sm:grid-cols-2">
+                {[
+                  ['Nama responden', identityData.respondent_name],
+                  ['Email responden', identityData.respondent_email],
+                  ...(version.identity_gender_enabled ? [['Jenis kelamin', identityData.respondent_gender && RESPONDENT_GENDER_LABELS[identityData.respondent_gender]]] : []),
+                  ...(version.identity_age_enabled ? [['Usia', identityData.respondent_age ? `${identityData.respondent_age} tahun` : null]] : []),
+                ].map(([label, value]) => (
+                  <div key={label} className="min-w-0">
+                    <dt className="text-caption text-ink-muted">{label}</dt>
+                    <dd className="mt-0.5 wrap-anywhere font-medium text-ink">{value || 'Belum diisi'}</dd>
+                  </div>
+                ))}
+              </dl>
+            </section>
 
             <section aria-labelledby="review-answers-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-7">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1568,10 +1580,6 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
                     <dd className="mt-0.5 wrap-break-word font-medium text-ink">
                       {consent?.basis ? (CONSENT_BASIS_LABEL[consent.basis] ?? consent.basis) : 'Belum tercatat'}
                     </dd>
-                  </div>
-                  <div className="sm:col-span-2">
-                    <dt className="text-caption text-ink-muted">Email responden</dt>
-                    <dd className="mt-0.5 wrap-break-word font-medium text-ink">{normalizedRespondentEmail ?? 'Belum diisi'}</dd>
                   </div>
                 </dl>
                 {consent && consent.guardian_evidence_status !== 'not_required' && (

@@ -82,6 +82,8 @@ export const versions: SurveyVersion[] = [
     published_at: '2026-11-03T03:00:00Z',
     closed_at: null,
     question_ids: ['q_ad01', 'q_ts01', 'q_k02'],
+    identity_gender_enabled: false,
+    identity_age_enabled: false,
   },
   {
     id: 'v_demo1_2',
@@ -92,6 +94,8 @@ export const versions: SurveyVersion[] = [
     published_at: null,
     closed_at: null,
     question_ids: ['q_ad01_v2', 'q_ts01_v2'],
+    identity_gender_enabled: false,
+    identity_age_enabled: false,
   },
   {
     id: 'v_demo2_1',
@@ -102,6 +106,8 @@ export const versions: SurveyVersion[] = [
     published_at: '2026-11-06T05:00:00Z',
     closed_at: null,
     question_ids: ['q_p01', 'q_p02', 'q_k01'],
+    identity_gender_enabled: false,
+    identity_age_enabled: false,
   },
   {
     id: 'v_demo4_1',
@@ -112,6 +118,8 @@ export const versions: SurveyVersion[] = [
     published_at: '2026-10-02T02:00:00Z',
     closed_at: '2026-11-01T01:00:00Z',
     question_ids: ['q_old01'],
+    identity_gender_enabled: false,
+    identity_age_enabled: false,
   },
 ];
 

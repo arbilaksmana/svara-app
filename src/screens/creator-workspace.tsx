@@ -14,10 +14,10 @@ import { Input } from '../components/ui/input';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
 import { withIconClass } from '../components/rune-icon';
 import { useToast } from '../components/Toast';
-import { QuestionChoiceOptions, QuestionHint, RequiredMark, SurveySectionHeader, groupQuestionsBySection } from '../components/survey-render';
-import { RichText } from '../components/RichText';
-import { SurveyImageFigure } from '../components/SurveyImage';
-import { RespondentIntroPreview, ShortTextAnswer } from './Respondent';
+import { SurveySectionHeader, groupQuestionsBySection } from '../components/survey-render';
+import { SURVEY_BANNER_CLASS, SurveyImageFigure } from '../components/SurveyImage';
+import { RespondentIdentity } from '../components/RespondentIdentity';
+import { QuestionField, RespondentFormHeading, RespondentIntroPreview } from './Respondent';
 import { CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog, CreatorFormDialog, IconActionLink } from './creator-ui';
 import { ApiError, managerSurveyImageUrl, previewSurveyChange, type SurveyPayload } from '../lib/api';
 import { draftVersionFor, editorVersionFor, findSurvey, optionsFor, publishedVersionFor, questionsFor, surveyImages } from '../lib/fixtures/surveys';
@@ -27,6 +27,7 @@ import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
 import { StateLink } from '../lib/state';
 import { archiveSurvey, canDuplicateAs, canManageAs, closeVersion, duplicateVersion, publishVersion, surveyNoticeOf, surveyProfileOf, useStore } from '../lib/store';
 import { SURVEY_FIELD_LIMIT } from '../lib/survey-field-limits';
+import type { IdentityFields } from '../lib/respondent-identity';
 import { cn } from '../lib/utils';
 import type { QuestionType, SurveyVersion } from '../lib/types';
 
@@ -73,7 +74,7 @@ export interface EditQuestion {
   direction: string | null;
   options: EditOption[];
 }
-export interface EditDraft { title: string; purpose: string; object_label: string; instructions: string; questions: EditQuestion[] }
+export interface EditDraft extends IdentityFields { title: string; purpose: string; object_label: string; instructions: string; questions: EditQuestion[] }
 export type SaveState = 'idle' | 'dirty' | 'saving' | 'saved' | 'error' | 'conflict';
 export type SurveyWorkspaceTab = 'susun' | 'share' | 'results';
 
@@ -86,6 +87,23 @@ export function versionChipsFor(published: VersionChipVersion | null | undefined
   return chips;
 }
 
+/** Pill status versi (Terbit/Draf) — dipakai chrome workspace dan kanvas editor Susun. */
+export function VersionChipPills({ chips, className }: { chips: string[]; className?: string }) {
+  return (
+    <div className={cn('flex items-center gap-1', className)} data-survey-workspace="version-chips">
+      {chips.map((chip) => {
+        const published = chip.startsWith('Terbit');
+        return (
+          <span key={chip} className={cn('inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-caption font-bold', published ? 'border-success/30 bg-success-soft text-success-text' : 'border-analytic-text/30 bg-warning-soft text-analytic-text')}>
+            <span aria-hidden="true" className={cn('size-1.5 rounded-full', published ? 'bg-success-fill' : 'bg-analytic-icon')} />
+            {chip}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 export function loadDraft(surveyId: string): EditDraft {
   const survey = findSurvey(surveyId);
   const version = editorVersionFor(surveyId);
@@ -94,6 +112,8 @@ export function loadDraft(surveyId: string): EditDraft {
     purpose: survey?.purpose ?? '',
     object_label: survey?.object_label ?? '',
     instructions: survey?.instructions ?? '',
+    identity_gender_enabled: version?.identity_gender_enabled ?? false,
+    identity_age_enabled: version?.identity_age_enabled ?? false,
     questions: version ? questionsFor(version.id).map((question) => ({
       key: `q-${question.id}`,
       code: question.code,
@@ -116,6 +136,8 @@ export function payloadFor(draft: EditDraft, baseUpdatedAt: string | null): Surv
     purpose: draft.purpose,
     object_label: draft.object_label,
     instructions: draft.instructions,
+    identity_gender_enabled: draft.identity_gender_enabled,
+    identity_age_enabled: draft.identity_age_enabled,
     base_updated_at: baseUpdatedAt,
     questions: draft.questions.map((question) => ({
       code: question.code,
@@ -170,6 +192,8 @@ export function PreviewCanvas({ draft, surveyId, initialStep = 'intro' }: { draf
   const editorVersion = surveyId ? editorVersionFor(surveyId) : undefined;
   const versionImages = surveyImages.filter((image) => image.version_id === editorVersion?.id);
   const imageFor = (ownerType: 'question' | 'section' | 'survey', ownerKey: string | undefined) => ownerKey ? versionImages.find((image) => image.owner_type === ownerType && image.owner_key === ownerKey) : undefined;
+  const banner = imageFor('survey', 'banner');
+  const renderBanner = banner && surveyId ? <SurveyImageFigure image={banner} src={managerSurveyImageUrl(surveyId, banner.id)} className={SURVEY_BANNER_CLASS} fallbackAlt="Banner survei" priority /> : null;
 
   return (
     <div className="mx-auto flex w-full max-w-[720px] flex-col gap-5">
@@ -193,8 +217,8 @@ export function PreviewCanvas({ draft, surveyId, initialStep = 'intro' }: { draf
 
       {step === 'intro' ? (
         notice && survey ? (
-          <div aria-label="Pratinjau pengantar responden">
-            {(() => { const banner = imageFor('survey', 'banner'); return banner && surveyId ? <SurveyImageFigure image={banner} src={managerSurveyImageUrl(surveyId, banner.id)} className="mb-4 h-40 w-full rounded-xl object-cover object-center sm:h-56" /> : null; })()}
+          <div aria-label="Pratinjau pengantar responden" className="flex flex-col gap-5 sm:gap-6">
+            {renderBanner}
             <RespondentIntroPreview
               title={draft.title || survey.title}
               purpose={draft.purpose}
@@ -205,6 +229,7 @@ export function PreviewCanvas({ draft, surveyId, initialStep = 'intro' }: { draf
               contact={profile?.data_request_contact ?? null}
               guardianRequired={survey.consent_required === 'wajib_upload'}
               privacyHref={survey.organization_id ? privacyRouteForOrganization(survey.organization_id) : ROUTES.privacy}
+              identity={draft}
             />
           </div>
         ) : (
@@ -214,29 +239,28 @@ export function PreviewCanvas({ draft, surveyId, initialStep = 'intro' }: { draf
         )
       ) : (
         <>
-          {(() => { const banner = imageFor('survey', 'banner'); return banner && surveyId ? <SurveyImageFigure image={banner} src={managerSurveyImageUrl(surveyId, banner.id)} className="h-40 w-full rounded-xl object-cover object-center sm:h-56" /> : null; })()}
-          <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
-            <h1 className="text-h1 font-bold text-ink">{draft.title || 'Tanpa judul'}</h1>
-            <RichText value={draft.purpose} className="mt-3 text-body text-ink" />
-            <RichText value={draft.instructions} className="mt-3 text-body-sm text-ink-muted" />
-          </section>
+          {renderBanner}
+          <RespondentFormHeading title={draft.title || 'Tanpa judul'} instructions={draft.instructions} />
+          <RespondentIdentity id="preview-respondent" fields={draft} />
           {groupQuestionsBySection(draft.questions).map((section, sectionIndex) => (
             <section key={section.key} className="flex flex-col gap-4">
               <SurveySectionHeader index={sectionIndex + 1} name={section.name} />
               {(() => { const image = imageFor('section', section.questions[0]?.section_key); return image && surveyId ? <SurveyImageFigure image={image} src={managerSurveyImageUrl(surveyId, image.id)} className="max-h-72 w-auto" /> : null; })()}
               {section.questions.map((question) => {
                 const order = draft.questions.indexOf(question) + 1;
+                const image = imageFor('question', question.code);
                 return (
-                  <fieldset key={question.key} className="rounded-lg border border-n200 bg-n0 p-4 sm:p-5">
-                    <legend className="max-w-full text-body font-bold text-ink">{order}. {question.label || 'Pertanyaan tanpa label'}{question.required && <>{' '}<RequiredMark /></>}</legend>
-                    <QuestionHint hint={question.hint} className="mb-3" />
-                    {(() => { const image = imageFor('question', question.code); return image && surveyId ? <SurveyImageFigure image={image} src={managerSurveyImageUrl(surveyId, image.id)} className="mb-3 max-h-72 w-auto" /> : null; })()}
-                    {question.type === 'short_text' ? (
-                      <ShortTextAnswer id={`preview-${question.key}-text`} label={question.label || `Pertanyaan ${order}`} required={question.required} hint={null} disabled />
-                    ) : (
-                      <QuestionChoiceOptions type={question.type} name={`preview-${question.key}`} interactive={false} options={question.options.map((option, index) => ({ id: `${index}`, label: option.label, value: option.value }))} />
-                    )}
-                  </fieldset>
+                  <QuestionField
+                    key={question.key}
+                    token="preview"
+                    q={{ ...question, id: `preview-${question.key}`, label: question.label || 'Pertanyaan tanpa label', order, section_key: question.section_key ?? section.key, group_code: null, option_ids: [] }}
+                    value={{ optionId: null, text: '' }}
+                    highlightEmpty={false}
+                    options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))}
+                    image={image}
+                    imageSrc={image && surveyId ? managerSurveyImageUrl(surveyId, image.id) : undefined}
+                    preview
+                  />
                 );
               })}
             </section>
@@ -459,17 +483,7 @@ export function SurveyWorkspaceChrome({
                 <span title={effectiveDraft.title || 'Tanpa judul'} className="flex h-10 items-center truncate px-2 text-body font-bold text-ink">{effectiveDraft.title || 'Tanpa judul'}</span>
               )}
             </div>
-            <div className="flex h-10 items-center gap-1" data-survey-workspace="version-chips">
-              {versionChips.map((chip) => {
-                const published = chip.startsWith('Terbit');
-                return (
-                  <span key={chip} className={cn('inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-caption font-bold', published ? 'border-success/30 bg-success-soft text-success-text' : 'border-analytic-text/30 bg-warning-soft text-analytic-text')}>
-                    <span aria-hidden="true" className={cn('size-1.5 rounded-full', published ? 'bg-success-fill' : 'bg-analytic-icon')} />
-                    {chip}
-                  </span>
-                );
-              })}
-            </div>
+            {activeTab !== 'susun' ? <VersionChipPills chips={versionChips} className="h-10" /> : null}
             <div className="ms-auto flex min-h-10 items-center gap-1.5" data-survey-workspace="actions">
               <div role="status" aria-live="polite" data-survey-workspace="save-indicator" className="flex w-28 items-center gap-1.5 whitespace-nowrap text-caption text-ink-muted">
                 <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', indicator.dotClass)} />

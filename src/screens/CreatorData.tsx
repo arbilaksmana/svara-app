@@ -32,8 +32,9 @@ import { surveyNeverPublished } from './CreatorCore';
 import { ROUTES } from '../lib/routes';
 import type { ConsentRequired, Invitation } from '../lib/types';
 import { findSurvey, versionsFor, questionsFor, publishedVersionFor } from '../lib/fixtures/surveys';
-import { formatInvitationExpiry, formatWIB } from '../lib/summary';
+import { formatInvitationExpiry, formatWIB, formatWIBDate, formatWIBTime, invitationExpiryIsEndOfDay } from '../lib/summary';
 import { getSummary, getResponses, downloadExport, printPublicLinkToken, ApiError, isAllVersionsSummary, type CombinedSummaryItem, type SummaryResult, type IndividualResponse } from '../lib/api';
+import { respondentGenderLabel } from '../lib/respondent-identity';
 import { useToast } from '../components/Toast';
 import {
   allAssignments,
@@ -159,7 +160,7 @@ export function changedVersionsLabel(item: { changed?: boolean; changed_at?: str
   return item.changed_at ? `Diubah ${formatWIB(item.changed_at)}` : 'Diubah pada versi terbaru';
 }
 
-export function CombinedSummaryItemCard({ item, index, latestNumber }: { item: CombinedSummaryItem; index: number; latestNumber?: number }) {
+export function CombinedSummaryItemCard({ item, index, latestNumber, showPresence }: { item: CombinedSummaryItem; index: number; latestNumber?: number; showPresence: boolean }) {
   const changedLabel = changedVersionsLabel(item);
   return (
     <CreatorCard className="flex flex-col gap-3">
@@ -167,10 +168,12 @@ export function CombinedSummaryItemCard({ item, index, latestNumber }: { item: C
         <div className="min-w-0">
           {sectionDisplayName(item.section) && <CreatorLabel>{sectionDisplayName(item.section)}</CreatorLabel>}
           <p className="mt-1 text-body font-bold text-ink">{index + 1}. {item.label}</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <CreatorBadge tone="neutral">{combinedPresenceLabel(item.present_in, latestNumber)}</CreatorBadge>
-            {changedLabel && <CreatorBadge tone="warning">{changedLabel}</CreatorBadge>}
-          </div>
+          {(showPresence || changedLabel) && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {showPresence && <CreatorBadge tone="neutral">{combinedPresenceLabel(item.present_in, latestNumber)}</CreatorBadge>}
+              {changedLabel && <CreatorBadge tone="warning">{changedLabel}</CreatorBadge>}
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap gap-2">
           <CreatorBadge tone="neutral">Terjawab {item.answered}</CreatorBadge>
@@ -202,6 +205,16 @@ export function CombinedSummaryItemCard({ item, index, latestNumber }: { item: C
 
 export function historyActionTone(action: 'close' | 'archive' | 'restore' | 'delete' | null): 'danger' | 'primary' {
   return action === 'restore' ? 'primary' : 'danger';
+}
+
+/** Sel tanggal-waktu bertumpuk dua baris: tanggal di atas, jam di bawah, agar kolom tabel tidak melebar. */
+export function StackedWIB({ iso }: { iso: string }) {
+  return (
+    <div className="flex flex-col">
+      <span>{formatWIBDate(iso)}</span>
+      <span className="text-caption text-muted-foreground">{formatWIBTime(iso)}</span>
+    </div>
+  );
 }
 
 export function ResponsesPaginationControl({ shown, total, busy, onLoadMore }: { shown: number; total: number; busy: boolean; onLoadMore: () => void }) {
@@ -306,10 +319,7 @@ export function SharePage({ id }: { id: string }) {
       cell: ({ row }) => {
         const assignment = assignments.find((a) => a.id === row.original.assignment_id);
         return (
-          <div className="flex min-w-40 flex-col gap-1">
-            <span>{assignment?.label ?? 'Tanpa label'}</span>
-            <span className="font-mono text-caption text-muted-foreground">{assignment?.participant_ref ?? '—'}</span>
-          </div>
+          <span className="min-w-40">{assignment?.label ?? 'Tanpa label'}</span>
         );
       },
     },
@@ -340,17 +350,22 @@ export function SharePage({ id }: { id: string }) {
     {
       accessorKey: 'expires_at',
       header: 'Berlaku sampai',
-      cell: ({ row }) => (row.original.expires_at ? formatInvitationExpiry(row.original.expires_at) : 'Tanpa batas'),
+      cell: ({ row }) => {
+        if (!row.original.expires_at) return 'Tanpa batas';
+        return invitationExpiryIsEndOfDay(row.original.expires_at)
+          ? formatInvitationExpiry(row.original.expires_at)
+          : <StackedWIB iso={row.original.expires_at} />;
+      },
     },
     {
       accessorKey: 'used_at',
       header: 'Dipakai',
-      cell: ({ row }) => (row.original.used_at ? formatWIB(row.original.used_at) : 'Belum ada'),
+      cell: ({ row }) => (row.original.used_at ? <StackedWIB iso={row.original.used_at} /> : 'Belum ada'),
     },
     {
       accessorKey: 'revoked_at',
       header: 'Dicabut',
-      cell: ({ row }) => (row.original.revoked_at ? formatWIB(row.original.revoked_at) : 'Belum ada'),
+      cell: ({ row }) => (row.original.revoked_at ? <StackedWIB iso={row.original.revoked_at} /> : 'Belum ada'),
     },
     {
       id: 'actions',
@@ -658,10 +673,9 @@ export function ResultsPage({ id }: { id: string }) {
   const [selectedResponse, setSelectedResponse] = useState<IndividualResponse | null>(null);
   const responseColumns: ColumnDef<IndividualResponse>[] = [
     {
-      accessorKey: 'id',
-      header: 'Respons',
-      enableHiding: false,
-      cell: ({ row }) => <span className="font-mono text-caption text-foreground">{row.original.id}</span>,
+      accessorKey: 'respondent_name',
+      header: 'Nama responden',
+      cell: ({ row }) => <span className="wrap-anywhere text-body-sm">{row.original.respondent_name ?? 'Tidak tercatat'}</span>,
     },
     {
       accessorKey: 'respondent_email',
@@ -670,6 +684,16 @@ export function ResultsPage({ id }: { id: string }) {
         ? <span className="break-all text-body-sm text-foreground">{row.original.respondent_email}</span>
         : <span className="text-muted-foreground">—</span>,
     },
+    ...(responses?.some((response) => response.respondent_gender) ? [{
+      accessorKey: 'respondent_gender',
+      header: 'Jenis kelamin',
+      cell: ({ row }) => respondentGenderLabel(row.original.respondent_gender) ?? 'Tidak tercatat',
+    } satisfies ColumnDef<IndividualResponse>] : []),
+    ...(responses?.some((response) => response.respondent_age != null) ? [{
+      accessorKey: 'respondent_age',
+      header: 'Usia',
+      cell: ({ row }) => row.original.respondent_age ?? 'Tidak tercatat',
+    } satisfies ColumnDef<IndividualResponse>] : []),
     {
       accessorKey: 'version_number',
       header: 'Versi',
@@ -678,7 +702,7 @@ export function ResultsPage({ id }: { id: string }) {
     {
       accessorKey: 'submitted_at',
       header: 'Dikirim',
-      cell: ({ row }) => formatWIB(row.original.submitted_at),
+      cell: ({ row }) => <StackedWIB iso={row.original.submitted_at} />,
     },
     {
       accessorKey: 'collection_mode',
@@ -856,7 +880,7 @@ export function ResultsPage({ id }: { id: string }) {
           </CreatorCard>
 
           {isAllVersionsSummary(summary) && summary.items.map((item, itemIndex) => (
-            <CombinedSummaryItemCard key={`${item.question_id}-${item.present_in.join('-')}`} item={item} index={itemIndex} latestNumber={Math.max(...summary.versions.map((version) => version.number), 0)} />
+            <CombinedSummaryItemCard key={`${item.question_id}-${item.present_in.join('-')}`} item={item} index={itemIndex} latestNumber={summary.versions.at(-1)?.number} showPresence={summary.versions.length > 1} />
           ))}
           {summary && !isAllVersionsSummary(summary) && summary.items.map((item, itemIndex) => (
             <CreatorCard key={item.question_id} className="flex flex-col gap-3">
@@ -949,7 +973,7 @@ export function ResultsPage({ id }: { id: string }) {
                     emptyMessage="Belum ada jawaban individual."
                     compact
                     filterPlaceholder="Cari respons…"
-                    filterText={(response) => `${response.id} v${response.version_number ?? ''} ${response.respondent_email ?? ''} ${response.collection_mode} ${response.answers.map((answer) => answer.question_code).join(' ')}`}
+                    filterText={(response) => `${response.id} v${response.version_number ?? ''} ${response.respondent_name ?? ''} ${response.respondent_email ?? ''} ${respondentGenderLabel(response.respondent_gender) ?? ''} ${response.respondent_age ?? ''} ${response.collection_mode} ${response.answers.map((answer) => answer.question_code).join(' ')}`}
                   />
                 </TooltipProvider>
                 <ResponsesPaginationControl shown={responses.length} total={responsesTotal ?? responses.length} busy={responsesBusy} onLoadMore={loadMoreResponses} />
@@ -971,11 +995,7 @@ export function ResultsPage({ id }: { id: string }) {
               <CreatorBanner tone="info" title="Hanya kodebook yang dapat diunduh">
                 <span id="alasan-csv-nonaktif">{csvBlockedReason}</span>
               </CreatorBanner>
-            ) : (
-              <CreatorBanner tone="info" title="Ekspor diizinkan">
-                Satu file untuk semua versi. CSV memuat email responden; nama responden tidak ikut diekspor.
-              </CreatorBanner>
-            )}
+            ) : null}
             <div className="grid gap-3 sm:grid-cols-2">
               <Field id="ekspor-penerima" label="Penerima data" hint="Untuk siapa ekspor ini dibuat. Wajib sebelum mengunduh CSV per-responden." required error={exportErrors.recipient}>
                 {(aria) => <UiInput {...aria} maxLength={200} value={exportRecipient} onChange={(e) => { setExportRecipient(e.target.value); setExportErrors((current) => ({ ...current, recipient: undefined })); }} />}
@@ -1050,7 +1070,10 @@ export function ResultsPage({ id }: { id: string }) {
             <div className="flex flex-col gap-4 px-4 pb-6">
               <dl className="grid gap-3 rounded-lg border border-border p-4 sm:grid-cols-2">
                 <ProfileField label="ID respons"><span className="font-mono">{selectedResponse.id}</span></ProfileField>
+                <ProfileField label="Nama responden">{selectedResponse.respondent_name ?? 'Tidak tercatat'}</ProfileField>
                 <ProfileField label="Email responden">{selectedResponse.respondent_email ?? '—'}</ProfileField>
+                {selectedResponse.respondent_gender && <ProfileField label="Jenis kelamin">{respondentGenderLabel(selectedResponse.respondent_gender)}</ProfileField>}
+                {selectedResponse.respondent_age != null && <ProfileField label="Usia">{selectedResponse.respondent_age} tahun</ProfileField>}
                 <ProfileField label="Dikirim">{formatWIB(selectedResponse.submitted_at)}</ProfileField>
                 <ProfileField label="Jalur pengisian">{COLLECTION_MODE_LABEL[selectedResponse.collection_mode] ?? selectedResponse.collection_mode}</ProfileField>
                 <ProfileField label="Jumlah jawaban">{selectedResponse.answers.length}</ProfileField>
