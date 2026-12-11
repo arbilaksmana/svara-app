@@ -30,10 +30,10 @@ tandai_gagal() { printf '%s\n' "$1" > "/var/run/svara-deploy-fail-$2"; }
 bersihkan_gagal() { rm -f "/var/run/svara-deploy-fail-$1"; }
 
 deploy_satu() {
-  # $1 nama, $2 dir repo, $3 ref target, $4 script deploy
-  local nama="$1" dir="$2" ref="$3" script="$4"
+  # $1 nama, $2 dir repo, $3 ref target
+  local nama="$1" dir="$2" ref="$3"
   [ -d "$dir/.git" ] || { log "$nama: $dir bukan repo git — dilewati"; return; }
-  git -C "$dir" fetch -q origin 2>/dev/null || { log "$nama: fetch gagal (jaringan?) — coba lagi menit depan"; return; }
+  git -C "$dir" fetch -q origin '+refs/heads/*:refs/remotes/origin/*' 2>/dev/null || { log "$nama: fetch gagal (jaringan?) — coba lagi menit depan"; return; }
   local target deployed
   target=$(git -C "$dir" rev-parse "origin/$ref" 2>/dev/null) || { log "$nama: ref $ref belum ada di origin — dilewati"; return; }
   deployed=$(cat "/var/lib/svara-deployed-$nama" 2>/dev/null || echo none)
@@ -41,7 +41,12 @@ deploy_satu() {
   cooldown "$target" "$nama" || return 0
 
   log "$nama: target baru ${target:0:7} (terdeploy: ${deployed:0:7}) — mulai deploy"
-  cp "$script" "/tmp/.deploy-run-$nama.sh" && chmod 700 "/tmp/.deploy-run-$nama.sh"
+  # Script deploy diekstrak dari commit target (git show), bukan working tree:
+  # working tree boleh tertinggal jauh, object store selalu punya versi target.
+  if ! git -C "$dir" show "$target:deploy/scripts/deploy-$nama.sh" > "/tmp/.deploy-run-$nama.sh" 2>/dev/null || [ ! -s "/tmp/.deploy-run-$nama.sh" ]; then
+    log "$nama: script deploy tidak ditemukan di commit ${target:0:7} — deploy dibatalkan"
+    return
+  fi
   if bash "/tmp/.deploy-run-$nama.sh" "$target" >>/var/log/svara-deploy-watch.log 2>&1; then
     printf '%s\n' "$target" > "/var/lib/svara-deployed-$nama"
     bersihkan_gagal "$nama"
@@ -53,5 +58,5 @@ deploy_satu() {
 }
 
 mkdir -p /var/lib
-deploy_satu production /opt/svara deploy/production /opt/svara/deploy/scripts/deploy-production.sh
-deploy_satu staging /opt/svara-staging staging /opt/svara-staging/deploy/scripts/deploy-staging.sh
+deploy_satu production /opt/svara deploy/production
+deploy_satu staging /opt/svara-staging staging

@@ -26,8 +26,6 @@ jobs:
     steps:
       - name: Tandai commit lulus CI sebagai sah untuk deploy produksi
         run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git init -q approve-tmp && cd approve-tmp
           git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
           git fetch -q --depth 1 origin "${{ github.event.workflow_run.head_sha }}"
