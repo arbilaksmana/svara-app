@@ -1,0 +1,58 @@
+name: Deploy
+
+# Auto-deploy ke VPS esalab:
+# - push ke branch staging  -> deploy staging seketika (tempat uji, tanpa gerbang)
+# - CI main hijau           -> deploy produksi (kode gagal tes tidak pernah terdeploy)
+on:
+  push:
+    branches: [staging]
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: read
+
+# Satu deploy per lingkungan pada satu waktu; jangan batalkan yang sedang berjalan
+# (deploy yang terputus di tengah lebih berbahaya daripada menunggu).
+concurrency:
+  group: deploy-${{ github.event_name == 'push' && 'staging' || 'production' }}
+  cancel-in-progress: false
+
+jobs:
+  deploy-staging:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/staging'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Siapkan kunci SSH deploy
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.VPS_DEPLOY_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "${{ secrets.VPS_HOST_KEY }}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+      - name: Deploy staging di VPS
+        run: |
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 \
+            "${{ secrets.VPS_SSH_TARGET }}" deploy-staging
+
+  deploy-production:
+    if: >-
+      github.event_name == 'workflow_run'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Siapkan kunci SSH deploy
+        run: |
+          mkdir -p ~/.ssh
+          printf '%s\n' "${{ secrets.VPS_DEPLOY_KEY }}" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "${{ secrets.VPS_HOST_KEY }}" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+      - name: Deploy produksi di VPS (backup otomatis di dalam script)
+        run: |
+          ssh -i ~/.ssh/deploy_key -o IdentitiesOnly=yes -o BatchMode=yes -o ConnectTimeout=15 \
+            "${{ secrets.VPS_SSH_TARGET }}" deploy-production
