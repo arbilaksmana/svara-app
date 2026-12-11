@@ -3,8 +3,8 @@ import { once } from 'node:events';
 import type { Server } from 'node:http';
 import { after, before, beforeEach, test } from 'node:test';
 import type { QuestionPayload, SurveyPayload } from '../../src/lib/api.ts';
-import { app } from '../app.ts';
 import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
+import { app } from '../app.ts';
 import { all, run } from '../db.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
 import { resetRateLimits } from '../security.ts';
@@ -535,6 +535,7 @@ test('AUDIT-M2-04: ringkasan tampil tanpa ambang untuk pemilik dan pemegang gran
   const kp02 = form.questions.find((question) => question.code === 'KP02')!;
   const submit = await request(`/public/surveys/${token}/responses`, 'POST', {
     consent_id: form.consent.consent_id,
+    respondent_email: 'responden-audit@example.test',
     answers: [
       { question_code: 'KP01', option_id: kp01.option_ids[0] },
       { question_code: 'KP02', option_id: kp02.option_ids[1] },

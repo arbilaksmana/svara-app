@@ -15,7 +15,7 @@ export interface SurveyImageRow {
   id: string;
   survey_id: string;
   version_id: string;
-  owner_type: 'question' | 'section';
+  owner_type: 'question' | 'section' | 'survey';
   owner_key: string;
   storage_key: string;
   mime_type: string;

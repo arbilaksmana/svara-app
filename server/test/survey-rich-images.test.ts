@@ -81,7 +81,13 @@ test('unggah, otorisasi, salin duplikat/pulihkan, dan penguncian versi gambar',a
   const bad=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'question',owner_key:'Q01',file_base64:Buffer.from('fake').toString('base64')}}); assert.equal(bad.status,422); assert.equal(bad.json.code,'invalid_image');
   const up=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'question',owner_key:'Q01',alt_text:'Ilustrasi pertanyaan',file_base64:PNG.toString('base64')}}); assert.equal(up.status,201,up.text);
   const image=data<any>(up).detail.images.find((row:any)=>row.owner_type==='question'&&row.owner_key==='Q01'); assert.equal(image.width,1);assert.equal(image.height,1);assert.equal(image.alt_text,'Ilustrasi pertanyaan');
-  const sectionUp=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'section',owner_key:'sec_main',file_base64:PNG.toString('base64')}}); assert.equal(sectionUp.status,201,sectionUp.text);
+  const sectionUp=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'section',owner_key:'sec_main',file_base64:PNG.toString('base64')}});
+  assert.equal(sectionUp.status,422,sectionUp.text);
+  assert.equal(sectionUp.json.code,'section_images_deprecated');
+  const bannerUp=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'survey',owner_key:'banner',alt_text:'Banner survei',file_base64:PNG.toString('base64')}});
+  assert.equal(bannerUp.status,201,bannerUp.text);
+  const banner=data<any>(bannerUp).detail.images.find((row:any)=>row.owner_type==='survey'&&row.owner_key==='banner');
+  assert.ok(banner,'banner survei harus tersimpan');
 
   const anon=await req(`/surveys/${survey.id}/images/${image.id}/file`); assert.equal(anon.status,401);
   const own=await req(`/surveys/${survey.id}/images/${image.id}/file`,{cookie}); assert.equal(own.status,200);assert.equal(Buffer.compare(own.bytes,PNG),0);assert.equal(own.headers.get('content-type'),'image/png');
@@ -92,9 +98,35 @@ test('unggah, otorisasi, salin duplikat/pulihkan, dan penguncian versi gambar',a
   const patchPublished=await req(`/surveys/${survey.id}/images/${image.id}`,{cookie,method:'PATCH',body:{alt_text:'baru'}}); assert.equal(patchPublished.status,404);
 
   // Simpan perubahan instrumen: draf baru menyalin metadata versi terbit, dengan id metadata baru.
-  const revised={...payload,questions:[{...payload.questions[0],label:'Tanggapan revisi'}]};
+  const revised={...payload,questions:[{...payload.questions[0],label:'Tanggapan revisi'},{...payload.questions[0],code:'Q02',required:false,label:'Pertanyaan baru'}]};
   const next=await req(`/surveys/${survey.id}`,{cookie,method:'PUT',body:revised}); assert.equal(next.status,200,next.text);
   const copied=(next.json.data.images as any[]).filter((row)=>row.owner_key==='Q01'); assert.equal(copied.length>=2,true);
+  const draftVersion=next.json.data.versions.find((row:any)=>row.status==='draft');
+  assert.ok(draftVersion,'draf revisi harus ada');
+  const copiedDraft=(next.json.data.images as any[]).find((row)=>row.version_id===draftVersion.id&&row.owner_type==='question'&&row.owner_key==='Q01');
+  assert.ok(copiedDraft,'gambar terbit harus tersalin ke draf');
+  const copiedBanner=(next.json.data.images as any[]).find((row)=>row.version_id===draftVersion.id&&row.owner_type==='survey'&&row.owner_key==='banner');
+  assert.ok(copiedBanner,'banner harus ikut tercopy antar versi');
+
+  const lockedPatch=await req(`/surveys/${survey.id}/images/${copiedDraft.id}`,{cookie,method:'PATCH',body:{alt_text:'tidak boleh'}});
+  assert.equal(lockedPatch.status,409,lockedPatch.text);
+  assert.equal(lockedPatch.json.code,'published_image_locked');
+  const lockedDelete=await req(`/surveys/${survey.id}/images/${copiedDraft.id}`,{cookie,method:'DELETE'});
+  assert.equal(lockedDelete.status,409,lockedDelete.text);
+  assert.equal(lockedDelete.json.code,'published_image_locked');
+  const lockedReplace=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'question',owner_key:'Q01',file_base64:PNG.toString('base64')}});
+  assert.equal(lockedReplace.status,409,lockedReplace.text);
+  assert.equal(lockedReplace.json.code,'published_image_locked');
+  const lockedBannerDelete=await req(`/surveys/${survey.id}/images/${copiedBanner.id}`,{cookie,method:'DELETE'});
+  assert.equal(lockedBannerDelete.status,409,lockedBannerDelete.text);
+
+  const newUpload=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'question',owner_key:'Q02',file_base64:PNG.toString('base64')}});
+  assert.equal(newUpload.status,201,newUpload.text);
+  const newImage=data<any>(newUpload).detail.images.find((row:any)=>row.version_id===draftVersion.id&&row.owner_key==='Q02');
+  assert.ok(newImage,'gambar draft baru harus tersimpan');
+  const newDelete=await req(`/surveys/${survey.id}/images/${newImage.id}`,{cookie,method:'DELETE'});
+  assert.equal(newDelete.status,200,newDelete.text);
+
   const dup=await req(`/surveys/${survey.id}/duplicate`,{cookie,method:'POST'}); assert.equal(dup.status,201,dup.text); assert.equal((dup.json.data.images as any[]).some((row)=>row.owner_key==='Q01'),true);
   const restore=await req(`/surveys/${survey.id}/versions/${pub.json.data.version.id}/restore`,{cookie,method:'POST',body:{}}); assert.equal(restore.status,200,restore.text); assert.equal((restore.json.data.images as any[]).some((row)=>row.owner_key==='Q01'),true);
 });
@@ -235,7 +267,6 @@ test('diff survey_updated menandai kode pertanyaan saat gambar/format tampilan b
   const created=await req('/surveys',{cookie,body:{title:'Uji diff gambar',owner_scope:'individual'}}); const survey=data<any>(created).survey;
   const payload={title:'Uji diff gambar',purpose:'Tujuan',object_label:'Objek',instructions:'Instruksi',questions:[{code:'Q01',type:'short_text',required:true,section:'Bagian 1',section_key:'sec_main',label:'Tanggapan',hint:'<p>Petunjuk</p>',group_code:null,dimension_code:null,direction:null,options:[]}]};
   await req(`/surveys/${survey.id}`,{cookie,method:'PUT',body:payload});
-  const upload=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'question',owner_key:'Q01',file_base64:PNG.toString('base64')}}); assert.equal(upload.status,201,upload.text);
   const firstPub=await req(`/surveys/${survey.id}/publish`,{cookie,method:'POST'}); const token=firstPub.json.data.publicLink.token;
   const intro=await req(`/public/surveys/${token}`); const consentVersion=intro.json.data.consent_version;
   const consent=await req(`/public/surveys/${token}/consent`,{body:{version_id:consentVersion,respondent_click:true,eligibility:true}}); assert.equal(consent.status,201,consent.text);
@@ -244,8 +275,8 @@ test('diff survey_updated menandai kode pertanyaan saat gambar/format tampilan b
   const restoreDraft=await req(`/surveys/${survey.id}/versions/${firstPub.json.data.version.id}/restore`,{cookie,method:'POST',body:{}}); assert.equal(restoreDraft.status,200,restoreDraft.text);
   const detail=data<any>(await req(`/surveys/${survey.id}`,{cookie}));
   const draftVersion=detail.versions.find((row:any)=>row.status==='draft');
-  const draftImage=detail.images.find((row:any)=>row.version_id===draftVersion.id&&row.owner_key==='Q01');
-  const alt=await req(`/surveys/${survey.id}/images/${draftImage.id}`,{cookie,method:'PATCH',body:{alt_text:'Alt berubah'}}); assert.equal(alt.status,200,alt.text);
+  assert.equal(detail.images.some((row:any)=>row.version_id===draftVersion.id&&row.owner_key==='Q01'),false,'draf uji ini memulai tanpa gambar agar penambahan tetap boleh');
+  const added=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'question',owner_key:'Q01',alt_text:'Alt baru',file_base64:PNG.toString('base64')}}); assert.equal(added.status,201,added.text);
   const secondPub=await req(`/surveys/${survey.id}/publish`,{cookie,method:'POST'}); assert.equal(secondPub.status,200,secondPub.text);
 
   const stale=await req(`/public/surveys/${token}/review?consent_id=${encodeURIComponent(consentId)}`,{cookie:respondentCookie});
@@ -259,11 +290,11 @@ test('editor gambar Susun tidak merender gambar kedua di samping kanvas', async 
   const { renderToStaticMarkup } = await import('react-dom/server');
   const { SurveyImageEditor } = await import('../../src/screens/survey-image-editor.tsx');
   const image = {
-    id: 'img_ui', version_id: 'v_ui', owner_type: 'section' as const, owner_key: 'Bagian 1',
+    id: 'img_ui', version_id: 'v_ui', owner_type: 'question' as const, owner_key: 'Q01',
     mime_type: 'image/png' as const, size_bytes: 10, width: 320, height: 180, alt_text: null, sha256: 'x',
   };
   const html = renderToStaticMarkup(createElement(SurveyImageEditor, {
-    surveyId: 's_ui', image, ownerType: 'section', ownerKey: 'Bagian 1', onBeforeUpload: async () => true,
+    surveyId: 's_ui', image, ownerType: 'question', ownerKey: 'Q01', onBeforeUpload: async () => true,
   }));
   assert.equal((html.match(/<img\b/g) ?? []).length, 0, 'gambar sudah dirender sekali oleh kanvas');
   assert.match(html, /Teks alternatif/);

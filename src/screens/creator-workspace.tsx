@@ -169,7 +169,7 @@ export function PreviewCanvas({ draft, surveyId, initialStep = 'intro' }: { draf
   const notice = surveyId ? surveyNoticeOf(surveyId) : undefined;
   const editorVersion = surveyId ? editorVersionFor(surveyId) : undefined;
   const versionImages = surveyImages.filter((image) => image.version_id === editorVersion?.id);
-  const imageFor = (ownerType: 'question' | 'section', ownerKey: string | undefined) => ownerKey ? versionImages.find((image) => image.owner_type === ownerType && image.owner_key === ownerKey) : undefined;
+  const imageFor = (ownerType: 'question' | 'section' | 'survey', ownerKey: string | undefined) => ownerKey ? versionImages.find((image) => image.owner_type === ownerType && image.owner_key === ownerKey) : undefined;
 
   return (
     <div className="mx-auto flex w-full max-w-[720px] flex-col gap-5">
@@ -194,6 +194,7 @@ export function PreviewCanvas({ draft, surveyId, initialStep = 'intro' }: { draf
       {step === 'intro' ? (
         notice && survey ? (
           <div aria-label="Pratinjau pengantar responden">
+            {(() => { const banner = imageFor('survey', 'banner'); return banner && surveyId ? <SurveyImageFigure image={banner} src={managerSurveyImageUrl(surveyId, banner.id)} className="mb-4 h-40 w-full rounded-xl object-cover object-center sm:h-56" /> : null; })()}
             <RespondentIntroPreview
               title={draft.title || survey.title}
               purpose={draft.purpose}
@@ -213,6 +214,7 @@ export function PreviewCanvas({ draft, surveyId, initialStep = 'intro' }: { draf
         )
       ) : (
         <>
+          {(() => { const banner = imageFor('survey', 'banner'); return banner && surveyId ? <SurveyImageFigure image={banner} src={managerSurveyImageUrl(surveyId, banner.id)} className="h-40 w-full rounded-xl object-cover object-center sm:h-56" /> : null; })()}
           <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
             <h1 className="text-h1 font-bold text-ink">{draft.title || 'Tanpa judul'}</h1>
             <RichText value={draft.purpose} className="mt-3 text-body text-ink" />

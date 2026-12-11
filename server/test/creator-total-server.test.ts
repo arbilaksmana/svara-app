@@ -187,7 +187,7 @@ async function submit(token: string, consentSession: ConsentSession, answers: un
   return request(
     `/public/surveys/${token}/responses`,
     'POST',
-    { consent_id: consentSession.id, answers, ...(versionToken ? { version_id: versionToken } : {}) },
+    { consent_id: consentSession.id, respondent_email: 'responden-total@example.test', answers, ...(versionToken ? { version_id: versionToken } : {}) },
     { Cookie: consentSession.cookie, 'Idempotency-Key': key },
   );
 }
@@ -483,7 +483,7 @@ test('LOW-04: nilai NULL legacy diekspor posisional dan dijelaskan pada kodebook
   const csv = await request(`/surveys/${survey.id}/export?recipient=uji&purpose=uji`, 'GET', undefined, { Cookie: creator });
   assert.equal(csv.status, 200, csv.text);
   const dataLine = csv.text.split('\r\n').find((line) => line.startsWith((submitted.json.data as { response_id: string }).response_id));
-  assert.equal(dataLine?.split(',')[10], '1');
+  assert.equal(dataLine?.split(',')[11], '1');
   const codebook = await request(`/surveys/${survey.id}/export?format=codebook`, 'GET', undefined, { Cookie: creator });
   assert.equal(codebook.status, 200, codebook.text);
   assert.match(codebook.text, /nilai NULL legacy diekspor sebagai nilai posisional/);

@@ -60,6 +60,11 @@ export function LoginPage() {
   const googleSignInEnabled = useGoogleSignInEnabled();
   const verificationError = searchParams.get('error');
   const emailVerified = searchParams.get('verified') === '1' && !verificationError;
+  const accountDeleted = searchParams.get('akun') === 'dihapus';
+  // Teruskan email yang sudah diketik ke formulir daftar agar pengguna tidak mengetik ulang.
+  const registerHref = email.trim()
+    ? `${ROUTES.register}?email=${encodeURIComponent(email.trim().toLowerCase())}`
+    : ROUTES.register;
   const [mode, setMode] = useState<'login' | 'forgot'>(() => (searchParams.get('forgot') === '1' ? 'forgot' : 'login'));
   const [forgotBusy, setForgotBusy] = useState(false);
   const [forgotSent, setForgotSent] = useState(false);
@@ -214,6 +219,11 @@ export function LoginPage() {
               <p className="text-body-sm text-ink-muted">Masukkan email Anda untuk masuk ke akun Anda</p>
             </div>
             {state === 'success' && <SuccessBanner title="Berhasil masuk">Sesi Anda aktif pada peramban ini.</SuccessBanner>}
+            {accountDeleted && (
+              <Banner tone="success" title="Akun dihapus">
+                Akun dan data yang tercantum pada konfirmasi sudah dihapus. Anda dapat membuat akun baru dengan email lain atau menghubungi pengelola bila perlu.
+              </Banner>
+            )}
             {emailVerified && (
               <p role="status" className="rounded-md border border-success-soft bg-success-soft p-4 text-body-sm font-bold text-success">
                 Email terverifikasi. Silakan masuk.
@@ -242,6 +252,24 @@ export function LoginPage() {
                     <PlainLink to={ROUTES.resendVerification} className="text-ink hover:text-ink">Kirim ulang tautan verifikasi</PlainLink>
                   </>
                 )}
+                <span className="mt-2 block">
+                  Periksa kembali email dan kata sandi Anda. Anda juga dapat{' '}
+                  <button
+                    type="button"
+                    className="inline-flex min-h-[44px] cursor-pointer items-center rounded-sm px-1 font-bold text-ink underline decoration-1 underline-offset-4 focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring,var(--color-action))]"
+                    onClick={() => {
+                      setMode('forgot');
+                      setAuthError(null);
+                      setForgotError(null);
+                      setForgotEmailError(null);
+                      setForgotSent(false);
+                      window.setTimeout(() => document.getElementById('forgot-email')?.focus(), 0);
+                    }}
+                  >
+                    atur ulang kata sandi
+                  </button>{' '}
+                  atau <PlainLink to={registerHref} className="inline-flex min-h-[44px] px-1 font-bold text-ink hover:text-ink">buat akun</PlainLink>.
+                </span>
               </Banner>
             )}
             <form
@@ -338,9 +366,10 @@ export function LoginPage() {
               )}
             </form>
 
-            <p className="text-center text-body-sm text-ink-muted">
-              Belum punya akun? <PlainLink to={ROUTES.register} className="min-h-[44px] font-normal text-ink hover:text-ink">Daftar</PlainLink>
-            </p>
+            <div className="rounded-lg border border-n200 bg-n50 p-4 text-center">
+              <p className="text-body-sm text-ink-muted">Baru di Svara? Buat akun untuk menyusun dan mengelola survei.</p>
+              <ActionLink to={registerHref} variant="secondary" weight="medium" block className="mt-3">Buat akun</ActionLink>
+            </div>
               </>
             )}
 

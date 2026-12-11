@@ -57,11 +57,13 @@ import {
   consumeSurveyUpdatedQuestions,
   readConsent,
   readReceipt,
+  readRespondentEmail,
   saveReceipt,
   submissionKey,
   updateConsentVersion,
   useDraft,
   writeConsent,
+  writeRespondentEmail,
   type DraftValue,
   type StoredReceipt,
 } from '../lib/draft';
@@ -79,6 +81,7 @@ import {
   type ReceiptData,
 } from '../lib/api';
 import { isDemoSurveyToken } from '../lib/demo-survey';
+import { normalizeRespondentEmail, respondentEmailError } from '../lib/respondent-email';
 
 /** Batas unggahan bukti pendukung sama dengan server: 5 MB dan empat jenis berkas. */
 const ArrowLeft = withIconClass(ArrowLeftRune);
@@ -88,6 +91,18 @@ const CopyIcon = withIconClass(CopyRune);
 const Upload = withIconClass(UploadLocal);
 
 const GUARDIAN_FILE_MIME = new Set(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']);
+
+function PublicSurveyBanner({ token, images }: { token: string; images?: PublicContextData['images'] }) {
+  const banner = images?.find((image) => image.owner_type === 'survey' && image.owner_key === 'banner');
+  if (!banner) return null;
+  return (
+    <SurveyImageFigure
+      image={banner}
+      src={publicSurveyImageUrl(token, banner.id)}
+      className="h-40 w-full rounded-xl object-cover object-center sm:h-56"
+    />
+  );
+}
 const GUARDIAN_FILE_MAX_BYTES = 5 * 1024 * 1024;
 
 function guardianFileProblem(file: File): string | null {
@@ -717,6 +732,7 @@ export function IntroView({
   return (
     <Shell kind="respondent" title={survey.title} hideHeading hideFooter privacyHref={privacyHref}>
       <div className="flex flex-col gap-5 sm:gap-6">
+        <PublicSurveyBanner token={token} images={ctx.images} />
         {isDemoSurveyToken(token) && (
           <Banner tone="info" title="Mode contoh formulir">
             Ini adalah simulasi alur responden Svara. Jawaban hanya diproses sementara di peramban ini dan tidak disimpan ke server.
@@ -1098,6 +1114,8 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   const reducedMotion = useReducedMotion();
   const items = ctx ? [...ctx.questions].sort((a, b) => a.order - b.order) : [];
   const { draft, setOption, setText } = useDraft(token, ctx?.version.number ?? null, items.map((q) => q.code));
+  const [respondentEmail, setRespondentEmailState] = useState(() => readRespondentEmail(token));
+  const [emailTouched, setEmailTouched] = useState(false);
   const [checks, setChecks] = useState(0);
   const checked = checks > 0;
   const [consent, setConsent] = useState<ConsentPayload | null>(initialConsent ?? null);
@@ -1110,6 +1128,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
 
   useEffect(() => {
     setConsent(readConsent(token));
+    setRespondentEmailState(readRespondentEmail(token));
     setConsentReady(true);
   }, [token]);
 
@@ -1127,8 +1146,18 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   const resolvedOptionByCode = new Map(answers.map(({ q, option }) => [q.code, option]));
   const emptyRequired = answers.filter(({ q, answer }) => q.required && !answer);
   const answeredCount = answers.filter(({ answer }) => answer !== null).length;
+  const emailProblem = respondentEmailError(respondentEmail);
+  const visibleEmailError = (emailTouched || checked) ? emailProblem : null;
+  const setRespondentEmail = (value: string) => {
+    setRespondentEmailState(value);
+    writeRespondentEmail(token, value);
+  };
   useEffect(() => {
     if (checks === 0) return;
+    if (emailProblem) {
+      document.getElementById('respondent-email')?.focus();
+      return;
+    }
     const firstMissing = emptyRequired[0]?.q;
     if (!firstMissing) return;
     const target = document.getElementById(`question-${firstMissing.id}`);
@@ -1142,9 +1171,11 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   if (!ctx) return <MissingToken hideFooter />;
   if (!consentReady) return <PublicLoading hideFooter />;
   const { survey } = ctx;
-  const reviewHint = emptyRequired.length > 0
-    ? `Jawab ${emptyRequired.length} pertanyaan wajib yang masih kosong sebelum meninjau.`
-    : 'Isian siap ditinjau.';
+  const reviewHint = emailProblem
+    ? 'Isi email responden yang valid sebelum meninjau jawaban.'
+    : emptyRequired.length > 0
+      ? `Jawab ${emptyRequired.length} pertanyaan wajib yang masih kosong sebelum meninjau.`
+      : 'Isian siap ditinjau.';
   const effectiveState = state === 'default' ? serverState(ctx) : state;
   const usedInvite = isInvitationUsed(ctx);
   const blocked = ['closed', 'expired', 'revoked', 'permission-denied', 'error', 'loading'].includes(effectiveState) || usedInvite || !consent;
@@ -1174,6 +1205,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   return (
     <Shell kind="respondent" title={survey.title} hideHeading hideFooter>
       <div className="flex flex-col gap-5 sm:gap-6">
+        <PublicSurveyBanner token={token} images={ctx.images} />
         <section aria-labelledby="form-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
           <h1 id="form-title" className="wrap-break-word text-h1 font-bold text-ink">{survey.title}</h1>
           <div className="mt-4 border-t border-n200 pt-4">
@@ -1184,6 +1216,33 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
         <StateView routeId="respondent-form" state={effectiveState} permissionDetail="Konteks akses untuk tautan ini tidak valid.">
           <div className="flex flex-col gap-8 sm:gap-10">
             {usedInvite && <Banner tone="warning" title="Undangan individual sudah dipakai">Satu undangan hanya menerima satu respons final. Buka tautan bukti bila perlu memeriksa pengiriman sebelumnya.</Banner>}
+            <section aria-labelledby="respondent-identity-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-6">
+              <h2 id="respondent-identity-title" className="text-h3 font-bold text-ink">Identitas responden</h2>
+              <p className="mt-1 text-body-sm text-ink-muted">Email ini disimpan sebagai metadata responden bersama jawaban Anda.</p>
+              <div className="mt-4">
+                <Field
+                  id="respondent-email"
+                  label="Email responden"
+                  hint="Gunakan email aktif dengan format nama@domain."
+                  error={visibleEmailError ?? undefined}
+                  required
+                >
+                  {(aria) => (
+                    <TextInput
+                      {...aria}
+                      type="email"
+                      autoComplete="email"
+                      inputMode="email"
+                      maxLength={254}
+                      value={respondentEmail}
+                      onBlur={() => setEmailTouched(true)}
+                      onChange={(event) => setRespondentEmail(event.target.value)}
+                      placeholder="nama@domain"
+                    />
+                  )}
+                </Field>
+              </div>
+            </section>
             {state === 'success' && <SuccessBanner title="Isian tersimpan sementara">Lanjut ke tinjauan sebelum kirim.</SuccessBanner>}
             {surveyUpdatedAlert && (
               <div role="alert" className="rounded-xl border border-warning bg-warning-soft px-4 py-3 text-body-sm font-semibold text-ink">
@@ -1250,7 +1309,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
                     to={ROUTES.respondentReview(token)}
                     weight="medium"
                     className="w-full px-4 text-body-sm sm:w-auto"
-                    disabled={blocked || emptyRequired.length > 0}
+                    disabled={blocked || emptyRequired.length > 0 || emailProblem !== null}
                     disabledReason={blocked ? undefined : reviewHint}
                     onClick={() => markFlowEntry(token)}
                   >
@@ -1304,12 +1363,14 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [consent, setConsent] = useState<ConsentPayload | null>(initialConsent ?? null);
+  const [respondentEmail, setRespondentEmailState] = useState(() => readRespondentEmail(token));
   const [consentReady, setConsentReady] = useState(initialConsent !== undefined);
   // Sama dengan formulir: gerbang hanya untuk kedatangan langsung dengan isian tertinggal.
   const [attemptGate, setAttemptGate] = useState(() => attemptGateNeeded(token));
 
   useEffect(() => {
     setConsent(readConsent(token));
+    setRespondentEmailState(readRespondentEmail(token));
     setConsentReady(true);
   }, [token]);
 
@@ -1342,7 +1403,8 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
   const { survey, version } = ctx;
   const effectiveState = state === 'default' && !retryOnly ? serverState(ctx) : state;
   const usedInvite = isInvitationUsed(ctx);
-  const blocked = ['closed', 'expired', 'revoked', 'permission-denied', 'error', 'loading', 'conflict'].includes(effectiveState) || !consent || (usedInvite && !retryOnly);
+  const normalizedRespondentEmail = normalizeRespondentEmail(respondentEmail);
+  const blocked = ['closed', 'expired', 'revoked', 'permission-denied', 'error', 'loading', 'conflict'].includes(effectiveState) || !consent || normalizedRespondentEmail === null || (usedInvite && !retryOnly);
 
   if (attemptGate && consent && effectiveState === 'default') {
     return (
@@ -1372,6 +1434,10 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
       setSubmitError('Persetujuan tidak ditemukan. Buka kembali pengantar dan lengkapi persetujuan.');
       return;
     }
+    if (!normalizedRespondentEmail) {
+      setSubmitError('Email responden wajib diisi dengan format yang valid. Kembali ke formulir untuk memperbaikinya.');
+      return;
+    }
     const key = submissionKey(token, version.number, retryOnly);
     if (!key) {
       setSubmitError('Kunci pengiriman sebelumnya tidak tersedia di sesi ini.');
@@ -1380,7 +1446,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
     setSubmitting(true);
     setSubmitError(null);
     const answers = rows.flatMap(({ answer }) => answer ? [answer] : []);
-    void submitResponse(token, key, consent.consent_id, answers, ctx.consent_version)
+    void submitResponse(token, key, consent.consent_id, answers, ctx.consent_version, normalizedRespondentEmail)
       .then((receipt) => {
         completeSubmission(token, receipt, key);
         notify('Jawaban terkirim. Bukti pengiriman siap dilihat.');
@@ -1412,9 +1478,11 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
       .finally(() => setSubmitting(false));
   };
   const answeredCount = rows.filter(({ answer }) => answer !== null).length;
-  const submissionNote = blocked
-    ? 'Pengiriman belum tersedia. Periksa status akses atau persetujuan di atas.'
-    : emptyCount > 0
+  const submissionNote = !normalizedRespondentEmail
+    ? 'Email responden wajib diisi dengan format yang valid. Kembali ke formulir untuk memperbaikinya.'
+    : blocked
+      ? 'Pengiriman belum tersedia. Periksa status akses atau persetujuan di atas.'
+      : emptyCount > 0
       ? `Jawab ${emptyCount} pertanyaan wajib yang masih kosong sebelum mengirim.`
       : retryOnly
         ? 'Kirim ulang jawaban yang sama untuk membuka bukti pengiriman.'
@@ -1423,6 +1491,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
   return (
     <Shell kind="respondent" title="Tinjau jawaban" hideHeading hideFooter>
       <div className="flex flex-col gap-5 sm:gap-6">
+        <PublicSurveyBanner token={token} images={ctx.images} />
         <section aria-labelledby="review-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
           <h1 id="review-title" className="text-h1 font-bold text-ink">Tinjau jawaban</h1>
           <p className="mt-2 max-w-[58ch] text-body text-ink-muted">Periksa kembali jawaban Anda sebelum mengirim.</p>
@@ -1499,6 +1568,10 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
                     <dd className="mt-0.5 wrap-break-word font-medium text-ink">
                       {consent?.basis ? (CONSENT_BASIS_LABEL[consent.basis] ?? consent.basis) : 'Belum tercatat'}
                     </dd>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <dt className="text-caption text-ink-muted">Email responden</dt>
+                    <dd className="mt-0.5 wrap-break-word font-medium text-ink">{normalizedRespondentEmail ?? 'Belum diisi'}</dd>
                   </div>
                 </dl>
                 {consent && consent.guardian_evidence_status !== 'not_required' && (
