@@ -87,6 +87,23 @@ export function versionChipsFor(published: VersionChipVersion | null | undefined
   return chips;
 }
 
+/** Pill status versi (Terbit/Draf) — dipakai chrome workspace dan kanvas editor Susun. */
+export function VersionChipPills({ chips, className }: { chips: string[]; className?: string }) {
+  return (
+    <div className={cn('flex items-center gap-1', className)} data-survey-workspace="version-chips">
+      {chips.map((chip) => {
+        const published = chip.startsWith('Terbit');
+        return (
+          <span key={chip} className={cn('inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-caption font-bold', published ? 'border-success/30 bg-success-soft text-success-text' : 'border-analytic-text/30 bg-warning-soft text-analytic-text')}>
+            <span aria-hidden="true" className={cn('size-1.5 rounded-full', published ? 'bg-success-fill' : 'bg-analytic-icon')} />
+            {chip}
+          </span>
+        );
+      })}
+    </div>
+  );
+}
+
 export function loadDraft(surveyId: string): EditDraft {
   const survey = findSurvey(surveyId);
   const version = editorVersionFor(surveyId);
@@ -466,17 +483,7 @@ export function SurveyWorkspaceChrome({
                 <span title={effectiveDraft.title || 'Tanpa judul'} className="flex h-10 items-center truncate px-2 text-body font-bold text-ink">{effectiveDraft.title || 'Tanpa judul'}</span>
               )}
             </div>
-            <div className="flex h-10 items-center gap-1" data-survey-workspace="version-chips">
-              {versionChips.map((chip) => {
-                const published = chip.startsWith('Terbit');
-                return (
-                  <span key={chip} className={cn('inline-flex items-center gap-1.5 rounded-full border px-2 py-1 text-caption font-bold', published ? 'border-success/30 bg-success-soft text-success-text' : 'border-analytic-text/30 bg-warning-soft text-analytic-text')}>
-                    <span aria-hidden="true" className={cn('size-1.5 rounded-full', published ? 'bg-success-fill' : 'bg-analytic-icon')} />
-                    {chip}
-                  </span>
-                );
-              })}
-            </div>
+            {activeTab !== 'susun' ? <VersionChipPills chips={versionChips} className="h-10" /> : null}
             <div className="ms-auto flex min-h-10 items-center gap-1.5" data-survey-workspace="actions">
               <div role="status" aria-live="polite" data-survey-workspace="save-indicator" className="flex w-28 items-center gap-1.5 whitespace-nowrap text-caption text-ink-muted">
                 <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', indicator.dotClass)} />

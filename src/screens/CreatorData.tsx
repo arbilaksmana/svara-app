@@ -32,7 +32,7 @@ import { surveyNeverPublished } from './CreatorCore';
 import { ROUTES } from '../lib/routes';
 import type { ConsentRequired, Invitation } from '../lib/types';
 import { findSurvey, versionsFor, questionsFor, publishedVersionFor } from '../lib/fixtures/surveys';
-import { formatInvitationExpiry, formatWIB } from '../lib/summary';
+import { formatInvitationExpiry, formatWIB, formatWIBDate, formatWIBTime, invitationExpiryIsEndOfDay } from '../lib/summary';
 import { getSummary, getResponses, downloadExport, printPublicLinkToken, ApiError, isAllVersionsSummary, type CombinedSummaryItem, type SummaryResult, type IndividualResponse } from '../lib/api';
 import { respondentGenderLabel } from '../lib/respondent-identity';
 import { useToast } from '../components/Toast';
@@ -207,6 +207,16 @@ export function historyActionTone(action: 'close' | 'archive' | 'restore' | 'del
   return action === 'restore' ? 'primary' : 'danger';
 }
 
+/** Sel tanggal-waktu bertumpuk dua baris: tanggal di atas, jam di bawah, agar kolom tabel tidak melebar. */
+export function StackedWIB({ iso }: { iso: string }) {
+  return (
+    <div className="flex flex-col">
+      <span>{formatWIBDate(iso)}</span>
+      <span className="text-caption text-muted-foreground">{formatWIBTime(iso)}</span>
+    </div>
+  );
+}
+
 export function ResponsesPaginationControl({ shown, total, busy, onLoadMore }: { shown: number; total: number; busy: boolean; onLoadMore: () => void }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
@@ -309,10 +319,7 @@ export function SharePage({ id }: { id: string }) {
       cell: ({ row }) => {
         const assignment = assignments.find((a) => a.id === row.original.assignment_id);
         return (
-          <div className="flex min-w-40 flex-col gap-1">
-            <span>{assignment?.label ?? 'Tanpa label'}</span>
-            <span className="font-mono text-caption text-muted-foreground">{assignment?.participant_ref ?? '—'}</span>
-          </div>
+          <span className="min-w-40">{assignment?.label ?? 'Tanpa label'}</span>
         );
       },
     },
@@ -343,17 +350,22 @@ export function SharePage({ id }: { id: string }) {
     {
       accessorKey: 'expires_at',
       header: 'Berlaku sampai',
-      cell: ({ row }) => (row.original.expires_at ? formatInvitationExpiry(row.original.expires_at) : 'Tanpa batas'),
+      cell: ({ row }) => {
+        if (!row.original.expires_at) return 'Tanpa batas';
+        return invitationExpiryIsEndOfDay(row.original.expires_at)
+          ? formatInvitationExpiry(row.original.expires_at)
+          : <StackedWIB iso={row.original.expires_at} />;
+      },
     },
     {
       accessorKey: 'used_at',
       header: 'Dipakai',
-      cell: ({ row }) => (row.original.used_at ? formatWIB(row.original.used_at) : 'Belum ada'),
+      cell: ({ row }) => (row.original.used_at ? <StackedWIB iso={row.original.used_at} /> : 'Belum ada'),
     },
     {
       accessorKey: 'revoked_at',
       header: 'Dicabut',
-      cell: ({ row }) => (row.original.revoked_at ? formatWIB(row.original.revoked_at) : 'Belum ada'),
+      cell: ({ row }) => (row.original.revoked_at ? <StackedWIB iso={row.original.revoked_at} /> : 'Belum ada'),
     },
     {
       id: 'actions',
@@ -661,12 +673,6 @@ export function ResultsPage({ id }: { id: string }) {
   const [selectedResponse, setSelectedResponse] = useState<IndividualResponse | null>(null);
   const responseColumns: ColumnDef<IndividualResponse>[] = [
     {
-      accessorKey: 'id',
-      header: 'Respons',
-      enableHiding: false,
-      cell: ({ row }) => <span className="font-mono text-caption text-foreground">{row.original.id}</span>,
-    },
-    {
       accessorKey: 'respondent_name',
       header: 'Nama responden',
       cell: ({ row }) => <span className="wrap-anywhere text-body-sm">{row.original.respondent_name ?? 'Tidak tercatat'}</span>,
@@ -696,7 +702,7 @@ export function ResultsPage({ id }: { id: string }) {
     {
       accessorKey: 'submitted_at',
       header: 'Dikirim',
-      cell: ({ row }) => formatWIB(row.original.submitted_at),
+      cell: ({ row }) => <StackedWIB iso={row.original.submitted_at} />,
     },
     {
       accessorKey: 'collection_mode',
@@ -989,11 +995,7 @@ export function ResultsPage({ id }: { id: string }) {
               <CreatorBanner tone="info" title="Hanya kodebook yang dapat diunduh">
                 <span id="alasan-csv-nonaktif">{csvBlockedReason}</span>
               </CreatorBanner>
-            ) : (
-              <CreatorBanner tone="info" title="Ekspor diizinkan">
-                CSV memuat nama dan email responden. Jenis kelamin dan usia ikut jika diminta pada versi yang diekspor.
-              </CreatorBanner>
-            )}
+            ) : null}
             <div className="grid gap-3 sm:grid-cols-2">
               <Field id="ekspor-penerima" label="Penerima data" hint="Untuk siapa ekspor ini dibuat. Wajib sebelum mengunduh CSV per-responden." required error={exportErrors.recipient}>
                 {(aria) => <UiInput {...aria} maxLength={200} value={exportRecipient} onChange={(e) => { setExportRecipient(e.target.value); setExportErrors((current) => ({ ...current, recipient: undefined })); }} />}
