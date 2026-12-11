@@ -265,7 +265,7 @@ Setelah login pertama berhasil, pertimbangkan mengosongkan `BOOTSTRAP_ADMIN_PASS
 
 1. Buat (atau pilih) survei kepuasan — misalnya "Survei Kemudahan Penggunaan Sistem" — dan terbitkan.
 2. Buka tab **Bagikan** survei itu, salin bagian token dari tautan umumnya (potongan setelah `/s/`, misalnya `pl_AbCdEf`).
-3. Isi di `deploy/.env` pada service `web` maupun `api` bila keduanya membacanya: `FEEDBACK_SURVEY_TOKEN=pl_AbCdEf` lalu `docker compose --env-file deploy/.env -f deploy/compose.prod.yml up -d --force-recreate web`.
+3. Isi `FEEDBACK_SURVEY_TOKEN=pl_AbCdEf` di `deploy/.env` (dibaca service `web`), lalu terapkan: `docker compose --env-file deploy/.env -f deploy/compose.prod.yml up -d --force-recreate web`.
 
 Efeknya:
 
