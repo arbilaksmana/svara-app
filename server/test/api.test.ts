@@ -1633,6 +1633,15 @@ test('Super admin membuat organisasi baru sekaligus admin pertamanya', async () 
   assert.equal(bootstrap.accounts.find((row) => row.id === result.account.id)?.role, 'org_admin');
 
   const fresh = await login(email, 'SvaraBaru123!x');
+  const forced = await call('/org/profile', { cookie: fresh });
+  assert.equal(forced.status, 403, 'admin provisioned harus mengganti sandi awal sebelum memakai workspace');
+  assert.equal((forced.json as { code?: string } | null)?.code, 'password_change_required');
+  const rotated = await call('/auth/change-password', {
+    method: 'POST',
+    cookie: fresh,
+    body: { current_password: 'SvaraBaru123!x', new_password: 'SvaraRotasi123!x' },
+  });
+  assert.equal(rotated.status, 200, rotated.text);
   const profile = data<{ source: string; profile: { organization_name: string } }>(
     await call('/org/profile', { cookie: fresh }),
   );

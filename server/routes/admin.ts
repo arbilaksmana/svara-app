@@ -483,6 +483,7 @@ adminRouter.post('/admin/organizations', async (req: AuthedRequest, res: Respons
         role: 'org_admin',
         organizationId,
         passwordHash: await hashPassword(adminPassword),
+        passwordChangeRequired: true,
       });
       // Tanpa notice, survei publik organisasi baru gagal notice_version_unavailable; provisioning
       // berjalan dalam transaksi yang sama agar organisasi tanpa notice tidak pernah terlihat.

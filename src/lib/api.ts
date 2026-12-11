@@ -77,6 +77,15 @@ interface CallOptions {
   headers?: Record<string, string>;
 }
 
+/** Event browser saat server menolak workspace karena sandi provisioned belum dirotasi. */
+export const PASSWORD_CHANGE_REQUIRED_EVENT = 'svara:password-change-required';
+
+function emitPasswordChangeRequired(): void {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent(PASSWORD_CHANGE_REQUIRED_EVENT));
+  }
+}
+
 async function request(path: string, options: CallOptions = {}): Promise<unknown> {
   const mocked = mockResponse(path, options.method ?? 'GET');
   if (mocked !== null) return mocked;
@@ -103,7 +112,9 @@ async function request(path: string, options: CallOptions = {}): Promise<unknown
   }
   if (!response.ok) {
     const body = payload && typeof payload === 'object' ? (payload as ApiErrorBody) : {};
-    throw new ApiError(response.status, body);
+    const error = new ApiError(response.status, body);
+    if (error.code === 'password_change_required') emitPasswordChangeRequired();
+    throw error;
   }
   return payload;
 }
@@ -204,10 +215,14 @@ export async function me(): Promise<{ account: (Account & { email: string }) | n
 }
 
 export async function login(email: string, password: string): Promise<{ account: Account & { email: string } }> {
-  return call<{ account: Account & { email: string } }>('/auth/login', {
+  const result = await call<{ account: Account & { email: string } }>('/auth/login', {
     method: 'POST',
     body: { email, password },
   });
+  // Login tetap berhasil untuk akun provisioned; bootstrap berikutnya pasti ditolak server,
+  // jadi dialog wajib dibuka sejak respons login tanpa menunggu galat pertama workspace.
+  if (result.account.password_change_required === true) emitPasswordChangeRequired();
+  return result;
 }
 
 export interface RegisterInput {

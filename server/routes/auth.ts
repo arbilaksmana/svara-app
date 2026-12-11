@@ -187,6 +187,7 @@ authRouter.post('/auth/login', async (req: AuthedRequest, res: Response) => {
           status: (user as typeof user & { status?: string }).status,
           organization_id: (user as typeof user & { organization_id?: string | null }).organization_id ?? null,
           invite_onboarding_dismissed_at: (user as typeof user & { invite_onboarding_dismissed_at?: string | null }).invite_onboarding_dismissed_at ?? null,
+          password_change_required: (user as typeof user & { password_change_required?: boolean }).password_change_required === true,
         },
         expiresAt: iso(session?.expires_at),
       },
@@ -232,6 +233,7 @@ authRouter.post('/auth/register', async (req: AuthedRequest, res: Response) => {
             status: 'active',
             organization_id: invitationOrganizationId,
             invite_onboarding_dismissed_at: null,
+            password_change_required: false,
           },
           verificationRequired: true,
         },
@@ -290,6 +292,7 @@ authRouter.post('/auth/register', async (req: AuthedRequest, res: Response) => {
           status: 'active',
           organization_id: invitationOrganizationId,
           invite_onboarding_dismissed_at: null,
+          password_change_required: false,
         },
         verificationRequired: true,
       },
@@ -344,6 +347,7 @@ authRouter.post('/auth/change-password', requireAuth, async (req: AuthedRequest,
         account.id,
       );
       if (changed !== 1) throw new ApiError(409, 'credential_conflict', 'Kredensial akun berubah bersamaan. Muat ulang lalu coba lagi.');
+      await run('UPDATE accounts SET password_change_required = false, updated_at = CURRENT_TIMESTAMP WHERE id = ?', account.id);
       if (req.authSessionToken) {
         await run('DELETE FROM session WHERE user_id = ? AND token <> ?', account.id, req.authSessionToken);
       } else {
@@ -448,6 +452,7 @@ authRouter.post('/auth/organization/create', requireAuth, async (req: AuthedRequ
           status: account.status,
           organization_id: organizationId,
           invite_onboarding_dismissed_at: account.invite_onboarding_dismissed_at ?? null,
+          password_change_required: account.password_change_required === true,
         },
       },
     });
@@ -517,6 +522,7 @@ authRouter.post('/auth/organization-invite/redeem', requireAuth, requireRole(['c
           status: account.status,
           organization_id: invitation.organization_id,
           invite_onboarding_dismissed_at: account.invite_onboarding_dismissed_at ?? null,
+          password_change_required: account.password_change_required === true,
         },
       },
     });

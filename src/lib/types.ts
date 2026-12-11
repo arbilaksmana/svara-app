@@ -236,6 +236,7 @@ export interface Account {
   email?: string;
   organization_id?: string | null;
   invite_onboarding_dismissed_at?: string | null;
+  password_change_required?: boolean;
 }
 
 /** Profil organisasi seperti dikembalikan GET/PUT /org/profile. */
