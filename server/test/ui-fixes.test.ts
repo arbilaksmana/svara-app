@@ -288,6 +288,6 @@ test('L5: pemilik (meski allow_individual mati) dan grantee lengkap tidak diberi
     assert.equal(disabledReason(html, 'Unduh kodebook'), null);
     // Sebelum ringkasan dimuat keduanya menunggu data; CSV tidak boleh lebih terkunci dari kodebook.
     assert.equal(/\bdisabled=""/.test(button(html, 'Unduh CSV')), /\bdisabled=""/.test(button(html, 'Unduh kodebook')), name);
-    assert.match(html, /Ekspor diizinkan/, `${name}: banner ekspor tetap menyatakan izin`);
+    assert.doesNotMatch(html, /Ekspor diizinkan/, `${name}: izin ekspor cukup tercermin dari tombol yang aktif, tanpa banner`);
   }
 });

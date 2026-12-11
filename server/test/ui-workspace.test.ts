@@ -453,7 +453,8 @@ test('UIX-20: daftar survei, undangan, dan riwayat versi memakai tanggal WIB, bu
   assert.match(share, /Ganti tautan/, 'satu tautan umum menawarkan aksi ganti tautan');
   const invitation = row(share, 'Kelas XI');
   assert.doesNotMatch(invitation, ISO_DATE, 'Tabel undangan tidak boleh menampilkan tanggal ISO');
-  assert.match(invitation, /12 November 2026 pukul 09\.15 WIB/);
+  assert.match(invitation, /12 Nov 2026/, 'sel undangan menumpuk tanggal di baris atas');
+  assert.match(invitation, /09\.15 WIB/, 'sel undangan menumpuk jam di baris bawah');
   // Batas waktu diisi tanggal saja; server menyimpannya sebagai akhir hari UTC. Tabel harus
   // menampilkan tanggal pilihan pengguna, bukan geseran WIB ke 1 Januari 2027.
   assert.match(invitation, /31 Desember 2026 \(akhir hari\)/, 'Batas waktu undangan harus tanggal yang dipilih');
