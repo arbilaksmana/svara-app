@@ -217,8 +217,10 @@ main:focus-visible {
 }
 
 ::selection {
-  background-color: var(--color-action-soft);
-  color: var(--color-ink);
+  /* Biru aksi pekat dengan teks putih (kontras 5,59:1, AA): seleksi harus jelas terlihat,
+     biru muda nyaris tak terbaca di layar. */
+  background-color: var(--color-action);
+  color: #ffffff;
 }
 
 @media (prefers-reduced-motion: reduce) {
