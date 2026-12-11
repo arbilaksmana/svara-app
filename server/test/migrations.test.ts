@@ -68,10 +68,9 @@ const VERSIONS = [
   '041_auth_email_redaction.sql',
   '042_retention_file_deletions.sql',
   '043_invite_onboarding_dismissed.sql',
-  '044_email_outbox_data_request_outcome.sql',
   '044_product_revisions.sql',
-  '045_email_outbox_kind_union.sql',
   '045_password_change_required.sql',
+  '046_email_outbox_data_request_outcome.sql',
 ];
 
 test('migrasi membuat 41 tabel aplikasi dan mencatat versi', async () => {
@@ -621,7 +620,7 @@ test('model terbaru tidak memiliki kolom masa tenggang accept_until', async () =
       "SELECT column_name FROM information_schema.columns WHERE table_schema = 'public' AND table_name = 'survey_versions' AND column_name = 'accept_until'",
     );
     assert.deepEqual(columns.rows, [], 'masa tenggang 24 jam dihapus atas keputusan owner');
-    assert.equal((await appliedVersions()).at(-1), '045_password_change_required.sql');
+    assert.equal((await appliedVersions()).at(-1), '046_email_outbox_data_request_outcome.sql');
   } finally {
     await client.end();
   }
@@ -653,7 +652,7 @@ test('033: satu tautan aktif per survei dan tautan aktif lama menjadi alias supe
     await client.end();
   }
 
-  assert.deepEqual(await migrate(), ['033_single_public_link_per_survey.sql', '034_consent_required_context.sql', '035_invitation_token_ciphertext.sql', '037_email_outbox.sql', '038_survey_rich_text_images.sql', '040_better_auth.sql', '041_auth_email_redaction.sql', '042_retention_file_deletions.sql', '043_invite_onboarding_dismissed.sql', '044_email_outbox_data_request_outcome.sql', '044_product_revisions.sql', '045_email_outbox_kind_union.sql', '045_password_change_required.sql']);
+  assert.deepEqual(await migrate(), ['033_single_public_link_per_survey.sql', '034_consent_required_context.sql', '035_invitation_token_ciphertext.sql', '037_email_outbox.sql', '038_survey_rich_text_images.sql', '040_better_auth.sql', '041_auth_email_redaction.sql', '042_retention_file_deletions.sql', '043_invite_onboarding_dismissed.sql', '044_product_revisions.sql', '045_password_change_required.sql', '046_email_outbox_data_request_outcome.sql']);
   assert.equal(await indexExists('ux_public_links_one_active_survey'), true);
   const verify = new Client({ connectionString: databaseUrl });
   await verify.connect();
@@ -695,7 +694,7 @@ test('041: email autentikasi lama berpindah kind dan body terminal bertoken dire
     await client.end();
   }
 
-  assert.deepEqual(await migrate(), ['041_auth_email_redaction.sql', '042_retention_file_deletions.sql', '043_invite_onboarding_dismissed.sql', '044_email_outbox_data_request_outcome.sql', '044_product_revisions.sql', '045_email_outbox_kind_union.sql', '045_password_change_required.sql']);
+  assert.deepEqual(await migrate(), ['041_auth_email_redaction.sql', '042_retention_file_deletions.sql', '043_invite_onboarding_dismissed.sql', '044_product_revisions.sql', '045_password_change_required.sql', '046_email_outbox_data_request_outcome.sql']);
   const verify = new Client({ connectionString: databaseUrl });
   await verify.connect();
   try {
@@ -716,4 +715,72 @@ test('041: email autentikasi lama berpindah kind dan body terminal bertoken dire
   } finally {
     await verify.end();
   }
+});
+
+const EMAIL_KINDS_046 = [
+  'generic',
+  'response_notification',
+  'invitation',
+  'auth',
+  'export_artifact',
+  'account_deletion',
+  'data_request_outcome',
+  'data_request_rejected',
+];
+
+test('046: constraint kind email_outbox memuat gabungan 8 jenis, aman di atas baris artifact/hapus akun, dan idempoten', async () => {
+  const { migrate, migrationFiles, resetSchema } = await import('../migrate.ts');
+  await resetSchema();
+  assert.equal((await migrate({ to: '045' })).at(-1), '045_password_change_required.sql');
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    // Bentuk produksi pasca-044: antrean sudah memuat email artifact ekspor dan konfirmasi hapus akun.
+    await client.query(`
+      INSERT INTO email_outbox (id, kind, recipient_email, subject, text_body, html_body, status, created_at, updated_at, export_artifact_id, account_deletion_request_id)
+      VALUES
+        ('em_046_artifact', 'export_artifact', 'artifact@example.org', 'Ekspor CSV siap diunduh', 'unduh', '<p>unduh</p>', 'sent', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', 'ea_046', NULL),
+        ('em_046_deletion', 'account_deletion', 'hapus@example.org', 'Konfirmasi hapus akun', 'konfirmasi', '<p>konfirmasi</p>', 'queued', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z', NULL, 'adr_046')
+    `);
+  } finally {
+    await client.end();
+  }
+
+  assert.deepEqual(await migrate(), ['046_email_outbox_data_request_outcome.sql'], '046 terpasang di atas baris jenis 044');
+  const file046 = migrationFiles().find((file) => file.version === '046_email_outbox_data_request_outcome.sql');
+  assert.ok(file046);
+  const verify = new Client({ connectionString: databaseUrl });
+  await verify.connect();
+  try {
+    // Basis data yang sudah memasang constraint gabungan lewat berkas bernama lain menjalankan 046 sebagai
+    // migrasi baru: berkas yang sama dijalankan dua kali berturut-turut harus tetap sukses.
+    await verify.query(file046.sql);
+    await verify.query(file046.sql);
+    const rows = await verify.query<{ id: string; kind: string }>('SELECT id, kind FROM email_outbox ORDER BY id');
+    assert.deepEqual(rows.rows, [
+      { id: 'em_046_artifact', kind: 'export_artifact' },
+      { id: 'em_046_deletion', kind: 'account_deletion' },
+    ]);
+    const constraints = await verify.query<{ c: number }>(
+      "SELECT COUNT(*)::int AS c FROM pg_constraint WHERE conrelid = 'email_outbox'::regclass AND conname = 'email_outbox_kind_known'",
+    );
+    assert.equal(constraints.rows[0]?.c, 1, 'constraint tidak berlipat');
+    for (const kind of EMAIL_KINDS_046) {
+      await verify.query(
+        `INSERT INTO email_outbox (id, kind, recipient_email, subject, text_body, html_body, status, created_at, updated_at)
+         VALUES ($1, $2, 'kind@example.org', 'Uji jenis', 'isi', '<p>isi</p>', 'logged', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')`,
+        [`em_046_kind_${kind}`, kind],
+      );
+    }
+    await assert.rejects(
+      verify.query(
+        "INSERT INTO email_outbox (id, kind, recipient_email, subject, text_body, html_body, status, created_at, updated_at) VALUES ('em_046_unknown', 'jenis_asing', 'x@example.org', 'Uji', 'isi', '<p>isi</p>', 'logged', '2026-12-01T00:00:00Z', '2026-12-01T00:00:00Z')",
+      ),
+      (error: unknown) => typeof error === 'object' && error !== null && 'code' in error && error.code === '23514',
+      'jenis di luar gabungan tetap ditolak',
+    );
+  } finally {
+    await verify.end();
+  }
+  assert.deepEqual(await appliedVersions(), VERSIONS);
 });

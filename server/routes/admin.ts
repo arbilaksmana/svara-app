@@ -255,7 +255,7 @@ async function requireStepUpPassword(req: AuthedRequest, body: Record<string, un
   );
   if (!credential?.password) {
     await auditStepUpFailure(req, object, 'step_up_unavailable');
-    fail(403, 'step_up_unavailable', 'Akun Anda tidak memiliki kata sandi. Atur kata sandi terlebih dahulu lewat menu Ganti kata sandi.');
+    fail(403, 'step_up_unavailable', 'Akun Anda tidak memiliki kata sandi. Keluar, lalu pilih "Lupa kata sandi?" di halaman masuk untuk mengatur kata sandi.');
   }
   if (!rateLimit({ key: `stepup:${req.account!.id}`, limit: 5, windowMs: 15 * 60 * 1000 })) {
     await auditStepUpFailure(req, object, 'rate_limited');
