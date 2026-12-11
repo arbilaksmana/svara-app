@@ -287,7 +287,7 @@ test('UIX-18/UIX-20: permintaan data berhasil dimuat memakai label jenis dan sta
   const html = renderRequests();
   assert.doesNotMatch(html, /gagal dimuat/);
   assert.doesNotMatch(html, REQUEST_EMPTY_COPY);
-  const item = row(html, 'dr_hapus');
+  const item = row(html, 'pemohon@contoh.test');
   assert.match(item, />Penghapusan data</, 'Jenis permintaan tampil sebagai label manusiawi');
   assert.match(item, />Diproses</, 'Status permintaan tampil sebagai label manusiawi');
   assert.doesNotMatch(item, />\s*(?:deletion|in_progress)\s*</, 'Enum jenis/status mentah tidak boleh tampil');

@@ -267,7 +267,7 @@ const SURVEY_DATA_RESPONSE = `{
   "survey_version": 1,
   "survey_version_status": "published",
   "collection_modes": ["standalone", "integrated"],
-  "identity_sources": ["local", "module_13"],
+  "identity_sources": ["local", "partner"],
   "columns": [
     "response_id",
     "respondent_id",
@@ -574,7 +574,7 @@ Authorization: Bearer <token-integrasi>`}</CodeBlock>
               />
               <p className="max-w-[76ch] text-body-sm text-ink-muted">
                 Setiap pembacaan survey-data yang berhasil dicatat pada audit dengan nama consumer token sebagai actor; jawaban dan token tidak
-                disalin ke audit. Event outbound <InlineCode>survey.submitted</InlineCode> ke Modul 13 tetap simulasi dan bukan bagian kontrak pembacaan.
+                disalin ke audit. Event outbound <InlineCode>survey.submitted</InlineCode> hanya jejak observabilitas integrasi dan bukan bagian kontrak pembacaan ini.
               </p>
             </Section>
           </div>

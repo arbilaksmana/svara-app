@@ -29,6 +29,7 @@ export const MOCK_STATS: Omit<AdminStats, 'chart'> = {
     { id: 's_6', title: 'Survei Iklim Kelas', owner: 'Andi Pratama', versions: 1, responses: 15 },
     { id: 's_7', title: 'Survei Kesiapan Kerja', owner: 'Sinta Maharani', versions: 1, responses: 5 },
   ],
+  recentEvents: MOCK_BOOTSTRAP.integrationEvents.slice(0, 5),
 };
 
 /**

@@ -10,7 +10,7 @@ import { TextArea } from '../../src/components/ui.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import { SusunPage } from '../../src/screens/CreatorSusun.tsx';
 import { HomePage } from '../../src/screens/Landing.tsx';
-import { LoginPage, PrivacyPage } from '../../src/screens/Public.tsx';
+import { LoginPage, PrivacyPage, TermsPage } from '../../src/screens/Public.tsx';
 import { RegisterPage } from '../../src/screens/Register.tsx';
 import { refreshBootstrap } from '../../src/lib/store.ts';
 import { ROUTES } from '../../src/lib/routes.ts';
@@ -255,6 +255,14 @@ test('UIX-16: heading landing dan halaman masuk boleh patah baris pada teks 200%
   }
 });
 
+test('LEGAL-CHROME: tamu membuka halaman legal dengan navbar publik', () => {
+  const html = render(createElement(PrivacyPage), '/privacy');
+  assert.match(html, /aria-label="Navigasi utama"/, 'Tamu memakai navbar publik');
+  assert.doesNotMatch(html, /aria-label="Navigasi admin"/);
+  assert.doesNotMatch(html, /aria-label="Navigasi organisasi"/);
+  assert.match(html, /id="kanal-permintaan-data"/, 'Tamu tetap mendapat kanal permintaan data');
+});
+
 test('UIX-25: item navigasi Ringkasan aktif memakai aria-current dan penanda selain warna', async (t) => {
   await signInAs('super_admin', t.mock);
   const html = render(createElement(Shell, { kind: 'admin', title: 'Ringkasan', children: 'isi' }), '/admin');
@@ -311,6 +319,25 @@ test('UIX-25: item navigasi Ringkasan aktif memakai aria-current dan penanda sel
     assert.equal(orgCurrent.length, 1, `${pathname} harus menandai tepat satu item aktif`);
     assert.match(orgCurrent[0]!, new RegExp(`>${label}</a>$`));
   }
+});
+
+test('LEGAL-CHROME: halaman legal mengikuti chrome ruang kerja saat pengguna sudah masuk', async (t) => {
+  await signInAs('super_admin', t.mock);
+  const admin = render(createElement(PrivacyPage), '/privacy');
+  assert.match(admin, /aria-label="Navigasi admin"/, 'Super admin harus tetap di sidebar admin');
+  assert.doesNotMatch(admin, /aria-label="Navigasi utama"/, 'Halaman legal tidak boleh kembali ke navbar landing');
+  const adminNav = /<nav\b[^>]*aria-label="Navigasi admin"[^>]*>[\s\S]*?<\/nav>/.exec(admin)?.[0] ?? '';
+  const active = [...adminNav.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map(([a]) => a)
+    .filter((a) => /\baria-current="page"/.test(a));
+  assert.equal(active.length, 1, 'Sidebar admin harus menandai tepat satu item aktif');
+  assert.match(active[0]!, />Kebijakan privasi<\/a>$/);
+  assert.doesNotMatch(admin, /id="kanal-permintaan-data"/, 'Pengguna yang sudah masuk tidak melihat kartu permintaan data');
+
+  await signInAs('org_admin', t.mock);
+  const org = render(createElement(TermsPage), '/terms');
+  assert.match(org, /aria-label="Navigasi organisasi"/, 'Admin organisasi harus tetap di sidebar organisasi');
+  assert.doesNotMatch(org, /aria-label="Navigasi utama"/, 'Halaman legal tidak boleh kembali ke navbar landing');
+  assert.doesNotMatch(org, /id="kanal-permintaan-data"/, 'Halaman ketentuan untuk pengguna masuk tanpa kartu permintaan data');
 });
 
 test('AUDIT-04/09: judul alert tidak dipotong dan tombol tutup memakai bahasa Indonesia', () => {

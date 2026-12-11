@@ -269,7 +269,7 @@ test('GET status assignment mencatat penolakan kredensial dan lintas cakupan', a
       LIMIT 1`,
   );
   assert.equal(unknown?.actor, 'integrasi-tak-dikenal');
-  assert.equal(unknown?.object, 'endpoint integrasi');
+  assert.equal(unknown?.object, 'endpoint integrasi · kredensial tidak dikenal');
   assert.equal(unknown?.outcome, 'ditolak');
   assert.equal(unknown?.organization_id, null);
 

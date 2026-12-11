@@ -80,6 +80,7 @@ export function OrgSummaryPage() {
   const members = org?.members ?? [];
   const audit = org?.audit ?? [];
   const memberNames = new Map(members.map((member) => [member.id, member.display_name]));
+  const memberEmails = new Map(members.map((member) => [member.id, member.email]));
   const perSurveyRows = stats?.perSurvey.map((survey) => ({ name: survey.title, responses: survey.responses })) ?? [];
 
   return (
@@ -219,7 +220,7 @@ export function OrgSummaryPage() {
                             {row.action} — {row.object}
                           </p>
                           <p className="text-caption text-ink-muted">
-                            <AuditActor actor={row.actor} names={memberNames} integration={row.integration_actor} /> · {formatWIB(row.at)}
+                            <AuditActor actor={row.actor} names={memberNames} emails={memberEmails} integration={row.integration_actor} /> · {formatWIB(row.at)}
                           </p>
                         </div>
                         <Badge variant={row.outcome === 'berhasil' ? 'success' : 'danger'}>{row.outcome}</Badge>

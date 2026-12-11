@@ -420,7 +420,7 @@ export function NotFoundPage() {
 /* ---------------- Kebijakan ---------------- */
 
 const PRIVACY_SECTIONS = [
-  { title: 'Identitas dan kontak', body: 'Pengendali data adalah organisasi yang menerbitkan survei. Kanal permintaan datanya ditampilkan pada kartu kanal di halaman ini; pemberitahuan tiap survei mencatat kanal organisasi yang sama.' },
+  { title: 'Identitas dan kontak', body: 'Pengendali data adalah organisasi yang menerbitkan survei. Kanal permintaan datanya tercatat pada pemberitahuan tiap survei dan dapat dibuka dari tautan survei.' },
   { title: 'Tujuan dan dasar pemrosesan', body: 'Mengumpulkan tanggapan survei untuk diringkas per versi. Dasar pemrosesan, termasuk persetujuan disertai bukti pendukung bila diwajibkan survei, ditetapkan pengendali sebelum data nyata.' },
   { title: 'Kategori data', body: 'Jawaban skala, isian teks singkat, kode acak peserta, waktu pengiriman, dan catatan persetujuan. Tidak meminta nama, tanggal lahir, atau nomor identitas secara default.' },
   { title: 'Penerima', body: 'Pembuat survei, petugas berizin, dan sistem mitra yang terhubung sesuai cakupan dan izin terpisah.' },
@@ -783,7 +783,14 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
   const routeId = which;
   const { state } = useScreenState(routeId);
   const { session } = useStore();
-  const isCreator = session?.role === 'creator';
+  // Pengguna yang sudah masuk tetap berada di chrome ruang kerjanya; halaman legal tidak boleh
+  // kembali ke navbar landing. Tamu (belum ada sesi) tetap memakai chrome publik.
+  const shellKind = session?.role === 'creator'
+    ? 'creator'
+    : session?.role === 'admin' || session?.role === 'org_admin'
+      ? 'admin'
+      : 'public';
+  const showDataRequest = !session;
   const isPrivacy = which === 'privacy';
   const title = isPrivacy ? 'Kebijakan privasi' : 'Ketentuan layanan';
   const sections = isPrivacy ? PRIVACY_SECTIONS : TERMS_SECTIONS;
@@ -797,7 +804,9 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
   const [orgPrivacy, setOrgPrivacy] = useState<PublicOrgPrivacy | null>(initialForQuery);
   const [orgPrivacyResolved, setOrgPrivacyResolved] = useState(!orgId || initialForQuery !== null);
   useEffect(() => {
-    if (!isPrivacy) return;
+    // Kartu permintaan data hanya untuk tamu; pengguna masuk tanpa konteks organisasi tidak perlu
+    // memuat kanal kontak yang tidak akan ditampilkan.
+    if (!isPrivacy || (session && !orgId)) return;
     let cancelled = false;
     if (orgId && initialOrgPrivacy?.organization_id === orgId) {
       setOrgPrivacy(initialOrgPrivacy);
@@ -829,7 +838,7 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
     return () => {
       cancelled = true;
     };
-  }, [isPrivacy, orgId, initialOrgPrivacy]);
+  }, [isPrivacy, orgId, initialOrgPrivacy, session]);
   const orgPrivacyActive = orgPrivacy?.type === 'text' || orgPrivacy?.type === 'file';
   const orgContextPending = Boolean(orgId && !orgPrivacyResolved);
   const fixedOrgId = orgId && orgPrivacyActive && orgPrivacyResolved ? orgId : null;
@@ -838,7 +847,7 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
     : sections.map((section) => ({ id: legalAnchorId(which, section.title), label: section.title }));
 
   return (
-    <Shell kind={isCreator ? 'creator' : 'public'} title={title} hideHeading>
+    <Shell kind={shellKind} title={title} hideHeading>
       <div className="flex flex-col gap-10 pb-16 lg:gap-14">
         <header className="flex flex-col items-start gap-4">
           <p className="rounded-full bg-action-soft px-3 py-1 text-caption font-semibold text-action">Dokumen hukum</p>
@@ -852,7 +861,7 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
           <div className="@container/legal">
             <div className="grid gap-10 @4xl/legal:grid-cols-[160px_minmax(0,1fr)] @4xl/legal:gap-4 @6xl/legal:grid-cols-[200px_minmax(0,1fr)] @6xl/legal:gap-6">
               <LegalToc entries={tocEntries} ariaLabel={`Daftar isi ${title}`} />
-              <div className="grid min-w-0 gap-10 @4xl/legal:grid-cols-[minmax(0,1fr)_220px] @4xl/legal:gap-4 @6xl/legal:grid-cols-[minmax(0,1fr)_260px] @6xl/legal:gap-6">
+              <div className={`grid min-w-0 gap-10 ${showDataRequest ? '@4xl/legal:grid-cols-[minmax(0,1fr)_220px] @4xl/legal:gap-4 @6xl/legal:grid-cols-[minmax(0,1fr)_260px] @6xl/legal:gap-6' : ''}`}>
                 <div className="flex min-w-0 max-w-[760px] flex-col gap-12">
                   {orgPrivacy?.type === 'text' ? (
                     <section data-legal-section="legal-org-document" aria-labelledby="legal-org-document" className="border-t border-n200 pt-10">
@@ -878,8 +887,9 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
                   )}
                 </div>
 
-                {/* Kartu tetap dalam alur, tidak sticky: gabungan formulir dan pelacak dapat lebih tinggi dari viewport;
-                    sticky akan memotong aksi saat zoom. Pola sticky IntegrationDocs diterapkan pada TOC. */}
+                {/* Kanal permintaan data hanya untuk tamu; pengguna yang sudah masuk memakai chrome ruang kerja,
+                    sehingga kartu pengendali ini tidak relevan dan tidak ditampilkan. */}
+                {showDataRequest && (
                 <aside id="kanal-permintaan-data" aria-labelledby="legal-data-request" className="min-w-0 self-start">
                   <Card className="h-fit scroll-mt-28">
                     <h2 id="legal-data-request" className="text-h3 font-bold text-ink">Kanal permintaan data</h2>
@@ -909,6 +919,7 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
                     )}
                   </Card>
                 </aside>
+                )}
               </div>
             </div>
           </div>

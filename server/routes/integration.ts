@@ -131,7 +131,7 @@ async function auditUnknownIntegrationCredential(): Promise<void> {
   await insertIntegrationAudit(
     UNKNOWN_INTEGRATION_ACTOR,
     'Kredensial integrasi tidak dikenal',
-    'endpoint integrasi',
+    'endpoint integrasi · kredensial tidak dikenal',
     'ditolak',
   );
 }
@@ -157,7 +157,7 @@ async function requireIntegrationCredential(req: Request): Promise<IntegrationCr
     await insertIntegrationAudit(
       consumer,
       'Kredensial integrasi kedaluwarsa',
-      scopeObject,
+      `${scopeObject} · token kedaluwarsa`,
       'ditolak',
       scope.organization_id,
     );
@@ -167,7 +167,7 @@ async function requireIntegrationCredential(req: Request): Promise<IntegrationCr
     await insertIntegrationAudit(
       consumer,
       'Cakupan kredensial integrasi tidak sah',
-      scopeObject,
+      `${scopeObject} · cakupan token tidak sah`,
       'ditolak',
       scope.organization_id,
     );
@@ -210,21 +210,29 @@ function serviceReadRateLimit(token: string): void {
 }
 
 /** Cakupan token: survei di luar organisasi/cakupan dijawab sama dengan survei tidak ada. */
-async function assertSurveyInScope(survey: SurveyRow, credential: IntegrationCredential): Promise<void> {
+async function assertSurveyIdInScope(
+  surveyId: string,
+  organizationId: string | null,
+  credential: IntegrationCredential,
+): Promise<void> {
   const { scope } = credential;
   if (
-    (scope.organization_id && survey.organization_id !== scope.organization_id) ||
-    (scope.survey_id && survey.id !== scope.survey_id)
+    (scope.organization_id && organizationId !== scope.organization_id) ||
+    (scope.survey_id && surveyId !== scope.survey_id)
   ) {
     await insertIntegrationAudit(
       credential.consumer,
       'Akses integrasi di luar cakupan',
-      survey.id,
+      surveyId,
       'ditolak',
       scope.organization_id,
     );
     fail(404, 'not_found', 'Survei tidak ditemukan untuk cakupan layanan.');
   }
+}
+
+function assertSurveyInScope(survey: SurveyRow, credential: IntegrationCredential): Promise<void> {
+  return assertSurveyIdInScope(survey.id, survey.organization_id, credential);
 }
 
 /**
@@ -272,7 +280,7 @@ function respondEmptySurveyData(
     survey_version: version?.number ?? null,
     survey_version_status: version?.status ?? null,
     collection_modes: ['standalone', 'integrated'],
-    identity_sources: ['local', 'module_13'],
+    identity_sources: ['local', 'partner'],
     columns: [...SURVEY_DATA_COLUMNS],
     free_text_included: true,
     pagination: { limit, offset, total: 0 },
@@ -423,7 +431,8 @@ integrationRouter.post('/integration/v1/assignments/:id/invitations', async (req
       assignmentId,
     );
     if (!assignment) fail(404, 'not_found', 'Penugasan tidak ditemukan untuk cakupan layanan.');
-    await assertSurveyInScope(assignment, credential);
+    // Cakupan token membandingkan ID survei pemilik assignment, bukan ID assignment itu sendiri.
+    await assertSurveyIdInScope(assignment.survey_id, assignment.organization_id, credential);
     const expiresAt = serviceInvitationExpiresAt(req.body?.expires_at);
     const invitationId = newId('inv');
     // SEC-09/SEC-10: kode dan token baru; token mentah hanya ada di balasan ini.
@@ -613,7 +622,7 @@ integrationRouter.get('/integration/v1/survey-data', async (req: Request, res: R
       survey_version: version.number,
       survey_version_status: version.status,
       collection_modes: ['standalone', 'integrated'],
-      identity_sources: ['local', 'module_13'],
+      identity_sources: ['local', 'partner'],
       columns: [...SURVEY_DATA_COLUMNS],
       free_text_included: true,
       pagination: { limit, offset: safeOffset, total },
