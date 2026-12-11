@@ -6,7 +6,7 @@ import type { Server } from 'node:http';
 import { after, before, test } from 'node:test';
 import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
 import { app } from '../app.ts';
-import { get, nowIso, run } from '../db.ts';
+import { all, get, nowIso, run } from '../db.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
 
 process.env.NODE_ENV = 'test';
@@ -338,6 +338,37 @@ test('test:admin-integration-tokens revoke membuat token langsung 401 dan teraud
     cookie: admin,
   });
   assert.equal(repeated.status, 409, repeated.text);
+});
+
+test('test:admin-integration-tokens hapus hanya untuk token tercabut dan jejak auditnya tetap', async () => {
+  const admin = await loginCached(ADMIN_EMAIL);
+  const issued = await issueToken(admin, { consumer: 'modul-15-ui-test-delete', organization_id: ORG_ID, expires_at: futureDate(20) });
+  assert.equal(issued.status, 201, issued.text);
+  const { credential } = data<{ credential: Credential; token: string }>(issued);
+
+  const whileActive = await request(`/admin/integration/tokens/${encodeURIComponent(credential.id)}`, { method: 'DELETE', cookie: admin });
+  assert.equal(whileActive.status, 409, whileActive.text);
+  assert.equal(whileActive.json.code, 'integration_token_not_revoked');
+
+  const revoked = await request(`/admin/integration/tokens/${encodeURIComponent(credential.id)}/revoke`, { method: 'POST', cookie: admin });
+  assert.equal(revoked.status, 200, revoked.text);
+
+  const removed = await request(`/admin/integration/tokens/${encodeURIComponent(credential.id)}`, { method: 'DELETE', cookie: admin });
+  assert.equal(removed.status, 200, removed.text);
+  assert.equal(data<{ ok: boolean; id: string }>(removed).id, credential.id);
+
+  const rows = await all<{ id: string }>('SELECT id FROM integration_token_scopes WHERE id = ?', credential.id);
+  assert.equal(rows.length, 0, 'baris token tercabut dihapus dari daftar');
+
+  const listed = await request('/admin/integration/tokens', { cookie: admin });
+  assert.ok(!data<{ tokens: Credential[] }>(listed).tokens.some((token) => token.id === credential.id));
+
+  const audit = await get<{ outcome: string; metadata: string | null }>(
+    "SELECT outcome, metadata FROM audit_logs WHERE action = 'Hapus token integrasi' AND object = ?",
+    credential.id,
+  );
+  assert.equal(audit?.outcome, 'berhasil', 'jejak audit penghapusan tetap tersimpan');
+  assert.ok(!JSON.stringify(audit).includes('token_hash'), 'audit penghapusan tidak memuat material token');
 });
 
 test('test:admin-integration-tokens CLI integration:issue tetap bekerja dengan id default migrasi', async () => {

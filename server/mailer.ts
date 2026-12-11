@@ -202,6 +202,61 @@ Anda menerima email ini karena notifikasi respons aktif untuk survei tersebut. U
   return { subject, text, html: htmlShell('Respons baru diterima', body, footer) };
 }
 
+export function dataRequestOutcomeEmail(input: {
+  typeLabel: string;
+  outcomeNote: string | null;
+  responderName: string;
+}): { subject: string; text: string; html: string } {
+  const typeLabel = input.typeLabel.replace(/\s+/gu, ' ').trim() || 'data';
+  const responderName = input.responderName.replace(/\s+/gu, ' ').trim() || 'Svara';
+  const note = input.outcomeNote?.trim() || 'Pengelola tidak menambahkan catatan hasil.';
+  const subject = `Permintaan ${typeLabel} selesai ditangani`.slice(0, 200);
+  const text = `Halo,
+
+Permintaan ${typeLabel} yang Anda kirim telah selesai ditangani.
+
+${note}
+
+Salam,
+Tim ${responderName}`;
+  const footer = 'Anda menerima email ini karena alamat ini dicantumkan sebagai kontak pada permintaan data di Svara.';
+  const body = `
+      <p style="margin:0 0 12px">Halo,</p>
+      <p style="margin:0 0 12px">Permintaan <strong>${escapeHtml(typeLabel)}</strong> yang Anda kirim telah <strong>selesai ditangani</strong>.</p>
+      <p style="margin:0 0 12px;white-space:pre-line">${escapeHtml(note)}</p>
+      <p style="margin:0">Salam,<br>Tim ${escapeHtml(responderName)}</p>`;
+  return { subject, text, html: htmlShell('Permintaan data selesai ditangani', body, footer) };
+}
+
+export function dataRequestRejectionEmail(input: {
+  typeLabel: string;
+  outcomeNote: string | null;
+  responderName: string;
+}): { subject: string; text: string; html: string } {
+  const typeLabel = input.typeLabel.replace(/\s+/gu, ' ').trim() || 'data';
+  const responderName = input.responderName.replace(/\s+/gu, ' ').trim() || 'Svara';
+  const note = input.outcomeNote?.trim() || 'Pengelola tidak menambahkan catatan alasan.';
+  const subject = `Permintaan ${typeLabel} tidak dapat dipenuhi`.slice(0, 200);
+  const text = `Halo,
+
+Permintaan ${typeLabel} yang Anda kirim tidak dapat dipenuhi.
+
+${note}
+
+Anda dapat menghubungi pengendali data melalui kanal kontak yang tercantum pada kebijakan privasi.
+
+Salam,
+Tim ${responderName}`;
+  const footer = 'Anda menerima email ini karena alamat ini dicantumkan sebagai kontak pada permintaan data di Svara.';
+  const body = `
+      <p style="margin:0 0 12px">Halo,</p>
+      <p style="margin:0 0 12px">Permintaan <strong>${escapeHtml(typeLabel)}</strong> yang Anda kirim <strong>tidak dapat dipenuhi</strong>.</p>
+      <p style="margin:0 0 12px;white-space:pre-line">${escapeHtml(note)}</p>
+      <p style="margin:0 0 12px">Anda dapat menghubungi pengendali data melalui kanal kontak yang tercantum pada kebijakan privasi.</p>
+      <p style="margin:0">Salam,<br>Tim ${escapeHtml(responderName)}</p>`;
+  return { subject, text, html: htmlShell('Permintaan data tidak dapat dipenuhi', body, footer) };
+}
+
 export function invitationEmail(input: {
   surveyTitle: string;
   label: string;

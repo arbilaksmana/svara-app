@@ -47,8 +47,6 @@ import type {
   SurveyVersion,
 } from './types';
 
-const NOTE_KEY = 'svara.integration.note.v1';
-
 export interface Session {
   id: string;
   name: string;
@@ -117,7 +115,6 @@ export interface Snapshot {
   settings: Record<string, SettingsState>;
   grants: Record<string, GrantState>;
   drafts: Record<string, DraftState>;
-  integrationNote: string;
   stats: AdminStats | null;
   statsError: string | null;
   /** Statistik ringkasan organisasi; `null` sampai pemuatan pertama berhasil. */
@@ -159,13 +156,6 @@ let drafts: Record<string, DraftState> = {};
 let surveyProfiles: Record<string, SurveyProfile> = {};
 /** Notice per survei dari sumber kebijakan yang sama dengan halaman publik. */
 let surveyNotices: Record<string, SurveyNotice | null> = {};
-let integrationNote = '';
-try {
-  integrationNote = localStorage.getItem(NOTE_KEY) ?? '';
-} catch {
-  integrationNote = '';
-}
-
 let revision = 0;
 let snapshot: Snapshot = buildSnapshot();
 const listeners = new Set<() => void>();
@@ -181,7 +171,6 @@ function buildSnapshot(): Snapshot {
     settings,
     grants,
     drafts,
-    integrationNote,
     stats,
     statsError,
     orgStats: orgStatsData,
@@ -736,16 +725,6 @@ export function cancelDataRequestsLoad(): void {
   dataRequestsRequest += 1;
   dataRequestList = null;
   dataRequestsError = null;
-  emit();
-}
-
-export function setIntegrationNote(note: string): void {
-  integrationNote = note;
-  try {
-    localStorage.setItem(NOTE_KEY, note);
-  } catch {
-    // Catatan tetap hidup selama sesi ini.
-  }
   emit();
 }
 

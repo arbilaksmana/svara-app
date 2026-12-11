@@ -443,7 +443,7 @@ export function actorFor(req: AuditActor): string {
 type AuditOutcome = 'berhasil' | 'ditolak' | 'gagal' | 'dimulai';
 
 /** Audit hanya menyimpan metadata operasional; token, kata sandi, dan jawaban tidak boleh masuk. */
-async function insertAudit(
+export async function insertAudit(
   actor: string,
   accountId: string | null,
   organizationId: string | null,

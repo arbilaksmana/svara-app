@@ -210,6 +210,13 @@ export async function revokeIntegrationToken(
   );
 }
 
+/** Menghapus baris token yang sudah dicabut; server menolak (409) token yang masih aktif. */
+export async function deleteIntegrationToken(id: string): Promise<{ ok: boolean; id: string }> {
+  return call<{ ok: boolean; id: string }>(`/admin/integration/tokens/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function me(): Promise<{ account: (Account & { email: string }) | null }> {
   return call<{ account: (Account & { email: string }) | null }>('/auth/me');
 }
@@ -685,8 +692,10 @@ export interface AdminStats {
    * Kunci 'YYYY-MM-DDTHH' (today), 'YYYY-MM-DD' (7d/30d), atau 'YYYY-MM' (6m).
    */
   chart: Array<{ point: string; responses: number }>;
-  perCreator: Array<{ id: string; display_name: string; surveys: number; responses: number }>;
+  perCreator: Array<{ id: string; display_name: string; email?: string | null; surveys: number; responses: number }>;
   perSurvey: Array<{ id: string; title: string; owner: string; versions: number; responses: number }>;
+  /** Event integrasi terbaru untuk kartu log di ringkasan; urut terbaru lebih dulu. */
+  recentEvents: IntegrationEvent[];
 }
 
 
@@ -789,6 +798,8 @@ export interface DataRequestUpdated {
   status: DataRequestStatus;
   responded_at: string | null;
   response_channel: string | null;
+  /** Status `rejected`: true bila email pemberitahuan masuk antrean, false bila kontak bukan email atau antrean gagal. */
+  rejection_notified?: boolean;
 }
 
 export async function updateDataRequest(id: string, input: DataRequestUpdate): Promise<DataRequestUpdated> {
