@@ -1,8 +1,10 @@
-# Staging Svara: deploy uji di VPS atau PaaS gratis
+# Staging Svara: deploy uji di VPS
 
-Branch `staging` adalah branch deployment jangka panjang. Isinya = `main` + berkas khusus staging.
-Branch ini **tidak di-merge balik ke `main`**; setiap perubahan `main` masuk ke staging lewat
-`git merge origin/main` di branch ini.
+Branch `staging` adalah branch deployment jangka panjang. Isinya = `main` — downstream murni
+tanpa berkas unik; semua berkas staging (compose, Caddyfile, env example, dokumen ini) hidup
+kanonik di `main` dan mengalir ke staging lewat merge. Branch ini **tidak di-merge balik ke
+`main`**; setiap perubahan `main` masuk ke staging lewat `git merge origin/main` di branch ini.
+Push ke branch ini memicu auto-deploy staging (lihat `docs/deploy.md` bagian 14).
 
 Satu-satunya yang berbeda dari produksi adalah **domain dan konfigurasi lingkungan**. Aplikasinya
 sendiri tidak punya kode khusus staging.
@@ -12,7 +14,6 @@ sendiri tidak punya kode khusus staging.
 | `deploy/staging/.env.staging.example` | Rujukan baris env yang berbeda dari `deploy/.env.example` (bertanda `[STAGING]`). |
 | `deploy/compose.staging.yaml` | Override Compose: image `:staging`, port web literal `3200`, `db` ikut project staging. |
 | `deploy/caddy/Caddyfile.staging` | Caddyfile staging; isinya sama dengan produksi, domain diambil dari env. |
-| `render.yaml` | Blueprint Render untuk jalur PaaS gratis. |
 | `docs/staging.md` | Dokumen ini. |
 
 ## Aturan dasar
@@ -182,94 +183,3 @@ Saat staging mati, host menjawab `502` — itu wajar, port 3200 memang kosong.
 | isolasi DB | tidak ada role/database `svara_staging` di instance Postgres produksi |
 | `svara` / `becraft` / `dalina` | `200` sepanjang cutover |
 | sertifikat | `CN=staging.svara.esalab.tech`, issuer Let's Encrypt `YE1` |
-
-## Jalur B — Render Blueprint (gratis)
-
-`render.yaml` di root mendefinisikan tiga resource: Postgres `svara-staging-db`, API
-`svara-staging-api` (Dockerfile.api, health check `/api/v1/health`), dan web
-`svara-staging-web` (Dockerfile.web, health check `/auth/login`). Keduanya `plan: free`, region
-`singapore`.
-
-### 1. Buat Blueprint
-
-Dashboard Render → **New** → **Blueprint** → pilih repo `arbilaksmana/svara-app`, branch `staging`.
-Render membaca `render.yaml`, membuat database lalu kedua service, dan menjalankan migrasi otomatis
-saat API start. Deploy pertama biasanya gagal di bagian aplikasi karena URL masih placeholder —
-lanjutkan ke langkah 2.
-
-### 2. Fase 2 (wajib): isi URL asli
-
-Nama subdomain `onrender.com` bisa mendapat sufiks acak bila namanya sudah dipakai workspace lain,
-jadi URL asli dibaca dari dashboard, bukan ditebak.
-
-1. Salin URL API dan URL web dari dashboard.
-2. Service **svara-staging-api** → Environment:
-   - `APP_ORIGIN` = URL web
-   - `BETTER_AUTH_URL` = URL web
-3. Service **svara-staging-web** → Environment:
-   - `APP_ORIGIN` = URL web
-   - `API_ORIGIN` = URL api
-   - `API_INTERNAL_URL` = URL api
-4. **Manual Deploy** kedua service. `API_ORIGIN` dibekukan sebagai build arg image web, jadi
-   perubahan nilainya butuh deploy ulang, bukan sekadar restart.
-
-Selama ketiga nilai masih `https://ubah-setelah-deploy.invalid`, halaman akan mengarah ke domain
-yang tidak ada; itu tanda langkah ini belum dikerjakan.
-
-### 3. Bootstrap admin (tanpa shell di paket gratis)
-
-Jalankan dari laptop, memakai koneksi eksternal database:
-
-1. Dashboard Postgres → **Connections** → salin **External Database URL**.
-2. Di checkout lokal repo (dependensi sudah terpasang):
-
-```bash
-DATABASE_URL='<external database url>' \
-BOOTSTRAP_ADMIN_EMAIL='admin@staging.example.com' \
-BOOTSTRAP_ADMIN_PASSWORD='<sandi-kuat>' \
-pnpm tsx server/scripts/bootstrap-admin.ts
-```
-
-### 4. Batasan free tier (dari dokumentasi Render)
-
-- Service gratis **spin-down setelah 15 menit tanpa trafik** dan butuh sekitar satu menit untuk
-  bangun lagi; permintaan pertama terasa lambat.
-- Render Postgres gratis **kedaluwarsa 30 hari setelah dibuat**, punya masa tenggang 14 hari untuk
-  di-upgrade, lalu databasenya **dihapus**. Kapasitas 1 GB dan hanya satu database gratis per
-  workspace. Anggap data staging sekali pakai dan buat ulang bila perlu.
-- Filesystem service gratis bersifat sementara: `STORAGE_DRIVER=local` berarti bukti persetujuan dan
-  PDF organisasi hilang setiap redeploy atau spin-down.
-- Kuota 750 jam instance gratis per bulan per workspace, dipakai bersama semua service gratis.
-
-### 5. Yang tidak berjalan di jalur ini
-
-Container `backup` dan `retention` tidak ada di Render free. Backup, purge retensi, dan Caddy/port
-staging tidak diuji di sini. Bila perlu purge retensi sekali jalan, jalankan dari laptop:
-
-```bash
-DATABASE_URL='<external database url>' pnpm tsx server/scripts/run-retention.ts
-```
-
-### 6. Menghapus
-
-Dashboard → Blueprint → hapus; lalu hapus service dan database yang tersisa agar kuota gratis
-kembali.
-
-## Promosi dan rollback
-
-- Promosi artinya: perubahan sudah diuji di staging, lalu dirilis ke produksi dari `main` seperti
-  biasa (`docs/deploy.md` bagian 14). Branch `staging` tidak pernah menjadi sumber produksi.
-- Rollback staging: redeploy commit sebelumnya (Render) atau `git reset --hard <sha>` lalu
-  `up -d --build` (VPS).
-
-## Pemecahan masalah
-
-| Gejala | Penyebab umum |
-| --- | --- |
-| `api` crash-loop, log `password authentication failed` | `APP_DB_PASSWORD` diubah setelah volume database terinisialisasi; lihat `docs/deploy.md` §7. |
-| Caddy 502 di semua halaman | `api`/`web` belum healthy; cek `logs api web`. |
-| Login berhasil lalu kembali ke halaman login | `APP_ORIGIN` tidak sama dengan URL browser, atau cookie staging bertabrakan dengan produksi saat diuji di hostname yang sama. |
-| Caddy 502 setelah `systemctl reload` | `web` staging belum listen di `127.0.0.1:3200`; cek `ss -ltnp | grep 3200` dan `logs web`. |
-| Cloudflare 521/522 (hanya bila memakai proxy Cloudflare + port 8443) | Origin Rule Destination Port belum diset `8443`, atau Caddy belum listen di `8443` host. Jalur esalab memakai DNS-only + Caddy sistem, jadi tidak memakai ini. |
-| Halaman mengarah ke `ubah-setelah-deploy.invalid` | Fase 2 Render belum dikerjakan. |
-| Berkas bukti hilang setelah redeploy (Render) | `STORAGE_DRIVER=local` di filesystem sementara; aktifkan `s3`. |
