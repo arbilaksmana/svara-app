@@ -496,10 +496,6 @@ export async function uploadSurveyImage(id: string, input: SurveyImageUploadInpu
   return call<{ image_id: string; detail: SurveyDetail }>(`/surveys/${encodeURIComponent(id)}/images`, { method: 'POST', body: input });
 }
 
-export async function updateSurveyImageAlt(id: string, imageId: string, altText: string | null): Promise<SurveyDetail> {
-  return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/images/${encodeURIComponent(imageId)}`, { method: 'PATCH', body: { alt_text: altText } });
-}
-
 export async function deleteSurveyImage(id: string, imageId: string): Promise<SurveyDetail> {
   return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/images/${encodeURIComponent(imageId)}`, { method: 'DELETE' });
 }

@@ -858,26 +858,21 @@ export function SusunPage({ id }: { id: string }) {
 
       <main className="mx-auto mt-5 flex w-full max-w-[720px] flex-col gap-5 pb-6">
         <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
-          {(() => {
-            const banner = imageFor('survey', 'banner');
-            return banner ? <SurveyImageFigure image={banner} src={managerSurveyImageUrl(id, banner.id)} className="mb-4 h-40 w-full rounded-xl object-cover object-center sm:h-56" /> : null;
-          })()}
-          <InlineInput value={draft.title} maxLength={SURVEY_FIELD_LIMIT.title} ariaLabel="Judul survei" placeholder="Judul survei" multiline onChange={(value) => mutate((current) => ({ ...current, title: value }))} className="text-h1 font-bold text-ink md:text-h1" />
-          <div className="mt-3"><RichTextEditor value={draft.purpose} ariaLabel="Tujuan survei" placeholder="Tujuan survei" onChange={(value) => mutate((current) => ({ ...current, purpose: value }))} textClassName="text-body text-ink md:text-body" /></div>
-          <div className="mt-3"><RichTextEditor value={draft.instructions} ariaLabel="Petunjuk pengisian" placeholder="Petunjuk pengisian" onChange={(value) => mutate((current) => ({ ...current, instructions: value }))} textClassName="text-body-sm text-ink-muted md:text-body-sm" /></div>
-          <div className="mt-4 border-t border-n200 pt-4">
-            <h2 className="text-body-sm font-bold text-ink">Banner survei</h2>
-            <p className="mt-1 text-caption text-ink-muted">Banner tampil memenuhi lebar wadah di alur responden tanpa mengubah pertanyaan.</p>
+          <div className="mb-4">
             <SurveyImageEditor
               surveyId={id}
               image={imageFor('survey', 'banner')}
               ownerType="survey"
               ownerKey="banner"
+              label="Banner survei"
               locked={imageLocked(imageFor('survey', 'banner'))}
               onBeforeUpload={persist}
               onServerChange={syncServerUpdatedAt}
             />
           </div>
+          <InlineInput value={draft.title} maxLength={SURVEY_FIELD_LIMIT.title} ariaLabel="Judul survei" placeholder="Judul survei" multiline onChange={(value) => mutate((current) => ({ ...current, title: value }))} className="text-h1 font-bold text-ink md:text-h1" />
+          <div className="mt-3"><RichTextEditor value={draft.purpose} ariaLabel="Tujuan survei" placeholder="Tujuan survei" onChange={(value) => mutate((current) => ({ ...current, purpose: value }))} textClassName="text-body text-ink md:text-body" /></div>
+          <div className="mt-3"><RichTextEditor value={draft.instructions} ariaLabel="Petunjuk pengisian" placeholder="Petunjuk pengisian" onChange={(value) => mutate((current) => ({ ...current, instructions: value }))} textClassName="text-body-sm text-ink-muted md:text-body-sm" /></div>
         </section>
 
         <RespondentIdentity id="editor-respondent" fields={draft}>
@@ -959,6 +954,7 @@ export function SusunPage({ id }: { id: string }) {
             {section.questions.map((question) => {
               const questionIndex = draft.questions.findIndex((item) => item.key === question.key);
               const isSelected = selectedKey === question.key;
+              const questionImage = imageFor('question', question.code);
               const questionShift = dragKey && dragOverKey ? dragShiftDirection(draft.questions.map((item) => item.key), dragKey, dragOverKey, question.key) : null;
               return (
                 <article key={question.key} data-question-key={question.key} onClick={() => setSelectedKey(question.key)} onFocusCapture={() => setSelectedKey(question.key)} onDragOver={(event) => { if (!dragKey) return; event.preventDefault(); setDragOverKey(question.key); }} onDrop={() => {
@@ -982,11 +978,11 @@ export function SusunPage({ id }: { id: string }) {
                         <InlineLabelInput value={question.label} ariaLabel={`Label pertanyaan ${questionIndex + 1}`} placeholder="Tulis pertanyaan" required={question.required} onChange={(value) => updateQuestion(question.key, { label: value })} />
                       </div>
                       <div className="mb-3 mt-1"><RichTextEditor value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" onChange={(value) => updateQuestion(question.key, { hint: value })} textClassName="text-caption text-ink-muted md:text-caption" /></div>
-                      {(() => {
-                        const image = imageFor('question', question.code);
-                        return image ? <SurveyImageFigure image={image} src={managerSurveyImageUrl(id, image.id)} className="mb-3 max-h-72 w-auto" /> : null;
-                      })()}
-                      {isSelected ? <SurveyImageEditor surveyId={id} image={imageFor('question', question.code)} ownerType="question" ownerKey={question.code} locked={imageLocked(imageFor('question', question.code))} onBeforeUpload={persist} onServerChange={syncServerUpdatedAt} /> : null}
+                      {(questionImage || isSelected) && (
+                        <div className="mb-3">
+                          <SurveyImageEditor surveyId={id} image={questionImage} ownerType="question" ownerKey={question.code} label={question.label || 'Gambar pertanyaan'} locked={imageLocked(questionImage)} onBeforeUpload={persist} onServerChange={syncServerUpdatedAt} />
+                        </div>
+                      )}
                       {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${questionIndex + 1}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (
                         <QuestionChoiceOptions type={question.type} name={`edit-${question.key}`} interactive={false} options={question.options.map((option) => ({ id: option.key, label: option.label, value: option.value }))} renderOptionLabel={question.type === 'single_choice' ? (option, optionIndex) => (
                           <InlineOptionInput value={option.label} align={QUESTION_TYPE_CONFIG[question.type].optionAlign} ariaLabel={`Label opsi ${optionIndex + 1} pertanyaan ${questionIndex + 1}`} onChange={(value) => updateOption(question.key, option.id, { label: value })} />
