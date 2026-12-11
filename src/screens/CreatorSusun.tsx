@@ -1010,7 +1010,7 @@ export function SusunPage({ id }: { id: string }) {
                           </span>
                         )}
                       </div>
-                      <div className={cn('grid', dragKey ? 'grid-rows-[0fr]' : 'grid-rows-[1fr]', 'motion-safe:transition-[grid-template-rows] motion-safe:duration-200 motion-safe:ease-out')}>
+                      <div className={cn('grid', dragKey ? '[grid-template-rows:0fr]' : '[grid-template-rows:1fr]', 'motion-safe:transition-[grid-template-rows] motion-safe:duration-200 motion-safe:ease-out')}>
                         <div className="min-h-0 overflow-hidden">
                         <div className="mb-3 mt-1"><RichTextEditor value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" onChange={(value) => updateQuestion(question.key, { hint: value })} textClassName="text-caption text-ink-muted md:text-caption" /></div>
                         {questionImage && (
