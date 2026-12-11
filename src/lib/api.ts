@@ -968,7 +968,7 @@ export async function resolveInvitationCode(code: string): Promise<{ url: string
 
 export async function adminSaveAccount(
   id: string,
-  patch: { role?: string; status?: string; organization_id?: string | null },
+  patch: { role?: string; status?: string; organization_id?: string | null; display_name?: string; step_up_password?: string },
 ): Promise<void> {
   await call(`/admin/accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch });
 }

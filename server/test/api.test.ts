@@ -1368,7 +1368,7 @@ test('AC12: akun, izin terpisah, dan perubahan berlaku pada permintaan berikutny
   const patched = await call('/admin/accounts/u_creator_b', {
     method: 'PATCH',
     cookie: admin,
-    body: { status: 'suspended' },
+    body: { status: 'suspended', step_up_password: 'SvaraDemo123!' },
   });
   assert.equal(patched.status, 200);
   const blockedLogin = await call('/auth/login', {
@@ -1376,7 +1376,7 @@ test('AC12: akun, izin terpisah, dan perubahan berlaku pada permintaan berikutny
     body: { email: 'creator.b@svara.local', password: 'SvaraDemo123!' },
   });
   assert.equal(blockedLogin.status, 401);
-  await call('/admin/accounts/u_creator_b', { method: 'PATCH', cookie: admin, body: { status: 'active' } });
+  await call('/admin/accounts/u_creator_b', { method: 'PATCH', cookie: admin, body: { status: 'active', step_up_password: 'SvaraDemo123!' } });
   // L-04: penangguhan menghapus semua sesi akun, jadi cookie cache lama tidak berlaku lagi.
   sessions.delete('creator.b@svara.local');
 
@@ -1516,7 +1516,7 @@ test('Super admin menetapkan organisasi akun dan lingkupnya berlaku pada permint
     const asOrgAdmin = await call('/admin/accounts/u_creator_b', {
       method: 'PATCH',
       cookie: admin,
-      body: { role: 'org_admin', organization_id: 'org_smk' },
+      body: { role: 'org_admin', organization_id: 'org_smk', step_up_password: 'SvaraDemo123!' },
     });
     assert.equal(asOrgAdmin.status, 200);
     const profile = await call('/org/profile', { cookie: outsider });
@@ -1534,7 +1534,7 @@ test('Super admin menetapkan organisasi akun dan lingkupnya berlaku pada permint
     const promoted = await call('/admin/accounts/u_creator_b', {
       method: 'PATCH',
       cookie: admin,
-      body: { role: 'super_admin' },
+      body: { role: 'super_admin', step_up_password: 'SvaraDemo123!' },
     });
     assert.equal(promoted.status, 422);
     const promotedBody = promoted.json as { code?: string } | null;
@@ -1543,7 +1543,7 @@ test('Super admin menetapkan organisasi akun dan lingkupnya berlaku pada permint
     const restored = await call('/admin/accounts/u_creator_b', {
       method: 'PATCH',
       cookie: admin,
-      body: { role: 'creator', organization_id: null },
+      body: { role: 'creator', organization_id: null, step_up_password: 'SvaraDemo123!' },
     });
     assert.equal(restored.status, 200);
     assert.equal(data<{ organization_id: string | null }>(restored).organization_id, null);
