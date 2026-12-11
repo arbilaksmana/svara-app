@@ -316,6 +316,27 @@ test('hapus akun individu: token sekali pakai, ekspor bertahan, dan data pribadi
     (await processEmails()).find((message) => message.subject === 'Konfirmasi penghapusan akun Svara')!.text,
   );
 
+  const piiMetadata = {
+    ringkasan: 'Raka Pradana memakai personal@svara.local untuk survei s_scrub',
+    bersarang: {
+      nama: 'Raka Pradana',
+      kontak: 'email personal@svara.local',
+      survei: 's_scrub',
+    },
+    daftar: ['personal@svara.local; Raka Pradana', 'konteks-tetap'],
+    jumlah: 7,
+  };
+  const nonJsonMetadata = 'bukan-json personal@svara.local Raka Pradana';
+  const neutralMetadata = '  {"survei":"s_scrub","jumlah":7}  ';
+  await sql(
+    `INSERT INTO audit_logs (id, actor, action, object, outcome, at, metadata, account_id, organization_id)
+     VALUES
+       ('audit_scrub_pii', 'u_personal', 'Uji', 'akun', 'berhasil', '2026-11-01T00:00:00.000Z', $1, 'u_personal', NULL),
+       ('audit_scrub_nonjson', 'u_personal', 'Uji', 'akun', 'berhasil', '2026-11-01T00:00:01.000Z', $2, 'u_personal', NULL),
+       ('audit_scrub_neutral', 'u_personal', 'Uji', 'akun', 'berhasil', '2026-11-01T00:00:02.000Z', $3, 'u_personal', NULL)`,
+    [JSON.stringify(piiMetadata), nonJsonMetadata, neutralMetadata],
+  );
+
   const confirmed = data<any>(await req('/account/deletion/confirm', { body: { token: thirdToken } }));
   assert.equal(confirmed.surveys_deleted, 1);
   assert.equal(confirmed.responses_deleted, 1);
@@ -375,6 +396,25 @@ test('hapus akun individu: token sekali pakai, ekspor bertahan, dan data pribadi
   assert.equal(retainedAudit?.count, 0, 'baris audit tidak boleh lagi menunjuk akun yang dihapus');
   const anonymized = await scalar<{ count: number }>("SELECT COUNT(*)::int AS count FROM audit_logs WHERE actor = 'akun-dihapus'");
   assert.ok((anonymized?.count ?? 0) > 0, 'aktor audit harus dianonimkan');
+
+  const scrubbed = await scalar<{ metadata: string }>("SELECT metadata FROM audit_logs WHERE id = 'audit_scrub_pii'");
+  assert.ok(scrubbed, 'baris audit ber-PII harus tetap ada');
+  const scrubbedMetadata = JSON.parse(scrubbed.metadata) as {
+    ringkasan: string;
+    bersarang: { nama: string; kontak: string; survei: string };
+    daftar: string[];
+    jumlah: number;
+  };
+  assert.deepEqual(scrubbedMetadata, {
+    ringkasan: '[dihapus] memakai [dihapus] untuk survei s_scrub',
+    bersarang: { nama: '[dihapus]', kontak: 'email [dihapus]', survei: 's_scrub' },
+    daftar: ['[dihapus]; [dihapus]', 'konteks-tetap'],
+    jumlah: 7,
+  }, 'semua substring email/nama diganti tanpa merusak konteks non-PII');
+  assert.equal((await scalar<{ metadata: string }>("SELECT metadata FROM audit_logs WHERE id = 'audit_scrub_nonjson'"))?.metadata, nonJsonMetadata,
+    'metadata non-JSON dibiarkan utuh');
+  assert.equal((await scalar<{ metadata: string }>("SELECT metadata FROM audit_logs WHERE id = 'audit_scrub_neutral'"))?.metadata, neutralMetadata,
+    'metadata JSON tanpa PII tidak ditulis ulang');
 
   const relogin = await req('/auth/login', { body: { email: 'personal@svara.local', password: 'SvaraDemo123!' } });
   assert.equal(relogin.status, 401, relogin.text);

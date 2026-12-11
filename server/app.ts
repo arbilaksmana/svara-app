@@ -165,6 +165,18 @@ app.use(express.json({ limit: '512kb' }));
 app.use((req, res, next) => {
   attachSession(req as AuthedRequest, res, next).catch(next);
 });
+// Akun provisioned boleh masuk, tetapi belum boleh memakai workspace sebelum memilih sandi baru.
+// Satu-satunya jalan keluar adalah endpoint ganti sandi kustom; endpoint Better Auth berada di /api/auth.
+app.use((req: Request, res: Response, next: NextFunction) => {
+  const account = (req as AuthedRequest).account;
+  if (!account?.password_change_required || !req.path.startsWith('/api/v1/')) return next();
+  if (req.method === 'POST' && req.path === '/api/v1/auth/change-password') return next();
+  res.setHeader('Cache-Control', 'no-store');
+  res.status(403).json({
+    error: 'Anda wajib mengganti kata sandi sebelum melanjutkan.',
+    code: 'password_change_required',
+  });
+});
 app.use('/api', csrfGuard);
 
 app.get('/api/v1/health', async (_req: Request, res: Response) => {

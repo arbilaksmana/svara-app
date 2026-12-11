@@ -360,6 +360,71 @@ interface Reassignment {
   newOwnerId: string;
 }
 
+/** Escape karakter pola LIKE memakai escape `!` yang eksplisit, bukan default bergantung driver. */
+function escapeLikePattern(value: string): string {
+  return value.replace(/[!%_]/g, '!$&');
+}
+
+function replacePiiTerms(value: string, terms: string[]): string {
+  let next = value;
+  for (const term of terms) next = next.split(term).join('[dihapus]');
+  return next;
+}
+
+function scrubJsonStrings(value: unknown, terms: string[]): { value: unknown; changed: boolean } {
+  if (typeof value === 'string') {
+    const next = replacePiiTerms(value, terms);
+    return { value: next, changed: next !== value };
+  }
+  if (Array.isArray(value)) {
+    let changed = false;
+    const next = value.map((item) => {
+      const scrubbed = scrubJsonStrings(item, terms);
+      changed ||= scrubbed.changed;
+      return scrubbed.value;
+    });
+    return { value: next, changed };
+  }
+  if (value && typeof value === 'object') {
+    let changed = false;
+    const next = Object.fromEntries(
+      Object.entries(value as Record<string, unknown>).map(([key, item]) => {
+        const scrubbed = scrubJsonStrings(item, terms);
+        changed ||= scrubbed.changed;
+        return [key, scrubbed.value];
+      }),
+    );
+    return { value: next, changed };
+  }
+  return { value, changed: false };
+}
+
+/**
+ * Kandidat dicari kasar di SQL agar tabel audit tidak dipindai penuh di aplikasi, lalu JSON diparse
+ * dan hanya nilai string yang benar-benar memuat email/nama akun yang ditulis ulang.
+ */
+async function scrubAuditMetadataPii(account: Pick<DeletionAccountRow, 'email' | 'display_name'>): Promise<void> {
+  const terms = [...new Set([account.email, account.display_name].filter((term) => term.length > 0))];
+  if (terms.length === 0) return;
+  const where = terms.map(() => "metadata LIKE ? ESCAPE '!'").join(' OR ');
+  const candidates = await all<{ id: string; metadata: string }>(
+    `SELECT id, metadata FROM audit_logs WHERE metadata IS NOT NULL AND (${where})`,
+    ...terms.map((term) => `%${escapeLikePattern(term)}%`),
+  );
+  for (const row of candidates) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(row.metadata);
+    } catch {
+      // Metadata lama tidak dijamin JSON; baris seperti itu sengaja dibiarkan byte-for-byte.
+      continue;
+    }
+    const scrubbed = scrubJsonStrings(parsed, terms);
+    if (!scrubbed.changed) continue;
+    await run('UPDATE audit_logs SET metadata = ? WHERE id = ?', JSON.stringify(scrubbed.value), row.id);
+  }
+}
+
 async function planOrganizationReassignments(accountId: string): Promise<Reassignment[]> {
   const surveys = await all<{ id: string; organization_id: string }>(
     'SELECT id, organization_id FROM surveys WHERE owner_id = ? AND organization_id IS NOT NULL ORDER BY id',
@@ -468,6 +533,7 @@ export async function confirmAccountDeletion(token: string): Promise<AccountDele
         WHERE lower(recipient_email) = lower(?) AND kind <> 'export_artifact'`,
       lockedAccount.email,
     );
+    await scrubAuditMetadataPii(lockedAccount);
     await run('UPDATE audit_logs SET actor = ? WHERE actor = ? OR account_id = ?', 'akun-dihapus', lockedAccount.id, lockedAccount.id);
     await run('DELETE FROM accounts WHERE id = ?', lockedAccount.id);
     await run(

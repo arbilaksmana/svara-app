@@ -12,6 +12,8 @@ export interface CredentialAccountInput {
   emailVerified?: boolean;
   consentVersion?: string | null;
   consentAcceptedAt?: string | null;
+  /** Hanya true untuk akun yang sandinya ditetapkan pihak lain dan wajib dirotasi pemiliknya. */
+  passwordChangeRequired?: boolean;
 }
 
 /** Menulis pasangan user+credential account sesuai skema Better Auth; dipakai seed/bootstrap/provisioning admin. */
@@ -20,8 +22,8 @@ export async function insertCredentialAccount(input: CredentialAccountInput): Pr
   const createdAt = nowIso();
   await run(
     `INSERT INTO accounts (id, email, display_name, email_verified, image, created_at, updated_at,
-                           role, status, consent_version, consent_accepted_at, organization_id)
-     VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?)`,
+                           role, status, consent_version, consent_accepted_at, organization_id, password_change_required)
+     VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?)`,
     id,
     input.email,
     input.displayName,
@@ -33,6 +35,7 @@ export async function insertCredentialAccount(input: CredentialAccountInput): Pr
     input.consentVersion ?? null,
     input.consentAcceptedAt ?? null,
     input.organizationId ?? null,
+    input.passwordChangeRequired === true,
   );
   await run(
     `INSERT INTO account (id, account_id, provider_id, user_id, password, created_at, updated_at)

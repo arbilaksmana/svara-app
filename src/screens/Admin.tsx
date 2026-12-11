@@ -2381,6 +2381,16 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
     account: Account;
     organizationName: string;
   } | null>(null);
+  const [stepUpTarget, setStepUpTarget] = useState<{
+    accountId: string;
+    displayName: string;
+    patch: { role?: string; status?: string };
+    actionText: string;
+    successText: string;
+  } | null>(null);
+  const [stepUpPassword, setStepUpPassword] = useState("");
+  const [stepUpError, setStepUpError] = useState<string | null>(null);
+  const [stepUpBusy, setStepUpBusy] = useState(false);
   const organizationsShown = organizations.filter(
     (organization) =>
       orgTypeFilter === "all" ||
@@ -2420,6 +2430,54 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
     "closed",
     "permission-denied",
   ].includes(state);
+
+  const openStepUp = (target: NonNullable<typeof stepUpTarget>) => {
+    setStepUpTarget(target);
+    setStepUpPassword("");
+    setStepUpError(null);
+  };
+
+  const closeStepUp = () => {
+    if (stepUpBusy) return;
+    setStepUpTarget(null);
+    setStepUpPassword("");
+    setStepUpError(null);
+  };
+
+  const submitStepUp = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const target = stepUpTarget;
+    if (!target || stepUpBusy) return;
+    if (!stepUpPassword) {
+      setStepUpError("Sandi Anda wajib diisi untuk mengubah peran atau status akun.");
+      return;
+    }
+    setStepUpBusy(true);
+    setStepUpError(null);
+    setAccountBusy(target.accountId);
+    void adminSaveAccount(target.accountId, {
+      ...target.patch,
+      step_up_password: stepUpPassword,
+    })
+      .then(() => {
+        notify(target.successText);
+        setStepUpTarget(null);
+        setStepUpPassword("");
+        return refreshAfterWrite();
+      })
+      .catch((error: unknown) => {
+        setStepUpError(
+          error instanceof Error ? error.message : "Perubahan akun gagal disimpan.",
+        );
+        // Sandi tidak pernah dipertahankan setelah dikirim; target dan pilihan peran/status tetap terisi.
+        setStepUpPassword("");
+      })
+      .finally(() => {
+        setStepUpBusy(false);
+        setAccountBusy(null);
+      });
+  };
+
   const changeRole = (
     accountId: string,
     displayName: string,
@@ -2436,19 +2494,14 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
       );
       return;
     }
-    setAccountBusy(accountId);
-    void adminSaveAccount(accountId, { role })
-      .then(() => {
-        notify(`Peran ${displayName} diperbarui.`);
-        return refreshAfterWrite();
-      })
-      .catch((error: unknown) =>
-        notify(
-          error instanceof Error ? error.message : "Peran gagal diubah.",
-          "danger",
-        ),
-      )
-      .finally(() => setAccountBusy(null));
+    const roleText = ROLE_LABEL[role as Account["role"]] ?? chosen;
+    openStepUp({
+      accountId,
+      displayName,
+      patch: { role },
+      actionText: `mengubah peran ${displayName} menjadi ${roleText}`,
+      successText: `Peran ${displayName} diperbarui.`,
+    });
   };
 
   const changeOrganization = (
@@ -2502,19 +2555,14 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
     current: string,
   ) => {
     const status = current === "active" ? "suspended" : "active";
-    setAccountBusy(accountId);
-    void adminSaveAccount(accountId, { status })
-      .then(() => {
-        notify(`Status ${displayName} diperbarui.`);
-        return refreshAfterWrite();
-      })
-      .catch((error: unknown) =>
-        notify(
-          error instanceof Error ? error.message : "Status gagal diubah.",
-          "danger",
-        ),
-      )
-      .finally(() => setAccountBusy(null));
+    const statusText = status === "suspended" ? "menonaktifkan" : "mengaktifkan";
+    openStepUp({
+      accountId,
+      displayName,
+      patch: { status },
+      actionText: `${statusText} akun ${displayName}`,
+      successText: `Status ${displayName} diperbarui.`,
+    });
   };
 
   const submitOrganization = (event: FormEvent<HTMLFormElement>) => {
@@ -2996,6 +3044,54 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
             surveys={surveys}
             organizations={organizations}
           />
+          <FormDialog
+            open={stepUpTarget !== null}
+            title="Konfirmasi perubahan akun"
+            description="Sandi Anda wajib diisi setiap kali mengubah peran atau status akun. Konfirmasi ini melindungi tindakan berdampak tinggi bila sesi Anda sedang dipakai orang lain."
+            onClose={closeStepUp}
+          >
+            <form className="flex flex-col gap-4" noValidate onSubmit={submitStepUp}>
+              <p className="text-body-sm text-muted-foreground">
+                Anda akan {stepUpTarget?.actionText}. Tindakan ini tercatat di log audit.
+              </p>
+              <Field
+                id="step-up-password"
+                label="Sandi Anda"
+                required
+                hint="Masukkan sandi akun super admin yang sedang Anda pakai."
+              >
+                {(aria) => (
+                  <Input
+                    {...aria}
+                    type="password"
+                    autoComplete="current-password"
+                    value={stepUpPassword}
+                    disabled={stepUpBusy}
+                    onChange={(event) => setStepUpPassword(event.target.value)}
+                  />
+                )}
+              </Field>
+              {stepUpError && (
+                <Alert variant="destructive">
+                  <AlertTitle>Perubahan akun belum disimpan</AlertTitle>
+                  <AlertDescription>{stepUpError}</AlertDescription>
+                </Alert>
+              )}
+              <div className="flex justify-end gap-2">
+                <BusyButton
+                  type="button"
+                  variant="secondary"
+                  disabled={stepUpBusy}
+                  onClick={closeStepUp}
+                >
+                  Batal
+                </BusyButton>
+                <BusyButton type="submit" loading={stepUpBusy}>
+                  Simpan perubahan
+                </BusyButton>
+              </div>
+            </form>
+          </FormDialog>
           <FormDialog
             open={removeOrgTarget !== null}
             title="Keluarkan akun dari organisasi?"

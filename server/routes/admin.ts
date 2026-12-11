@@ -6,7 +6,7 @@ import { DATA_REQUEST_COLUMNS } from '../data-requests.ts';
 import { ORGANIZATION_TYPE_SET, ORGANIZATION_TYPES } from '../organization-types.ts';
 import { noticeVersionForNewOrganization, provisionNoticesForNewOrganization } from '../notice-provisioning.ts';
 import type { AuthedRequest } from '../security.ts';
-import { hashPassword, passwordPolicyError, redactAuditRow, requireRole, revokeSessionsOnStatusChange } from '../security.ts';
+import { hashPassword, passwordPolicyError, rateLimit, redactAuditRow, requireRole, revokeSessionsOnStatusChange, verifyPassword } from '../security.ts';
 import { insertCredentialAccount } from '../account-store.ts';
 import { integrationEventsPage, normalizeIntegrationEvent, type IntegrationEventRecord } from '../integration-events-page.ts';
 import { statsChartSql, statsRange } from '../stats-chart.ts';
@@ -230,8 +230,62 @@ adminRouter.get('/admin/accounts', async (req: AuthedRequest, res: Response) => 
   }
 });
 
+async function auditStepUpFailure(req: AuthedRequest, object: string, reason: string): Promise<void> {
+  await audit(req, 'Ubah akun', object, 'gagal', { reason });
+}
+
+/**
+ * Mutasi role/status adalah tindakan berdampak tinggi: selain sesi super admin, aktor wajib
+ * membuktikan ulang sandi credential-nya pada setiap request. Kegagalan pra-verifikasi tidak
+ * menghitung rate limit; percobaan yang benar-benar menjalankan verifikasi dibatasi agar endpoint
+ * ini tidak menjadi oracle brute-force sandi super admin.
+ */
+async function requireStepUpPassword(req: AuthedRequest, body: Record<string, unknown>, object: string): Promise<void> {
+  const supplied = body.step_up_password;
+  if (typeof supplied !== 'string' || supplied.length === 0) {
+    await auditStepUpFailure(req, object, 'step_up_required');
+    fail(403, 'step_up_required', 'Perubahan peran atau status akun wajib dikonfirmasi dengan kata sandi Anda.');
+  }
+  const credential = await get<{ password: string | null }>(
+    "SELECT password FROM account WHERE provider_id = 'credential' AND user_id = ?",
+    req.account!.id,
+  );
+  if (!credential?.password) {
+    await auditStepUpFailure(req, object, 'step_up_unavailable');
+    fail(403, 'step_up_unavailable', 'Akun Anda tidak memiliki kata sandi. Atur kata sandi terlebih dahulu lewat menu Ganti kata sandi.');
+  }
+  if (!rateLimit({ key: `stepup:${req.account!.id}`, limit: 5, windowMs: 15 * 60 * 1000 })) {
+    await auditStepUpFailure(req, object, 'rate_limited');
+    fail(429, 'rate_limited', 'Terlalu banyak percobaan konfirmasi kata sandi. Coba lagi beberapa menit lagi.');
+  }
+  if (!(await verifyPassword(supplied, credential.password))) {
+    await auditStepUpFailure(req, object, 'step_up_invalid');
+    fail(403, 'step_up_invalid', 'Kata sandi Anda tidak cocok. Perubahan peran atau status dibatalkan.');
+  }
+}
+
 adminRouter.patch('/admin/accounts/:id', async (req: AuthedRequest, res: Response) => {
   try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const hasRole = Object.prototype.hasOwnProperty.call(body, 'role');
+    const hasStatus = Object.prototype.hasOwnProperty.call(body, 'status');
+    const hasDisplayName = Object.prototype.hasOwnProperty.call(body, 'display_name');
+    if (hasRole && (typeof body.role !== 'string' || !['super_admin', 'org_admin', 'creator'].includes(body.role))) {
+      fail(422, 'validation_error', 'Peran akun tidak dikenal.');
+    }
+    if (hasStatus && (typeof body.status !== 'string' || !['active', 'suspended'].includes(body.status))) {
+      fail(422, 'validation_error', 'Status akun tidak dikenal.');
+    }
+    let displayName: string | null = null;
+    if (hasDisplayName) {
+      if (typeof body.display_name !== 'string') fail(422, 'validation_error', 'display_name harus berupa teks.');
+      displayName = body.display_name.replace(/\s+/g, ' ').trim();
+      if (displayName.length < 2 || displayName.length > 120) {
+        fail(422, 'validation_error', 'display_name harus 2-120 karakter.');
+      }
+    }
+    if (hasRole || hasStatus) await requireStepUpPassword(req, body, pathParam(req, 'id'));
+
     let updated!: AccountRow;
     await withTx(async () => {
       // Mutasi akun diserialkan dengan advisory lock transaksi: guard "super admin terakhir" membaca
@@ -273,11 +327,13 @@ adminRouter.patch('/admin/accounts/:id', async (req: AuthedRequest, res: Respons
       }
       const leavesOrganization = account.organization_id !== null && account.organization_id !== organizationId;
       const promotedToSuperAdmin = account.role !== 'super_admin' && role === 'super_admin';
+      const nextDisplayName = hasDisplayName ? displayName! : account.display_name;
       await run(
-        'UPDATE accounts SET role = ?, status = ?, organization_id = ? WHERE id = ?',
+        'UPDATE accounts SET role = ?, status = ?, organization_id = ?, display_name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
         role,
         status,
         organizationId,
+        nextDisplayName,
         account.id,
       );
       const revoked = new Map<string, StoredGrantRow>();
@@ -313,6 +369,7 @@ adminRouter.patch('/admin/accounts/:id', async (req: AuthedRequest, res: Respons
         role,
         status,
         organization_id: organizationId,
+        ...(hasDisplayName ? { display_name: nextDisplayName } : {}),
         ...(revokedRows.length > 0
           ? {
               revoked_grants: revokedRows.map(storedGrantAuditRow),
@@ -323,7 +380,7 @@ adminRouter.patch('/admin/accounts/:id', async (req: AuthedRequest, res: Respons
             }
           : {}),
       });
-      updated = { ...account, role, status, organization_id: organizationId };
+      updated = { ...account, role, status, organization_id: organizationId, display_name: nextDisplayName };
     });
     res.json({ data: updated });
   } catch (error) {
@@ -426,6 +483,7 @@ adminRouter.post('/admin/organizations', async (req: AuthedRequest, res: Respons
         role: 'org_admin',
         organizationId,
         passwordHash: await hashPassword(adminPassword),
+        passwordChangeRequired: true,
       });
       // Tanpa notice, survei publik organisasi baru gagal notice_version_unavailable; provisioning
       // berjalan dalam transaksi yang sama agar organisasi tanpa notice tidak pernah terlihat.

@@ -19,6 +19,7 @@ export interface AccountRow {
   status: 'active' | 'suspended';
   organization_id: string | null;
   invite_onboarding_dismissed_at?: string | null;
+  password_change_required?: boolean;
 }
 
 export interface AuthedRequest extends Request<Record<string, string>> {
@@ -102,6 +103,7 @@ export async function attachSession(req: AuthedRequest, _res: Response, next: Ne
       status?: AccountRow['status'];
       organization_id?: string | null;
       invite_onboarding_dismissed_at?: string | null;
+      password_change_required?: boolean;
     };
     const role = user.role;
     const status = user.status;
@@ -115,6 +117,7 @@ export async function attachSession(req: AuthedRequest, _res: Response, next: Ne
       status,
       organization_id: user.organization_id ?? null,
       invite_onboarding_dismissed_at: user.invite_onboarding_dismissed_at ?? null,
+      password_change_required: user.password_change_required === true,
     };
     req.actorId = user.id;
     req.authSessionToken = result.session.token;
