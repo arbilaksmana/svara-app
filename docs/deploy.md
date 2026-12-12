@@ -270,9 +270,8 @@ Setelah login pertama berhasil, pertimbangkan mengosongkan `BOOTSTRAP_ADMIN_PASS
 Efeknya:
 
 - Tombol **Lihat contoh formulir** di landing mengarah ke survei ini (tanpa env, tetap ke formulir demo lokal).
-- Setelah responden menyelesaikan survei apa pun, halaman bukti menampilkan popup kepuasan berisi survei ini. Popup tidak pernah tampil saat survei yang diselesaikan adalah survei kepuasan itu sendiri, dan tidak tampil saat halaman bukti lama dibuka ulang.
-
-Catatan instrumen: sebaiknya survei kepuasan tidak mewajibkan unggah bukti persetujuan — langkah itu tidak masuk akal di dalam modal; bila diwajibkan, popup jujur menawarkan membuka formulir di tab baru.
+- Lima detik setelah bukti pengiriman baru tampil, responden mendapat undangan survei kepuasan yang bisa dilewati. Undangan tidak muncul untuk bukti lama atau setelah survei kepuasan itu sendiri.
+- Tombol **Lanjut** membuka survei kepuasan di tab baru. Peraturan persetujuan survei tetap berlaku. Nama dan email dari survei sebelumnya, bila ada, baru dimasukkan ke formulir setelah responden menyetujui penggunaan data.
 
 ## 9. Verifikasi produksi
 

@@ -46,6 +46,7 @@ import {
   attemptGateNeeded,
   clearFlowEntry,
   completeSubmission,
+  consumeFeedbackHandoff,
   consumeFeedbackPending,
   discardAttempt,
   hasDraft,
@@ -66,8 +67,10 @@ import {
   updateConsentVersion,
   useDraft,
   writeConsent,
+  writeRespondentIdentity,
   useRespondentIdentity,
   type DraftValue,
+  type FeedbackIdentity,
   type StoredReceipt,
 } from '../lib/draft';
 import {
@@ -914,6 +917,7 @@ export function IntroView({
                           guardianRequired ? guardianFile : null,
                         )
                           .then((record) => {
+                            const prefill = consumeFeedbackHandoff(token);
                             writeConsent(token, {
                               consent_id: record.consent_id,
                               respondent_click: true,
@@ -923,6 +927,9 @@ export function IntroView({
                               guardian_evidence_ref: guardianRequired ? guardianRef.trim() : null,
                               consent_version: ctx.consent_version,
                             }, { resume: attempt === 'resumed' || consumeConsentRenewal(token) });
+                            if (prefill && attempt === 'none') {
+                              writeRespondentIdentity(token, { ...prefill, gender: '', age: '' });
+                            }
                             markFlowEntry(token);
                             router.push(ROUTES.respondentForm(token));
                           })
@@ -1447,7 +1454,10 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
     void submitResponse(token, key, consent.consent_id, answers, identityData, ctx.consent_version)
       .then((receipt) => {
         completeSubmission(token, receipt, key);
-        markFeedbackPending(token);
+        markFeedbackPending(token, receipt.response_id, {
+          name: identityData.respondent_name ?? '',
+          email: identityData.respondent_email ?? '',
+        });
         notify('Jawaban terkirim. Bukti pengiriman siap dilihat.');
         router.push(link(ROUTES.respondentReceipt(token)));
       })
@@ -1705,16 +1715,23 @@ export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: stri
   const [recoverId, setRecoverId] = useState('');
   const [recoverKey, setRecoverKey] = useState('');
   const [recoverChecked, setRecoverChecked] = useState(false);
-  const [feedbackOpen, setFeedbackOpen] = useState(false);
+  const [feedbackIdentity, setFeedbackIdentity] = useState<FeedbackIdentity | null>(null);
+  const feedbackPending = useRef<FeedbackIdentity | null>(null);
+  const feedbackTarget = feedbackToken?.trim();
+  const receiptId = stored?.receipt.response_id;
 
-  // Popup kepuasan hanya untuk pengiriman BARU: bendera ditulis tepat sebelum navigasi ke bukti
-  // dan dikonsumsi di sini. Bila survei yang baru diselesaikan adalah survei kepuasan itu sendiri,
-  // popup tidak pernah tampil (anti-lingkar); bila env tidak diisi, fitur padam tanpa permintaan sia-sia.
   useEffect(() => {
-    const normalized = feedbackToken?.trim();
-    if (!normalized || normalized === token) return;
-    if (consumeFeedbackPending(token)) setFeedbackOpen(true);
-  }, [token, feedbackToken]);
+    if (!receiptId) return;
+    // Strict Mode menjalankan ulang efek; penanda yang sudah dibaca tetap ada sampai timer selesai.
+    const identity = feedbackPending.current ?? consumeFeedbackPending(token, receiptId);
+    if (!feedbackTarget || feedbackTarget === token || !identity) return;
+    feedbackPending.current = identity;
+    const timer = window.setTimeout(() => {
+      feedbackPending.current = null;
+      setFeedbackIdentity(identity);
+    }, 5000);
+    return () => window.clearTimeout(timer);
+  }, [token, receiptId, feedbackTarget]);
 
   const recover = (responseId: string, key: string) => {
     setBusy(true);
@@ -1985,8 +2002,12 @@ export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: stri
           </div>
         </StateView>
       </div>
-      {feedbackToken?.trim() && feedbackToken.trim() !== token && (
-        <FeedbackPopup token={feedbackToken.trim()} open={feedbackOpen} onClose={() => setFeedbackOpen(false)} />
+      {feedbackTarget && feedbackTarget !== token && feedbackIdentity && (
+        <FeedbackPopup
+          token={feedbackTarget}
+          identity={feedbackIdentity}
+          onClose={() => setFeedbackIdentity(null)}
+        />
       )}
     </Shell>
   );

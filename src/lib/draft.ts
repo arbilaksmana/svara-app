@@ -23,6 +23,9 @@ const RESPONDENT_EMAIL_PREFIX = 'svara.respondent-email.';
 const RESPONDENT_IDENTITY_PREFIX = 'svara.respondent-identity.';
 const FLOW_PREFIX = 'svara.flow.'
 const FEEDBACK_PENDING_KEY = 'svara.feedback-pending';
+const FEEDBACK_HANDOFF_PREFIX = 'svara.feedback-handoff.';
+const FEEDBACK_TTL_MS = 15 * 60 * 1000;
+export type FeedbackIdentity = Pick<IdentityDraft, 'name' | 'email'>;
 
 function readJson(key: string): unknown {
   try {
@@ -236,22 +239,44 @@ export function submissionKey(token: string, versionNumber: number, retryOnly: b
   }
 }
 
-/**
- * Bendera satu kali: pengiriman BARU saja selesai untuk token ini. Ditulis tepat sebelum
- * berpindah ke halaman bukti dan dikonsumsi saat halaman bukti token yang sama terbuka,
- * agar popup survei kepuasan hanya tampil pada momen pengiriman baru — bukan saat bukti
- * lama dibuka ulang.
- */
-export function markFeedbackPending(token: string): void {
-  writeJson(FEEDBACK_PENDING_KEY, token);
+type FeedbackPrefill = FeedbackIdentity & { expiresAt: number };
+type FeedbackPending = FeedbackPrefill & { token: string; receiptId: string };
+
+function feedbackPrefill(value: Partial<FeedbackPrefill> | null): FeedbackIdentity | null {
+  if (typeof value?.expiresAt !== 'number' || value.expiresAt <= Date.now()) return null;
+  if (typeof value.name !== 'string' || typeof value.email !== 'string') return null;
+  return { name: value.name, email: value.email };
 }
 
-/** Mengembalikan true dan membersihkan bendera hanya bila benderanya memang milik token ini. */
-export function consumeFeedbackPending(token: string): boolean {
-  const stored = readJson(FEEDBACK_PENDING_KEY);
-  if (stored !== token) return false;
+/** Undangan hanya berlaku untuk bukti yang baru diterbitkan, bukan bukti lama. */
+export function markFeedbackPending(token: string, receiptId: string, { name, email }: FeedbackIdentity): void {
+  writeJson(FEEDBACK_PENDING_KEY, { token, receiptId, name, email, expiresAt: Date.now() + FEEDBACK_TTL_MS });
+}
+
+export function consumeFeedbackPending(token: string, receiptId: string): FeedbackIdentity | null {
+  const stored = readJson(FEEDBACK_PENDING_KEY) as Partial<FeedbackPending> | null;
+  if (stored?.token !== token) return null;
   removeKey(FEEDBACK_PENDING_KEY);
-  return true;
+  return stored.receiptId === receiptId ? feedbackPrefill(stored) : null;
+}
+
+/** Simpan terpisah dari draf supaya pengantar tidak mengira ada isian yang tertinggal. */
+export function writeFeedbackHandoff(target: Pick<Window, 'sessionStorage'>, token: string, { name, email }: FeedbackIdentity): void {
+  if (!name && !email) return;
+  try {
+    target.sessionStorage.setItem(FEEDBACK_HANDOFF_PREFIX + token, JSON.stringify({
+      name, email, expiresAt: Date.now() + FEEDBACK_TTL_MS,
+    }));
+  } catch {
+    // Jika penyimpanan tidak tersedia, responden masih bisa mengisi secara manual.
+  }
+}
+
+export function consumeFeedbackHandoff(token: string): FeedbackIdentity | null {
+  const key = FEEDBACK_HANDOFF_PREFIX + token;
+  const stored = readJson(key) as Partial<FeedbackPrefill> | null;
+  removeKey(key);
+  return feedbackPrefill(stored);
 }
 
 export function readReceipt(token: string): StoredReceipt | null {
