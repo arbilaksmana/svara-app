@@ -789,8 +789,11 @@ export function ResultsPage({ id }: { id: string }) {
       setExcelError('');
       setExcelBusy(true);
     }
-    const versionId = format === 'xlsx' && excelVersion !== 'all' ? excelVersion : undefined;
-    void downloadExport(id, format, { recipient: exportRecipient.trim(), purpose: exportPurpose.trim() }, versionId)
+    const context = { recipient: exportRecipient.trim(), purpose: exportPurpose.trim() };
+    const download = format === 'csv'
+      ? downloadExport(id, 'csv', context)
+      : downloadExport(id, 'xlsx', context, excelVersion === 'all' ? undefined : excelVersion);
+    void download
       .then(({ blob, filename }) => {
         const url = URL.createObjectURL(blob);
         const anchor = document.createElement('a');
