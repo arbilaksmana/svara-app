@@ -150,7 +150,7 @@ export function payloadFor(draft: EditDraft, baseUpdatedAt: string | null): Surv
       group_code: null,
       dimension_code: question.dimension_code.trim() || null,
       direction: question.direction,
-      options: QUESTION_TYPE_CONFIG[question.type].choice ? question.options.map((option) => ({ label: option.label, value: option.value ?? 0 })) : [],
+      options: QUESTION_TYPE_CONFIG[question.type].choice ? question.options.map((option) => ({ label: option.label, value: question.type === 'single_choice' ? option.value : option.value ?? 0 })) : [],
     })),
   };
 }

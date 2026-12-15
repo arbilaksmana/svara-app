@@ -31,6 +31,7 @@ import type {
 } from './types';
 import { mockResponse } from './mock-preview';
 import type { IdentityFields, RespondentIdentityPayload } from './respondent-identity';
+import type { ImportProposal, ImportSourceKind } from '../../server/import-instrument/types';
 import {
   demoCreateConsent,
   demoPublicContext,
@@ -76,6 +77,7 @@ interface CallOptions {
   method?: string;
   body?: unknown;
   headers?: Record<string, string>;
+  rawBody?: Blob | string;
 }
 
 /** Event browser saat server menolak workspace karena sandi provisioned belum dirotasi. */
@@ -94,13 +96,14 @@ async function request(path: string, options: CallOptions = {}): Promise<unknown
   headers.set('Accept', 'application/json');
   headers.set('X-Svara-Client', 'web');
   if (options.body !== undefined) headers.set('Content-Type', 'application/json');
+  if (options.rawBody !== undefined) headers.set('Content-Type', 'application/octet-stream');
   let response: Response;
   try {
     response = await fetch(`/api/v1${path}`, {
       method: options.method ?? 'GET',
       credentials: 'same-origin',
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.rawBody ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
     });
   } catch {
     throw new ApiError(0, { code: 'network_error', error: 'Server tidak dapat dijangkau. Periksa koneksi lalu coba lagi.' });
@@ -371,7 +374,7 @@ export interface QuestionPayload {
   group_code: string | null;
   dimension_code: string | null;
   direction: string | null;
-  options: Array<{ label: string; value: number }>;
+  options: Array<{ label: string; value: number | null }>;
 }
 
 export interface SurveyPayload extends Partial<IdentityFields> {
@@ -388,6 +391,21 @@ export type SurveyScope = 'individual' | 'organization';
 
 export async function createSurvey(title: string, ownerScope?: SurveyScope): Promise<SurveyDetail> {
   return call<SurveyDetail>('/surveys', { method: 'POST', body: { title, owner_scope: ownerScope } });
+}
+
+export function proposeSurveyImport(kind: ImportSourceKind, source: Blob | string): Promise<ImportProposal> {
+  return call(`/survey-import/proposal/${kind}`, { method: 'POST', rawBody: source });
+}
+
+export function createImportedDraft(ownerScope: SurveyScope, proposal: ImportProposal): Promise<SurveyDetail> {
+  const { title, purpose, object_label, instructions } = proposal;
+  const questions = proposal.questions.map(({ label, hint, required, section, type, options }) => ({
+    label, hint, required, section, type, options: type === 'short_text' ? [] : options,
+  }));
+  return call('/surveys/import-draft', {
+    method: 'POST',
+    body: { title, purpose, object_label, instructions, questions, owner_scope: ownerScope, confirmed: true },
+  });
 }
 
 export interface InstrumentChange {
