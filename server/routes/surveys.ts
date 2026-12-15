@@ -8,6 +8,7 @@ import { INVITATION_URL_PLACEHOLDER, invitationEmail, recipientEmailOrNull } fro
 import type { AuditActor } from '../http.ts';
 import {
   accessibleSurveys,
+  ApiError,
   asBoolean,
   asString,
   audit,
@@ -37,7 +38,7 @@ import {
 } from '../http.ts';
 import { summaryFor, summaryForAllVersions } from '../summary.ts';
 import { allocateQuestionCodes } from '../question-codes.ts';
-import { CONTINUABLE_CLOSE_REASONS, requirePublishableNotice } from './public.ts';
+import { CONTINUABLE_CLOSE_REASONS, requirePublishableNotice, respondentQuestionSignature } from './public.ts';
 import { encryptLinkToken } from '../link-token-crypto.ts';
 import { SURVEY_FIELD_LIMIT } from '../survey-field-limits.ts';
 import { RESPONDENT_GENDER_LABELS, type IdentityFields } from '../respondent-identity.ts';
@@ -50,10 +51,11 @@ import {
   exportArtifactMaxBytes,
   assertArtifactSize,
 } from '../export-artifacts.ts';
+import { createTechnostressValidator, planTechnostressExport, writeTechnostressWorkbook } from '../technostress-xlsx.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
-type ExportFormat = 'csv' | 'codebook';
+type ExportFormat = 'csv' | 'codebook' | 'xlsx';
 
 type VersionDbRow = VersionRow;
 
@@ -148,7 +150,7 @@ interface RunningExport {
   onAbort: Set<() => void>;
 }
 
-/** Ekspor CSV yang masih mengalir; shutdown memakai daftar ini untuk mencatat berkas terpotong. */
+/** Ekspor yang masih mengalir; shutdown memakai daftar ini untuk mencatat berkas terpotong. */
 const runningExports = new Set<RunningExport>();
 
 /**
@@ -165,8 +167,9 @@ export async function abortRunningExports(): Promise<void> {
   await Promise.allSettled(running.map((exportState) => exportState.audit()));
 }
 
-/** Respons per batch ekspor CSV. EXPORT_BATCH_SIZE hanya bisa menurunkannya (test memaksa banyak batch). */
+/** Respons per batch ekspor. EXPORT_BATCH_SIZE hanya bisa menurunkannya (test memaksa banyak batch). */
 const EXPORT_BATCH_SIZE = Math.min(500, Math.max(1, Number.parseInt(process.env.EXPORT_BATCH_SIZE ?? '', 10) || 500));
+const XLSX_BATCH_SIZE = Math.min(16, EXPORT_BATCH_SIZE);
 
 function stringOrNull(value: unknown, field: string, max = 2000): string | null {
   if (value === null || value === undefined || value === '') return null;
@@ -1480,7 +1483,12 @@ surveysRouter.get('/surveys/:id/summary', async (req: AuthedRequest, res: Respon
 const RESPONSE_IDENTITY_SQL = 'p.email AS respondent_email, p.name AS respondent_name, p.gender AS respondent_gender, p.age AS respondent_age';
 
 /** Satu batch respons ekspor; keyset `(submitted_at, id)` mengikuti urutan `ORDER BY submitted_at, id`. */
-async function responseBatch(surveyId: string, versionIds: string[], after: ResponseDbRow | undefined): Promise<ResponseDbRow[]> {
+async function responseBatch(
+  surveyId: string,
+  versionIds: string[],
+  after: ResponseDbRow | undefined,
+  batchSize = EXPORT_BATCH_SIZE,
+): Promise<ResponseDbRow[]> {
   const marks = versionIds.map(() => '?').join(',');
   if (!after) {
     return all<ResponseDbRow>(
@@ -1489,7 +1497,7 @@ async function responseBatch(surveyId: string, versionIds: string[], after: Resp
         WHERE r.survey_id = ? AND r.version_id IN (${marks}) ORDER BY r.submitted_at, r.id LIMIT ?`,
       surveyId,
       ...versionIds,
-      EXPORT_BATCH_SIZE,
+      batchSize,
     );
   }
   return all<ResponseDbRow>(
@@ -1501,7 +1509,7 @@ async function responseBatch(surveyId: string, versionIds: string[], after: Resp
     ...versionIds,
     after.submitted_at,
     after.id,
-    EXPORT_BATCH_SIZE,
+    batchSize,
   );
 }
 
@@ -1512,14 +1520,14 @@ const EXPORT_CONTEXT_MAX = 200;
  * atau header `X-Export-Recipient`/`X-Export-Purpose` (yang dipakai `downloadExport`); header menang.
  * Kosong/spasi → 422 `export_context_required`; lebih dari 200 karakter → 422 `validation_error`.
  */
-function exportContext(req: AuthedRequest, field: 'recipient' | 'purpose'): string {
+function exportContext(req: AuthedRequest, field: 'recipient' | 'purpose', label = 'CSV'): string {
   const header = req.get(`X-Export-${field === 'recipient' ? 'Recipient' : 'Purpose'}`) ?? req.query[field];
   const value = typeof header === 'string' ? header.trim() : '';
   if (!value) {
     fail(
       422,
       'export_context_required',
-      'Ekspor CSV individual wajib menyebut recipient (penerima data) dan purpose (tujuan pemakaian).',
+      `Ekspor ${label} individual wajib menyebut recipient (penerima data) dan purpose (tujuan pemakaian).`,
     );
   }
   if (value.length > EXPORT_CONTEXT_MAX) {
@@ -1528,23 +1536,23 @@ function exportContext(req: AuthedRequest, field: 'recipient' | 'purpose'): stri
   return value;
 }
 
-/** Tulis potongan CSV dan tunggu `drain` bila buffer penuh; false bila koneksi klien sudah tertutup.
+/** Tulis potongan ekspor dan tunggu `drain` bila buffer penuh; false bila koneksi klien sudah tertutup.
  *  `exportState` dipakai shutdown: penantian drain habis lebih awal supaya baris audit 'gagal' sempat ditulis. */
-async function writeCsv(res: Response, chunk: string, exportState?: RunningExport): Promise<boolean> {
-  if (!res.write(chunk) && !res.destroyed && !exportState?.aborted) {
+async function writeExportChunk(res: Response, chunk: string | Uint8Array, exportState: RunningExport): Promise<boolean> {
+  if (!res.write(chunk) && !res.destroyed && !exportState.aborted) {
     const { promise, resolve } = Promise.withResolvers<void>();
     const done = () => {
       res.off('drain', done);
       res.off('close', done);
-      exportState?.onAbort.delete(done);
+      exportState.onAbort.delete(done);
       resolve();
     };
     res.on('drain', done);
     res.on('close', done);
-    exportState?.onAbort.add(done);
+    exportState.onAbort.add(done);
     await promise;
   }
-  return !res.destroyed && !exportState?.aborted;
+  return !res.destroyed && !exportState.aborted;
 }
 
 function byResponse(rows: AnswerDbRow[]): Map<string, AnswerDbRow[]> {
@@ -1765,6 +1773,143 @@ export async function buildIndividualSurveyCsvContent(survey: SurveyRow): Promis
   return { filename: `hasil-${survey.id}-semua-versi.csv`, content };
 }
 
+async function exportTechnostress(
+  req: AuthedRequest,
+  res: Response,
+  surveyId: string,
+  versions: VersionRow[],
+  combined: boolean,
+  includeText: boolean,
+  context: { recipient: string; purpose: string },
+): Promise<void> {
+  const scope = combined ? 'semua versi' : `v${versions[0]!.number}`;
+  const object = `${surveyId} · ${scope}`;
+  const filename = `hasil-${surveyId}-${scope.replace(' ', '-')}.xlsx`;
+  const metadata = { format: 'xlsx', individual: true, includeText, filename, ...context };
+  const instrument = [];
+  for (const version of versions) {
+    const questions = await questionRows(version.id);
+    if (!includeText && questions.some((question) => question.type === 'short_text')) {
+      await audit(req, 'Ekspor XLSX', object, 'ditolak', { ...metadata, reason: 'forbidden_export_free_text' });
+      fail(403, 'forbidden_export_free_text', 'Excel memerlukan izin membaca jawaban esai. Minta izin tersebut atau unduh CSV tanpa jawaban esai.');
+    }
+    const images = versions.length > 1 ? await imagesForVersion(version.id) : [];
+    const items = [];
+    for (const question of questions) {
+      const options = question.type === 'likert' ? await optionRows(question.id) : [];
+      const signature = respondentQuestionSignature(
+        question,
+        [...options].sort((a, b) => (a.value ?? 0) - (b.value ?? 0)),
+        images,
+      );
+      items.push({ ...question, options, signature });
+    }
+    instrument.push({ number: version.number, questions: items });
+  }
+  const plan = planTechnostressExport(instrument);
+  if (plan.issues.length) {
+    const reasons = new Set(plan.issues.map((issue) => issue.type));
+    const problem = reasons.has('unsupported_likert_scale')
+      ? 'Ada pertanyaan Likert yang tidak memakai skala 1 sampai 5.'
+      : reasons.has('ambiguous_header') || reasons.has('duplicate_question_code')
+        ? 'Ada judul kolom atau kode pertanyaan yang sama sehingga jawaban tidak bisa dibedakan.'
+        : reasons.has('invalid_header')
+          ? 'Ada label pertanyaan yang tidak bisa ditulis di Excel.'
+          : 'Pertanyaan atau skala jawaban berbeda antarversi.';
+    const next = combined && versions.length > 1
+      ? 'Pilih satu versi yang kompatibel untuk Excel, atau unduh CSV untuk semua versi.'
+      : 'Unduh CSV untuk mendapatkan respons tanpa mengubah skala atau judul kolom.';
+    await audit(req, 'Ekspor XLSX', object, 'gagal', { ...metadata, reason: 'xlsx_incompatible_instrument' });
+    fail(409, 'xlsx_incompatible_instrument', `${problem} ${next}`, { issues: plan.issues });
+  }
+
+  // Do not read response data until the start audit is durable.
+  await audit(req, 'Mulai ekspor XLSX', object, 'dimulai', {
+    ...metadata, columns: plan.headers, request_accept: requestAccept(req),
+  });
+  const actor: AuditActor = { account: req.account };
+  const state: RunningExport = {
+    audit: () => audit(actor, 'Ekspor XLSX', object, 'gagal', { ...metadata, rows: state.rows, reason: 'shutdown' }),
+    rows: 0,
+    aborted: false,
+    onAbort: new Set(),
+  };
+  const versionIds = versions.map(({ id }) => id);
+  const validator = createTechnostressValidator(plan);
+  const ensureOpen = () => {
+    if (state.aborted || res.destroyed) throw new ExportAborted();
+  };
+  async function* responseRows() {
+    for (let after: ResponseDbRow | undefined; ; ) {
+      ensureOpen();
+      const batch = await responseBatch(surveyId, versionIds, after, XLSX_BATCH_SIZE);
+      ensureOpen();
+      const answers = await answersForResponses(batch.map(({ id }) => id));
+      ensureOpen();
+      for (const response of batch) {
+        ensureOpen();
+        yield { response, answers: answers.get(response.id) ?? [] };
+      }
+      if (batch.length < XLSX_BATCH_SIZE) return;
+      after = batch.at(-1);
+    }
+  }
+  async function* workbookRows() {
+    for await (const { response, answers } of responseRows()) {
+      yield validator.rowValues(response, answers);
+      state.rows += 1;
+    }
+  }
+  runningExports.add(state);
+  try {
+    // Preflight in batches so legacy data errors remain JSON, not partially downloaded workbooks.
+    let rowCount = 0;
+    for await (const { response, answers } of responseRows()) {
+      if (++rowCount >= 1_048_576) {
+        fail(409, 'xlsx_row_limit', 'Jumlah respons melebihi batas baris Excel. Pilih satu versi atau unduh CSV.');
+      }
+      validator.inspect(response, answers);
+    }
+    const issues = validator.issues();
+    if (issues.length) {
+      const problems = [];
+      if (issues.some(({ type }) => type === 'unnamed_response')) problems.push('ada respons tanpa nama');
+      if (issues.some(({ type }) => type === 'invalid_likert_value')) problems.push('ada nilai Likert di luar skala 1 sampai 5');
+      if (issues.some(({ type }) => type === 'unsupported_character' || type === 'text_too_long')) problems.push('ada teks yang tidak bisa ditulis di Excel');
+      fail(409, 'xlsx_incompatible_responses', `Data tidak cocok dengan format Excel: ${problems.join('; ')}. Unduh CSV agar tidak ada respons yang terlewat.`, { issues });
+    }
+    await writeTechnostressWorkbook({
+      headers: plan.headers,
+      rowCount,
+      rows: workbookRows(),
+      write: async (chunk) => {
+        ensureOpen();
+        if (!res.headersSent) {
+          res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+          res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+          res.setHeader('Cache-Control', 'no-store');
+        }
+        if (!(await writeExportChunk(res, chunk, state))) throw new ExportAborted();
+      },
+      beforeFinalize: async () => {
+        ensureOpen();
+        await audit(req, 'Ekspor XLSX', object, 'berhasil', { ...metadata, rows: state.rows });
+        ensureOpen();
+      },
+    });
+    res.end();
+  } catch (error) {
+    if (res.headersSent || state.aborted) res.destroy();
+    if (!state.aborted) {
+      const reason = error instanceof ExportAborted ? 'client_closed' : error instanceof ApiError ? error.code : 'stream_error';
+      await audit(req, 'Ekspor XLSX', object, 'gagal', { ...metadata, rows: state.rows, reason });
+    }
+    if (!(error instanceof ExportAborted)) throw error;
+  } finally {
+    runningExports.delete(state);
+  }
+}
+
 surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
@@ -1772,7 +1917,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
       fail(429, 'rate_limited', 'Terlalu banyak ekspor survei dalam satu jam. Coba lagi nanti.');
     }
     const survey = await requireSurvey(req.params.id);
-    const format: ExportFormat = req.query.format === 'codebook' ? 'codebook' : 'csv';
+    const format: ExportFormat = req.query.format === 'codebook' || req.query.format === 'xlsx' ? req.query.format : 'csv';
     if (!(await canExport(req.account, survey))) {
       await audit(req, 'Ekspor hasil', survey.id, 'ditolak', {
         format,
@@ -1781,7 +1926,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
       });
       fail(403, 'forbidden_export', 'Akun ini tidak memiliki izin ekspor pada survei ini.');
     }
-    if (format === 'csv' && !(await canExportIndividual(req.account, survey))) {
+    if (format !== 'codebook' && !(await canExportIndividual(req.account, survey))) {
       await audit(req, 'Ekspor hasil', survey.id, 'ditolak', {
         format,
         reason: 'forbidden_export_individual',
@@ -1790,17 +1935,23 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
       fail(
         403,
         'forbidden_export_individual',
-        'Ekspor CSV memuat data per responden; izin membaca jawaban individual atau pengaturan survei menolaknya. Gunakan format=codebook untuk agregat.',
+        `Ekspor ${format === 'xlsx' ? 'Excel' : 'CSV'} memuat data per responden; izin membaca jawaban individual atau pengaturan survei menolaknya. Gunakan format=codebook untuk agregat.`,
       );
     }
     // KP-03/BF-07: diverifikasi sebelum header CSV atau baris audit ekspor apa pun, jadi penolakan tetap JSON.
-    const context =
-      format === 'csv' ? { recipient: exportContext(req, 'recipient'), purpose: exportContext(req, 'purpose') } : undefined;
+    const label = format === 'xlsx' ? 'Excel' : 'CSV';
+    const context = format === 'codebook' ? undefined
+      : { recipient: exportContext(req, 'recipient', label), purpose: exportContext(req, 'purpose', label) };
     const requested = typeof req.query.version === 'string' ? req.query.version : '';
     const allVersions = !requested || requested === 'all' ? await everPublishedVersions(survey.id) : null;
     if (allVersions && allVersions.length === 0) fail(409, 'no_published_version', 'Belum ada versi terbit untuk survei ini.');
     const version = allVersions ? allVersions[allVersions.length - 1]! : await resultVersion(survey.id, requested);
     const exportVersions = allVersions ?? [version];
+    if (format === 'xlsx' && context) {
+      if (!version.published_at) fail(404, 'version_not_found', 'Versi hasil tidak ditemukan untuk survei ini.');
+      await exportTechnostress(req, res, survey.id, exportVersions, Boolean(allVersions), await canReadFreeText(req.account, survey), context);
+      return;
+    }
     const versionNumbers = new Map(exportVersions.map((row) => [row.id, row.number]));
     const questions = await questionRows(version.id);
     const includeText = await canReadFreeText(req.account, survey);
@@ -1979,7 +2130,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
           res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
         }
         // Shutdown membatalkan penantian drain agar baris 'gagal' bisa ditulis sebelum pool ditutup.
-        const open = text === '' || (await writeCsv(res, text, streamAudit));
+        const open = text === '' || (await writeExportChunk(res, text, streamAudit));
         if (streamAudit.aborted) throw new ExportAborted();
         rows += batch.length;
         if (!open || batch.length < EXPORT_BATCH_SIZE) break;
@@ -2036,8 +2187,8 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
     }
     res.end();
   } catch (error) {
-    if (res.headersSent) {
-      console.error('[api] ekspor CSV terhenti di tengah aliran', error);
+    if (res.headersSent || res.destroyed) {
+      console.error('[api] ekspor terhenti di tengah aliran', error);
       res.destroy();
       return;
     }
