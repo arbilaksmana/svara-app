@@ -85,7 +85,6 @@ interface OptionDbRow {
 
 interface OptionInput {
   label: string;
-  /** Null hanya untuk data instrumen lama; input API baru tetap memakai fallback posisional. */
   value: number | null;
 }
 
@@ -293,7 +292,7 @@ function parseQuestions(raw: unknown): QuestionInput[] {
       const opt = option as Record<string, unknown>;
       const optionLabel = typeof opt.label === 'string' ? opt.label.trim() : '';
       if (optionLabel.length > SURVEY_FIELD_LIMIT.optionLabel) fail(422, 'validation_error', `Label opsi pada pertanyaan ${code} maksimal 300 karakter.`);
-      let value = optionIndex + 1;
+      let value: number | null = type === 'single_choice' && opt.value === null ? null : optionIndex + 1;
       if (opt.value !== null && opt.value !== undefined && opt.value !== '') {
         const parsed = typeof opt.value === 'number' ? opt.value : typeof opt.value === 'string' ? Number(opt.value) : Number.NaN;
         if (!Number.isFinite(parsed)) fail(422, 'validation_error', `Nilai opsi pada pertanyaan ${code} harus berupa angka.`);
@@ -593,7 +592,52 @@ async function surveyProfileIdFor(organizationId: string | null, requestedProfil
   return id;
 }
 
-surveysRouter.post('/surveys', async (req: AuthedRequest, res: Response) => {
+function importPlainRichText(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replace(/\r\n?|\n/gu, '<br>');
+}
+
+function importedDraft(body: Record<string, unknown>) {
+  const { questions: raw } = body;
+  if (!Array.isArray(raw) || !raw.length) fail(422, 'validation_error', 'Tambahkan minimal satu pertanyaan sebelum membuat draf.');
+  if (raw.length > 300) fail(422, 'validation_error', 'Instrumen maksimal 300 pertanyaan.');
+  const questions = parseQuestions(raw.map((item, index) => {
+    if (!item || typeof item !== 'object' || !['short_text', 'single_choice', 'likert'].includes(item.type)) {
+      fail(422, 'validation_error', `Pilih tipe pertanyaan ${index + 1}.`);
+    }
+    const options = Array.isArray(item.options) ? item.options : [];
+    if (options.length > 50) fail(422, 'validation_error', `Pertanyaan ${index + 1} maksimal memiliki 50 opsi.`);
+    if (item.type === 'likert' && options.some((option: unknown) =>
+      !option || typeof option !== 'object' || !('value' in option) || typeof option.value !== 'number' || !Number.isFinite(option.value))) {
+      fail(422, 'validation_error', `Isi nilai angka pada setiap pilihan skala di pertanyaan ${index + 1}.`);
+    }
+    return {
+      type: item.type, label: item.label, section: item.section, required: item.required, hint: importPlainRichText(item.hint),
+      options: options.map((option: unknown) => option && typeof option === 'object' && 'label' in option
+        ? { label: option.label, value: 'value' in option ? option.value ?? null : null } : option),
+    };
+  }));
+  for (const [index, question] of questions.entries()) {
+    if (!question.label) fail(422, 'validation_error', `Isi teks pertanyaan ${index + 1}.`);
+    if (question.type === 'short_text' ? question.options.length : question.options.length < 2) {
+      fail(422, 'validation_error', `Periksa jumlah pilihan untuk pertanyaan ${index + 1}.`);
+    }
+    const labels = question.options.map((option) => option.label.toLocaleLowerCase('id'));
+    if (labels.some((label) => !label) || new Set(labels).size < labels.length) {
+      fail(422, 'validation_error', `Isi label pilihan yang berbeda di pertanyaan ${index + 1}.`);
+    }
+    const values = question.options.flatMap((option) => option.value === null ? [] : [option.value]);
+    if (new Set(values).size < values.length) fail(422, 'validation_error', `Nilai pilihan tidak boleh berulang di pertanyaan ${index + 1}.`);
+  }
+  return {
+    questions,
+    purpose: sanitizeRichTextInput(importPlainRichText(body.purpose ?? ''), 'purpose', SURVEY_FIELD_LIMIT.purpose),
+    objectLabel: asString(body.object_label ?? '', 'object_label', SURVEY_FIELD_LIMIT.objectLabel),
+    instructions: sanitizeRichTextInput(importPlainRichText(body.instructions ?? ''), 'instructions', SURVEY_FIELD_LIMIT.instructions),
+  };
+}
+
+async function respondCreateDraft(req: AuthedRequest, res: Response, fromImport: boolean) {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
     if (req.account.role !== 'creator') fail(403, 'forbidden_role', 'Hanya pembuat survei yang dapat membuat survei.');
@@ -601,6 +645,9 @@ surveysRouter.post('/surveys', async (req: AuthedRequest, res: Response) => {
       fail(429, 'rate_limited', 'Terlalu banyak survei dibuat dalam satu jam. Coba lagi nanti.');
     }
     const titleInput = surveyTitleInput(req.body?.title ?? '');
+    if (fromImport && req.body?.confirmed !== true) fail(422, 'confirmation_required', 'Tinjau instrumen dan konfirmasi bahwa Anda ingin membuat draf baru.');
+    if (fromImport && !titleInput) fail(422, 'validation_error', 'Isi judul survei sebelum membuat draf.');
+    const instrument = fromImport ? importedDraft(req.body) : null;
     const title = titleInput || 'Survei baru';
     // owner_scope menentukan siapa pemilik lingkup survei, bukan sekadar label.
     const rawScope = req.body?.owner_scope;
@@ -625,25 +672,35 @@ surveysRouter.post('/surveys', async (req: AuthedRequest, res: Response) => {
     await withTx(async () => {
       await run(
         `INSERT INTO surveys (id, owner_id, profile_id, title, purpose, object_label, instructions, status, created_at, updated_at, current_version_id, organization_id, consent_required)
-         VALUES (?, ?, ?, ?, '', '', '', 'draft', ?, ?, NULL, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, NULL, ?, ?)`,
         id,
         req.account!.id,
         profileId,
         title,
+        instrument?.purpose ?? '',
+        instrument?.objectLabel ?? '',
+        instrument?.instructions ?? '',
         now,
         now,
         organizationId,
         consentRequired,
       );
       await run('INSERT INTO survey_settings (survey_id, allow_results, allow_individual) VALUES (?, 1, 0)', id);
-      await createDraft(id, notice.notice_version);
+      const draft = await createDraft(id, notice.notice_version);
+      if (instrument) await writeDraftQuestions(draft.id, instrument.questions);
     });
-    await audit(req, 'Buat survei', id, 'berhasil', { owner_scope: ownerScope, notice_source: notice.source });
+    await audit(req, 'Buat survei', id, 'berhasil', { owner_scope: ownerScope, notice_source: notice.source, ...(fromImport ? { source: 'instrument_import' } : {}) });
     res.status(201).json({ data: await detailFor(id) });
   } catch (error) {
-    sendError(res, error);
+    if (fromImport && !(error instanceof ApiError)) {
+      console.error('[api] unable to create draft from instrument');
+      res.status(500).json({ code: 'internal_error', error: 'Draf tidak dapat dibuat. Muat ulang daftar survei sebelum mencoba lagi.' });
+    } else sendError(res, error);
   }
-});
+}
+
+surveysRouter.post('/surveys', (req: AuthedRequest, res) => respondCreateDraft(req, res, false));
+surveysRouter.post('/surveys/import-draft', (req: AuthedRequest, res) => respondCreateDraft(req, res, true));
 
 surveysRouter.get('/surveys/:id', async (req: AuthedRequest, res: Response) => {
   try {
