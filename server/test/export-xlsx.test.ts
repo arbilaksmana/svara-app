@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import type { Server } from 'node:http';
+import { ServerResponse, type Server } from 'node:http';
 import { after, before, mock, test } from 'node:test';
 import { strFromU8, unzipSync } from 'fflate';
 import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
@@ -8,7 +8,7 @@ import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
 process.env.EXPORT_BATCH_SIZE = '2';
 process.env.SEED_DEMO = '1';
 const { app } = await import('../app.ts');
-const { all, get, pool, run } = await import('../db.ts');
+const { all, get, pool, run, withTx } = await import('../db.ts');
 const { seedDemoIfEmpty } = await import('../seed-data.ts');
 
 const context = { 'X-Export-Recipient': 'Tim QA', 'X-Export-Purpose': 'Uji format technostress' };
@@ -276,4 +276,41 @@ test('XLSX tidak bisa diselesaikan jika audit keberhasilan gagal ditulis', async
     "SELECT metadata FROM audit_logs WHERE object = ? AND action = 'Ekspor XLSX' AND outcome = 'gagal'", `${survey} · v2`,
   );
   assert.ok(failure.some(({ metadata }) => JSON.parse(metadata).reason === 'stream_error'));
+});
+
+test('XLSX selesai jika respons baru masuk setelah validasi dan hanya memuatnya pada unduhan berikutnya', async () => {
+  const firstChunk = Promise.withResolvers<ServerResponse>();
+  const original = ServerResponse.prototype.write;
+  let paused = false;
+  const spy = mock.method(ServerResponse.prototype, 'write', function (this: ServerResponse, ...args: unknown[]) {
+    const written: boolean = Reflect.apply(original, this, args);
+    if (!paused && this.getHeader('Content-Type') === 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
+      paused = true;
+      firstChunk.resolve(this);
+      return false;
+    }
+    return written;
+  });
+  try {
+    const result = await download('v_xlsx_2');
+    assert.equal(result.status, 200);
+    const stream = await firstChunk.promise;
+    try {
+      await withTx(() => addResponse(4, 2, 'Siswa Uji Baru', 4, 'Jawaban baru'));
+    } finally {
+      stream.emit('drain');
+    }
+    const xml = strFromU8(unzipSync(new Uint8Array(await result.arrayBuffer()))['xl/worksheets/sheet1.xml']!);
+    assert.match(xml, /<dimension ref="A1:E2"/);
+    assert.match(xml, /Siswa Uji Dua/);
+    assert.doesNotMatch(xml, /Siswa Uji Baru/);
+  } finally {
+    spy.mock.restore();
+  }
+
+  const next = await download('v_xlsx_2');
+  assert.equal(next.status, 200);
+  const xml = strFromU8(unzipSync(new Uint8Array(await next.arrayBuffer()))['xl/worksheets/sheet1.xml']!);
+  assert.match(xml, /<dimension ref="A1:E3"/);
+  assert.match(xml, /Siswa Uji Baru/);
 });

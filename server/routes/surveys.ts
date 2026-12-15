@@ -1860,8 +1860,9 @@ async function exportTechnostress(
       state.rows += 1;
     }
   }
-  runningExports.add(state);
-  try {
+  async function prepareWorkbook() {
+    // Both passes must see the same responses and answers while submissions continue.
+    await run('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
     // Preflight in batches so legacy data errors remain JSON, not partially downloaded workbooks.
     let rowCount = 0;
     for await (const { response, answers } of responseRows()) {
@@ -1878,7 +1879,7 @@ async function exportTechnostress(
       if (issues.some(({ type }) => type === 'unsupported_character' || type === 'text_too_long')) problems.push('ada teks yang tidak bisa ditulis di Excel');
       fail(409, 'xlsx_incompatible_responses', `Data tidak cocok dengan format Excel: ${problems.join('; ')}. Unduh CSV agar tidak ada respons yang terlewat.`, { issues });
     }
-    await writeTechnostressWorkbook({
+    return writeTechnostressWorkbook({
       headers: plan.headers,
       rowCount,
       rows: workbookRows(),
@@ -1891,12 +1892,15 @@ async function exportTechnostress(
         }
         if (!(await writeExportChunk(res, chunk, state))) throw new ExportAborted();
       },
-      beforeFinalize: async () => {
-        ensureOpen();
-        await audit(req, 'Ekspor XLSX', object, 'berhasil', { ...metadata, rows: state.rows });
-        ensureOpen();
-      },
     });
+  }
+  runningExports.add(state);
+  try {
+    const finalize = await withTx(prepareWorkbook);
+    ensureOpen();
+    await audit(req, 'Ekspor XLSX', object, 'berhasil', { ...metadata, rows: state.rows });
+    ensureOpen();
+    await finalize();
     res.end();
   } catch (error) {
     if (res.headersSent || state.aborted) res.destroy();

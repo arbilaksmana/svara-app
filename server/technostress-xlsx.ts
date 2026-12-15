@@ -332,13 +332,13 @@ function appXml(): string {
   return '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Svara</Application><AppVersion>1.0</AppVersion></Properties>';
 }
 
+/** Writes the sheets and returns the finalizer, which must wait for a durable success audit. */
 export async function writeTechnostressWorkbook(options: {
   headers: string[];
   rowCount: number;
   rows: AsyncIterable<TechnostressCell[]>;
   write: (chunk: Uint8Array) => Promise<void>;
-  beforeFinalize: () => Promise<void>;
-}): Promise<void> {
+}): Promise<() => Promise<void>> {
   const pending: Uint8Array[] = [];
   const zip = new Zip((error, chunk) => {
     if (error) throw error;
@@ -397,7 +397,8 @@ export async function writeTechnostressWorkbook(options: {
   }
   await guide(worksheetSuffix, true);
 
-  await options.beforeFinalize();
-  zip.end();
-  await drain();
+  return async () => {
+    zip.end();
+    await drain();
+  };
 }
