@@ -619,18 +619,18 @@ export async function getResponses(
 }
 
 /**
- * KP-03/BF-07: ekspor CSV memuat baris per-responden, jadi server mewajibkan recipient+purpose
+ * KP-03/BF-07: ekspor individual mewajibkan recipient+purpose
  * (diteruskan lewat header `X-Export-*`, bukan URL, agar tidak tercatat di log akses). Kodebook tidak
  * mengirim keduanya.
  */
 export async function downloadExport(
   id: string,
-  format: 'csv' | 'codebook',
+  format: 'csv' | 'codebook' | 'xlsx',
   context?: { recipient: string; purpose: string },
   versionId?: string,
 ): Promise<{ blob: Blob; filename: string }> {
   const headers: Record<string, string> = { 'X-Svara-Client': 'web' };
-  if (format === 'csv' && context) {
+  if (format !== 'codebook' && context) {
     headers['X-Export-Recipient'] = context.recipient;
     headers['X-Export-Purpose'] = context.purpose;
   }
@@ -654,7 +654,7 @@ export async function downloadExport(
   }
   const disposition = response.headers.get('content-disposition') ?? '';
   const match = /filename="([^"]+)"/.exec(disposition);
-  return { blob: await response.blob(), filename: match?.[1] ?? `ekspor-${id}.${format === 'csv' ? 'csv' : 'md'}` };
+  return { blob: await response.blob(), filename: match?.[1] ?? `ekspor-${id}.${format === 'codebook' ? 'md' : format}` };
 }
 
 export interface AdminGrantInput {

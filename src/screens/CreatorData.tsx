@@ -110,7 +110,7 @@ const VERSION_STATUS_VARIANT = {
 /* ---------------- Bagikan ---------------- */
 
 /**
- * Galat konteks ekspor CSV per field. Hanya kunci yang bermasalah diisi agar aria-invalid
+ * Galat konteks ekspor individual per field. Hanya kunci yang bermasalah diisi agar aria-invalid
  * dan fokus pertama yang kosong mengikuti urutan field di formulir.
  */
 export function exportContextErrors(recipient: string, purpose: string): { recipient?: string; purpose?: string } {
@@ -662,7 +662,10 @@ export function ResultsPage({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<Error | null>(null);
   const [exportRequested, setExportRequested] = useState(false);
-  // BF-07: ekspor CSV per-responden wajib menyebut penerima dan tujuan.
+  const [excelVersion, setExcelVersion] = useState('all');
+  const [excelError, setExcelError] = useState('');
+  const [excelBusy, setExcelBusy] = useState(false);
+  // BF-07: ekspor per responden wajib menyebut penerima dan tujuan.
   const [exportRecipient, setExportRecipient] = useState('');
   const [exportPurpose, setExportPurpose] = useState('');
   const [exportErrors, setExportErrors] = useState<{ recipient?: string; purpose?: string }>({});
@@ -766,11 +769,53 @@ export function ResultsPage({ id }: { id: string }) {
   // Cermin server canReadFreeText: pengelola selalu boleh; pemegang grant butuh can_read_free_text.
   // CSV memuat baris per responden: server mensyaratkan izin ekspor dan izin baca individual (canExportIndividual).
   const csvAllowed = exportAllowed && individualAllowed;
-  const csvBlockedReason = !exportAllowed || csvAllowed
+  const individualExportBlockedReason = !exportAllowed || csvAllowed
     ? null
     : myGrants.some((grant) => grants[grant.id]?.read)
-      ? 'Pengaturan survei belum mengizinkan petugas berizin membaca jawaban individual, jadi CSV per responden tidak dapat diunduh. Kodebook tetap dapat diunduh.'
-      : 'CSV memuat jawaban per responden dan memerlukan izin membaca jawaban individual. Administrator dapat memberikan izin itu; kodebook tetap dapat diunduh.';
+      ? 'Pengaturan survei belum mengizinkan petugas membaca jawaban individual, jadi CSV dan Excel tidak dapat diunduh. Kodebook tetap dapat diunduh.'
+      : 'CSV dan Excel memuat jawaban per responden dan memerlukan izin membaca jawaban individual. Administrator dapat memberikan izin itu; kodebook tetap dapat diunduh.';
+  const excelVersions = selectableVersions.filter((version) => version.published_at !== null);
+
+  const downloadIndividualExport = (format: 'csv' | 'xlsx') => {
+    const missing = exportContextErrors(exportRecipient, exportPurpose);
+    if (missing.recipient || missing.purpose) {
+      setExportErrors(missing);
+      document.getElementById(missing.recipient ? 'ekspor-penerima' : 'ekspor-tujuan')?.focus();
+      return;
+    }
+    setExportErrors({});
+    setBusy(true);
+    if (format === 'xlsx') {
+      setExcelError('');
+      setExcelBusy(true);
+    }
+    const context = { recipient: exportRecipient.trim(), purpose: exportPurpose.trim() };
+    const download = format === 'csv'
+      ? downloadExport(id, 'csv', context)
+      : downloadExport(id, 'xlsx', context, excelVersion === 'all' ? undefined : excelVersion);
+    void download
+      .then(({ blob, filename }) => {
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = filename;
+        anchor.click();
+        URL.revokeObjectURL(url);
+        if (format === 'csv') setExportRequested(true);
+        notify(format === 'csv' ? 'CSV diunduh.' : 'Excel diunduh.');
+      })
+      .catch((error: unknown) => {
+        if (format === 'xlsx') {
+          setExcelError(error instanceof ApiError ? error.message : 'Unduhan terputus. Coba lagi atau unduh CSV.');
+        } else {
+          notify(error instanceof Error ? error.message : 'Ekspor gagal.', 'danger');
+        }
+      })
+      .finally(() => {
+        setBusy(false);
+        if (format === 'xlsx') setExcelBusy(false);
+      });
+  };
 
   const loadResponses = () => {
     setResponsesBusy(true);
@@ -991,49 +1036,52 @@ export function ResultsPage({ id }: { id: string }) {
               <CreatorBanner tone="info" title="Izin ekspor diperlukan">
                 Akun ini belum memiliki izin ekspor pada survei ini. Administrator dapat memberikan izin ekspor terpisah.
               </CreatorBanner>
-            ) : csvBlockedReason ? (
+            ) : individualExportBlockedReason ? (
               <CreatorBanner tone="info" title="Hanya kodebook yang dapat diunduh">
-                <span id="alasan-csv-nonaktif">{csvBlockedReason}</span>
+                <span id="alasan-ekspor-individual">{individualExportBlockedReason}</span>
               </CreatorBanner>
             ) : null}
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field id="ekspor-penerima" label="Penerima data" hint="Untuk siapa ekspor ini dibuat. Wajib sebelum mengunduh CSV per-responden." required error={exportErrors.recipient}>
+              <Field id="ekspor-penerima" label="Penerima data" hint="Untuk siapa data ini diunduh. Wajib untuk CSV dan Excel." required error={exportErrors.recipient}>
                 {(aria) => <UiInput {...aria} maxLength={200} value={exportRecipient} onChange={(e) => { setExportRecipient(e.target.value); setExportErrors((current) => ({ ...current, recipient: undefined })); }} />}
               </Field>
               <Field id="ekspor-tujuan" label="Pemakaian data" hint="Untuk apa data dipakai. Dicatat di jejak audit." required error={exportErrors.purpose}>
                 {(aria) => <UiInput {...aria} maxLength={200} value={exportPurpose} onChange={(e) => { setExportPurpose(e.target.value); setExportErrors((current) => ({ ...current, purpose: undefined })); }} />}
               </Field>
             </div>
+            {csvAllowed && !denied && excelVersions.length > 1 && (
+              <div className="max-w-sm">
+                <Field id="ekspor-versi-excel" label="Versi untuk Excel" hint="Pilihan ini tidak mengubah unduhan CSV atau kodebook.">
+                  {(aria) => (
+                    <Select value={excelVersion} onValueChange={(value) => { setExcelVersion(value); setExcelError(''); }} disabled={busy}>
+                      <SelectTrigger {...aria} className="h-11 w-full"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">Semua versi</SelectItem>
+                        {excelVersions.map((version) => <SelectItem key={version.id} value={version.id}>Versi {version.number}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </Field>
+              </div>
+            )}
             <div className="flex flex-wrap gap-3">
               <ExportIconButton
                 label={exportRequested ? 'CSV sudah diunduh' : 'Unduh CSV'}
                 icon={DownloadCsvIcon}
                 disabled={!csvAllowed || denied || !summary || !summary.total || loading || busy}
-                describedBy={!denied && csvBlockedReason ? 'alasan-csv-nonaktif' : undefined}
-                onClick={() => {
-                  const missing = exportContextErrors(exportRecipient, exportPurpose);
-                  if (missing.recipient || missing.purpose) {
-                    setExportErrors(missing);
-                    document.getElementById(missing.recipient ? 'ekspor-penerima' : 'ekspor-tujuan')?.focus();
-                    return;
-                  }
-                  setExportErrors({});
-                  setBusy(true);
-                  void downloadExport(id, 'csv', { recipient: exportRecipient.trim(), purpose: exportPurpose.trim() })
-                    .then(({ blob, filename }) => {
-                      const url = URL.createObjectURL(blob);
-                      const anchor = document.createElement('a');
-                      anchor.href = url;
-                      anchor.download = filename;
-                      anchor.click();
-                      URL.revokeObjectURL(url);
-                      setExportRequested(true);
-                      notify('CSV diunduh.');
-                    })
-                    .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Ekspor gagal.', 'danger'))
-                    .finally(() => setBusy(false));
-                }}
+                describedBy={!denied && individualExportBlockedReason ? 'alasan-ekspor-individual' : undefined}
+                onClick={() => downloadIndividualExport('csv')}
               />
+              <UiButton
+                type="button"
+                variant="outline"
+                disabled={!csvAllowed || denied || !summary?.total || loading || busy || excelVersions.length === 0}
+                aria-describedby={!denied && individualExportBlockedReason ? 'alasan-ekspor-individual' : undefined}
+                onClick={() => downloadIndividualExport('xlsx')}
+              >
+                <DownloadCsvIcon aria-hidden="true" />
+                Unduh Excel
+              </UiButton>
               <ExportIconButton
                 label="Unduh kodebook"
                 icon={DownloadCodebookIcon}
@@ -1055,6 +1103,10 @@ export function ResultsPage({ id }: { id: string }) {
                 }}
               />
             </div>
+            <div role="status" className="text-body-sm text-ink-muted empty:sr-only">
+              {excelBusy ? 'Menyiapkan unduhan Excel.' : ''}
+            </div>
+            {excelError && <CreatorBanner tone="danger" title="Excel tidak dapat diunduh">{excelError}</CreatorBanner>}
           </CreatorCard>
         </div>
       </StateView>
