@@ -18,7 +18,7 @@ import { SurveySectionHeader, groupQuestionsBySection } from '../components/surv
 import { SURVEY_BANNER_CLASS, SurveyImageFigure } from '../components/SurveyImage';
 import { RespondentIdentity } from '../components/RespondentIdentity';
 import { QuestionField, RespondentFormHeading, RespondentIntroPreview } from './Respondent';
-import { CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog, CreatorFormDialog, IconActionLink } from './creator-ui';
+import { CREATOR_MENU_OPEN, CREATOR_PRESS, CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog, CreatorFormDialog, IconActionLink } from './creator-ui';
 import { ApiError, managerSurveyImageUrl, previewSurveyChange, type SurveyPayload } from '../lib/api';
 import { draftVersionFor, editorVersionFor, findSurvey, optionsFor, publishedVersionFor, questionsFor, surveyImages } from '../lib/fixtures/surveys';
 import { absoluteRespondentUrl, rememberPublicLinkToken } from '../lib/public-link-token';
@@ -114,6 +114,7 @@ export function loadDraft(surveyId: string): EditDraft {
     instructions: survey?.instructions ?? '',
     identity_gender_enabled: version?.identity_gender_enabled ?? false,
     identity_age_enabled: version?.identity_age_enabled ?? false,
+    ...(version?.identity_schema ? { identity_schema: version.identity_schema } : {}),
     questions: version ? questionsFor(version.id).map((question) => ({
       key: `q-${question.id}`,
       code: question.code,
@@ -138,6 +139,7 @@ export function payloadFor(draft: EditDraft, baseUpdatedAt: string | null): Surv
     instructions: draft.instructions,
     identity_gender_enabled: draft.identity_gender_enabled,
     identity_age_enabled: draft.identity_age_enabled,
+    ...(draft.identity_schema ? { identity_schema: draft.identity_schema } : {}),
     base_updated_at: baseUpdatedAt,
     questions: draft.questions.map((question) => ({
       code: question.code,
@@ -150,7 +152,7 @@ export function payloadFor(draft: EditDraft, baseUpdatedAt: string | null): Surv
       group_code: null,
       dimension_code: question.dimension_code.trim() || null,
       direction: question.direction,
-      options: QUESTION_TYPE_CONFIG[question.type].choice ? question.options.map((option) => ({ label: option.label, value: option.value ?? 0 })) : [],
+      options: QUESTION_TYPE_CONFIG[question.type].choice ? question.options.map((option) => ({ label: option.label, value: question.type === 'single_choice' ? option.value : option.value ?? 0 })) : [],
     })),
   };
 }
@@ -207,7 +209,7 @@ export function PreviewCanvas({ draft, surveyId, initialStep = 'intro' }: { draf
             type="button"
             variant={step === key ? 'secondary' : 'ghost'}
             aria-pressed={step === key}
-            className="min-h-11"
+            className={cn('min-h-11', CREATOR_PRESS)}
             onClick={() => setStep(key)}
           >
             {label}
@@ -493,7 +495,7 @@ export function SurveyWorkspaceChrome({
                 <>
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <Button variant="outline" size="icon" className="size-11" aria-label="Pratinjau tampilan responden" onClick={() => setPreviewOpen(true)}>
+                      <Button variant="outline" size="icon" className={CREATOR_PRESS} aria-label="Pratinjau tampilan responden" onClick={() => setPreviewOpen(true)}>
                         <EyeIcon className="size-4" />
                       </Button>
                     </TooltipTrigger>
@@ -520,7 +522,7 @@ export function SurveyWorkspaceChrome({
                     <TooltipContent>{publishDisabled ? publishDisabledReason : publishLabel}</TooltipContent>
                   </Tooltip>
                   <DropdownMenu>
-                    <DropdownMenuTrigger asChild><Button variant="outline" size="icon" className="size-11" aria-label="Menu survei">⋯</Button></DropdownMenuTrigger>
+                    <DropdownMenuTrigger asChild><Button variant="outline" size="icon" className={cn(CREATOR_MENU_OPEN, CREATOR_PRESS)} aria-label="Menu survei">⋯</Button></DropdownMenuTrigger>
                     <DropdownMenuContent align="end">
                       <DropdownMenuItem onSelect={() => navigateWorkspace(ROUTES.creatorSettings(id))}>Pengaturan</DropdownMenuItem>
                       <DropdownMenuItem onSelect={() => navigateWorkspace(ROUTES.creatorHistory(id))}>Riwayat versi</DropdownMenuItem>

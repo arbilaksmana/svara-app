@@ -31,6 +31,8 @@ import type {
 } from './types';
 import { mockResponse } from './mock-preview';
 import type { IdentityFields, RespondentIdentityPayload } from './respondent-identity';
+import type { IdentitySchema, IdentityValues } from '../../server/identity-schema';
+import type { ImportProposal, ImportSourceKind } from '../../server/import-instrument/types';
 import {
   demoCreateConsent,
   demoPublicContext,
@@ -76,6 +78,7 @@ interface CallOptions {
   method?: string;
   body?: unknown;
   headers?: Record<string, string>;
+  rawBody?: Blob | string;
 }
 
 /** Event browser saat server menolak workspace karena sandi provisioned belum dirotasi. */
@@ -94,13 +97,14 @@ async function request(path: string, options: CallOptions = {}): Promise<unknown
   headers.set('Accept', 'application/json');
   headers.set('X-Svara-Client', 'web');
   if (options.body !== undefined) headers.set('Content-Type', 'application/json');
+  if (options.rawBody !== undefined) headers.set('Content-Type', 'application/octet-stream');
   let response: Response;
   try {
     response = await fetch(`/api/v1${path}`, {
       method: options.method ?? 'GET',
       credentials: 'same-origin',
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.rawBody ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
     });
   } catch {
     throw new ApiError(0, { code: 'network_error', error: 'Server tidak dapat dijangkau. Periksa koneksi lalu coba lagi.' });
@@ -371,7 +375,7 @@ export interface QuestionPayload {
   group_code: string | null;
   dimension_code: string | null;
   direction: string | null;
-  options: Array<{ label: string; value: number }>;
+  options: Array<{ label: string; value: number | null }>;
 }
 
 export interface SurveyPayload extends Partial<IdentityFields> {
@@ -386,8 +390,30 @@ export interface SurveyPayload extends Partial<IdentityFields> {
 
 export type SurveyScope = 'individual' | 'organization';
 
+const NEW_DRAFT_IDENTITY: IdentitySchema = {
+  builtins: { name: 'required', email: 'hidden', age: 'hidden', gender: 'hidden' },
+  custom: [],
+};
+
 export async function createSurvey(title: string, ownerScope?: SurveyScope): Promise<SurveyDetail> {
-  return call<SurveyDetail>('/surveys', { method: 'POST', body: { title, owner_scope: ownerScope } });
+  return call<SurveyDetail>('/surveys', {
+    method: 'POST', body: { title, owner_scope: ownerScope, identity_schema: NEW_DRAFT_IDENTITY },
+  });
+}
+
+export function proposeSurveyImport(kind: ImportSourceKind, source: Blob | string): Promise<ImportProposal> {
+  return call(`/survey-import/proposal/${kind}`, { method: 'POST', rawBody: source });
+}
+
+export function createImportedDraft(ownerScope: SurveyScope, proposal: ImportProposal): Promise<SurveyDetail> {
+  const { title, purpose, object_label, instructions } = proposal;
+  const questions = proposal.questions.map(({ label, hint, required, section, type, options }) => ({
+    label, hint, required, section, type, options: type === 'short_text' ? [] : options,
+  }));
+  return call('/surveys/import-draft', {
+    method: 'POST',
+    body: { title, purpose, object_label, instructions, questions, owner_scope: ownerScope, confirmed: true, identity_schema: NEW_DRAFT_IDENTITY },
+  });
 }
 
 export interface InstrumentChange {
@@ -583,6 +609,7 @@ export interface IndividualResponse {
   respondent_name: string | null;
   respondent_gender: string | null;
   respondent_age: number | null;
+  respondent_custom?: IdentityValues;
   submitted_at: string;
   collection_mode: string;
   identity_source: string;
@@ -618,19 +645,21 @@ export async function getResponses(
   return { data: rows, pagination: { total: rows.length, limit: rows.length, offset: 0 } };
 }
 
+export type ExcelExportFormat = 'xlsx_general' | 'xlsx';
+
 /**
- * KP-03/BF-07: ekspor CSV memuat baris per-responden, jadi server mewajibkan recipient+purpose
+ * KP-03/BF-07: ekspor individual mewajibkan recipient+purpose
  * (diteruskan lewat header `X-Export-*`, bukan URL, agar tidak tercatat di log akses). Kodebook tidak
  * mengirim keduanya.
  */
 export async function downloadExport(
   id: string,
-  format: 'csv' | 'codebook',
+  format: 'csv' | 'codebook' | ExcelExportFormat,
   context?: { recipient: string; purpose: string },
   versionId?: string,
 ): Promise<{ blob: Blob; filename: string }> {
   const headers: Record<string, string> = { 'X-Svara-Client': 'web' };
-  if (format === 'csv' && context) {
+  if (format !== 'codebook' && context) {
     headers['X-Export-Recipient'] = context.recipient;
     headers['X-Export-Purpose'] = context.purpose;
   }
@@ -644,17 +673,17 @@ export async function downloadExport(
     throw new ApiError(0, { code: 'network_error', error: 'Server tidak dapat dijangkau.' });
   }
   if (!response.ok) {
-    let body: ApiErrorBody = {};
-    try {
-      body = (await response.json()) as ApiErrorBody;
-    } catch {
-      body = {};
+    const payload: unknown = await response.json().catch(() => null);
+    const body = payload && typeof payload === 'object' ? (payload as ApiErrorBody) : {};
+    if (format !== 'csv' && format !== 'codebook' && (typeof body.error !== 'string' || !body.error.trim())) {
+      body.error = 'Coba unduh kembali. Jika masih gagal, hubungi administrator.';
     }
     throw new ApiError(response.status, body);
   }
   const disposition = response.headers.get('content-disposition') ?? '';
   const match = /filename="([^"]+)"/.exec(disposition);
-  return { blob: await response.blob(), filename: match?.[1] ?? `ekspor-${id}.${format === 'csv' ? 'csv' : 'md'}` };
+  const extension = format === 'codebook' ? 'md' : format === 'csv' ? 'csv' : 'xlsx';
+  return { blob: await response.blob(), filename: match?.[1] ?? `ekspor-${id}.${extension}` };
 }
 
 export interface AdminGrantInput {

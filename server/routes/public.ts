@@ -28,8 +28,8 @@ import { enqueueResponseNotification } from '../email-events.ts';
 import { imagesForVersion, publicImageShape, type SurveyImageRow } from '../survey-images.ts';
 import { objectStorage, pipeStoredObject } from '../storage.ts';
 import { decryptLinkToken } from '../link-token-crypto.ts';
-import { recipientEmailOrNull } from '../mailer.ts';
-import { optionalRespondentIdentity, respondentNameInput } from '../respondent-identity.ts';
+import { respondentIdentityInput } from '../respondent-identity.ts';
+import { legacyNamelessRetry, visibleIdentityFields } from '../identity-schema.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
@@ -602,11 +602,19 @@ function publicPayload(context: PublicContext, includeQuestions = false) {
       notice_version: context.version.notice_version,
       identity_gender_enabled: context.version.identity_gender_enabled,
       identity_age_enabled: context.version.identity_age_enabled,
+      ...(context.version.identity_schema ? {
+        identity_schema: {
+          ...context.version.identity_schema,
+          custom: context.version.identity_schema.custom.filter(({ mode }) => mode !== 'hidden'),
+        },
+      } : {}),
     },
     consent_version: consentVersionToken(context.version.id),
     questions: includeQuestions ? context.questions : [],
     options: includeQuestions ? context.options : [],
-    images: includeQuestions ? context.images : [],
+    images: includeQuestions ? context.images : context.canSubmit
+      ? context.images.filter((image) => image.owner_type === 'survey' && image.owner_key === 'banner')
+      : [],
     profile: {
       ...context.profile,
       cross_border_transfer:
@@ -739,11 +747,17 @@ async function validateCrossVersionConsent(context: PublicContext, consent: Cons
   if (consent.notice_version !== context.version.notice_version || consent.consent_required !== context.survey.consent_required) {
     fail(409, 'consent_renewal_required', 'Pemberitahuan atau syarat persetujuan berubah. Baca pengantar terbaru lalu setujui kembali.');
   }
-  if (context.version.identity_gender_enabled || context.version.identity_age_enabled) {
+  const current = visibleIdentityFields(context.version);
+  if (current.length) {
     const prior = await get<VersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', consent.version_id, context.survey.id);
-    if ((context.version.identity_gender_enabled && !prior?.identity_gender_enabled)
-      || (context.version.identity_age_enabled && !prior?.identity_age_enabled)) {
-      fail(409, 'consent_renewal_required', 'Survei meminta data identitas tambahan. Baca pengantar terbaru lalu setujui kembali.');
+    const previous = new Map(visibleIdentityFields(prior).map((field) => [field.key, field]));
+    if (!prior || current.some((field) => {
+      const old = previous.get(field.key);
+      return !old || (old.mode !== field.mode && field.mode === 'required')
+        || ('type' in field && (!('type' in old) || old.label !== field.label || old.type !== field.type
+          || field.options.some((option) => !old.options.includes(option))));
+    })) {
+      fail(409, 'consent_renewal_required', 'Isian identitas yang diminta berubah. Baca pengantar terbaru lalu setujui kembali.', { identity_changed: true });
     }
   }
 }
@@ -1023,17 +1037,6 @@ publicRouter.post('/public/invitations/resolve', async (req: AuthedRequest, res:
   }
 });
 
-function respondentEmailInput(raw: unknown): string {
-  if (raw === undefined || raw === null || (typeof raw === 'string' && raw.trim() === '')) {
-    fail(422, 'respondent_email_required', 'Email responden wajib diisi sebelum mengirim jawaban.', { field: 'respondent_email' });
-  }
-  const email = recipientEmailOrNull(raw);
-  if (!email) {
-    fail(422, 'respondent_email_invalid', 'Email responden tidak valid. Gunakan format nama@domain tanpa spasi atau baris baru.', { field: 'respondent_email' });
-  }
-  return email;
-}
-
 publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest, res: Response) => {
   let auditObject = 'respons';
   try {
@@ -1044,7 +1047,6 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
     if (key.length < 8 || key.length > 128) {
       fail(422, 'idempotency_key_required', 'Header Idempotency-Key wajib diisi (8–128 karakter).');
     }
-    const respondentEmail = respondentEmailInput(req.body?.respondent_email);
     let context = await resolvePublicContext(pathParam(req, 'token'));
     auditObject = `${context.survey.id} · v${context.version.number}`;
     const scope = context.kind === 'invitation' ? `invitation:${context.invitation!.id}` : `public:${context.link!.id}`;
@@ -1072,13 +1074,11 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
           fail(409, 'consent_context_mismatch', 'Buka kembali pengantar dan catat persetujuan untuk sesi ini.');
         }
         const answers = await parseAnswers(attemptContext, req.body?.answers);
-        const name = req.body?.respondent_name;
-        const legacyRetry = (name === undefined || name === '')
-          && !attemptContext.version.identity_gender_enabled && !attemptContext.version.identity_age_enabled;
+        const legacyRetry = legacyNamelessRetry(attemptContext.version, req.body?.respondent_name);
+        const identity = respondentIdentityInput(attemptContext.version, req.body ?? {}, legacyRetry);
         const hash = payloadHash({
           consent_id: attemptConsent.id,
-          respondent_email: respondentEmail,
-          ...(legacyRetry ? {} : { respondent_name: respondentNameInput(name), ...optionalRespondentIdentity(attemptContext.version, req.body) }),
+          ...(legacyRetry ? { respondent_email: identity.respondent_email } : identity),
           answers: answers.map((answer) => ({
             code: answer.question.code,
             option_id: answer.option?.id ?? null,
@@ -1091,7 +1091,6 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
         }
         return { receipt: await receiptFor(existingAttempt.response_id), created: false };
       }
-      const respondentName = respondentNameInput(req.body?.respondent_name);
       const consentId = typeof req.body?.consent_id === 'string' ? req.body.consent_id.trim() : '';
       if (!consentId) fail(403, 'consent_required', 'Persetujuan belum tercatat. Buka pengantar dan setujui pemberitahuan.');
       const session = respondentSession(req);
@@ -1106,11 +1105,9 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
       // kalau tidak, pertanyaan wajib yang baru ditambahkan keliru menutupi survey_updated.
       if (staleIntendedVersion) await failSurveyUpdated(context, consent.version_id);
       const answers = await parseAnswers(context, req.body?.answers);
-      const identity = optionalRespondentIdentity(context.version, req.body);
+      const identity = respondentIdentityInput(context.version, req.body ?? {});
       const hash = payloadHash({
         consent_id: consent.id,
-        respondent_email: respondentEmail,
-        respondent_name: respondentName,
         ...identity,
         answers: answers.map((answer) => ({
           code: answer.question.code,
@@ -1173,13 +1170,14 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
       if (!window.open) failSubmissionClosed(context, window.reason);
       if (staleIntendedVersion) await failSurveyUpdated(context, consent.version_id);
       await run(
-        'INSERT INTO respondents (id, source, external_ref, email, name, gender, age, created_at) VALUES (?, ?, NULL, ?, ?, ?, ?, ?)',
+        'INSERT INTO respondents (id, source, external_ref, email, name, gender, age, custom_identity, created_at) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)',
         respondentId,
         context.kind === 'invitation' ? 'invitation' : 'public_link',
-        respondentEmail,
-        respondentName,
+        identity.respondent_email,
+        identity.respondent_name,
         identity.respondent_gender,
         identity.respondent_age,
+        JSON.stringify(identity.respondent_custom ?? {}),
         now,
       );
       await run(

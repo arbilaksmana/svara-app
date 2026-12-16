@@ -1218,8 +1218,11 @@ test('AUDIT-M3-02: pratinjau memuat pengantar responden dan keterangan bukti waj
   assert.match(formHtml, /Isi dengan jujur/, 'langkah Formulir tetap menampilkan isi survei');
   assert.match(formHtml, /Nama responden/);
   assert.match(formHtml, /Email responden/);
-  assert.match(formHtml, /Usia \(opsional\)/);
-  assert.doesNotMatch(formHtml, /Jenis kelamin \(opsional\)/);
+  assert.match(formHtml, /<label for="preview-respondent-age"[^>]*>Usia<\/label>/);
+  const ageInput = formHtml.match(/<input\b[^>]* id="preview-respondent-age"[^>]*>/)?.[0];
+  assert.ok(ageInput, 'usia opsional tetap memiliki kontrol isian');
+  assert.doesNotMatch(ageInput, /\brequired=/, 'usia tidak wajib');
+  assert.doesNotMatch(formHtml, /id="preview-respondent-gender"/, 'jenis kelamin tidak ditampilkan');
   assert.doesNotMatch(formHtml, /Pemberitahuan versi 2\.1/, 'notice tidak dirender ulang di langkah Formulir');
 });
 

@@ -117,8 +117,13 @@ test('unggah, otorisasi, salin duplikat/pulihkan, dan penguncian versi gambar',a
   const lockedReplace=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'question',owner_key:'Q01',file_base64:PNG.toString('base64')}});
   assert.equal(lockedReplace.status,409,lockedReplace.text);
   assert.equal(lockedReplace.json.code,'published_image_locked');
-  const lockedBannerDelete=await req(`/surveys/${survey.id}/images/${copiedBanner.id}`,{cookie,method:'DELETE'});
-  assert.equal(lockedBannerDelete.status,409,lockedBannerDelete.text);
+  const bannerDelete=await req(`/surveys/${survey.id}/images/${copiedBanner.id}`,{cookie,method:'DELETE'});
+  const imagesAfterDelete=data<any>(bannerDelete).images;
+  assert.equal(imagesAfterDelete.some((row:any)=>row.id===copiedBanner.id),false);
+  assert.deepEqual(imagesAfterDelete.find((row:any)=>row.id===banner.id),banner);
+  const stillPublished=await req(`/public/surveys/${token}/images/${banner.id}`);
+  assert.equal(stillPublished.status,200);
+  assert.deepEqual(stillPublished.bytes,PNG);
 
   const newUpload=await req(`/surveys/${survey.id}/images`,{cookie,body:{owner_type:'question',owner_key:'Q02',file_base64:PNG.toString('base64')}});
   assert.equal(newUpload.status,201,newUpload.text);
@@ -131,7 +136,93 @@ test('unggah, otorisasi, salin duplikat/pulihkan, dan penguncian versi gambar',a
   const restore=await req(`/surveys/${survey.id}/versions/${pub.json.data.version.id}/restore`,{cookie,method:'POST',body:{}}); assert.equal(restore.status,200,restore.text); assert.equal((restore.json.data.images as any[]).some((row)=>row.owner_key==='Q01'),true);
 });
 
+async function publishBannerFixture(title: string) {
+  const { survey } = data<any>(await req('/surveys', { cookie, body: { title, owner_scope: 'organization' } }));
+  const surveyPath = `/surveys/${survey.id}`;
+  const question = {
+    code: 'Q01', type: 'single_choice', required: true, section: 'Bagian 1', section_key: 'sec_main',
+    label: 'Pertanyaan sintetis', options: [{ label: 'Opsi sintetis A', value: 0 }, { label: 'Opsi sintetis B', value: 1 }],
+  };
+  data(await req(surveyPath, { cookie, method: 'PUT', body: { title, purpose: 'Tujuan uji', object_label: 'Objek', questions: [question] } }));
+  const upload = async (owner_type: 'survey' | 'question', owner_key: string, alt_text: string) => {
+    const result = data<any>(await req(`${surveyPath}/images`, {
+      cookie, body: { owner_type, owner_key, alt_text, file_base64: PNG.toString('base64') },
+    }));
+    return result.detail.images.find((row: any) => row.id === result.image_id);
+  };
+  const banner = await upload('survey', 'banner', 'Banner terbit');
+  const questionImage = await upload('question', question.code, 'Ilustrasi sintetis');
+  const { publicLink } = data<any>(await req(`${surveyPath}/publish`, { cookie, method: 'POST' }));
+  return { surveyPath, publicPath: `/public/surveys/${publicLink.token}`, banner, questionImage, question };
+}
 
+test('Pengantar untuk tautan aktif hanya mengirim banner terbit sebelum persetujuan', async () => {
+  const { surveyPath, publicPath, banner, questionImage, question } = await publishBannerFixture('Uji banner Pengantar');
+  const intro = data<any>(await req(publicPath));
+  assert.deepEqual(intro.questions, []);
+  assert.deepEqual(intro.options, []);
+  assert.deepEqual(intro.images, [banner]);
+  assert.equal((await req(`${publicPath}/images/${banner.id}`)).status, 200);
+
+  const invite = data<any>(await req(`${surveyPath}/invitations`, {
+    cookie, body: { label: 'Peserta sintetis', expires_at: '2099-01-01' },
+  }));
+  const invitePath = `/public/surveys/${invite.token}`;
+  const invitedIntro = data<any>(await req(invitePath));
+  assert.deepEqual(invitedIntro.questions, []);
+  assert.deepEqual(invitedIntro.options, []);
+  assert.deepEqual(invitedIntro.images, [banner]);
+  assert.equal((await req(`${invitePath}/images/${banner.id}`)).status, 200);
+
+  const unconsented = await req(`${publicPath}/form`);
+  assert.equal(unconsented.status, 403, unconsented.text);
+  assert.equal(unconsented.json.code, 'consent_required');
+  assert.equal(unconsented.json.data, undefined);
+  const consent = await req(`${publicPath}/consent`, {
+    body: { version_id: intro.consent_version, respondent_click: true, eligibility: true },
+  });
+  assert.equal(consent.status, 201, consent.text);
+  const respondentCookie = (consent.headers.get('set-cookie') ?? '').split(';')[0]!;
+  const form = data<any>(await req(`${publicPath}/form?consent_id=${consent.json.data.consent_id}`, { cookie: respondentCookie }));
+  assert.deepEqual(form.questions.map((row: any) => row.label), [question.label]);
+  assert.deepEqual(form.options.map((row: any) => row.label), question.options.map((option) => option.label));
+  assert.deepEqual(form.images.find((row: any) => row.id === questionImage.id), questionImage);
+
+  await req(`/invitations/${invite.invitation.id}/revoke`, { cookie, method: 'POST' });
+  const revokedIntro = data<any>(await req(invitePath));
+  assert.equal(revokedIntro.state, 'revoked');
+  assert.deepEqual(revokedIntro.images, []);
+  data(await req(`${surveyPath}/close`, { cookie, method: 'POST' }));
+  const closedIntro = data<any>(await req(publicPath));
+  assert.equal(closedIntro.state, 'closed');
+  assert.deepEqual(closedIntro.images, []);
+});
+
+test('Hapus banner tanpa draf membuat draf tanpa mengubah versi terbit sampai publikasi berikutnya', async () => {
+  const { surveyPath, publicPath, banner, questionImage } = await publishBannerFixture('Uji hapus banner tanpa draf');
+  const beforeDelete = data<any>(await req(surveyPath, { cookie }));
+  assert.equal(beforeDelete.versions.some((row: any) => row.status === 'draft'), false);
+
+  const deleteQuestion = await req(`${surveyPath}/images/${questionImage.id}`, { cookie, method: 'DELETE' });
+  assert.equal(deleteQuestion.status, 404, deleteQuestion.text);
+  const detail = data<any>(await req(`${surveyPath}/images/${banner.id}`, { cookie, method: 'DELETE' }));
+  const draft = detail.versions.find((row: any) => row.status === 'draft');
+  assert.ok(draft);
+  assert.equal(detail.versions.find((row: any) => row.status === 'published').id, banner.version_id);
+  assert.deepEqual(detail.images.filter((row: any) => row.owner_type === 'survey'), [banner]);
+  assert.ok(detail.images.some((row: any) => row.version_id === draft.id && row.owner_key === questionImage.owner_key));
+  assert.deepEqual(data<any>(await req(publicPath)).images, [banner]);
+  const publicFile = await req(`${publicPath}/images/${banner.id}`);
+  assert.equal(publicFile.status, 200);
+  assert.deepEqual(publicFile.bytes, PNG);
+
+  data(await req(`${surveyPath}/publish`, { cookie, method: 'POST' }));
+  assert.deepEqual(data<any>(await req(publicPath)).images, []);
+  assert.equal((await req(`${publicPath}/images/${banner.id}`)).status, 404);
+  const historicalFile = await req(`${surveyPath}/images/${banner.id}/file`, { cookie });
+  assert.equal(historicalFile.status, 200);
+  assert.deepEqual(historicalFile.bytes, PNG);
+});
 
 test('berkas gambar dibatasi 300 per 10 menit per IP+token publik dan per akun pengelola', async()=>{
   resetRateLimits();

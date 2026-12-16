@@ -25,6 +25,7 @@ import { findSurvey, surveys, versionsFor } from '../lib/fixtures/surveys';
 import { StackedWIB } from './CreatorData';
 import { STATUS_LABEL } from '../lib/labels';
 import { useToast } from '../components/Toast';
+import { CreatorInstrumentImport } from './CreatorInstrumentImport';
 import type { SurveyScope } from '../lib/api';
 import {
   canDuplicateAs,
@@ -258,24 +259,32 @@ export function CreatorListPage() {
                   </p>
                 </>
               )}
-              <BusyButton
-                className="w-full text-wrap @md/create-survey:col-start-2 @md/create-survey:row-start-2 @md/create-survey:w-auto @3xl/create-survey:col-start-3"
-                disabled={busy || !canCreate || state === 'closed'}
-                loading={busy}
-                onClick={() => {
-                  setBusy(true);
-                  void createSurvey(scope)
-                    .then((newId) => {
-                      notify('Draf baru dibuat.');
-                      router.push(link(ROUTES.creatorSusun(newId)));
-                    })
-                    .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Draf gagal dibuat.', 'danger'))
-                    .finally(() => setBusy(false));
-                }}
-              >
-                <PlusIcon aria-hidden="true" className="size-4" />
-                {canCreate ? 'Buat draf baru' : 'Hanya creator dapat membuat survei'}
-              </BusyButton>
+              <div className="flex flex-wrap gap-2 @md/create-survey:col-start-2 @md/create-survey:row-start-2 @3xl/create-survey:col-start-3">
+                <BusyButton
+                  className="w-full text-wrap @md/create-survey:w-auto"
+                  disabled={busy || !canCreate || state === 'closed'}
+                  loading={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    void createSurvey(scope)
+                      .then((newId) => {
+                        notify('Draf baru dibuat.');
+                        router.push(link(ROUTES.creatorSusun(newId)));
+                      })
+                      .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Draf gagal dibuat.', 'danger'))
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  <PlusIcon aria-hidden="true" className="size-4" />
+                  {canCreate ? 'Buat draf baru' : 'Hanya creator dapat membuat survei'}
+                </BusyButton>
+                {canCreate && state !== 'closed' && (
+                  <CreatorInstrumentImport scope={scope} disabled={busy} onCreated={(id) => {
+                    notify('Draf baru dibuat dari instrumen.');
+                    router.push(link(ROUTES.creatorSusun(id)));
+                  }} />
+                )}
+              </div>
             </UiCardContent>
           </UiCard>
 

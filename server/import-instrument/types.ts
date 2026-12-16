@@ -1,0 +1,153 @@
+export type ImportSourceKind = 'docx' | 'pdf' | 'text';
+
+export type ImportErrorCode =
+  | 'unsupported_file'
+  | 'encrypted_pdf'
+  | 'encrypted_docx'
+  | 'corrupt_file'
+  | 'no_readable_text'
+  | 'input_too_large'
+  | 'invalid_input';
+
+export class ImportInputError extends Error {
+  readonly status: number;
+  readonly code: ImportErrorCode;
+  readonly details?: unknown;
+
+  constructor(status: number, code: ImportErrorCode, message: string, details?: unknown) {
+    super(message);
+    this.name = 'ImportInputError';
+    this.status = status;
+    this.code = code;
+    this.details = details;
+  }
+}
+
+export interface ImportLocation {
+  page?: number;
+  paragraph?: number;
+  table?: number;
+  row?: number;
+  column?: number;
+}
+
+export interface ImportListMarker {
+  label: string;
+  ordered: boolean;
+  level: number;
+}
+
+export interface ImportParagraphBlock {
+  kind: 'paragraph';
+  index: number;
+  text: string;
+  location: ImportLocation;
+  styleName?: string;
+  headingLevel?: number;
+  indent?: number;
+  list?: ImportListMarker;
+}
+
+export interface ImportTableCell {
+  text: string;
+  column: number;
+  colSpan: number;
+  rowSpan: number;
+  verticalMerge: 'restart' | 'continue' | null;
+}
+
+export interface ImportTableRow {
+  index: number;
+  cells: ImportTableCell[];
+}
+
+export interface ImportTableBlock {
+  kind: 'table';
+  index: number;
+  location: ImportLocation;
+  rows: ImportTableRow[];
+}
+
+export type ImportBlock = ImportParagraphBlock | ImportTableBlock;
+
+export interface DecodedInstrument {
+  blocks: ImportBlock[];
+}
+
+export type ImportQuestionType = 'likert' | 'short_text' | 'single_choice';
+
+export interface ImportProposalOption {
+  label: string;
+  value: number | null;
+}
+
+export interface ImportProposalQuestion {
+  key: string;
+  type: ImportQuestionType | null;
+  required: boolean;
+  section: string;
+  label: string;
+  hint: string;
+  options: ImportProposalOption[];
+  source: ImportLocation;
+}
+
+export type ImportWarningCode =
+  | 'title_missing'
+  | 'questions_missing'
+  | 'choice_semantics_mismatch'
+  | 'unsupported_question_shape'
+  | 'ambiguous_choices'
+  | 'identity_not_imported'
+  | 'unclassified_block'
+  | 'field_too_long'
+  | 'pdf_table_approximated'
+  | 'blank_pdf_page';
+
+export interface ImportWarning {
+  id: string;
+  code: ImportWarningCode;
+  message: string;
+  excerpt: string;
+  location: ImportLocation;
+  questionKey?: string;
+}
+
+export interface ImportUnmappedBlock {
+  id: string;
+  kind: 'paragraph' | 'table';
+  text: string;
+  location: ImportLocation;
+  reason: string;
+}
+
+export interface ImportProposal {
+  title: string;
+  purpose: string;
+  object_label: string;
+  instructions: string;
+  questions: ImportProposalQuestion[];
+  warnings: ImportWarning[];
+  unmappedBlocks: ImportUnmappedBlock[];
+  source: {
+    kind: ImportSourceKind;
+    blockCount: number;
+  };
+}
+
+export const IMPORT_FILE_MAX_BYTES = 5_000_000;
+export const IMPORT_TEXT_MAX_CHARS = 200_000;
+export const IMPORT_MAX_BLOCKS = 3000;
+export const IMPORT_DOCX_XML_MAX_BYTES = 4_000_000;
+export const IMPORT_DOCX_EXPANDED_MAX_BYTES = 6_000_000;
+export const IMPORT_PDF_MAX_PAGES = 80;
+export const IMPORT_PDF_MAX_ITEMS = 30_000;
+
+export function importLimit(message = 'Isi instrumen melampaui batas pengolahan. Bagi instrumen menjadi bagian yang lebih kecil.'): ImportInputError {
+  return new ImportInputError(413, 'input_too_large', message);
+}
+
+export function excerptOf(text: string, max = 180): string {
+  const compact = text.replace(/\s+/gu, ' ').trim();
+  return compact.length > max ? `${compact.slice(0, max - 1)}…` : compact;
+}
