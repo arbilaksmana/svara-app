@@ -2,7 +2,7 @@
 
 import { useId, useRef, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
-import type { ImportLocation, ImportProposal, ImportProposalQuestion } from '../../server/import-instrument/types';
+import type { ImportLocation, ImportProposal, ImportProposalQuestion, ImportWarning } from '../../server/import-instrument/types';
 import { BusyButton } from '../components/BusyButton';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '../components/ui/dialog';
@@ -28,6 +28,22 @@ function sourceLabel(source: ImportLocation): string {
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return <Label className="flex min-w-0 flex-col items-start gap-2">{label}{children}</Label>;
+}
+
+function SourceDetails({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <details className="min-w-0 rounded-lg border border-border px-3 text-sm">
+      <summary className="cursor-pointer py-2 font-medium focus-visible:outline-2 focus-visible:outline-ring">{label}</summary>
+      <ul className="grid gap-2 pb-3">{children}</ul>
+    </details>
+  );
+}
+
+function questionWarningText(warning: ImportWarning): string {
+  if (warning.code === 'choice_semantics_mismatch') {
+    return 'Di dokumen, pertanyaan ini meminta persetujuan, tetapi pilihan jawabannya menunjukkan frekuensi. Jika ingin mengukur persetujuan, gunakan pilihan seperti Tidak setuju hingga Sangat setuju.';
+  }
+  return warning.message;
 }
 
 function validateReview(proposal: ImportProposal): string | null {
@@ -61,6 +77,22 @@ export function CreatorInstrumentImport({ scope, disabled, onCreated }: {
   const [confirmed, setConfirmed] = useState(false);
   const [error, setError] = useState('');
   const message = (cause: unknown, fallback: string) => setError(cause instanceof Error ? cause.message : fallback);
+
+  const questionKeys = new Set(proposal?.questions.map((question) => question.key));
+  const questionWarnings = new Map<string, ImportWarning[]>();
+  const documentWarnings: ImportWarning[] = [];
+  let hasIdentityNotes = false;
+  for (const warning of proposal?.warnings ?? []) {
+    if (warning.code === 'identity_not_imported') {
+      hasIdentityNotes = true;
+    } else if (!warning.questionKey) {
+      documentWarnings.push(warning);
+    } else if (questionKeys.has(warning.questionKey)) {
+      const warnings = questionWarnings.get(warning.questionKey);
+      if (warnings) warnings.push(warning);
+      else questionWarnings.set(warning.questionKey, [warning]);
+    }
+  }
 
   function reset() {
     setSource('file');
@@ -135,29 +167,32 @@ export function CreatorInstrumentImport({ scope, disabled, onCreated }: {
         </DialogHeader>
         {proposal ? (
           <form onSubmit={save} aria-busy={busy} className="grid min-w-0 gap-4">
-            <h3 ref={reviewHeading} tabIndex={-1} className="font-semibold">Tinjau hasil impor</h3>
-            <p className="text-sm text-muted-foreground">
-              Lingkup {draftScope === 'organization' ? 'organisasi' : 'individu'}. Cocokkan dengan sumber sebelum membuat draf.
-            </p>
-            {proposal.warnings.length > 0 && (
-              <section aria-labelledby={`${id}-warnings`} className="min-w-0 rounded-lg border border-border bg-muted p-4 text-sm">
-                <h4 id={`${id}-warnings`} className="font-semibold">Catatan untuk ditinjau ({proposal.warnings.length})</h4>
-                <ul className="mt-2 grid gap-3">
-                  {proposal.warnings.map((warning) => <li className="wrap-anywhere" key={warning.id}>
-                    <p className="font-medium">{sourceLabel(warning.location)}</p>
-                    <p>{warning.message}</p>
-                    {warning.excerpt && <blockquote className="mt-1 border-s-2 border-border ps-2 text-muted-foreground">{warning.excerpt}</blockquote>}
-                  </li>)}
-                </ul>
-              </section>
+            <div className="grid gap-1">
+              <h3 ref={reviewHeading} tabIndex={-1} className="font-semibold">Tinjau hasil impor</h3>
+              <p className="text-sm font-medium">
+                {proposal.questions.length} pertanyaan{questionWarnings.size > 0 && ` · ${questionWarnings.size} perlu dicek`}
+              </p>
+              <p className="text-sm text-muted-foreground">
+                Lingkup {draftScope === 'organization' ? 'organisasi' : 'individu'}. Cocokkan dengan sumber sebelum membuat draf.
+              </p>
+            </div>
+            {hasIdentityNotes && (
+              <p className="text-sm"><strong className="font-medium">Identitas responden tidak ikut diimpor.</strong> Jika diperlukan, atur di Susun setelah draf dibuat.</p>
             )}
-            {proposal.unmappedBlocks.length > 0 && (
-              <details className="min-w-0 rounded-lg border border-border p-3 text-sm">
-                <summary className="cursor-pointer font-medium">Baca teks sumber yang belum dipetakan</summary>
-                {proposal.unmappedBlocks.map((block) => <div key={block.id} className="mt-2 wrap-anywhere">
+            {documentWarnings.length > 0 && (
+              <ul aria-label="Catatan dokumen" className="grid list-disc gap-2 ps-5 text-sm">
+                {documentWarnings.map((warning) => <li className="wrap-anywhere" key={warning.id}>{warning.message}</li>)}
+              </ul>
+            )}
+            {(documentWarnings.length > 0 || proposal.unmappedBlocks.length > 0) && (
+              <SourceDetails label="Lihat detail sumber">
+                {documentWarnings.map((warning) => <li key={warning.id} className="wrap-anywhere">
+                  <span className="font-medium">{sourceLabel(warning.location)}</span>{warning.excerpt && `: ${warning.excerpt}`}
+                </li>)}
+                {proposal.unmappedBlocks.map((block) => <li key={block.id} className="wrap-anywhere">
                   <span className="font-medium">{sourceLabel(block.location)}:</span> {block.text}
-                </div>)}
-              </details>
+                </li>)}
+              </SourceDetails>
             )}
             <fieldset disabled={busy} className="grid min-w-0 gap-4">
               <Field label="Judul survei"><Input required maxLength={Math.max(LIMIT.title, proposal.title.length)} value={proposal.title}
@@ -166,13 +201,28 @@ export function CreatorInstrumentImport({ scope, disabled, onCreated }: {
                 onChange={(event) => { setProposal({ ...proposal, purpose: event.target.value }); setConfirmed(false); }} /></Field>
               <Field label="Petunjuk pengisian"><Textarea maxLength={Math.max(LIMIT.instructions, proposal.instructions.length)} value={proposal.instructions}
                 onChange={(event) => { setProposal({ ...proposal, instructions: event.target.value }); setConfirmed(false); }} /></Field>
-              <h4 className="font-semibold">Pertanyaan ({proposal.questions.length})</h4>
+              <h4 className="font-semibold">Pertanyaan</h4>
               {proposal.questions.map((question, index) => (
                 <fieldset key={question.key} className="grid min-w-0 gap-3 rounded-lg border border-border p-3">
                   <legend className="px-1 text-sm font-semibold">Pertanyaan {index + 1}</legend>
-                  <p className="text-sm text-muted-foreground">{sourceLabel(question.source)}</p>
                   <Field label="Teks pertanyaan"><Textarea required maxLength={Math.max(LIMIT.questionLabel, question.label.length)} value={question.label}
                     onChange={(event) => updateQuestion(question.key, { label: event.target.value })} /></Field>
+                  {questionWarnings.has(question.key) && (
+                    <div className="grid gap-1 rounded-md border border-border bg-muted p-3 text-sm">
+                      <p className="font-semibold">Perlu dicek</p>
+                      <ul className="grid gap-1">
+                        {questionWarnings.get(question.key)?.map((warning) => <li className="wrap-anywhere" key={warning.id}>{questionWarningText(warning)}</li>)}
+                      </ul>
+                    </div>
+                  )}
+                  {Object.keys(question.source).length > 0 && (
+                    <SourceDetails label={`Lihat sumber pertanyaan ${index + 1}`}>
+                      <li className="wrap-anywhere">{sourceLabel(question.source)}</li>
+                      {questionWarnings.get(question.key)?.[0]?.excerpt && (
+                        <li className="wrap-anywhere"><span className="font-medium">Kutipan sumber:</span> {questionWarnings.get(question.key)?.[0].excerpt}</li>
+                      )}
+                    </SourceDetails>
+                  )}
                   <div className="grid gap-3 sm:grid-cols-2">
                     <Field label="Tipe jawaban">
                       <NativeSelect className="w-full" value={question.type ?? ''} onChange={(event) => {
