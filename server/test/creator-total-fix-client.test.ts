@@ -871,13 +871,11 @@ test('CFB-02: editor skala membatasi rentang standar maksimal sepuluh titik', ()
 test('CFB-03: tombol tambah Skala, Pilihan, dan Isian memakai varian primer yang konsisten', async (t) => {
   await hydrateSusun(t.mock);
   const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
-  const addAt = html.indexOf('Tambah pertanyaan:');
-  assert.ok(addAt >= 0);
-  const row = html.slice(addAt, html.indexOf('</div>', addAt));
+  const row = /<div role="group" aria-label="Tambah pertanyaan"[^>]*>[\s\S]*?<\/div>/.exec(html)?.[0];
+  assert.ok(row, 'ketiga tipe dikelompokkan dengan nama aksesibel');
+  assert.doesNotMatch(row, /Tambah pertanyaan:/, 'judul tidak ditampilkan lagi');
   assert.equal((row.match(/data-variant="default"/g) ?? []).length, 3, 'ketiga tipe memakai tombol primer proyek');
   assert.doesNotMatch(row, /data-variant="ghost"|data-variant="outline"/);
-  const susun = source('src/screens/CreatorSusun.tsx');
-  assert.match(susun, /Tambah pertanyaan:[\s\S]{0,500}variant="primary"/);
 });
 
 test('CFB-04: drag kartu dan bagian mengangkat item serta menggeser kartu lain dengan gerak yang bisa dikurangi', () => {

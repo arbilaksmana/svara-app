@@ -73,6 +73,7 @@ const VERSIONS = [
   '046_email_outbox_data_request_outcome.sql',
   '047_respondent_identity.sql',
   '048_platform_notice_content.sql',
+  '049_identity_schema.sql',
 ];
 
 test('migrasi membuat 41 tabel aplikasi dan mencatat versi', async () => {
@@ -89,7 +90,7 @@ test('migrasi kedua idempoten dan tidak menerapkan ulang', async () => {
   assert.deepEqual(await appliedVersions(), VERSIONS);
 });
 
-test('047 mempertahankan email lama dan menonaktifkan kolom opsional pada versi lama', async () => {
+test('047/049 mempertahankan email dan aturan identitas pada versi lama', async () => {
   const { migrate, resetSchema } = await import('../migrate.ts');
   await resetSchema();
   await migrate({ to: '046' });
@@ -97,13 +98,14 @@ test('047 mempertahankan email lama dan menonaktifkan kolom opsional pada versi 
   await client.connect();
   try {
     await client.query("INSERT INTO respondents (id, source, email, created_at) VALUES ('p_identity_legacy', 'public_link', 'lama@example.test', '2026-01-01T00:00:00Z')");
-    assert.deepEqual(await migrate(), ['047_respondent_identity.sql', '048_platform_notice_content.sql']);
-    const result = await client.query("SELECT email, name, gender, age FROM respondents WHERE id = 'p_identity_legacy'");
-    assert.deepEqual(result.rows, [{ email: 'lama@example.test', name: null, gender: null, age: null }]);
-    const columns = await client.query("SELECT column_name, column_default, is_nullable FROM information_schema.columns WHERE table_name = 'survey_versions' AND column_name IN ('identity_gender_enabled', 'identity_age_enabled') ORDER BY column_name");
+    assert.deepEqual(await migrate(), VERSIONS.slice(VERSIONS.indexOf('047_respondent_identity.sql')));
+    const result = await client.query("SELECT email, name, gender, age, custom_identity FROM respondents WHERE id = 'p_identity_legacy'");
+    assert.deepEqual(result.rows, [{ email: 'lama@example.test', name: null, gender: null, age: null, custom_identity: {} }]);
+    const columns = await client.query("SELECT column_name, column_default, is_nullable FROM information_schema.columns WHERE table_name = 'survey_versions' AND column_name IN ('identity_gender_enabled', 'identity_age_enabled', 'identity_schema') ORDER BY column_name");
     assert.deepEqual(columns.rows, [
       { column_name: 'identity_age_enabled', column_default: 'false', is_nullable: 'NO' },
       { column_name: 'identity_gender_enabled', column_default: 'false', is_nullable: 'NO' },
+      { column_name: 'identity_schema', column_default: null, is_nullable: 'YES' },
     ]);
   } finally {
     await client.end();
@@ -141,7 +143,7 @@ test('048 mengganti kolom notice bertanda templat dan mempertahankan yang sudah 
         `${mark} kontak`, `${mark} hak`, `${mark} anak`, `${mark} lintas`, '2026-12-10T00:00:00Z',
       ],
     );
-    assert.deepEqual(await migrate(), ['048_platform_notice_content.sql']);
+    assert.deepEqual(await migrate({ to: '048' }), ['048_platform_notice_content.sql']);
     const platform = await client.query('SELECT purpose, data_categories, contact FROM platform_notices WHERE id = $1', ['pn_1_0']);
     assert.equal(platform.rows[0]!.purpose, 'Tujuan yang sudah ditinjau pengelola.', 'kolom hasil tinjauan tidak ditimpa');
     assert.match(platform.rows[0]!.data_categories, /^Nama, alamat email/, 'kolom templat diganti konten final');
@@ -150,7 +152,7 @@ test('048 mengganti kolom notice bertanda templat dan mempertahankan yang sudah 
     assert.match(org.rows[0]!.purpose, /^Tanggapan Anda dikumpulkan/, 'salinan organisasi ikut diganti');
     assert.doesNotMatch(org.rows[0]!.rights, /Templat awal/);
     // Idempoten: menjalankan ulang tidak mengubah apa pun karena penanda sudah hilang.
-    assert.deepEqual(await migrate(), []);
+    assert.deepEqual(await migrate({ to: '048' }), []);
     const again = await client.query('SELECT data_categories FROM platform_notices WHERE id = $1', ['pn_1_0']);
     assert.match(again.rows[0]!.data_categories, /^Nama, alamat email/);
   } finally {

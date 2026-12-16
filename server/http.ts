@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { Response } from 'express';
 import { all, get, nowIso, run } from './db.ts';
 import type { AccountRow, AuthedRequest } from './security.ts';
+import type { IdentitySchema } from './identity-schema.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -86,6 +87,7 @@ export interface VersionRow {
   closed_at: string | null;
   identity_gender_enabled: boolean;
   identity_age_enabled: boolean;
+  identity_schema?: IdentitySchema | null;
   /** Batas akhir masa tenggang kiriman untuk versi closed; NULL berarti tidak ada masa tenggang. */
 }
 

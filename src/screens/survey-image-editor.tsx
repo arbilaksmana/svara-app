@@ -9,10 +9,11 @@ import { SURVEY_BANNER_CLASS, SurveyImageFigure } from '../components/SurveyImag
 import { Button } from '../components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
 import { managerSurveyImageUrl } from '../lib/api';
-import { CreatorButton } from './creator-ui';
+import { CREATOR_PRESS, CreatorButton } from './creator-ui';
 import { deleteImage, uploadImage } from '../lib/store';
 import { useToast } from '../components/Toast';
 import type { SurveyImage } from '../lib/types';
+import { cn } from '../lib/utils';
 
 const AddImageIcon = withIconClass(ImageIcon);
 const ReplaceImageIcon = withIconClass(Pencil);
@@ -127,10 +128,10 @@ export function SurveyImageEditor({
           <div className={`relative mx-auto min-w-28 ${ownerType === 'survey' ? 'w-full' : 'w-fit max-w-full'}`}>
             <SurveyImageFigure image={image} src={managerSurveyImageUrl(surveyId, image.id)} fallbackAlt={label} className={ownerType === 'survey' ? SURVEY_BANNER_CLASS : 'mx-auto max-h-72 w-auto'} />
             <div className="absolute end-2 top-2 flex gap-1">
-              <Button type="button" variant="outline" size="icon" className="size-11 bg-n0" aria-label={`Ganti ${subject}`} title={`Ganti ${subject}`} disabled={busy || locked || unavailable} onClick={() => inputRef.current?.click()}>
+              <Button type="button" variant="outline" size="icon" className={cn('bg-n0', CREATOR_PRESS)} aria-label={`Ganti ${subject}`} title={`Ganti ${subject}`} disabled={busy || locked || unavailable} onClick={() => inputRef.current?.click()}>
                 <ReplaceImageIcon aria-hidden="true" className="size-4" />
               </Button>
-              <Button type="button" variant="outline" size="icon" className="size-11 bg-n0 text-danger" aria-label={`Hapus ${subject}`} title={`Hapus ${subject}`} disabled={busy || locked || unavailable} onClick={() => void remove()}>
+              <Button type="button" variant="outline" size="icon" className={cn('bg-n0 text-danger', CREATOR_PRESS)} aria-label={`Hapus ${subject}`} title={`Hapus ${subject}`} disabled={busy || locked || unavailable} onClick={() => void remove()}>
                 <RemoveImageIcon aria-hidden="true" className="size-4" />
               </Button>
             </div>
@@ -140,7 +141,7 @@ export function SurveyImageEditor({
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button type="button" variant="outline" size="icon" className="size-11 bg-n0" aria-label={unavailable ? `Tambah ${subject} (simpan draf terlebih dahulu)` : `Tambah ${subject}`} disabled={busy || unavailable} onClick={() => inputRef.current?.click()}>
+              <Button type="button" variant="outline" size="icon" className={cn('bg-n0', CREATOR_PRESS)} aria-label={unavailable ? `Tambah ${subject} (simpan draf terlebih dahulu)` : `Tambah ${subject}`} disabled={busy || unavailable} onClick={() => inputRef.current?.click()}>
                 <AddImageIcon aria-hidden="true" className="size-4" />
               </Button>
             </TooltipTrigger>

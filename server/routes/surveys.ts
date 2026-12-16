@@ -32,6 +32,7 @@ import {
   sendError,
   settingsFor,
   sha256Hex,
+  stableStringify,
   surveyProfileFor,
   type SurveyRow,
   type VersionRow,
@@ -41,7 +42,8 @@ import { allocateQuestionCodes } from '../question-codes.ts';
 import { CONTINUABLE_CLOSE_REASONS, requirePublishableNotice, respondentQuestionSignature } from './public.ts';
 import { encryptLinkToken } from '../link-token-crypto.ts';
 import { SURVEY_FIELD_LIMIT } from '../survey-field-limits.ts';
-import { RESPONDENT_GENDER_LABELS, type IdentityFields } from '../respondent-identity.ts';
+import { identitySettingsInput, RESPONDENT_GENDER_LABELS } from '../respondent-identity.ts';
+import { identitySchemaFor, type CustomIdentityKey, type IdentityFields, type IdentityValues } from '../identity-schema.ts';
 import { sanitizeRichTextInput, sanitizeRichTextOrNull, stripRichText } from '../rich-text.ts';
 import { cleanupUnreferencedImageObjects, copySurveyImages, imageObjectKey, imagesForVersion, newImageId, publicImageShape, validateImageUpload, type SurveyImageRow } from '../survey-images.ts';
 import { objectStorage, pipeStoredObject } from '../storage.ts';
@@ -112,6 +114,7 @@ interface ResponseDbRow {
   respondent_name: string | null;
   respondent_gender: string | null;
   respondent_age: number | null;
+  respondent_custom: IdentityValues | null;
   collection_mode: string;
   identity_source: string;
   submitted_at: string;
@@ -426,16 +429,10 @@ async function writeDraftQuestions(versionId: string, questions: QuestionInput[]
 
 const DEFAULT_IDENTITY_FIELDS: IdentityFields = { identity_gender_enabled: false, identity_age_enabled: false };
 
-function identityFieldInput(raw: unknown, field: keyof IdentityFields, fallback: boolean): boolean {
-  if (raw === undefined) return fallback;
-  if (typeof raw !== 'boolean') fail(422, 'validation_error', `${field} wajib berupa boolean.`, { field });
-  return raw;
-}
-
 async function updateDraftIdentity(versionId: string, fields: IdentityFields): Promise<void> {
   await run(
-    'UPDATE survey_versions SET identity_gender_enabled = ?, identity_age_enabled = ? WHERE id = ?',
-    fields.identity_gender_enabled, fields.identity_age_enabled, versionId,
+    "UPDATE survey_versions SET identity_gender_enabled = ?, identity_age_enabled = ?, identity_schema = ? WHERE id = ? AND status = 'draft'",
+    fields.identity_gender_enabled, fields.identity_age_enabled, fields.identity_schema ? JSON.stringify(fields.identity_schema) : null, versionId,
   );
 }
 
@@ -448,7 +445,7 @@ async function createDraft(surveyId: string, noticeVersion: string, fields: Iden
   const id = newId('v');
   const now = nowIso();
   await run(
-    'INSERT INTO survey_versions (id, survey_id, number, status, notice_version, published_at, closed_at, identity_gender_enabled, identity_age_enabled) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?)',
+    'INSERT INTO survey_versions (id, survey_id, number, status, notice_version, published_at, closed_at, identity_gender_enabled, identity_age_enabled, identity_schema) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)',
     id,
     surveyId,
     max + 1,
@@ -456,6 +453,7 @@ async function createDraft(surveyId: string, noticeVersion: string, fields: Iden
     noticeVersion,
     fields.identity_gender_enabled,
     fields.identity_age_enabled,
+    fields.identity_schema ? JSON.stringify(fields.identity_schema) : null,
   );
   await run('UPDATE surveys SET current_version_id = ?, updated_at = ? WHERE id = ?', id, now, surveyId);
   return {
@@ -468,6 +466,7 @@ async function createDraft(surveyId: string, noticeVersion: string, fields: Iden
     closed_at: null,
     identity_gender_enabled: fields.identity_gender_enabled,
     identity_age_enabled: fields.identity_age_enabled,
+    identity_schema: fields.identity_schema ?? null,
   };
 }
 
@@ -648,6 +647,7 @@ async function respondCreateDraft(req: AuthedRequest, res: Response, fromImport:
     if (fromImport && req.body?.confirmed !== true) fail(422, 'confirmation_required', 'Tinjau instrumen dan konfirmasi bahwa Anda ingin membuat draf baru.');
     if (fromImport && !titleInput) fail(422, 'validation_error', 'Isi judul survei sebelum membuat draf.');
     const instrument = fromImport ? importedDraft(req.body) : null;
+    const identity = identitySettingsInput({ identity_schema: req.body?.identity_schema }, DEFAULT_IDENTITY_FIELDS);
     const title = titleInput || 'Survei baru';
     // owner_scope menentukan siapa pemilik lingkup survei, bukan sekadar label.
     const rawScope = req.body?.owner_scope;
@@ -686,7 +686,7 @@ async function respondCreateDraft(req: AuthedRequest, res: Response, fromImport:
         consentRequired,
       );
       await run('INSERT INTO survey_settings (survey_id, allow_results, allow_individual) VALUES (?, 1, 0)', id);
-      const draft = await createDraft(id, notice.notice_version);
+      const draft = await createDraft(id, notice.notice_version, identity);
       if (instrument) await writeDraftQuestions(draft.id, instrument.questions);
     });
     await audit(req, 'Buat survei', id, 'berhasil', { owner_scope: ownerScope, notice_source: notice.source, ...(fromImport ? { source: 'instrument_import' } : {}) });
@@ -759,20 +759,16 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
       const change = { changed, affectedResponses };
       const source = draft ?? published;
       const currentFields = source ?? DEFAULT_IDENTITY_FIELDS;
-      const fields: IdentityFields = {
-        identity_gender_enabled: identityFieldInput(req.body?.identity_gender_enabled, 'identity_gender_enabled', currentFields.identity_gender_enabled),
-        identity_age_enabled: identityFieldInput(req.body?.identity_age_enabled, 'identity_age_enabled', currentFields.identity_age_enabled),
-      };
+      const fields = identitySettingsInput(req.body ?? {}, currentFields);
       if (preview) return change;
-      const identityChanged = fields.identity_gender_enabled !== currentFields.identity_gender_enabled
-        || fields.identity_age_enabled !== currentFields.identity_age_enabled;
+      const identityChanged = stableStringify(identitySchemaFor(fields)) !== stableStringify(identitySchemaFor(currentFields));
       const questionsChanged = JSON.stringify(questions) !== JSON.stringify(draftQuestions ?? baseline);
       let target = source;
       if (draft) {
         if (identityChanged) await updateDraftIdentity(draft.id, fields);
         if (questionsChanged) await writeDraftQuestions(draft.id, questions);
       } else if (questionsChanged || identityChanged) {
-        target = await createDraft(survey.id, notice.notice_version, fields);
+        target = await createDraft(survey.id, notice.notice_version, identityChanged ? fields : currentFields);
         await writeDraftQuestions(target.id, questions);
         if (source) await copySurveyImages(source.id, target.id, survey.id);
       }
@@ -1537,7 +1533,24 @@ surveysRouter.get('/surveys/:id/summary', async (req: AuthedRequest, res: Respon
   }
 });
 
-const RESPONSE_IDENTITY_SQL = 'p.email AS respondent_email, p.name AS respondent_name, p.gender AS respondent_gender, p.age AS respondent_age';
+const RESPONSE_IDENTITY_SQL = 'p.email AS respondent_email, p.name AS respondent_name, p.gender AS respondent_gender, p.age AS respondent_age, p.custom_identity AS respondent_custom';
+
+function responseWithIdentity(response: ResponseDbRow, version: VersionRow) {
+  const { respondent_custom, ...row } = response;
+  const schema = identitySchemaFor(version);
+  const custom = Object.fromEntries(schema.custom.filter(({ key, mode }) => mode !== 'hidden' && respondent_custom?.[key] !== undefined)
+    .map(({ key }) => [key, respondent_custom?.[key]]));
+  return {
+    ...row,
+    ...(version.identity_schema ? {
+      respondent_name: schema.builtins.name === 'hidden' ? null : row.respondent_name,
+      respondent_email: schema.builtins.email === 'hidden' ? null : row.respondent_email,
+      respondent_gender: schema.builtins.gender === 'hidden' ? null : row.respondent_gender,
+      respondent_age: schema.builtins.age === 'hidden' ? null : row.respondent_age,
+    } : {}),
+    ...(Object.keys(custom).length ? { respondent_custom: custom } : {}),
+  };
+}
 
 /** Satu batch respons ekspor; keyset `(submitted_at, id)` mengikuti urutan `ORDER BY submitted_at, id`. */
 async function responseBatch(
@@ -1691,25 +1704,69 @@ function exportColumnChanged(column: ExportColumn): boolean {
 }
 
 const IDENTITY_COLUMNS = [
-  { key: 'respondent_email', label: 'Email', type: 'email', required: true, flag: null },
-  { key: 'respondent_name', label: 'Nama', type: 'text', required: true, flag: null },
-  { key: 'respondent_gender', label: 'Jenis kelamin', type: 'single_choice', required: false, flag: 'identity_gender_enabled' },
-  { key: 'respondent_age', label: 'Usia', type: 'integer', required: false, flag: 'identity_age_enabled' },
+  { key: 'respondent_email', builtin: 'email', label: 'Email', type: 'email' },
+  { key: 'respondent_name', builtin: 'name', label: 'Nama', type: 'text' },
+  { key: 'respondent_gender', builtin: 'gender', label: 'Jenis kelamin', type: 'single_choice' },
+  { key: 'respondent_age', builtin: 'age', label: 'Usia', type: 'integer' },
 ] as const;
-type IdentityColumn = (typeof IDENTITY_COLUMNS)[number];
+interface IdentityColumnDefinition {
+  label: string;
+  type: string;
+  required: boolean;
+  values: string[][];
+}
+interface IdentityColumn {
+  key: (typeof IDENTITY_COLUMNS)[number]['key'] | `respondent_custom.${CustomIdentityKey}`;
+  customKey?: CustomIdentityKey;
+  definitions: Map<string, IdentityColumnDefinition>;
+}
 
 function exportIdentityColumns(versions: VersionRow[]): IdentityColumn[] {
-  return IDENTITY_COLUMNS.filter(({ flag }) => flag === null || versions.some((version) => version[flag]));
+  const columns = new Map<IdentityColumn['key'], IdentityColumn>();
+  for (const { key } of IDENTITY_COLUMNS) columns.set(key, { key, definitions: new Map() });
+  for (const version of versions) {
+    const { builtins, custom } = identitySchemaFor(version);
+    for (const { key, builtin, label, type } of IDENTITY_COLUMNS) {
+      const mode = builtins[builtin];
+      if (mode === 'hidden') continue;
+      columns.get(key)!.definitions.set(version.id, {
+        label, type, required: mode === 'required',
+        values: builtin === 'gender' ? Object.entries(RESPONDENT_GENDER_LABELS) : [['', '']],
+      });
+    }
+    for (const field of custom) {
+      if (field.mode === 'hidden') continue;
+      const key = `respondent_custom.${field.key}` as const;
+      const column = columns.get(key) ?? { key, customKey: field.key, definitions: new Map<string, IdentityColumnDefinition>() };
+      column.definitions.set(version.id, {
+        label: field.label, type: field.type, required: field.mode === 'required',
+        values: field.type === 'single_choice' ? field.options.map((value) => [value, value]) : [['', '']],
+      });
+      columns.set(key, column);
+    }
+  }
+  return [...columns.values()].filter(({ definitions }) => definitions.size > 0);
 }
 
 function identityCodebookRows(versions: VersionRow[], combined: boolean): unknown[][] {
-  return exportIdentityColumns(versions).flatMap(({ key, label, type, required, flag }) => {
-    const present = versions.filter((version) => flag === null || version[flag]);
-    const values = key === 'respondent_gender' ? Object.entries(RESPONDENT_GENDER_LABELS) : [['', '']];
-    const emptyMeaning = required ? 'Tidak tercatat pada respons lama' : 'Tidak diisi atau tidak diminta pada versi ini';
-    return values.map(([value, valueLabel]) => {
-      const row = [key, label, type, required ? 1 : 0, 'Identitas responden', '', '', '', value, valueLabel, emptyMeaning];
-      return combined ? [...row, present.map((version) => version.number).join('|'), false] : [versions[0]!.number, ...row];
+  return exportIdentityColumns(versions).flatMap(({ key, definitions }) => {
+    const groups = new Map<string, { definition: IdentityColumnDefinition; numbers: number[] }>();
+    for (const version of versions) {
+      const definition = definitions.get(version.id);
+      if (!definition) continue;
+      const signature = JSON.stringify(definition);
+      const group = groups.get(signature) ?? { definition, numbers: [] };
+      group.numbers.push(version.number);
+      groups.set(signature, group);
+    }
+    return [...groups.values()].flatMap(({ definition: { label, type, required, values }, numbers }) => {
+      const emptyMeaning = required
+        ? definitions.size < versions.length ? 'Tidak tercatat atau tidak diminta pada versi ini' : 'Tidak tercatat pada respons lama'
+        : 'Tidak diisi atau tidak diminta pada versi ini';
+      return values.map(([value, valueLabel]) => {
+        const row = [key, label, type, required ? 1 : 0, 'Identitas responden', '', '', '', value, valueLabel, emptyMeaning];
+        return combined ? [...row, numbers.join('|'), groups.size > 1] : [numbers[0], ...row];
+      });
     });
   });
 }
@@ -1745,7 +1802,11 @@ function csvResponseValues(
   return [
     response.id,
     response.respondent_id,
-    ...identityColumns.map(({ key }) => response[key] ?? ''),
+    ...identityColumns.map(({ key, customKey, definitions }) => {
+      if (!definitions.has(response.version_id)) return '';
+      if (customKey) return response.respondent_custom?.[customKey] ?? '';
+      return response[key as (typeof IDENTITY_COLUMNS)[number]['key']] ?? '';
+    }),
     response.survey_id,
     versionNumbers.get(response.version_id) ?? fallbackVersionNumber,
     response.assignment_id ?? '',
@@ -1843,6 +1904,10 @@ async function exportTechnostress(
   const object = `${surveyId} · ${scope}`;
   const filename = `hasil-${surveyId}-${scope.replace(' ', '-')}.xlsx`;
   const metadata = { format: 'xlsx', individual: true, includeText, filename, ...context };
+  if (versions.some((version) => identitySchemaFor(version).builtins.name === 'hidden')) {
+    await audit(req, 'Ekspor XLSX', object, 'gagal', { ...metadata, reason: 'xlsx_incompatible_identity' });
+    fail(409, 'xlsx_incompatible_identity', 'Format Excel ini memerlukan kolom Nama. Pilih versi yang meminta nama atau unduh CSV.');
+  }
   const instrument = [];
   for (const version of versions) {
     const questions = await questionRows(version.id);
@@ -2305,13 +2370,13 @@ surveysRouter.get('/surveys/:id/responses', async (req: AuthedRequest, res: Resp
         limit,
         offset,
       );
-      const numbers = new Map(versions.map((version) => [version.id, version.number]));
+      const byVersion = new Map(versions.map((version) => [version.id, version]));
       const answersByResponse = await answersForResponses(rows.map((response) => response.id));
       await audit(req, 'Baca jawaban individual', `${survey.id} · semua versi`, 'berhasil', { count: rows.length, includeText });
       res.json({
         data: rows.map((response) => ({
-          ...response,
-          version_number: numbers.get(response.version_id),
+          ...responseWithIdentity(response, byVersion.get(response.version_id)!),
+          version_number: byVersion.get(response.version_id)?.number,
           answers: (answersByResponse.get(response.id) ?? []).map((answer) => ({
             question_code: answer.question_code,
             option_id: answer.option_id,
@@ -2343,7 +2408,7 @@ surveysRouter.get('/surveys/:id/responses', async (req: AuthedRequest, res: Resp
     await audit(req, 'Baca jawaban individual', `${survey.id} · v${version.number}`, 'berhasil', { count: rows.length, includeText });
     res.json({
       data: rows.map((response) => ({
-        ...response,
+        ...responseWithIdentity(response, version),
         version_number: version.number,
         answers: (answersByResponse.get(response.id) ?? []).map((answer) => ({
           question_code: answer.question_code,

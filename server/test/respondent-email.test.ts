@@ -9,10 +9,12 @@ import * as serverIdentity from '../respondent-identity.ts';
 import * as clientIdentity from '../../src/lib/respondent-identity.ts';
 import type { IndividualResponse, PublicContextData, SurveyDetail } from '../../src/lib/api.ts';
 import { payloadHash } from '../http.ts';
+import type { IdentitySchema } from '../identity-schema.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
 process.env.SEED_PASSWORD = 'SvaraDemo123!';
+process.env.PUBLIC_LINK_TOKEN_KEY ??= Buffer.alloc(32, 7).toString('base64');
 
 const { app } = await import('../app.ts');
 const { seedDemoIfEmpty } = await import('../seed-data.ts');
@@ -63,7 +65,7 @@ function cookieFrom(result: Result): string {
   return raw.split(';')[0]!;
 }
 
-async function createPublishedSurvey(title: string, identityEnabled = false) {
+async function createPublishedSurvey(title: string, identityEnabled = false, schema?: IdentitySchema) {
   const created = await req('/surveys', { cookie, body: { title, owner_scope: 'individual' } });
   assert.equal(created.status, 201, created.text);
   const survey = data<any>(created).survey;
@@ -74,6 +76,7 @@ async function createPublishedSurvey(title: string, identityEnabled = false) {
     instructions: 'Isi dengan jujur.',
     identity_gender_enabled: identityEnabled,
     identity_age_enabled: identityEnabled,
+    ...(schema ? { identity_schema: schema } : {}),
     questions: [{
       code: 'Q01',
       type: 'short_text',
@@ -123,6 +126,7 @@ async function submitResponse(input: {
   name?: string | null;
   gender?: unknown;
   age?: unknown;
+  custom?: unknown;
   answerText?: string;
 }): Promise<Result> {
   return req(`/public/surveys/${input.token}/responses`, {
@@ -135,6 +139,7 @@ async function submitResponse(input: {
       respondent_name: input.name === null ? undefined : input.name ?? 'Peserta Uji',
       respondent_gender: input.gender,
       respondent_age: input.age,
+      respondent_custom: input.custom,
     },
   });
 }
@@ -171,6 +176,22 @@ after(async () => {
     await closed.promise;
   }
   await closeTestDatabase();
+});
+
+test('pembuatan draf dapat memilih hanya Nama tanpa mengubah default klien lama', async () => {
+  const schema: IdentitySchema = {
+    builtins: { name: 'required', email: 'hidden', age: 'hidden', gender: 'hidden' },
+    custom: [],
+  };
+  const modern = await req('/surveys', { cookie, body: { title: 'Draf Susun baru', identity_schema: schema } });
+  assert.equal(modern.status, 201, modern.text);
+  const { survey } = data<SurveyDetail>(modern);
+  const persisted = data<SurveyDetail>(await req(`/surveys/${survey.id}`, { cookie }));
+  assert.deepEqual(persisted.versions[0]?.identity_schema, schema);
+
+  const legacy = await req('/surveys', { cookie, body: { title: 'Draf dari klien lama' } });
+  assert.equal(legacy.status, 201, legacy.text);
+  assert.equal(data<SurveyDetail>(legacy).versions[0]?.identity_schema, null);
 });
 
 test('submit publik menolak email kosong/tidak valid dan menormalisasi email valid', async () => {
@@ -380,6 +401,126 @@ test('persetujuan lama tidak membuka kolom identitas yang baru diaktifkan', asyn
   assert.equal(submit.json.code, 'consent_renewal_required');
 });
 
+const classSchema: IdentitySchema = {
+  builtins: { name: 'optional', email: 'hidden', age: 'required', gender: 'hidden' },
+  custom: [
+    { key: 'id_kelas', label: 'Kelas', mode: 'required', type: 'single_choice', options: ['XI-A', 'XI-B'] },
+    { key: 'id_kelompok', label: 'Kelompok', mode: 'optional', type: 'text', options: [] },
+    { key: 'id_nonaktif', label: 'Kode tersembunyi', mode: 'hidden', type: 'text', options: [] },
+  ],
+};
+
+test('draf identitas tri-status tersimpan per versi, berlaku pada undangan, dan terbatas ke akses individual', async () => {
+  const { surveyId, token, versionId, payload } = await createPublishedSurvey('Uji skema identitas per versi');
+  const path = `/surveys/${surveyId}`;
+  const invite = data<{ invitation: { id: string }; token: string }>(await req(`${path}/invitations`, {
+    cookie, body: { label: 'Undangan QA', recipient_email: 'pengiriman@example.test' },
+  }));
+  const oldConsent = await consentFor(invite.token, 'before-custom');
+  const save = (schema: IdentitySchema, url = path) => req(url, { cookie, method: 'PUT', body: { ...payload, identity_schema: schema } });
+
+  for (const invalidSchema of [
+    { ...classSchema, custom: [{ ...classSchema.custom[0]!, options: ['XI-A', 'xi-a'] }] },
+    { ...classSchema, builtins: { ...classSchema.builtins, phone: 'optional' } },
+    { ...classSchema, custom: [{ ...classSchema.custom[1]!, label: 'Nama' }] },
+  ]) {
+    const invalid = await save(invalidSchema);
+    assert.equal(invalid.status, 422, invalid.text);
+    assert.equal(invalid.json.details.field, 'identity_schema');
+  }
+  data(await save(classSchema, `${path}?preview=true`));
+  assert.equal(data<SurveyDetail>(await req(path, { cookie })).versions.length, 1);
+  data(await save(classSchema));
+  const loaded = data<SurveyDetail>(await req(path, { cookie })).versions;
+  assert.equal(loaded.find(({ id }) => id === versionId)?.identity_schema, null);
+  const draft = loaded.find(({ status }) => status === 'draft')!;
+  assert.deepEqual(draft.identity_schema, classSchema);
+  const duplicate = data<SurveyDetail>(await req(`${path}/duplicate`, { cookie, method: 'POST' }));
+  assert.deepEqual(duplicate.versions[0]?.identity_schema, classSchema);
+  assert.equal(data<PublicContextData>(await req(`/public/surveys/${token}`)).version.identity_schema, undefined);
+
+  data(await req(`${path}/publish`, { cookie, method: 'POST' }));
+  const expiredConsent = await req(`/public/surveys/${invite.token}/form?consent_id=${oldConsent.consentId}`, { cookie: oldConsent.cookie });
+  assert.equal(expiredConsent.status, 409, expiredConsent.text);
+  assert.equal(expiredConsent.json.code, 'consent_renewal_required');
+  const intro = data<PublicContextData>(await req(`/public/surveys/${invite.token}`));
+  assert.equal(intro.version.number, 2);
+  assert.deepEqual(intro.version.identity_schema?.custom.map(({ label }) => label), ['Kelas', 'Kelompok']);
+  const input = { token: invite.token, ...await consentFor(invite.token, 'after-custom'), idempotencyKey: 'identity-custom-1', name: null, email: 'not-an-email', gender: 'bogus' };
+  for (const [extra, code] of [
+    [{}, 'respondent_age_required'],
+    [{ age: 17 }, 'respondent_custom_required'],
+    [{ age: 17, custom: { id_kelas: 'XI-C' } }, 'respondent_custom_invalid'],
+  ] as const) {
+    const rejected = await submitResponse({ ...input, ...extra });
+    assert.equal(rejected.status, 422, rejected.text);
+    assert.equal(rejected.json.code, code);
+  }
+  const filled = { ...input, age: 17, custom: { id_kelas: 'XI-B', id_kelompok: '  Kelompok Sintetis  ', id_nonaktif: 'abaikan', id_lain: 'abaikan juga' } };
+  const submitted = await submitResponse(filled);
+  assert.equal(submitted.status, 201, submitted.text);
+  const responseId = submitted.json.data.response_id;
+  const rows = data<IndividualResponse[]>(await req(`${path}/responses`, { cookie }));
+  const row = rows.find(({ id }) => id === responseId)!;
+  assert.equal(row.version_id, draft.id);
+  assert.equal(row.respondent_email, null, 'alamat kirim undangan bukan email responden');
+  assert.equal(row.respondent_name, null);
+  assert.equal(row.respondent_gender, null);
+  assert.deepEqual(row.respondent_custom, { id_kelas: 'XI-B', id_kelompok: 'Kelompok Sintetis' });
+  const stored = await scalar('SELECT custom_identity FROM respondents WHERE id = $1', [row.respondent_id]);
+  assert.deepEqual(stored, { custom_identity: row.respondent_custom }, 'server menyimpan hanya kolom yang aktif dan dikenal');
+  assert.equal((await submitResponse({ ...filled, custom: { ...filled.custom, id_kelas: 'XI-A' } })).json.code, 'idempotency_conflict');
+
+  await scalar(
+    `INSERT INTO access_grants (id, account_id, survey_id, can_read_individual, can_export, can_read_free_text, purpose, granted_by)
+     VALUES ('g_identity_qa', 'u_creator_b', $1, 0, 1, 0, 'Ringkasan QA', 'u_admin')`, [surveyId],
+  );
+  const aggregateLogin = await req('/auth/login', { body: { email: 'creator.b@svara.local', password: 'SvaraDemo123!' } });
+  const aggregateCookie = (aggregateLogin.headers.get('set-cookie') ?? '').split(';')[0]!;
+  const summary = await req(`${path}/summary`, { cookie: aggregateCookie });
+  assert.equal(summary.status, 200, summary.text);
+  assert.doesNotMatch(summary.text, /respondent_custom|Kelompok Sintetis|XI-B/);
+  assert.equal((await req(`${path}/responses`, { cookie: aggregateCookie })).status, 403);
+  assert.equal((await save(classSchema)).status, 200);
+  assert.equal((await req(path, { cookie: aggregateCookie, method: 'PUT', body: { ...payload, identity_schema: classSchema } })).status, 403);
+  const csvUrl = `${path}/export?recipient=QA&purpose=Verifikasi`;
+  assert.equal((await req(csvUrl, { cookie: aggregateCookie })).status, 403);
+  const codebook = await req(`${csvUrl}&format=codebook`, { cookie: aggregateCookie });
+  assert.equal(codebook.status, 200, codebook.text);
+  assert.match(codebook.text, /respondent_custom\.id_kelas,Kelas,single_choice,1,/);
+  assert.doesNotMatch(codebook.text, /Kelompok Sintetis|Kode tersembunyi/);
+  const csv = await req(csvUrl, { cookie });
+  assert.equal(csv.status, 200, csv.text);
+  assert.match(csv.text, /respondent_email,respondent_name,respondent_age,respondent_custom\.id_kelas,respondent_custom\.id_kelompok,/);
+  assert.match(csv.text, /,17,XI-B,Kelompok Sintetis,/);
+  assert.doesNotMatch(csv.text, /abaikan|pengiriman@example\.test/);
+
+  const unfilled = data<{ invitation: { id: string } }>(await req(`${path}/invitations`, { cookie, body: { label: 'Reissue QA' } }));
+  const hidden: IdentitySchema = {
+    builtins: { name: 'hidden', email: 'hidden', gender: 'hidden', age: 'hidden' },
+    custom: classSchema.custom.map((field) => ({ ...field, mode: 'hidden' })),
+  };
+  const saved = data<SurveyDetail>(await save(hidden));
+  const hiddenDraft = saved.versions.find(({ status }) => status === 'draft')!;
+  assert.deepEqual(saved.versions.find(({ id }) => id === draft.id)?.identity_schema, classSchema);
+  data(await req(`${path}/publish`, { cookie, method: 'POST' }));
+  const retry = await submitResponse({ ...filled, email: 'ignored@example.test', custom: { ...filled.custom, id_nonaktif: 'berbeda' } });
+  assert.equal(retry.json.data.response_id, responseId, 'retry memakai skema versi respons dan mengabaikan kolom tersembunyi');
+  const reissued = data<{ token: string }>(await req(`/invitations/${unfilled.invitation.id}/reissue`, { cookie, method: 'POST' }));
+  const withoutIdentity = await submitResponse({
+    token: reissued.token, ...await consentFor(reissued.token, 'all-hidden'), idempotencyKey: 'identity-hidden-1', name: null,
+  });
+  assert.equal(withoutIdentity.status, 201, withoutIdentity.text);
+  const hiddenCsv = await req(`${csvUrl}&version=${hiddenDraft.id}`, { cookie });
+  assert.equal(hiddenCsv.status, 200, hiddenCsv.text);
+  assert.match(hiddenCsv.text, /response_id,respondent_id,survey_id,/);
+  assert.doesNotMatch(hiddenCsv.text, /respondent_(?:email|name|age|gender|custom)/);
+  const excel = await req(`${csvUrl}&format=xlsx&version=${hiddenDraft.id}`, { cookie });
+  assert.equal(excel.json.code, 'xlsx_incompatible_identity');
+  const restored = data<SurveyDetail>(await req(`${path}/versions/${draft.id}/restore`, { cookie, method: 'POST' }));
+  assert.deepEqual(restored.versions.find(({ status }) => status === 'draft')?.identity_schema, classSchema);
+});
+
 test('retry kiriman sebelum migrasi tetap mengembalikan bukti tanpa menulis nama', async () => {
   const { token } = await createPublishedSurvey('Uji bukti kiriman lama');
   const consent = await consentFor(token, 'legacy-retry');
@@ -422,8 +563,12 @@ test('retry idempoten memperlakukan email sebagai bagian payload yang sama', asy
   assert.equal(conflict.json.code, 'idempotency_conflict');
 });
 
-test('retensi menghapus respondent email yatim bersama respons yang dipurge', async () => {
-  const survey = await createPublishedSurvey('Uji retensi email responden');
+test('retensi menghapus email dan kolom tambahan bersama responden yatim', async () => {
+  const schema: IdentitySchema = {
+    builtins: { name: 'required', email: 'required', age: 'hidden', gender: 'hidden' },
+    custom: [{ key: 'id_kelas', label: 'Kelas', mode: 'optional', type: 'text', options: [] }],
+  };
+  const survey = await createPublishedSurvey('Uji retensi identitas responden', false, schema);
   const consent = await consentFor(survey.token, 'retention');
   const submitted = await submitResponse({
     token: survey.token,
@@ -431,11 +576,15 @@ test('retensi menghapus respondent email yatim bersama respons yang dipurge', as
     cookie: consent.cookie,
     idempotencyKey: 'email-retention-001',
     email: 'retensi@example.test',
+    custom: { id_kelas: 'Kelas IX Sintetis' },
   });
   assert.equal(submitted.status, 201, submitted.text);
   const responseId = submitted.json.data.response_id;
   const row = await scalar<{ respondent_id: string }>('SELECT respondent_id FROM responses WHERE id = $1', [responseId]);
   assert.ok(row?.respondent_id);
+  assert.deepEqual(await scalar('SELECT custom_identity FROM respondents WHERE id = $1', [row.respondent_id]), {
+    custom_identity: { id_kelas: 'Kelas IX Sintetis' },
+  });
   await scalar('UPDATE responses SET submitted_at = $1 WHERE id = $2', ['2020-01-01T00:00:00Z', responseId]);
   await scalar("UPDATE platform_profile SET retention_days = 1 WHERE id = 'platform'");
 

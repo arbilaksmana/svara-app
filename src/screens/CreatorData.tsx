@@ -26,7 +26,7 @@ import { Button as UiButton } from '../components/ui/button';
 import { withIconClass } from '../components/rune-icon';
 import { Input as UiInput } from '../components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
-import { CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorButton, CreatorCard, CreatorConfirmDialog, CreatorDivider, CreatorLabel, CreatorPanel, CreatorSectionTitle, IconActionButton, ProfileField } from './creator-ui';
+import { CREATOR_PRESS, CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorButton, CreatorCard, CreatorConfirmDialog, CreatorDivider, CreatorLabel, CreatorPanel, CreatorSectionTitle, IconActionButton, ProfileField } from './creator-ui';
 import { useScreenState } from '../lib/state';
 import { surveyNeverPublished } from './CreatorCore';
 import { ROUTES } from '../lib/routes';
@@ -34,7 +34,8 @@ import type { ConsentRequired, Invitation } from '../lib/types';
 import { findSurvey, versionsFor, questionsFor, publishedVersionFor } from '../lib/fixtures/surveys';
 import { formatInvitationExpiry, formatWIB, formatWIBDate, formatWIBTime, invitationExpiryIsEndOfDay } from '../lib/summary';
 import { getSummary, getResponses, downloadExport, printPublicLinkToken, ApiError, isAllVersionsSummary, type CombinedSummaryItem, type SummaryResult, type IndividualResponse } from '../lib/api';
-import { respondentGenderLabel } from '../lib/respondent-identity';
+import { identityDisplayValue, identityFieldLabel } from '../lib/respondent-identity';
+import { IDENTITY_LABELS, visibleIdentityFields, type IdentityKey } from '../../server/identity-schema';
 import { useToast } from '../components/Toast';
 import {
   allAssignments,
@@ -88,7 +89,7 @@ function ExportIconButton({ label, icon: Icon, disabled, describedBy, onClick }:
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <UiButton type="button" variant="outline" size="icon" aria-label={label} aria-describedby={describedBy} disabled={disabled} onClick={onClick}>
+        <UiButton type="button" variant="outline" size="icon" className={CREATOR_PRESS} aria-label={label} aria-describedby={describedBy} disabled={disabled} onClick={onClick}>
           <Icon className="size-4" />
           <span className="sr-only">{label}</span>
         </UiButton>
@@ -674,29 +675,43 @@ export function ResultsPage({ id }: { id: string }) {
   const [responsesError, setResponsesError] = useState<Error | null>(null);
   const [responsesBusy, setResponsesBusy] = useState(false);
   const [selectedResponse, setSelectedResponse] = useState<IndividualResponse | null>(null);
+  const resultVersions = selectableVersions.filter((version) => version.published_at !== null);
+  const fieldsForResponse = (response: IndividualResponse) => {
+    const version = resultVersions.find((item) => item.id === response.version_id);
+    const fields = visibleIdentityFields(version).map(({ key, label }) => ({ key, label }));
+    if (!version?.identity_schema) {
+      for (const key of ['gender', 'age'] as const) {
+        if (identityDisplayValue(response, key) != null && !fields.some((field) => field.key === key)) {
+          fields.push({ key, label: IDENTITY_LABELS[key] });
+        }
+      }
+    }
+    return fields;
+  };
+  const responseIdentityColumns = new Map<IdentityKey, string>();
+  for (const version of [...resultVersions].reverse()) {
+    for (const { key, label } of visibleIdentityFields(version)) {
+      if (!responseIdentityColumns.has(key)) responseIdentityColumns.set(key, label);
+    }
+  }
+  for (const response of responses ?? []) {
+    for (const { key, label } of fieldsForResponse(response)) {
+      if (!responseIdentityColumns.has(key)) responseIdentityColumns.set(key, label);
+    }
+  }
   const responseColumns: ColumnDef<IndividualResponse>[] = [
-    {
-      accessorKey: 'respondent_name',
-      header: 'Nama responden',
-      cell: ({ row }) => <span className="wrap-anywhere text-body-sm">{row.original.respondent_name ?? 'Tidak tercatat'}</span>,
-    },
-    {
-      accessorKey: 'respondent_email',
-      header: 'Email responden',
-      cell: ({ row }) => row.original.respondent_email
-        ? <span className="break-all text-body-sm text-foreground">{row.original.respondent_email}</span>
-        : <span className="text-muted-foreground">—</span>,
-    },
-    ...(responses?.some((response) => response.respondent_gender) ? [{
-      accessorKey: 'respondent_gender',
-      header: 'Jenis kelamin',
-      cell: ({ row }) => respondentGenderLabel(row.original.respondent_gender) ?? 'Tidak tercatat',
-    } satisfies ColumnDef<IndividualResponse>] : []),
-    ...(responses?.some((response) => response.respondent_age != null) ? [{
-      accessorKey: 'respondent_age',
-      header: 'Usia',
-      cell: ({ row }) => row.original.respondent_age ?? 'Tidak tercatat',
-    } satisfies ColumnDef<IndividualResponse>] : []),
+    ...[...responseIdentityColumns].map(([key, label]): ColumnDef<IndividualResponse> => ({
+      id: `respondent_${key}`,
+      header: identityFieldLabel(key, label),
+      accessorFn: (response) => key === 'age' ? response.respondent_age : identityDisplayValue(response, key),
+      cell: ({ row }) => (
+        <span className="wrap-anywhere text-body-sm">
+          {fieldsForResponse(row.original).some((field) => field.key === key)
+            ? identityDisplayValue(row.original, key) ?? 'Tidak tercatat'
+            : 'Tidak diminta'}
+        </span>
+      ),
+    })),
     {
       accessorKey: 'version_number',
       header: 'Versi',
@@ -774,7 +789,7 @@ export function ResultsPage({ id }: { id: string }) {
     : myGrants.some((grant) => grants[grant.id]?.read)
       ? 'Pengaturan survei belum mengizinkan petugas membaca jawaban individual, jadi CSV dan Excel tidak dapat diunduh. Kodebook tetap dapat diunduh.'
       : 'CSV dan Excel memuat jawaban per responden dan memerlukan izin membaca jawaban individual. Administrator dapat memberikan izin itu; kodebook tetap dapat diunduh.';
-  const excelVersions = selectableVersions.filter((version) => version.published_at !== null);
+  const excelVersions = resultVersions;
 
   const downloadIndividualExport = (format: 'csv' | 'xlsx') => {
     const missing = exportContextErrors(exportRecipient, exportPurpose);
@@ -1018,7 +1033,7 @@ export function ResultsPage({ id }: { id: string }) {
                     emptyMessage="Belum ada jawaban individual."
                     compact
                     filterPlaceholder="Cari respons…"
-                    filterText={(response) => `${response.id} v${response.version_number ?? ''} ${response.respondent_name ?? ''} ${response.respondent_email ?? ''} ${respondentGenderLabel(response.respondent_gender) ?? ''} ${response.respondent_age ?? ''} ${response.collection_mode} ${response.answers.map((answer) => answer.question_code).join(' ')}`}
+                    filterText={(response) => `${response.id} v${response.version_number ?? ''} ${fieldsForResponse(response).map(({ key }) => identityDisplayValue(response, key) ?? '').join(' ')} ${response.collection_mode} ${response.answers.map((answer) => answer.question_code).join(' ')}`}
                   />
                 </TooltipProvider>
                 <ResponsesPaginationControl shown={responses.length} total={responsesTotal ?? responses.length} busy={responsesBusy} onLoadMore={loadMoreResponses} />
@@ -1064,6 +1079,9 @@ export function ResultsPage({ id }: { id: string }) {
                 </Field>
               </div>
             )}
+            {csvAllowed && !denied && excelVersions.some((version) => version.identity_schema) && (
+              <p className="text-caption text-ink-muted">Gunakan CSV untuk menyertakan kolom identitas selain Nama. Template Excel memerlukan nama pada setiap respons.</p>
+            )}
             <div className="flex flex-wrap gap-3">
               <ExportIconButton
                 label={exportRequested ? 'CSV sudah diunduh' : 'Unduh CSV'}
@@ -1075,6 +1093,7 @@ export function ResultsPage({ id }: { id: string }) {
               <UiButton
                 type="button"
                 variant="outline"
+                className={CREATOR_PRESS}
                 disabled={!csvAllowed || denied || !summary?.total || loading || busy || excelVersions.length === 0}
                 aria-describedby={!denied && individualExportBlockedReason ? 'alasan-ekspor-individual' : undefined}
                 onClick={() => downloadIndividualExport('xlsx')}
@@ -1122,10 +1141,9 @@ export function ResultsPage({ id }: { id: string }) {
             <div className="flex flex-col gap-4 px-4 pb-6">
               <dl className="grid gap-3 rounded-lg border border-border p-4 sm:grid-cols-2">
                 <ProfileField label="ID respons"><span className="font-mono">{selectedResponse.id}</span></ProfileField>
-                <ProfileField label="Nama responden">{selectedResponse.respondent_name ?? 'Tidak tercatat'}</ProfileField>
-                <ProfileField label="Email responden">{selectedResponse.respondent_email ?? '—'}</ProfileField>
-                {selectedResponse.respondent_gender && <ProfileField label="Jenis kelamin">{respondentGenderLabel(selectedResponse.respondent_gender)}</ProfileField>}
-                {selectedResponse.respondent_age != null && <ProfileField label="Usia">{selectedResponse.respondent_age} tahun</ProfileField>}
+                {fieldsForResponse(selectedResponse).map(({ key, label }) => (
+                  <ProfileField key={key} label={identityFieldLabel(key, label)}>{identityDisplayValue(selectedResponse, key) ?? 'Tidak tercatat'}</ProfileField>
+                ))}
                 <ProfileField label="Dikirim">{formatWIB(selectedResponse.submitted_at)}</ProfileField>
                 <ProfileField label="Jalur pengisian">{COLLECTION_MODE_LABEL[selectedResponse.collection_mode] ?? selectedResponse.collection_mode}</ProfileField>
                 <ProfileField label="Jumlah jawaban">{selectedResponse.answers.length}</ProfileField>

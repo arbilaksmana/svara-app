@@ -10,7 +10,7 @@ import { Plus } from 'runeicons-react/icons/Plus';
 import { Trash2 } from 'runeicons-react/icons/Trash2';
 import { Shell } from '../components/Shell';
 import { withIconClass } from '../components/rune-icon';
-import { CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog } from './creator-ui';
+import { CREATOR_ENTER, CREATOR_MENU_OPEN, CREATOR_PRESS, CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog, CreatorSwitch } from './creator-ui';
 import { ROUTES } from '../lib/routes';
 import { MissingSurvey } from './CreatorCore';
 import { Input } from '../components/ui/input';
@@ -22,12 +22,14 @@ import { MoreHorizontalLocal } from '../components/icons-local';
 import { QuestionChoiceOptions, groupQuestionsBySection, sectionDisplayName } from '../components/survey-render';
 import { RichTextEditor } from '../components/RichTextEditor';
 import { SurveyImageFigure } from '../components/SurveyImage';
-import { RespondentIdentity } from '../components/RespondentIdentity';
+import { CreatorIdentityEditor } from './creator-identity-editor';
+import { identitySchemaFor } from '../../server/identity-schema';
 import { SurveyImageEditor } from './survey-image-editor';
 import { editorVersionFor, findSurvey, publishedVersionFor, surveyImages, versionsFor } from '../lib/fixtures/surveys';
 import { ApiError, managerSurveyImageUrl } from '../lib/api';
 import { canManageAs, saveDraftWithDetail, useStore } from '../lib/store';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../lib/editor-sync';
+import { importSourceLabel, useImportReview } from '../lib/import-review';
 import { createSerialSaver } from '../lib/serial-saver';
 import { NavigationGuardProvider } from '../lib/navigation-guard';
 import { SURVEY_FIELD_LIMIT } from '../lib/survey-field-limits';
@@ -344,6 +346,7 @@ const SAVE_FIELD_LABEL: Record<string, string> = {
   hint: 'Petunjuk pertanyaan',
   dimension_code: 'Dimensi pertanyaan',
   group_code: 'Kode grup pertanyaan',
+  identity_schema: 'Identitas responden',
 };
 
 /** Pesan banner autosave; 422 server yang membawa `details.field` menyebut isiannya langsung. */
@@ -363,7 +366,7 @@ function IconButton({ label, icon: Icon, onClick, disabled, danger = false }: { 
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <button type="button" aria-label={label} title={label} disabled={disabled} onClick={onClick} className={cn('grid size-11 place-items-center rounded-md text-n600 hover:bg-n100 disabled:opacity-35', danger && 'text-danger hover:bg-danger-soft')}>
+        <button type="button" aria-label={label} title={label} disabled={disabled} onClick={onClick} className={cn('grid size-11 place-items-center rounded-md text-n600 hover:bg-n100 disabled:opacity-35', CREATOR_PRESS, danger && 'text-danger hover:bg-danger-soft')}>
           <Icon className="size-4" />
         </button>
       </TooltipTrigger>
@@ -419,7 +422,7 @@ export function OptionEditControls({ questionIndex, optionIndex, optionKey, dire
             aria-label={`Atur opsi ${number} pertanyaan ${questionNumber}`}
             title={`Atur opsi ${number} pertanyaan ${questionNumber}`}
             data-option-menu-key={optionKey}
-            className="grid size-11 max-w-full shrink-0 place-items-center rounded-md text-n600 hover:bg-n100"
+            className={cn('grid size-11 max-w-full shrink-0 place-items-center rounded-md text-n600 hover:bg-n100', CREATOR_MENU_OPEN, CREATOR_PRESS)}
           >
             <MoreIcon className="size-4" />
           </button>
@@ -512,11 +515,14 @@ export function SusunPage({ id }: { id: string }) {
   void revision;
   const survey = findSurvey(id);
   const canManage = canManageAs(session, survey);
+  const storedImportReview = useImportReview(id);
+  const importReview = survey?.status === 'draft' ? storedImportReview : null;
   const [draft, setDraft] = useState<EditDraft>(() => loadDraft(id));
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
   const [retryAttempt, setRetryAttempt] = useState(0);
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [addedQuestionKey, setAddedQuestionKey] = useState<string | null>(null);
   const [dragKey, setDragKey] = useState<string | null>(null);
   const [dragSectionKey, setDragSectionKey] = useState<string | null>(null);
   const [dragOverKey, setDragOverKey] = useState<string | null>(null);
@@ -660,6 +666,7 @@ export function SusunPage({ id }: { id: string }) {
   const versionChips = versionChipsFor(publishedVersionFor(id), editorVersion);
   const versionImages = surveyImages.filter((image) => image.version_id === editorVersion?.id);
   const imageFor = (ownerType: 'question' | 'section' | 'survey', ownerKey: string | undefined) => ownerKey ? versionImages.find((image) => image.owner_type === ownerType && image.owner_key === ownerKey) : undefined;
+  const banner = imageFor('survey', 'banner');
   const publishedByVersion = new Map(versionsFor(id).map((version) => [version.id, version.published_at !== null]));
   const imageLocked = (image: (typeof versionImages)[number] | undefined) => Boolean(image && surveyImages.some((candidate) =>
     candidate.owner_type === image.owner_type
@@ -730,15 +737,17 @@ export function SusunPage({ id }: { id: string }) {
     });
   }
   function duplicateQuestion(key: string) {
+    const copyKey = nextKey('q');
     mutate((current) => {
       const index = current.questions.findIndex((question) => question.key === key);
       const source = current.questions[index];
       if (!source) return current;
-      const copy = { ...source, key: nextKey('q'), code: '', options: source.options.map((option) => ({ ...option, key: nextKey('o') })) };
+      const copy = { ...source, key: copyKey, code: '', options: source.options.map((option) => ({ ...option, key: nextKey('o') })) };
       const questions = [...current.questions];
       questions.splice(index + 1, 0, copy);
       return { ...current, questions };
     });
+    setAddedQuestionKey(copyKey);
   }
   function deleteQuestion(key: string) {
     const question = draft.questions.find((item) => item.key === key);
@@ -756,12 +765,14 @@ export function SusunPage({ id }: { id: string }) {
       return { ...current, questions };
     });
     pendingFocusRef.current = { kind: 'question', key: question.key };
+    setAddedQuestionKey(question.key);
     setSelectedKey(question.key);
   }
   function addSection() {
     const question = defaultQuestion(unusedSectionKey(sectionKeys, sections.length + 1), 'likert', nextKey('sec'));
     mutate((current) => ({ ...current, questions: [...current.questions, question] }));
     pendingFocusRef.current = { kind: 'section', index: sections.length };
+    setAddedQuestionKey(question.key);
     setSelectedKey(question.key);
   }
   function deleteSection(key: string) {
@@ -869,56 +880,58 @@ export function SusunPage({ id }: { id: string }) {
             <VersionChipPills chips={versionChips} className="pointer-events-auto rounded-full bg-n0/90 p-1 shadow-raised backdrop-blur" />
           </div>
         )}
-        <section className="relative rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
-          {!imageFor('survey', 'banner') && (
-            <div className="absolute end-4 top-4 sm:end-5 sm:top-5">
-              <SurveyImageEditor
-                surveyId={id}
-                image={undefined}
-                ownerType="survey"
-                ownerKey="banner"
-                label="Banner survei"
-                onBeforeUpload={persist}
-                onServerChange={syncServerUpdatedAt}
-                compactTrigger
-              />
-            </div>
-          )}
-          {imageFor('survey', 'banner') && (
+        {!!importReview?.documentNotes.length && (
+          <details className="rounded-lg border border-n200 bg-n0 px-4 text-body-sm">
+            <summary className="cursor-pointer py-3 font-semibold">Catatan sumber impor</summary>
+            <ul className="list-disc space-y-1 pb-3 ps-5">
+              {importReview.documentNotes.map((note) => <li className="wrap-anywhere" key={note}>{note}</li>)}
+            </ul>
+          </details>
+        )}
+        <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
+          {banner && (
             <div className="mb-4">
               <SurveyImageEditor
                 surveyId={id}
-                image={imageFor('survey', 'banner')}
+                image={banner}
                 ownerType="survey"
                 ownerKey="banner"
                 label="Banner survei"
-                locked={imageLocked(imageFor('survey', 'banner'))}
+                locked={imageLocked(banner)}
                 onBeforeUpload={persist}
                 onServerChange={syncServerUpdatedAt}
               />
             </div>
           )}
-          <InlineInput value={draft.title} maxLength={SURVEY_FIELD_LIMIT.title} ariaLabel="Judul survei" placeholder="Judul survei" multiline onChange={(value) => mutate((current) => ({ ...current, title: value }))} className="text-h1 font-bold text-ink md:text-h1" />
+          <div className="flex items-start gap-3">
+            <div className="min-w-0 flex-1">
+              <InlineInput value={draft.title} maxLength={SURVEY_FIELD_LIMIT.title} ariaLabel="Judul survei" placeholder="Judul survei" multiline onChange={(value) => mutate((current) => ({ ...current, title: value }))} className="wrap-anywhere text-h1 font-bold text-ink md:text-h1" />
+            </div>
+            {!banner && (
+              <div className="shrink-0">
+                <SurveyImageEditor
+                  surveyId={id}
+                  image={undefined}
+                  ownerType="survey"
+                  ownerKey="banner"
+                  label="Banner survei"
+                  onBeforeUpload={persist}
+                  onServerChange={syncServerUpdatedAt}
+                  compactTrigger
+                />
+              </div>
+            )}
+          </div>
           <div className="mt-3"><RichTextEditor value={draft.purpose} ariaLabel="Tujuan survei" placeholder="Tujuan survei" onChange={(value) => mutate((current) => ({ ...current, purpose: value }))} textClassName="text-body text-ink md:text-body" /></div>
           <div className="mt-3"><RichTextEditor value={draft.instructions} ariaLabel="Petunjuk pengisian" placeholder="Petunjuk pengisian" onChange={(value) => mutate((current) => ({ ...current, instructions: value }))} textClassName="text-body-sm text-ink-muted md:text-body-sm" /></div>
         </section>
 
-        <RespondentIdentity id="editor-respondent" fields={draft}>
-          <div className="mt-3 flex flex-wrap gap-x-4" role="group" aria-label="Kolom identitas opsional">
-            {([
-              ['identity_gender_enabled', 'Jenis kelamin'],
-              ['identity_age_enabled', 'Usia'],
-            ] as const).map(([key, label]) => (
-              <label key={key} className="inline-flex min-h-11 cursor-pointer items-center gap-2 text-body-sm font-medium text-ink">
-                <input type="checkbox" role="switch" className="size-4 accent-action" checked={draft[key]} onChange={(event) => {
-                  const checked = event.target.checked;
-                  mutate((current) => ({ ...current, [key]: checked }));
-                }} />
-                {label}
-              </label>
-            ))}
-          </div>
-        </RespondentIdentity>
+        <CreatorIdentityEditor schema={identitySchemaFor(draft)} onChange={(identity_schema) => mutate((current) => ({
+          ...current,
+          identity_schema,
+          identity_gender_enabled: identity_schema.builtins.gender !== 'hidden',
+          identity_age_enabled: identity_schema.builtins.age !== 'hidden',
+        }))} />
 
         {sections.map((section, sectionIndex) => (
           <section key={section.questions[0]?.key ?? section.key} aria-label={`Bagian ${sectionIndex + 1}`} className={cn('flex flex-col gap-4 rounded-lg transition-[transform,box-shadow,border-color] duration-200 ease-out', dragSectionKey === section.key && 'relative z-10 shadow-overlay motion-safe:scale-[1.01]', dragSectionKey && dragOverSectionKey && dragShiftDirection(sections.map((item) => item.key), dragSectionKey, dragOverSectionKey, section.key) === 'up' && 'motion-safe:-translate-y-4', dragSectionKey && dragOverSectionKey && dragShiftDirection(sections.map((item) => item.key), dragSectionKey, dragOverSectionKey, section.key) === 'down' && 'motion-safe:translate-y-4')} onDragOver={(event) => { if (!dragSectionKey) return; event.preventDefault(); setDragOverSectionKey(section.key); }} onDrop={() => { if (dragSectionKey) moveSectionTo(dragSectionKey, sectionIndex); setDragSectionKey(null); setDragOverSectionKey(null); }}>
@@ -983,6 +996,8 @@ export function SusunPage({ id }: { id: string }) {
               const questionIndex = draft.questions.findIndex((item) => item.key === question.key);
               const isSelected = selectedKey === question.key;
               const questionImage = imageFor('question', question.code);
+              const imported = importReview?.questions[question.code];
+              const sourceLocation = imported && importSourceLabel(imported.source);
               const questionShift = dragKey && dragOverKey ? dragShiftDirection(draft.questions.map((item) => item.key), dragKey, dragOverKey, question.key) : null;
               return (
                 <article key={question.key} data-question-key={question.key} onClick={() => setSelectedKey(question.key)} onFocusCapture={() => setSelectedKey(question.key)} onDragOver={(event) => { if (!dragKey) return; event.preventDefault(); setDragOverKey(question.key); }} onDrop={() => {
@@ -998,7 +1013,7 @@ export function SusunPage({ id }: { id: string }) {
                   setDragKey(null);
                   setDragOverKey(null);
                 }} className={cn('rounded-lg border bg-n0 p-4 transition-[transform,box-shadow,border-color] duration-200 ease-out sm:p-5', isSelected ? 'border-action ring-2 ring-action/20' : 'border-n200 hover:border-control-border', dragKey === question.key && 'relative z-10 shadow-overlay motion-safe:scale-[1.01]', questionShift === 'up' && 'motion-safe:-translate-y-4', questionShift === 'down' && 'motion-safe:translate-y-4')}>
-                  <div className="flex items-start gap-2">
+                  <div className={cn('flex items-start gap-2', question.key === addedQuestionKey && CREATOR_ENTER)}>
                     <span draggable aria-hidden="true" onDragStart={() => setDragKey(question.key)} onDragEnd={() => { setDragKey(null); setDragOverKey(null); }} className="mt-1 hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-start gap-1 text-body font-bold text-ink">
@@ -1013,6 +1028,18 @@ export function SusunPage({ id }: { id: string }) {
                       <div className={cn('grid', dragKey ? '[grid-template-rows:0fr]' : '[grid-template-rows:1fr]', 'motion-safe:transition-[grid-template-rows] motion-safe:duration-200 motion-safe:ease-out')}>
                         <div className="min-h-0 overflow-hidden">
                         <div className="mb-3 mt-1"><RichTextEditor value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" onChange={(value) => updateQuestion(question.key, { hint: value })} textClassName="text-caption text-ink-muted md:text-caption" /></div>
+                        {!!imported?.notes.length && (
+                          <div className="mb-3 rounded-md border border-n200 bg-n50 p-3 text-body-sm">
+                            <p className="font-semibold">Perlu dicek</p>
+                            <ul className="mt-1 space-y-1">
+                              {[...new Set(imported.notes)].map((note) => <li key={note}>{note}</li>)}
+                            </ul>
+                            {sourceLocation && <p className="mt-1 text-ink-muted">Sumber: {sourceLocation}</p>}
+                          </div>
+                        )}
+                        {isSelected && sourceLocation && !imported?.notes.length && (
+                          <p className="mb-3 text-caption text-ink-muted">Sumber impor: {sourceLocation}</p>
+                        )}
                         {questionImage && (
                           <div className="mb-3">
                             <SurveyImageEditor surveyId={id} image={questionImage} ownerType="question" ownerKey={question.code} label={question.label || 'Gambar pertanyaan'} locked={imageLocked(questionImage)} onBeforeUpload={persist} onServerChange={syncServerUpdatedAt} />
@@ -1080,7 +1107,7 @@ export function SusunPage({ id }: { id: string }) {
                                 <IconButton label="Duplikat pertanyaan" icon={CopyIcon} onClick={() => duplicateQuestion(question.key)} />
                                 <IconButton label="Hapus pertanyaan" icon={TrashIcon} danger onClick={() => deleteQuestion(question.key)} />
                               </div>
-                              <label className="flex min-h-11 cursor-pointer items-center gap-2 text-body-sm text-ink"><input type="checkbox" checked={question.required} onChange={(event) => updateQuestion(question.key, { required: event.target.checked })} className="peer sr-only" /><span className="relative h-6 w-11 rounded-full bg-n200 transition peer-checked:bg-action peer-focus-visible:ring-[3px] peer-focus-visible:ring-ring/50 after:absolute after:left-1 after:top-1 after:size-4 after:rounded-full after:bg-white after:transition peer-checked:after:translate-x-5" />Wajib dijawab</label>
+                              <CreatorSwitch label="Wajib dijawab" checked={question.required} onChange={(required) => updateQuestion(question.key, { required })} />
                             </div>
                           </div>
                         )}
@@ -1091,8 +1118,7 @@ export function SusunPage({ id }: { id: string }) {
                 </article>
               );
             })}
-            <div className="flex flex-wrap items-center gap-2 rounded-lg border border-dashed border-n200 bg-n50 p-3" onClick={(event) => event.stopPropagation()}>
-              <span className="text-body-sm font-bold text-ink-muted">Tambah pertanyaan:</span>
+            <div role="group" aria-label="Tambah pertanyaan" className="flex flex-wrap items-center justify-center gap-2 rounded-lg border border-dashed border-n200 bg-n50 p-3" onClick={(event) => event.stopPropagation()}>
               {TYPE_OPTIONS.map((type) => <CreatorButton key={type.value} variant="primary" className="min-h-10 px-3" onClick={() => addQuestion(section.key, type.value)}><PlusIcon className="size-4" /> {type.label}</CreatorButton>)}
             </div>
           </section>
@@ -1100,7 +1126,7 @@ export function SusunPage({ id }: { id: string }) {
         {draft.questions.length === 0 ? (
           <div data-susun-empty className="flex flex-col items-center gap-3 rounded-lg border border-dashed border-n200 bg-n50 p-6 text-center">
             <p className="text-body font-bold text-ink">Mulai dengan pertanyaan pertama</p>
-            <div className="flex flex-wrap justify-center gap-2">
+            <div className="flex flex-wrap justify-center gap-2" onClick={(event) => event.stopPropagation()}>
               {TYPE_OPTIONS.map((type) => <CreatorButton key={type.value} variant="primary" className="min-h-10 px-3" onClick={() => addQuestion('Bagian 1', type.value)}><PlusIcon className="size-4" /> {type.label}</CreatorButton>)}
             </div>
           </div>

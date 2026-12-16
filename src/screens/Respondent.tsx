@@ -47,6 +47,7 @@ import {
   clearFlowEntry,
   completeSubmission,
   consumeFeedbackPending,
+  clearRespondentIdentity,
   discardAttempt,
   hasDraft,
   hasUnsentAttempt,
@@ -84,7 +85,8 @@ import {
   type ReceiptData,
 } from '../lib/api';
 import { isDemoSurveyToken } from '../lib/demo-survey';
-import { identityPayload, validateIdentity, RESPONDENT_GENDER_LABELS, type IdentityDraft, type IdentityFields } from '../lib/respondent-identity';
+import { identityDisplayValue, identityFieldLabel, identityPayload, validateIdentity, type IdentityDraft, type IdentityFields } from '../lib/respondent-identity';
+import { legacyNamelessRetry, visibleIdentityFields } from '../../server/identity-schema';
 
 /** Batas unggahan bukti pendukung sama dengan server: 5 MB dan empat jenis berkas. */
 const ArrowLeft = withIconClass(ArrowLeftRune);
@@ -245,7 +247,12 @@ export function isConsentRenewalError(error: unknown): boolean {
 export function discardRejectedConsent(token: string, error: unknown): boolean {
   if (!(error instanceof ApiError) || !CONSENT_CODES.has(error.code)) return false;
   invalidateConsent(token);
-  if (isConsentRenewalError(error)) markConsentRenewal(token);
+  if (isConsentRenewalError(error)) {
+    if (error.details && typeof error.details === 'object' && 'identity_changed' in error.details && error.details.identity_changed === true) {
+      clearRespondentIdentity(token);
+    }
+    markConsentRenewal(token);
+  }
   return true;
 }
 
@@ -549,6 +556,7 @@ function NoticeDetailsAccordion({ notice }: { notice: { module15_usage: string; 
 }
 /** Bagian pemberitahuan penggunaan data pada pengantar responden; dipakai ulang oleh pratinjau creator. */
 export function RespondentNoticeSection({ notice, contact, privacyHref, identity }: { notice: { version: string; effective_date: string; data_categories: string; purpose: string; rights: string; module15_usage: string; retention_text: string; recipients: string; child_data_text: string; cross_border_text: string }; contact: string | null; privacyHref: string; identity?: IdentityFields }) {
+  const fields = identity ? visibleIdentityFields(identity) : [];
   return (
   <section aria-labelledby="survey-notice-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-7">
     <div>
@@ -558,8 +566,13 @@ export function RespondentNoticeSection({ notice, contact, privacyHref, identity
     <dl className="mt-5 grid gap-x-6 gap-y-4 border-t border-n200 pt-4 sm:grid-cols-2">
       <div className="min-w-0">
         <dt className="text-body-sm font-semibold text-ink">Data yang dikumpulkan</dt>
-        <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{notice.data_categories}</dd>
-        {identity && <dd className="mt-1 text-body-sm text-ink-muted">Identitas: nama dan email (wajib){identity.identity_gender_enabled ? ', jenis kelamin (opsional)' : ''}{identity.identity_age_enabled ? ', usia (opsional)' : ''}.</dd>}
+        {identity?.identity_schema && (
+          <dd className="mt-1 wrap-anywhere text-body-sm text-ink">
+            {fields.length ? `Kolom identitas pada formulir ini: ${fields.map(({ label, mode }) => `${label} (${mode === 'required' ? 'wajib' : 'opsional'})`).join(', ')}.` : 'Formulir ini tidak meminta identitas responden.'}
+          </dd>
+        )}
+        <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">{identity?.identity_schema && 'Keterangan kebijakan umum (tidak semua kategori berlaku untuk survei ini): '}{notice.data_categories}</dd>
+        {identity && !identity.identity_schema && <dd className="mt-1 text-body-sm text-ink-muted">Identitas: nama dan email (wajib){identity.identity_gender_enabled ? ', jenis kelamin (opsional)' : ''}{identity.identity_age_enabled ? ', usia (opsional)' : ''}.</dd>}
       </div>
       <div className="min-w-0">
         <dt className="text-body-sm font-semibold text-ink">Untuk apa data digunakan</dt>
@@ -1138,7 +1151,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   const reducedMotion = useReducedMotion();
   const items = ctx ? [...ctx.questions].sort((a, b) => a.order - b.order) : [];
   const { draft, setOption, setText } = useDraft(token, ctx?.version.number ?? null, items.map((q) => q.code));
-  const [identity, setIdentity] = useRespondentIdentity(token);
+  const [identity, setIdentity] = useRespondentIdentity(token, ctx?.version);
   const [touched, setTouched] = useState<Partial<Record<keyof IdentityDraft, boolean>>>({});
   const [checks, setChecks] = useState(0);
   const checked = checks > 0;
@@ -1359,7 +1372,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
   const [submitting, setSubmitting] = useState(false);
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [consent, setConsent] = useState<ConsentPayload | null>(initialConsent ?? null);
-  const [identity] = useRespondentIdentity(token);
+  const [identity] = useRespondentIdentity(token, ctx?.version);
   const [consentReady, setConsentReady] = useState(initialConsent !== undefined);
   // Sama dengan formulir: gerbang hanya untuk kedatangan langsung dengan isian tertinggal.
   const [attemptGate, setAttemptGate] = useState(() => attemptGateNeeded(token));
@@ -1399,9 +1412,10 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
   const effectiveState = state === 'default' && !retryOnly ? serverState(ctx) : state;
   const usedInvite = isInvitationUsed(ctx);
   const identityErrors = validateIdentity(identity, version);
-  const legacyRetry = retryOnly && !identity.name && !version.identity_gender_enabled && !version.identity_age_enabled;
+  const legacyRetry = retryOnly && legacyNamelessRetry(version, identity.name);
   const identityError = legacyRetry ? identityErrors.email : Object.values(identityErrors)[0];
   const identityData = identityPayload(identity, version);
+  const identityFields = visibleIdentityFields(version);
   const blocked = ['closed', 'expired', 'revoked', 'permission-denied', 'error', 'loading', 'conflict'].includes(effectiveState) || !consent || Boolean(identityError) || (usedInvite && !retryOnly);
 
   if (attemptGate && consent && effectiveState === 'default') {
@@ -1514,22 +1528,17 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
               <Banner tone="warning" title="Periksa jawaban Anda">Periksa jawaban yang ditandai sebelum mengirim.</Banner>
             )}
 
-            <section aria-labelledby="review-identity-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-7">
+            {identityFields.length > 0 && <section aria-labelledby="review-identity-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-7">
               <h2 id="review-identity-title" className="text-h3 font-bold text-ink">Identitas responden</h2>
               <dl className="mt-4 grid gap-4 text-body-sm sm:grid-cols-2">
-                {[
-                  ['Nama responden', identityData.respondent_name],
-                  ['Email responden', identityData.respondent_email],
-                  ...(version.identity_gender_enabled ? [['Jenis kelamin', identityData.respondent_gender && RESPONDENT_GENDER_LABELS[identityData.respondent_gender]]] : []),
-                  ...(version.identity_age_enabled ? [['Usia', identityData.respondent_age ? `${identityData.respondent_age} tahun` : null]] : []),
-                ].map(([label, value]) => (
-                  <div key={label} className="min-w-0">
-                    <dt className="text-caption text-ink-muted">{label}</dt>
-                    <dd className="mt-0.5 wrap-anywhere font-medium text-ink">{value || 'Belum diisi'}</dd>
+                {identityFields.map(({ key, label }) => (
+                  <div key={key} className="min-w-0">
+                    <dt className="text-caption text-ink-muted">{identityFieldLabel(key, label)}</dt>
+                    <dd className="mt-0.5 wrap-anywhere font-medium text-ink">{identityDisplayValue(identityData, key) ?? 'Belum diisi'}</dd>
                   </div>
                 ))}
               </dl>
-            </section>
+            </section>}
 
             <section aria-labelledby="review-answers-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-7">
               <div className="flex flex-wrap items-center justify-between gap-3">

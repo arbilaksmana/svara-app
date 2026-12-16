@@ -434,10 +434,10 @@ export async function createSurvey(ownerScope: SurveyScope, title = 'Survei baru
   return detail.survey.id;
 }
 
-export async function createImportedDraft(...args: Parameters<typeof api.createImportedDraft>): Promise<string> {
+export async function createImportedDraft(...args: Parameters<typeof api.createImportedDraft>): Promise<api.SurveyDetail> {
   const detail = await api.createImportedDraft(...args);
   await refreshAfterWrite();
-  return detail.survey.id;
+  return detail;
 }
 
 async function writeSurveyDraft(surveyId: string, payload: api.SurveyPayload): Promise<{ detail: api.SurveySaveResult; savedAt: string }> {
