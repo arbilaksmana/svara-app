@@ -68,8 +68,10 @@ interface TechnostressDataIssue {
 }
 
 const EXCEL_TEXT_MAX = 32767;
+const ZIP32_CONTENT_LIMIT = 0xff000000;
 const DATA_SHEET = 'Data_Survei';
 const GUIDE_SHEET = 'Panduan_Pengisian';
+const METADATA_SHEET = 'Metadata_Respons';
 const HEADER_FILL = '001E3A8A';
 const HEADER_FONT = '00FFFFFF';
 
@@ -94,11 +96,18 @@ const GUIDE_ROWS = [
 ] as const;
 
 const GENERAL_GUIDE_ROWS = [
-  ['Komponen Kolom', 'Isi', 'Keterangan'],
-  ['Identitas', 'Sesuai versi survei', 'Identitas yang tidak diisi atau tidak diminta pada versi tersebut dibiarkan kosong.'],
-  ['Kode pertanyaan', 'Pilihan tunggal berupa label', 'Label mengikuti opsi versi asal. Nilai Likert ditulis sebagai angka dan jawaban esai sebagai teks.'],
-  ['Sel kosong', 'Tanpa jawaban', 'Pertanyaan yang dilewati atau tidak ada pada versi tersebut dibiarkan kosong.'],
+  ['Komponen Kolom', 'Aturan Penulisan', 'Keterangan'],
+  ['Excel umum', 'Bukan file impor Technostress', 'Gunakan ekspor Excel Technostress bila memerlukan file impor Technostress.'],
+  ['name', 'Nama sesuai isian', 'Kosong jika tidak diisi atau tidak diminta pada versi tersebut.'],
+  ['[Q][Likert] kode - teks', 'Angka Likert', 'Nilai mengikuti skala pertanyaan pada versi asal.'],
+  ['[Q][Essay] kode - teks', 'Teks esai', 'Jawaban ditampilkan sesuai izin akses.'],
+  ['[Q][Pilihan] kode - teks', 'Label pilihan tunggal', 'Label mengikuti opsi pada versi asal, bukan skor.'],
+  ['Kode pertanyaan', 'Periksa versi respons', 'Kode yang sama tidak selalu bermakna sama. Jika label atau jenis berubah, judul kolom menyebut versi label yang ditampilkan. Lihat pemetaan di bawah.'],
+  ['[Q][Antarversi] kode - teks', 'Jenis berbeda antarversi', 'Periksa jenis pertanyaan pada versi respons sebelum membandingkan jawaban.'],
+  ['Sel kosong', 'Tanpa jawaban yang ditampilkan', 'Pertanyaan yang dilewati, tidak ada pada versi tersebut, atau dibatasi izin dibiarkan kosong.'],
   ['[Opsi tidak terbaca]', 'Pemetaan opsi tidak lengkap', 'Nilai atau referensi yang tersimpan ditampilkan jika tersedia; tidak ada skor yang ditebak.'],
+  ['kalkulasi, kategori', 'Selalu kosong', 'Ekspor ini tidak menghitung skor atau kategori.'],
+  ['Metadata_Respons', 'Nomor baris awal dan versi', 'baris_Data_Survei adalah nomor baris Excel saat diunduh, sebelum diurutkan atau disunting. Lembar ini juga memuat metadata dan identitas tambahan yang diizinkan.'],
 ] as const;
 
 function supported(question: TechnostressQuestionInput): question is TechnostressQuestionInput & { type: 'likert' | 'short_text' } {
@@ -321,20 +330,23 @@ function stylesXml(): string {
   return `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><numFmts count="0" /><fonts count="2"><font><name val="Calibri" /><family val="2" /><color rgb="00000000" /><sz val="11" /></font><font><b val="1" /><color rgb="${HEADER_FONT}" /></font></fonts><fills count="3"><fill><patternFill /></fill><fill><patternFill patternType="gray125" /></fill><fill><patternFill patternType="solid"><fgColor rgb="${HEADER_FILL}" /><bgColor rgb="${HEADER_FILL}" /></patternFill></fill></fills><borders count="1"><border><left /><right /><top /><bottom /><diagonal /></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" /></cellStyleXfs><cellXfs count="3"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" pivotButton="0" quotePrefix="0" xfId="0" /><xf numFmtId="0" fontId="1" fillId="2" borderId="0" applyFont="1" applyFill="1" applyAlignment="1" pivotButton="0" quotePrefix="0" xfId="0"><alignment horizontal="center" vertical="center" wrapText="1" /></xf><xf numFmtId="0" fontId="1" fillId="2" borderId="0" applyFont="1" applyFill="1" applyAlignment="1" pivotButton="0" quotePrefix="0" xfId="0"><alignment horizontal="center" vertical="center" /></xf></cellXfs><cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0" hidden="0" /></cellStyles><tableStyles count="0" defaultTableStyle="TableStyleMedium9" defaultPivotStyle="PivotStyleLight16" /></styleSheet>`;
 }
 
-function contentTypesXml(): string {
-  return '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml" /><Default Extension="xml" ContentType="application/xml" /><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml" /><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml" /><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml" /><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml" /><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml" /><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml" /></Types>';
+function contentTypesXml(sheets: string[]): string {
+  const parts = sheets.map((_, idx) => `<Override PartName="/xl/worksheets/sheet${idx + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml" />`).join('');
+  return `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml" /><Default Extension="xml" ContentType="application/xml" /><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml" /><Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml" /><Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml" />${parts}<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml" /></Types>`;
 }
 
 function rootRelsXml(): string {
   return '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml" Id="rId1" /><Relationship Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml" Id="rId2" /><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/extended-properties" Target="docProps/app.xml" Id="rId3" /></Relationships>';
 }
 
-function workbookXml(): string {
-  return `<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><workbookPr /><workbookProtection /><bookViews><workbookView visibility="visible" minimized="0" showHorizontalScroll="1" showVerticalScroll="1" showSheetTabs="1" tabRatio="600" firstSheet="0" activeTab="0" autoFilterDateGrouping="1" /></bookViews><sheets><sheet name="${DATA_SHEET}" sheetId="1" state="visible" r:id="rId1" /><sheet name="${GUIDE_SHEET}" sheetId="2" state="visible" r:id="rId2" /></sheets><definedNames /><calcPr calcId="124519" fullCalcOnLoad="1" /></workbook>`;
+function workbookXml(sheets: string[]): string {
+  const entries = sheets.map((name, idx) => `<sheet name="${name}" sheetId="${idx + 1}" state="visible" r:id="rId${idx + 1}" />`).join('');
+  return `<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><workbookPr /><workbookProtection /><bookViews><workbookView visibility="visible" minimized="0" showHorizontalScroll="1" showVerticalScroll="1" showSheetTabs="1" tabRatio="600" firstSheet="0" activeTab="0" autoFilterDateGrouping="1" /></bookViews><sheets>${entries}</sheets><definedNames /><calcPr calcId="124519" fullCalcOnLoad="1" /></workbook>`;
 }
 
-function workbookRelsXml(): string {
-  return '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml" Id="rId1" /><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml" Id="rId2" /><Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml" Id="rId3" /></Relationships>';
+function workbookRelsXml(sheets: string[]): string {
+  const entries = sheets.map((_, idx) => `<Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${idx + 1}.xml" Id="rId${idx + 1}" />`).join('');
+  return `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${entries}<Relationship Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml" Id="rId${sheets.length + 1}" /></Relationships>`;
 }
 
 function coreXml(now: string): string {
@@ -347,15 +359,21 @@ function appXml(): string {
 
 /** Writes the sheets and returns the finalizer, which must wait for a durable success audit. */
 export async function writeSurveyWorkbook(options: {
-  format: WorkbookFormat;
   headers: string[];
   rowCount: number;
   rows: AsyncIterable<WorkbookCell[]>;
+  general?: {
+    guideMappings: WorkbookCell[][];
+    metadataHeaders: string[];
+    metadataRows: AsyncIterable<WorkbookCell[]>;
+  };
   write: (chunk: Uint8Array) => Promise<void>;
 }): Promise<() => Promise<void>> {
   const pending: Uint8Array[] = [];
+  let archiveBytes = 0;
   const zip = new Zip((error, chunk) => {
     if (error) throw error;
+    archiveBytes += chunk.length;
     pending.push(chunk);
   });
   // ZipDeflate emits synchronously. Drain each push before taking another row.
@@ -369,18 +387,20 @@ export async function writeSurveyWorkbook(options: {
     return async (text: string, final = false) => {
       const bytes = strToU8(text);
       // fflate writes ZIP32, so leave room for descriptors and the central directory.
-      if (entry.size + bytes.length >= 0xff000000) throw new Error('Batas ukuran bagian XLSX terlampaui.');
+      if (entry.size + bytes.length >= ZIP32_CONTENT_LIMIT) throw new Error('Batas ukuran bagian XLSX terlampaui.');
       entry.push(bytes, final);
+      if (archiveBytes >= ZIP32_CONTENT_LIMIT) throw new Error('Batas ukuran arsip XLSX terlampaui.');
       await drain();
     };
   };
 
+  const sheets = options.general ? [DATA_SHEET, GUIDE_SHEET, METADATA_SHEET] : [DATA_SHEET, GUIDE_SHEET];
   const now = new Date().toISOString().replace(/\.\d{3}Z$/, 'Z');
   for (const [name, text] of [
-    ['[Content_Types].xml', contentTypesXml()],
+    ['[Content_Types].xml', contentTypesXml(sheets)],
     ['_rels/.rels', rootRelsXml()],
-    ['xl/workbook.xml', workbookXml()],
-    ['xl/_rels/workbook.xml.rels', workbookRelsXml()],
+    ['xl/workbook.xml', workbookXml(sheets)],
+    ['xl/_rels/workbook.xml.rels', workbookRelsXml(sheets)],
     ['xl/styles.xml', stylesXml()],
     ['docProps/core.xml', coreXml(now)],
     ['docProps/app.xml', appXml()],
@@ -388,31 +408,40 @@ export async function writeSurveyWorkbook(options: {
     await beginEntry(name)(text, true);
   }
 
-  const columnCount = options.headers.length;
-  const lastColumn = columnLetter(columnCount);
-  const dataWidths = options.headers.map((_header, index) => (
-    options.format === 'xlsx_general' ? 24 : index === 0 || index >= columnCount - 2 ? 16 : 38
-  ));
-  const data = beginEntry('xl/worksheets/sheet1.xml');
-  await data(worksheetPrefix(dataWidths, `A1:${lastColumn}${options.rowCount + 1}`));
-  await data(rowXml(1, options.headers, 1));
-
-  let rows = 0;
-  for await (const row of options.rows) {
-    if (row.length !== columnCount) throw new Error(`baris XLSX memiliki ${row.length} sel, bukan ${columnCount}`);
-    rows += 1;
-    await data(rowXml(rows + 1, row));
+  async function writeResponseSheet(index: number, headers: string[], widths: number[], values: AsyncIterable<WorkbookCell[]>) {
+    const columnCount = headers.length;
+    const sheet = beginEntry(`xl/worksheets/sheet${index}.xml`);
+    await sheet(worksheetPrefix(widths, `A1:${columnLetter(columnCount)}${options.rowCount + 1}`));
+    await sheet(rowXml(1, headers, 1));
+    let rows = 0;
+    for await (const row of values) {
+      if (row.length !== columnCount) throw new Error(`baris XLSX memiliki ${row.length} sel, bukan ${columnCount}`);
+      rows += 1;
+      await sheet(rowXml(rows + 1, row));
+    }
+    if (rows !== options.rowCount) throw new Error(`jumlah baris XLSX berubah selama ekspor: ${rows}, bukan ${options.rowCount}`);
+    await sheet(worksheetSuffix, true);
   }
-  if (rows !== options.rowCount) throw new Error(`jumlah baris XLSX berubah selama ekspor: ${rows}, bukan ${options.rowCount}`);
-  await data(worksheetSuffix, true);
+
+  const dataWidths = options.headers.map((_, index) => (index === 0 || index >= options.headers.length - 2 ? 16 : 38));
+  await writeResponseSheet(1, options.headers, dataWidths, options.rows);
 
   const guide = beginEntry('xl/worksheets/sheet2.xml');
-  const guideRows = options.format === 'xlsx_general' ? GENERAL_GUIDE_ROWS : GUIDE_ROWS;
+  const mappings = options.general?.guideMappings;
+  const guideRows = !options.general ? GUIDE_ROWS : !mappings?.length ? GENERAL_GUIDE_ROWS : [
+    ...GENERAL_GUIDE_ROWS, ['Kode pertanyaan', 'Versi | Tipe', 'Teks pada versi asal'], ...mappings,
+  ];
   await guide(worksheetPrefix([30, 36, 75], `A1:C${guideRows.length}`));
   for (const [index, row] of guideRows.entries()) {
-    await guide(rowXml(index + 1, [...row], index === 0 ? 2 : undefined));
+    const header = index === 0 || (mappings?.length && index === GENERAL_GUIDE_ROWS.length);
+    await guide(rowXml(index + 1, [...row], header ? 2 : undefined));
   }
   await guide(worksheetSuffix, true);
+
+  if (options.general) {
+    const { metadataHeaders, metadataRows } = options.general;
+    await writeResponseSheet(3, metadataHeaders, metadataHeaders.map(() => 24), metadataRows);
+  }
 
   return async () => {
     zip.end();
