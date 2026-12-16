@@ -31,6 +31,7 @@ import type {
 } from './types';
 import { mockResponse } from './mock-preview';
 import type { IdentityFields, RespondentIdentityPayload } from './respondent-identity';
+import type { IdentitySchema, IdentityValues } from '../../server/identity-schema';
 import type { ImportProposal, ImportSourceKind } from '../../server/import-instrument/types';
 import {
   demoCreateConsent,
@@ -389,8 +390,15 @@ export interface SurveyPayload extends Partial<IdentityFields> {
 
 export type SurveyScope = 'individual' | 'organization';
 
+const NEW_DRAFT_IDENTITY: IdentitySchema = {
+  builtins: { name: 'required', email: 'hidden', age: 'hidden', gender: 'hidden' },
+  custom: [],
+};
+
 export async function createSurvey(title: string, ownerScope?: SurveyScope): Promise<SurveyDetail> {
-  return call<SurveyDetail>('/surveys', { method: 'POST', body: { title, owner_scope: ownerScope } });
+  return call<SurveyDetail>('/surveys', {
+    method: 'POST', body: { title, owner_scope: ownerScope, identity_schema: NEW_DRAFT_IDENTITY },
+  });
 }
 
 export function proposeSurveyImport(kind: ImportSourceKind, source: Blob | string): Promise<ImportProposal> {
@@ -404,7 +412,7 @@ export function createImportedDraft(ownerScope: SurveyScope, proposal: ImportPro
   }));
   return call('/surveys/import-draft', {
     method: 'POST',
-    body: { title, purpose, object_label, instructions, questions, owner_scope: ownerScope, confirmed: true },
+    body: { title, purpose, object_label, instructions, questions, owner_scope: ownerScope, confirmed: true, identity_schema: NEW_DRAFT_IDENTITY },
   });
 }
 
@@ -601,6 +609,7 @@ export interface IndividualResponse {
   respondent_name: string | null;
   respondent_gender: string | null;
   respondent_age: number | null;
+  respondent_custom?: IdentityValues;
   submitted_at: string;
   collection_mode: string;
   identity_source: string;
