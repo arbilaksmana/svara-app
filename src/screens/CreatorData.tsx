@@ -33,7 +33,7 @@ import { ROUTES } from '../lib/routes';
 import type { ConsentRequired, Invitation } from '../lib/types';
 import { findSurvey, versionsFor, questionsFor, publishedVersionFor } from '../lib/fixtures/surveys';
 import { formatInvitationExpiry, formatWIB, formatWIBDate, formatWIBTime, invitationExpiryIsEndOfDay } from '../lib/summary';
-import { getSummary, getResponses, downloadExport, printPublicLinkToken, ApiError, isAllVersionsSummary, type CombinedSummaryItem, type SummaryResult, type IndividualResponse } from '../lib/api';
+import { getSummary, getResponses, downloadExport, printPublicLinkToken, ApiError, isAllVersionsSummary, type CombinedSummaryItem, type SummaryResult, type IndividualResponse, type ExcelExportFormat } from '../lib/api';
 import { identityDisplayValue, identityFieldLabel } from '../lib/respondent-identity';
 import { IDENTITY_LABELS, visibleIdentityFields, type IdentityKey } from '../../server/identity-schema';
 import { useToast } from '../components/Toast';
@@ -79,7 +79,7 @@ const RotateIcon = withIconClass(RotateCw);
 const DownloadCsvIcon = withIconClass(CloudDownload);
 const DownloadCodebookIcon = withIconClass(FileDown);
 
-function ExportIconButton({ label, icon: Icon, disabled, describedBy, onClick }: {
+function ExportButton({ label, icon: Icon, disabled, describedBy, onClick }: {
   label: string;
   icon: typeof DownloadCsvIcon;
   disabled?: boolean;
@@ -89,9 +89,9 @@ function ExportIconButton({ label, icon: Icon, disabled, describedBy, onClick }:
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <UiButton type="button" variant="outline" size="icon" className={CREATOR_PRESS} aria-label={label} aria-describedby={describedBy} disabled={disabled} onClick={onClick}>
+        <UiButton type="button" variant="outline" size="icon" className={`${CREATOR_PRESS} h-auto min-h-11 w-fit max-w-full px-3 py-2 whitespace-normal text-start`} aria-label={label} aria-describedby={describedBy} disabled={disabled} onClick={onClick}>
           <Icon className="size-4" />
-          <span className="sr-only">{label}</span>
+          {label}
         </UiButton>
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
@@ -649,6 +649,18 @@ export function SharePage({ id }: { id: string }) {
 
 /* ---------------- Hasil ---------------- */
 
+const EXCEL_FORMATS = {
+  xlsx_general: {
+    name: 'Excel umum',
+    hint: 'Untuk jawaban sesuai isian responden, termasuk pilihan tunggal. Nama responden boleh kosong.',
+  },
+  xlsx: {
+    name: 'Excel Technostress',
+    hint: 'Template tetap untuk Likert skala 1 sampai 5 dan esai. Setiap respons harus mencantumkan nama. Untuk menggabungkan versi, pertanyaan dan skala harus cocok.',
+  },
+} satisfies Record<ExcelExportFormat, { name: string; hint: string }>;
+const EXCEL_FORMAT_ORDER: ExcelExportFormat[] = ['xlsx_general', 'xlsx'];
+
 export function ResultsPage({ id }: { id: string }) {
   const notify = useToast();
   const { revision, session, grants, settings, admin } = useStore();
@@ -664,8 +676,8 @@ export function ResultsPage({ id }: { id: string }) {
   const [loadError, setLoadError] = useState<Error | null>(null);
   const [exportRequested, setExportRequested] = useState(false);
   const [excelVersion, setExcelVersion] = useState('all');
-  const [excelError, setExcelError] = useState('');
-  const [excelBusy, setExcelBusy] = useState(false);
+  const [excelError, setExcelError] = useState<{ format: ExcelExportFormat; message: string } | null>(null);
+  const [excelBusy, setExcelBusy] = useState<ExcelExportFormat | null>(null);
   // BF-07: ekspor per responden wajib menyebut penerima dan tujuan.
   const [exportRecipient, setExportRecipient] = useState('');
   const [exportPurpose, setExportPurpose] = useState('');
@@ -789,9 +801,10 @@ export function ResultsPage({ id }: { id: string }) {
     : myGrants.some((grant) => grants[grant.id]?.read)
       ? 'Pengaturan survei belum mengizinkan petugas membaca jawaban individual, jadi CSV dan Excel tidak dapat diunduh. Kodebook tetap dapat diunduh.'
       : 'CSV dan Excel memuat jawaban per responden dan memerlukan izin membaca jawaban individual. Administrator dapat memberikan izin itu; kodebook tetap dapat diunduh.';
+  const blockedExportDescription = !denied && individualExportBlockedReason ? 'alasan-ekspor-individual' : undefined;
   const excelVersions = resultVersions;
 
-  const downloadIndividualExport = (format: 'csv' | 'xlsx') => {
+  const downloadIndividualExport = (format: 'csv' | ExcelExportFormat) => {
     const missing = exportContextErrors(exportRecipient, exportPurpose);
     if (missing.recipient || missing.purpose) {
       setExportErrors(missing);
@@ -800,14 +813,14 @@ export function ResultsPage({ id }: { id: string }) {
     }
     setExportErrors({});
     setBusy(true);
-    if (format === 'xlsx') {
-      setExcelError('');
-      setExcelBusy(true);
+    if (format !== 'csv') {
+      setExcelError(null);
+      setExcelBusy(format);
     }
     const context = { recipient: exportRecipient.trim(), purpose: exportPurpose.trim() };
     const download = format === 'csv'
       ? downloadExport(id, 'csv', context)
-      : downloadExport(id, 'xlsx', context, excelVersion === 'all' ? undefined : excelVersion);
+      : downloadExport(id, format, context, excelVersion === 'all' ? undefined : excelVersion);
     void download
       .then(({ blob, filename }) => {
         const url = URL.createObjectURL(blob);
@@ -817,18 +830,21 @@ export function ResultsPage({ id }: { id: string }) {
         anchor.click();
         URL.revokeObjectURL(url);
         if (format === 'csv') setExportRequested(true);
-        notify(format === 'csv' ? 'CSV diunduh.' : 'Excel diunduh.');
+        notify(format === 'csv' ? 'CSV diunduh.' : `${EXCEL_FORMATS[format].name} diunduh.`);
       })
       .catch((error: unknown) => {
-        if (format === 'xlsx') {
-          setExcelError(error instanceof ApiError ? error.message : 'Unduhan terputus. Coba lagi atau unduh CSV.');
+        if (format !== 'csv') {
+          const message = error instanceof ApiError && error.status !== 0
+            ? error.message
+            : 'Periksa koneksi, lalu coba unduh kembali.';
+          setExcelError({ format, message });
         } else {
           notify(error instanceof Error ? error.message : 'Ekspor gagal.', 'danger');
         }
       })
       .finally(() => {
         setBusy(false);
-        if (format === 'xlsx') setExcelBusy(false);
+        if (format !== 'csv') setExcelBusy(null);
       });
   };
 
@@ -1066,9 +1082,9 @@ export function ResultsPage({ id }: { id: string }) {
             </div>
             {csvAllowed && !denied && excelVersions.length > 1 && (
               <div className="max-w-sm">
-                <Field id="ekspor-versi-excel" label="Versi untuk Excel" hint="Pilihan ini tidak mengubah unduhan CSV atau kodebook.">
+                <Field id="ekspor-versi-excel" label="Versi untuk Excel" hint="Berlaku untuk kedua format Excel, bukan untuk CSV atau kodebook.">
                   {(aria) => (
-                    <Select value={excelVersion} onValueChange={(value) => { setExcelVersion(value); setExcelError(''); }} disabled={busy}>
+                    <Select value={excelVersion} onValueChange={(value) => { setExcelVersion(value); setExcelError(null); }} disabled={busy}>
                       <SelectTrigger {...aria} className="h-11 w-full"><SelectValue /></SelectTrigger>
                       <SelectContent>
                         <SelectItem value="all">Semua versi</SelectItem>
@@ -1079,29 +1095,42 @@ export function ResultsPage({ id }: { id: string }) {
                 </Field>
               </div>
             )}
-            {csvAllowed && !denied && excelVersions.some((version) => version.identity_schema) && (
-              <p className="text-caption text-ink-muted">Gunakan CSV untuk menyertakan kolom identitas selain Nama. Template Excel memerlukan nama pada setiap respons.</p>
-            )}
+            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-3">
+              {EXCEL_FORMAT_ORDER.map((format) => {
+                const { name, hint } = EXCEL_FORMATS[format];
+                const hintId = `ekspor-petunjuk-${format}`;
+                return (
+                  <div key={format} className="flex min-w-0 flex-col items-start gap-1.5">
+                    <UiButton
+                      type="button"
+                      variant="outline"
+                      className={`${CREATOR_PRESS} h-auto min-h-11 max-w-full whitespace-normal text-start`}
+                      aria-label={`Unduh ${name}`}
+                      disabled={!csvAllowed || denied || !summary?.total || loading || busy || excelVersions.length === 0}
+                      aria-describedby={blockedExportDescription ? `${blockedExportDescription} ${hintId}` : hintId}
+                      onClick={() => downloadIndividualExport(format)}
+                    >
+                      <DownloadCsvIcon className="size-4" />
+                      Unduh {name}
+                    </UiButton>
+                    <p id={hintId} className="text-caption text-ink-muted">{hint}</p>
+                  </div>
+                );
+              })}
+            </div>
+            <div role="status" className="text-body-sm text-ink-muted empty:sr-only">
+              {excelBusy ? `Menyiapkan unduhan ${EXCEL_FORMATS[excelBusy].name}.` : ''}
+            </div>
+            {excelError && <CreatorBanner tone="danger" title={`${EXCEL_FORMATS[excelError.format].name} tidak dapat diunduh`}>{excelError.message}</CreatorBanner>}
             <div className="flex flex-wrap gap-3">
-              <ExportIconButton
+              <ExportButton
                 label={exportRequested ? 'CSV sudah diunduh' : 'Unduh CSV'}
                 icon={DownloadCsvIcon}
                 disabled={!csvAllowed || denied || !summary || !summary.total || loading || busy}
-                describedBy={!denied && individualExportBlockedReason ? 'alasan-ekspor-individual' : undefined}
+                describedBy={blockedExportDescription}
                 onClick={() => downloadIndividualExport('csv')}
               />
-              <UiButton
-                type="button"
-                variant="outline"
-                className={CREATOR_PRESS}
-                disabled={!csvAllowed || denied || !summary?.total || loading || busy || excelVersions.length === 0}
-                aria-describedby={!denied && individualExportBlockedReason ? 'alasan-ekspor-individual' : undefined}
-                onClick={() => downloadIndividualExport('xlsx')}
-              >
-                <DownloadCsvIcon aria-hidden="true" />
-                Unduh Excel
-              </UiButton>
-              <ExportIconButton
+              <ExportButton
                 label="Unduh kodebook"
                 icon={DownloadCodebookIcon}
                 disabled={!exportAllowed || denied || !summary || loading || busy}
@@ -1122,10 +1151,6 @@ export function ResultsPage({ id }: { id: string }) {
                 }}
               />
             </div>
-            <div role="status" className="text-body-sm text-ink-muted empty:sr-only">
-              {excelBusy ? 'Menyiapkan unduhan Excel.' : ''}
-            </div>
-            {excelError && <CreatorBanner tone="danger" title="Excel tidak dapat diunduh">{excelError}</CreatorBanner>}
           </CreatorCard>
         </div>
       </StateView>
