@@ -1,4 +1,5 @@
 /** Tipe domain Modul 14. Mengikuti PRD §6 dan §1.2. Semua data bersifat sintetis. */
+import type { IdentityFields } from '../../server/identity-schema';
 
 export type OrganizationType =
   | 'school'
@@ -61,15 +62,13 @@ export interface Survey {
 
 export type VersionStatus = 'draft' | 'published' | 'closed' | 'archived';
 
-export interface SurveyVersion {
+export interface SurveyVersion extends IdentityFields {
   id: string;
   survey_id: string;
   number: number;
   status: VersionStatus;
   notice_version: string;
   published_at: string | null;
-  identity_gender_enabled: boolean;
-  identity_age_enabled: boolean;
   closed_at: string | null;
   question_ids: string[];
 }

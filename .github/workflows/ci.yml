@@ -50,6 +50,8 @@ jobs:
       - run: pnpm lint
       - name: API and migration tests
         run: pnpm test
+      - name: Survey instrument import tests
+        run: pnpm test:survey-import
       - name: Performance budget (PERF-13)
         run: pnpm exec tsx --test server/test/perf-budget.test.ts
       - name: Production web build

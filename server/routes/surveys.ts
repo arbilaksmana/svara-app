@@ -8,6 +8,7 @@ import { INVITATION_URL_PLACEHOLDER, invitationEmail, recipientEmailOrNull } fro
 import type { AuditActor } from '../http.ts';
 import {
   accessibleSurveys,
+  ApiError,
   asBoolean,
   asString,
   audit,
@@ -31,16 +32,18 @@ import {
   sendError,
   settingsFor,
   sha256Hex,
+  stableStringify,
   surveyProfileFor,
   type SurveyRow,
   type VersionRow,
 } from '../http.ts';
 import { summaryFor, summaryForAllVersions } from '../summary.ts';
 import { allocateQuestionCodes } from '../question-codes.ts';
-import { CONTINUABLE_CLOSE_REASONS, requirePublishableNotice } from './public.ts';
+import { CONTINUABLE_CLOSE_REASONS, requirePublishableNotice, respondentQuestionSignature } from './public.ts';
 import { encryptLinkToken } from '../link-token-crypto.ts';
 import { SURVEY_FIELD_LIMIT } from '../survey-field-limits.ts';
-import { RESPONDENT_GENDER_LABELS, type IdentityFields } from '../respondent-identity.ts';
+import { identitySettingsInput, RESPONDENT_GENDER_LABELS } from '../respondent-identity.ts';
+import { identitySchemaFor, type CustomIdentityKey, type IdentityFields, type IdentityValues } from '../identity-schema.ts';
 import { sanitizeRichTextInput, sanitizeRichTextOrNull, stripRichText } from '../rich-text.ts';
 import { cleanupUnreferencedImageObjects, copySurveyImages, imageObjectKey, imagesForVersion, newImageId, publicImageShape, validateImageUpload, type SurveyImageRow } from '../survey-images.ts';
 import { objectStorage, pipeStoredObject } from '../storage.ts';
@@ -50,10 +53,14 @@ import {
   exportArtifactMaxBytes,
   assertArtifactSize,
 } from '../export-artifacts.ts';
+import {
+  createTechnostressValidator, planTechnostressExport, writeSurveyWorkbook, xlsxTextProblem,
+  type WorkbookCell, type WorkbookFormat,
+} from '../technostress-xlsx.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
-type ExportFormat = 'csv' | 'codebook';
+type ExportFormat = 'csv' | 'codebook' | WorkbookFormat;
 
 type VersionDbRow = VersionRow;
 
@@ -83,7 +90,6 @@ interface OptionDbRow {
 
 interface OptionInput {
   label: string;
-  /** Null hanya untuk data instrumen lama; input API baru tetap memakai fallback posisional. */
   value: number | null;
 }
 
@@ -111,6 +117,7 @@ interface ResponseDbRow {
   respondent_name: string | null;
   respondent_gender: string | null;
   respondent_age: number | null;
+  respondent_custom: IdentityValues | null;
   collection_mode: string;
   identity_source: string;
   submitted_at: string;
@@ -148,7 +155,7 @@ interface RunningExport {
   onAbort: Set<() => void>;
 }
 
-/** Ekspor CSV yang masih mengalir; shutdown memakai daftar ini untuk mencatat berkas terpotong. */
+/** Ekspor yang masih mengalir; shutdown memakai daftar ini untuk mencatat berkas terpotong. */
 const runningExports = new Set<RunningExport>();
 
 /**
@@ -165,8 +172,9 @@ export async function abortRunningExports(): Promise<void> {
   await Promise.allSettled(running.map((exportState) => exportState.audit()));
 }
 
-/** Respons per batch ekspor CSV. EXPORT_BATCH_SIZE hanya bisa menurunkannya (test memaksa banyak batch). */
+/** Respons per batch ekspor. EXPORT_BATCH_SIZE hanya bisa menurunkannya (test memaksa banyak batch). */
 const EXPORT_BATCH_SIZE = Math.min(500, Math.max(1, Number.parseInt(process.env.EXPORT_BATCH_SIZE ?? '', 10) || 500));
+const XLSX_BATCH_SIZE = Math.min(16, EXPORT_BATCH_SIZE);
 
 function stringOrNull(value: unknown, field: string, max = 2000): string | null {
   if (value === null || value === undefined || value === '') return null;
@@ -290,7 +298,7 @@ function parseQuestions(raw: unknown): QuestionInput[] {
       const opt = option as Record<string, unknown>;
       const optionLabel = typeof opt.label === 'string' ? opt.label.trim() : '';
       if (optionLabel.length > SURVEY_FIELD_LIMIT.optionLabel) fail(422, 'validation_error', `Label opsi pada pertanyaan ${code} maksimal 300 karakter.`);
-      let value = optionIndex + 1;
+      let value: number | null = type === 'single_choice' && opt.value === null ? null : optionIndex + 1;
       if (opt.value !== null && opt.value !== undefined && opt.value !== '') {
         const parsed = typeof opt.value === 'number' ? opt.value : typeof opt.value === 'string' ? Number(opt.value) : Number.NaN;
         if (!Number.isFinite(parsed)) fail(422, 'validation_error', `Nilai opsi pada pertanyaan ${code} harus berupa angka.`);
@@ -424,16 +432,10 @@ async function writeDraftQuestions(versionId: string, questions: QuestionInput[]
 
 const DEFAULT_IDENTITY_FIELDS: IdentityFields = { identity_gender_enabled: false, identity_age_enabled: false };
 
-function identityFieldInput(raw: unknown, field: keyof IdentityFields, fallback: boolean): boolean {
-  if (raw === undefined) return fallback;
-  if (typeof raw !== 'boolean') fail(422, 'validation_error', `${field} wajib berupa boolean.`, { field });
-  return raw;
-}
-
 async function updateDraftIdentity(versionId: string, fields: IdentityFields): Promise<void> {
   await run(
-    'UPDATE survey_versions SET identity_gender_enabled = ?, identity_age_enabled = ? WHERE id = ?',
-    fields.identity_gender_enabled, fields.identity_age_enabled, versionId,
+    "UPDATE survey_versions SET identity_gender_enabled = ?, identity_age_enabled = ?, identity_schema = ? WHERE id = ? AND status = 'draft'",
+    fields.identity_gender_enabled, fields.identity_age_enabled, fields.identity_schema ? JSON.stringify(fields.identity_schema) : null, versionId,
   );
 }
 
@@ -446,7 +448,7 @@ async function createDraft(surveyId: string, noticeVersion: string, fields: Iden
   const id = newId('v');
   const now = nowIso();
   await run(
-    'INSERT INTO survey_versions (id, survey_id, number, status, notice_version, published_at, closed_at, identity_gender_enabled, identity_age_enabled) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?)',
+    'INSERT INTO survey_versions (id, survey_id, number, status, notice_version, published_at, closed_at, identity_gender_enabled, identity_age_enabled, identity_schema) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?)',
     id,
     surveyId,
     max + 1,
@@ -454,6 +456,7 @@ async function createDraft(surveyId: string, noticeVersion: string, fields: Iden
     noticeVersion,
     fields.identity_gender_enabled,
     fields.identity_age_enabled,
+    fields.identity_schema ? JSON.stringify(fields.identity_schema) : null,
   );
   await run('UPDATE surveys SET current_version_id = ?, updated_at = ? WHERE id = ?', id, now, surveyId);
   return {
@@ -466,6 +469,7 @@ async function createDraft(surveyId: string, noticeVersion: string, fields: Iden
     closed_at: null,
     identity_gender_enabled: fields.identity_gender_enabled,
     identity_age_enabled: fields.identity_age_enabled,
+    identity_schema: fields.identity_schema ?? null,
   };
 }
 
@@ -590,7 +594,52 @@ async function surveyProfileIdFor(organizationId: string | null, requestedProfil
   return id;
 }
 
-surveysRouter.post('/surveys', async (req: AuthedRequest, res: Response) => {
+function importPlainRichText(value: unknown): unknown {
+  if (typeof value !== 'string') return value;
+  return value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replace(/\r\n?|\n/gu, '<br>');
+}
+
+function importedDraft(body: Record<string, unknown>) {
+  const { questions: raw } = body;
+  if (!Array.isArray(raw) || !raw.length) fail(422, 'validation_error', 'Tambahkan minimal satu pertanyaan sebelum membuat draf.');
+  if (raw.length > 300) fail(422, 'validation_error', 'Instrumen maksimal 300 pertanyaan.');
+  const questions = parseQuestions(raw.map((item, index) => {
+    if (!item || typeof item !== 'object' || !['short_text', 'single_choice', 'likert'].includes(item.type)) {
+      fail(422, 'validation_error', `Pilih tipe pertanyaan ${index + 1}.`);
+    }
+    const options = Array.isArray(item.options) ? item.options : [];
+    if (options.length > 50) fail(422, 'validation_error', `Pertanyaan ${index + 1} maksimal memiliki 50 opsi.`);
+    if (item.type === 'likert' && options.some((option: unknown) =>
+      !option || typeof option !== 'object' || !('value' in option) || typeof option.value !== 'number' || !Number.isFinite(option.value))) {
+      fail(422, 'validation_error', `Isi nilai angka pada setiap pilihan skala di pertanyaan ${index + 1}.`);
+    }
+    return {
+      type: item.type, label: item.label, section: item.section, required: item.required, hint: importPlainRichText(item.hint),
+      options: options.map((option: unknown) => option && typeof option === 'object' && 'label' in option
+        ? { label: option.label, value: 'value' in option ? option.value ?? null : null } : option),
+    };
+  }));
+  for (const [index, question] of questions.entries()) {
+    if (!question.label) fail(422, 'validation_error', `Isi teks pertanyaan ${index + 1}.`);
+    if (question.type === 'short_text' ? question.options.length : question.options.length < 2) {
+      fail(422, 'validation_error', `Periksa jumlah pilihan untuk pertanyaan ${index + 1}.`);
+    }
+    const labels = question.options.map((option) => option.label.toLocaleLowerCase('id'));
+    if (labels.some((label) => !label) || new Set(labels).size < labels.length) {
+      fail(422, 'validation_error', `Isi label pilihan yang berbeda di pertanyaan ${index + 1}.`);
+    }
+    const values = question.options.flatMap((option) => option.value === null ? [] : [option.value]);
+    if (new Set(values).size < values.length) fail(422, 'validation_error', `Nilai pilihan tidak boleh berulang di pertanyaan ${index + 1}.`);
+  }
+  return {
+    questions,
+    purpose: sanitizeRichTextInput(importPlainRichText(body.purpose ?? ''), 'purpose', SURVEY_FIELD_LIMIT.purpose),
+    objectLabel: asString(body.object_label ?? '', 'object_label', SURVEY_FIELD_LIMIT.objectLabel),
+    instructions: sanitizeRichTextInput(importPlainRichText(body.instructions ?? ''), 'instructions', SURVEY_FIELD_LIMIT.instructions),
+  };
+}
+
+async function respondCreateDraft(req: AuthedRequest, res: Response, fromImport: boolean) {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
     if (req.account.role !== 'creator') fail(403, 'forbidden_role', 'Hanya pembuat survei yang dapat membuat survei.');
@@ -598,6 +647,10 @@ surveysRouter.post('/surveys', async (req: AuthedRequest, res: Response) => {
       fail(429, 'rate_limited', 'Terlalu banyak survei dibuat dalam satu jam. Coba lagi nanti.');
     }
     const titleInput = surveyTitleInput(req.body?.title ?? '');
+    if (fromImport && req.body?.confirmed !== true) fail(422, 'confirmation_required', 'Tinjau instrumen dan konfirmasi bahwa Anda ingin membuat draf baru.');
+    if (fromImport && !titleInput) fail(422, 'validation_error', 'Isi judul survei sebelum membuat draf.');
+    const instrument = fromImport ? importedDraft(req.body) : null;
+    const identity = identitySettingsInput({ identity_schema: req.body?.identity_schema }, DEFAULT_IDENTITY_FIELDS);
     const title = titleInput || 'Survei baru';
     // owner_scope menentukan siapa pemilik lingkup survei, bukan sekadar label.
     const rawScope = req.body?.owner_scope;
@@ -622,25 +675,35 @@ surveysRouter.post('/surveys', async (req: AuthedRequest, res: Response) => {
     await withTx(async () => {
       await run(
         `INSERT INTO surveys (id, owner_id, profile_id, title, purpose, object_label, instructions, status, created_at, updated_at, current_version_id, organization_id, consent_required)
-         VALUES (?, ?, ?, ?, '', '', '', 'draft', ?, ?, NULL, ?, ?)`,
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, NULL, ?, ?)`,
         id,
         req.account!.id,
         profileId,
         title,
+        instrument?.purpose ?? '',
+        instrument?.objectLabel ?? '',
+        instrument?.instructions ?? '',
         now,
         now,
         organizationId,
         consentRequired,
       );
       await run('INSERT INTO survey_settings (survey_id, allow_results, allow_individual) VALUES (?, 1, 0)', id);
-      await createDraft(id, notice.notice_version);
+      const draft = await createDraft(id, notice.notice_version, identity);
+      if (instrument) await writeDraftQuestions(draft.id, instrument.questions);
     });
-    await audit(req, 'Buat survei', id, 'berhasil', { owner_scope: ownerScope, notice_source: notice.source });
+    await audit(req, 'Buat survei', id, 'berhasil', { owner_scope: ownerScope, notice_source: notice.source, ...(fromImport ? { source: 'instrument_import' } : {}) });
     res.status(201).json({ data: await detailFor(id) });
   } catch (error) {
-    sendError(res, error);
+    if (fromImport && !(error instanceof ApiError)) {
+      console.error('[api] unable to create draft from instrument');
+      res.status(500).json({ code: 'internal_error', error: 'Draf tidak dapat dibuat. Muat ulang daftar survei sebelum mencoba lagi.' });
+    } else sendError(res, error);
   }
-});
+}
+
+surveysRouter.post('/surveys', (req: AuthedRequest, res) => respondCreateDraft(req, res, false));
+surveysRouter.post('/surveys/import-draft', (req: AuthedRequest, res) => respondCreateDraft(req, res, true));
 
 surveysRouter.get('/surveys/:id', async (req: AuthedRequest, res: Response) => {
   try {
@@ -699,20 +762,16 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
       const change = { changed, affectedResponses };
       const source = draft ?? published;
       const currentFields = source ?? DEFAULT_IDENTITY_FIELDS;
-      const fields: IdentityFields = {
-        identity_gender_enabled: identityFieldInput(req.body?.identity_gender_enabled, 'identity_gender_enabled', currentFields.identity_gender_enabled),
-        identity_age_enabled: identityFieldInput(req.body?.identity_age_enabled, 'identity_age_enabled', currentFields.identity_age_enabled),
-      };
+      const fields = identitySettingsInput(req.body ?? {}, currentFields);
       if (preview) return change;
-      const identityChanged = fields.identity_gender_enabled !== currentFields.identity_gender_enabled
-        || fields.identity_age_enabled !== currentFields.identity_age_enabled;
+      const identityChanged = stableStringify(identitySchemaFor(fields)) !== stableStringify(identitySchemaFor(currentFields));
       const questionsChanged = JSON.stringify(questions) !== JSON.stringify(draftQuestions ?? baseline);
       let target = source;
       if (draft) {
         if (identityChanged) await updateDraftIdentity(draft.id, fields);
         if (questionsChanged) await writeDraftQuestions(draft.id, questions);
       } else if (questionsChanged || identityChanged) {
-        target = await createDraft(survey.id, notice.notice_version, fields);
+        target = await createDraft(survey.id, notice.notice_version, identityChanged ? fields : currentFields);
         await writeDraftQuestions(target.id, questions);
         if (source) await copySurveyImages(source.id, target.id, survey.id);
       }
@@ -1477,10 +1536,32 @@ surveysRouter.get('/surveys/:id/summary', async (req: AuthedRequest, res: Respon
   }
 });
 
-const RESPONSE_IDENTITY_SQL = 'p.email AS respondent_email, p.name AS respondent_name, p.gender AS respondent_gender, p.age AS respondent_age';
+const RESPONSE_IDENTITY_SQL = 'p.email AS respondent_email, p.name AS respondent_name, p.gender AS respondent_gender, p.age AS respondent_age, p.custom_identity AS respondent_custom';
+
+function responseWithIdentity(response: ResponseDbRow, version: VersionRow) {
+  const { respondent_custom, ...row } = response;
+  const schema = identitySchemaFor(version);
+  const custom = Object.fromEntries(schema.custom.filter(({ key, mode }) => mode !== 'hidden' && respondent_custom?.[key] !== undefined)
+    .map(({ key }) => [key, respondent_custom?.[key]]));
+  return {
+    ...row,
+    ...(version.identity_schema ? {
+      respondent_name: schema.builtins.name === 'hidden' ? null : row.respondent_name,
+      respondent_email: schema.builtins.email === 'hidden' ? null : row.respondent_email,
+      respondent_gender: schema.builtins.gender === 'hidden' ? null : row.respondent_gender,
+      respondent_age: schema.builtins.age === 'hidden' ? null : row.respondent_age,
+    } : {}),
+    ...(Object.keys(custom).length ? { respondent_custom: custom } : {}),
+  };
+}
 
 /** Satu batch respons ekspor; keyset `(submitted_at, id)` mengikuti urutan `ORDER BY submitted_at, id`. */
-async function responseBatch(surveyId: string, versionIds: string[], after: ResponseDbRow | undefined): Promise<ResponseDbRow[]> {
+async function responseBatch(
+  surveyId: string,
+  versionIds: string[],
+  after: ResponseDbRow | undefined,
+  batchSize = EXPORT_BATCH_SIZE,
+): Promise<ResponseDbRow[]> {
   const marks = versionIds.map(() => '?').join(',');
   if (!after) {
     return all<ResponseDbRow>(
@@ -1489,7 +1570,7 @@ async function responseBatch(surveyId: string, versionIds: string[], after: Resp
         WHERE r.survey_id = ? AND r.version_id IN (${marks}) ORDER BY r.submitted_at, r.id LIMIT ?`,
       surveyId,
       ...versionIds,
-      EXPORT_BATCH_SIZE,
+      batchSize,
     );
   }
   return all<ResponseDbRow>(
@@ -1501,7 +1582,7 @@ async function responseBatch(surveyId: string, versionIds: string[], after: Resp
     ...versionIds,
     after.submitted_at,
     after.id,
-    EXPORT_BATCH_SIZE,
+    batchSize,
   );
 }
 
@@ -1512,14 +1593,14 @@ const EXPORT_CONTEXT_MAX = 200;
  * atau header `X-Export-Recipient`/`X-Export-Purpose` (yang dipakai `downloadExport`); header menang.
  * Kosong/spasi → 422 `export_context_required`; lebih dari 200 karakter → 422 `validation_error`.
  */
-function exportContext(req: AuthedRequest, field: 'recipient' | 'purpose'): string {
+function exportContext(req: AuthedRequest, field: 'recipient' | 'purpose', label = 'CSV'): string {
   const header = req.get(`X-Export-${field === 'recipient' ? 'Recipient' : 'Purpose'}`) ?? req.query[field];
   const value = typeof header === 'string' ? header.trim() : '';
   if (!value) {
     fail(
       422,
       'export_context_required',
-      'Ekspor CSV individual wajib menyebut recipient (penerima data) dan purpose (tujuan pemakaian).',
+      `Ekspor ${label} individual wajib menyebut recipient (penerima data) dan purpose (tujuan pemakaian).`,
     );
   }
   if (value.length > EXPORT_CONTEXT_MAX) {
@@ -1528,23 +1609,23 @@ function exportContext(req: AuthedRequest, field: 'recipient' | 'purpose'): stri
   return value;
 }
 
-/** Tulis potongan CSV dan tunggu `drain` bila buffer penuh; false bila koneksi klien sudah tertutup.
+/** Tulis potongan ekspor dan tunggu `drain` bila buffer penuh; false bila koneksi klien sudah tertutup.
  *  `exportState` dipakai shutdown: penantian drain habis lebih awal supaya baris audit 'gagal' sempat ditulis. */
-async function writeCsv(res: Response, chunk: string, exportState?: RunningExport): Promise<boolean> {
-  if (!res.write(chunk) && !res.destroyed && !exportState?.aborted) {
+async function writeExportChunk(res: Response, chunk: string | Uint8Array, exportState: RunningExport): Promise<boolean> {
+  if (!res.write(chunk) && !res.destroyed && !exportState.aborted) {
     const { promise, resolve } = Promise.withResolvers<void>();
     const done = () => {
       res.off('drain', done);
       res.off('close', done);
-      exportState?.onAbort.delete(done);
+      exportState.onAbort.delete(done);
       resolve();
     };
     res.on('drain', done);
     res.on('close', done);
-    exportState?.onAbort.add(done);
+    exportState.onAbort.add(done);
     await promise;
   }
-  return !res.destroyed && !exportState?.aborted;
+  return !res.destroyed && !exportState.aborted;
 }
 
 function byResponse(rows: AnswerDbRow[]): Map<string, AnswerDbRow[]> {
@@ -1626,30 +1707,74 @@ function exportColumnChanged(column: ExportColumn): boolean {
 }
 
 const IDENTITY_COLUMNS = [
-  { key: 'respondent_email', label: 'Email', type: 'email', required: true, flag: null },
-  { key: 'respondent_name', label: 'Nama', type: 'text', required: true, flag: null },
-  { key: 'respondent_gender', label: 'Jenis kelamin', type: 'single_choice', required: false, flag: 'identity_gender_enabled' },
-  { key: 'respondent_age', label: 'Usia', type: 'integer', required: false, flag: 'identity_age_enabled' },
+  { key: 'respondent_email', builtin: 'email', label: 'Email', type: 'email' },
+  { key: 'respondent_name', builtin: 'name', label: 'Nama', type: 'text' },
+  { key: 'respondent_gender', builtin: 'gender', label: 'Jenis kelamin', type: 'single_choice' },
+  { key: 'respondent_age', builtin: 'age', label: 'Usia', type: 'integer' },
 ] as const;
-type IdentityColumn = (typeof IDENTITY_COLUMNS)[number];
+interface IdentityColumnDefinition {
+  label: string;
+  type: string;
+  required: boolean;
+  values: string[][];
+}
+interface IdentityColumn {
+  key: (typeof IDENTITY_COLUMNS)[number]['key'] | `respondent_custom.${CustomIdentityKey}`;
+  customKey?: CustomIdentityKey;
+  definitions: Map<string, IdentityColumnDefinition>;
+}
 
 function exportIdentityColumns(versions: VersionRow[]): IdentityColumn[] {
-  return IDENTITY_COLUMNS.filter(({ flag }) => flag === null || versions.some((version) => version[flag]));
+  const columns = new Map<IdentityColumn['key'], IdentityColumn>();
+  for (const { key } of IDENTITY_COLUMNS) columns.set(key, { key, definitions: new Map() });
+  for (const version of versions) {
+    const { builtins, custom } = identitySchemaFor(version);
+    for (const { key, builtin, label, type } of IDENTITY_COLUMNS) {
+      const mode = builtins[builtin];
+      if (mode === 'hidden') continue;
+      columns.get(key)!.definitions.set(version.id, {
+        label, type, required: mode === 'required',
+        values: builtin === 'gender' ? Object.entries(RESPONDENT_GENDER_LABELS) : [['', '']],
+      });
+    }
+    for (const field of custom) {
+      if (field.mode === 'hidden') continue;
+      const key = `respondent_custom.${field.key}` as const;
+      const column = columns.get(key) ?? { key, customKey: field.key, definitions: new Map<string, IdentityColumnDefinition>() };
+      column.definitions.set(version.id, {
+        label: field.label, type: field.type, required: field.mode === 'required',
+        values: field.type === 'single_choice' ? field.options.map((value) => [value, value]) : [['', '']],
+      });
+      columns.set(key, column);
+    }
+  }
+  return [...columns.values()].filter(({ definitions }) => definitions.size > 0);
 }
 
 function identityCodebookRows(versions: VersionRow[], combined: boolean): unknown[][] {
-  return exportIdentityColumns(versions).flatMap(({ key, label, type, required, flag }) => {
-    const present = versions.filter((version) => flag === null || version[flag]);
-    const values = key === 'respondent_gender' ? Object.entries(RESPONDENT_GENDER_LABELS) : [['', '']];
-    const emptyMeaning = required ? 'Tidak tercatat pada respons lama' : 'Tidak diisi atau tidak diminta pada versi ini';
-    return values.map(([value, valueLabel]) => {
-      const row = [key, label, type, required ? 1 : 0, 'Identitas responden', '', '', '', value, valueLabel, emptyMeaning];
-      return combined ? [...row, present.map((version) => version.number).join('|'), false] : [versions[0]!.number, ...row];
+  return exportIdentityColumns(versions).flatMap(({ key, definitions }) => {
+    const groups = new Map<string, { definition: IdentityColumnDefinition; numbers: number[] }>();
+    for (const version of versions) {
+      const definition = definitions.get(version.id);
+      if (!definition) continue;
+      const signature = JSON.stringify(definition);
+      const group = groups.get(signature) ?? { definition, numbers: [] };
+      group.numbers.push(version.number);
+      groups.set(signature, group);
+    }
+    return [...groups.values()].flatMap(({ definition: { label, type, required, values }, numbers }) => {
+      const emptyMeaning = required
+        ? definitions.size < versions.length ? 'Tidak tercatat atau tidak diminta pada versi ini' : 'Tidak tercatat pada respons lama'
+        : 'Tidak diisi atau tidak diminta pada versi ini';
+      return values.map(([value, valueLabel]) => {
+        const row = [key, label, type, required ? 1 : 0, 'Identitas responden', '', '', '', value, valueLabel, emptyMeaning];
+        return combined ? [...row, numbers.join('|'), groups.size > 1] : [numbers[0], ...row];
+      });
     });
   });
 }
 
-function csvExportHeader(allVersions: boolean, exportColumns: ExportColumn[], identityColumns: IdentityColumn[]): unknown[] {
+function responseMetadataHeader(allVersions: boolean, identityColumns: IdentityColumn[]): string[] {
   return [
     'response_id',
     'respondent_id',
@@ -1662,25 +1787,51 @@ function csvExportHeader(allVersions: boolean, exportColumns: ExportColumn[], id
     'submitted_at',
     'organisasi',
     'cara_masuk',
-    ...exportColumns.map((question) => question.code),
   ];
 }
 
-function csvResponseValues(
+function responseExportHeader(allVersions: boolean, exportColumns: ExportColumn[], identityColumns: IdentityColumn[]): string[] {
+  return [...responseMetadataHeader(allVersions, identityColumns), ...exportColumns.map(({ code }) => code)];
+}
+
+function generalAnswerCell(type: 'likert' | 'single_choice', options: OptionDbRow[], answer: AnswerDbRow): WorkbookCell {
+  if (type === 'likert' && Number.isFinite(answer.value)) return answer.value;
+  const position = options.findIndex((option) => option.id === answer.option_id);
+  const referenced = options[position];
+  if (type === 'likert' && referenced) {
+    const value = referenced.value ?? position + 1; // Same legacy NULL-option position as the CSV codebook.
+    if (Number.isFinite(value)) return value;
+  }
+  if (type === 'single_choice') {
+    // Old value-only answers can be resolved by a unique stored value, not by a guessed position.
+    const valueMatches = answer.option_id === null && Number.isFinite(answer.value)
+      ? options.filter((option) => option.value === answer.value) : [];
+    const option = referenced ?? (valueMatches.length === 1 ? valueMatches[0] : undefined);
+    if (option?.label.trim() && !xlsxTextProblem(option.label)) return option.label;
+  }
+  if (answer.option_id === null && answer.value === null && !answer.text) return null;
+  const reference = answer.option_id && !xlsxTextProblem(answer.option_id) ? `; referensi: ${answer.option_id}` : '';
+  const value = answer.value === null ? '' : `; nilai tersimpan: ${answer.value}`;
+  return `[Opsi tidak terbaca${value}${reference}]`;
+}
+
+function responseIdentityValue(response: ResponseDbRow, { key, customKey, definitions }: IdentityColumn): WorkbookCell {
+  if (!definitions.has(response.version_id)) return '';
+  if (customKey) return response.respondent_custom?.[customKey] ?? '';
+  return response[key as (typeof IDENTITY_COLUMNS)[number]['key']] ?? '';
+}
+
+function responseMetadataValues(
   response: ResponseDbRow,
-  answers: AnswerDbRow[],
   versionNumbers: Map<string, number>,
   fallbackVersionNumber: number,
   organisasi: string,
-  exportColumns: ExportColumn[],
-  includeText: boolean,
   identityColumns: IdentityColumn[],
-): unknown[] {
-  const byCode = new Map(answers.map((answer) => [answer.question_code, answer]));
+): WorkbookCell[] {
   return [
     response.id,
     response.respondent_id,
-    ...identityColumns.map(({ key }) => response[key] ?? ''),
+    ...identityColumns.map((column) => responseIdentityValue(response, column)),
     response.survey_id,
     versionNumbers.get(response.version_id) ?? fallbackVersionNumber,
     response.assignment_id ?? '',
@@ -1689,6 +1840,22 @@ function csvResponseValues(
     response.submitted_at,
     organisasi,
     response.assignment_id === null ? 'tautan_umum' : 'undangan',
+  ];
+}
+
+function exportResponseValues(
+  response: ResponseDbRow,
+  answers: AnswerDbRow[],
+  versionNumbers: Map<string, number>,
+  fallbackVersionNumber: number,
+  organisasi: string,
+  exportColumns: ExportColumn[],
+  includeText: boolean,
+  identityColumns: IdentityColumn[],
+): WorkbookCell[] {
+  const byCode = new Map(answers.map((answer) => [answer.question_code, answer]));
+  return [
+    ...responseMetadataValues(response, versionNumbers, fallbackVersionNumber, organisasi, identityColumns),
     ...exportColumns.map((column) => {
       const versionQuestion = column.questionsByVersion.get(response.version_id);
       if (!versionQuestion) return '';
@@ -1715,13 +1882,13 @@ async function buildCsvArtifactContent(input: {
 }): Promise<Buffer> {
   const maxBytes = exportArtifactMaxBytes();
   const identityColumns = exportIdentityColumns(input.exportVersions);
-  const parts = [`${CSV_BOM}${csvLine(csvExportHeader(input.allVersions, input.exportColumns, identityColumns))}${CSV_EOL}`];
+  const parts = [`${CSV_BOM}${csvLine(responseExportHeader(input.allVersions, input.exportColumns, identityColumns))}${CSV_EOL}`];
   let bytes = Buffer.byteLength(parts[0], 'utf8');
   for (let after: ResponseDbRow | undefined; ; ) {
     const batch = await responseBatch(input.surveyId, input.exportVersions.map((row) => row.id), after);
     const answersByResponse = await answersForResponses(batch.map((response) => response.id));
     for (const response of batch) {
-      const line = `${csvLine(csvResponseValues(
+      const line = `${csvLine(exportResponseValues(
         response,
         answersByResponse.get(response.id) ?? [],
         input.versionNumbers,
@@ -1765,6 +1932,278 @@ export async function buildIndividualSurveyCsvContent(survey: SurveyRow): Promis
   return { filename: `hasil-${survey.id}-semua-versi.csv`, content };
 }
 
+interface WorkbookPlan {
+  headers: string[];
+  rowValues(response: ResponseDbRow, answers: AnswerDbRow[]): WorkbookCell[];
+  inspect(response: ResponseDbRow, answers: AnswerDbRow[]): void;
+  validate(): void;
+  general?: {
+    auditColumns: string[];
+    guideMappings: WorkbookCell[][];
+    metadataHeaders: string[];
+    metadataValues(response: ResponseDbRow): WorkbookCell[];
+  };
+}
+
+const GENERAL_QUESTION_TAGS = { likert: 'Likert', short_text: 'Essay', single_choice: 'Pilihan' } as const;
+
+async function planGeneralWorkbook(
+  survey: SurveyRow, versions: VersionRow[], combined: boolean, includeText: boolean,
+): Promise<WorkbookPlan> {
+  const exportColumns = await exportColumnsForVersions(versions, includeText);
+  const identityColumns = exportIdentityColumns(versions);
+  const nameColumn = identityColumns.find(({ key }) => key === 'respondent_name');
+  const additionalIdentity = identityColumns.filter(({ key }) => key !== 'respondent_name');
+  const metadataHeaders = ['baris_Data_Survei', ...responseMetadataHeader(combined, additionalIdentity)];
+  const versionNumbers = new Map(versions.map(({ id, number }) => [id, number]));
+  const fallbackVersionNumber = versions.at(-1)!.number;
+  const guideMappings: WorkbookCell[][] = [];
+  const questionHeaders = exportColumns.map((column) => {
+    // Definitions follow the same newest-first order as the combined export columns.
+    const definitions = [...column.questionsByVersion.entries()];
+    const variedType = definitions.some(([, question]) => question.type !== column.type);
+    const varies = variedType || definitions.some(([, question]) => question.label !== column.label);
+    const latestVersionId = definitions[0]![0];
+    if (varies) {
+      for (const [versionId, question] of definitions.reverse()) {
+        guideMappings.push([column.code, `v${versionNumbers.get(versionId)} | ${GENERAL_QUESTION_TAGS[question.type]}`, question.label]);
+      }
+    }
+    const versionTag = varies ? ` (v${versionNumbers.get(latestVersionId)}; lihat panduan)` : '';
+    const typeTag = variedType ? 'Antarversi' : GENERAL_QUESTION_TAGS[column.type];
+    return `[Q][${typeTag}] ${column.code} - ${column.label}${versionTag}`;
+  });
+  const headers = ['name', ...questionHeaders, 'kalkulasi', 'kategori'];
+  const metadataValues = (response: ResponseDbRow) => responseMetadataValues(
+    response, versionNumbers, fallbackVersionNumber, survey.organization_id ?? 'publik', additionalIdentity,
+  );
+  const rowValues = (response: ResponseDbRow, answers: AnswerDbRow[]): WorkbookCell[] => {
+    const byCode = new Map(answers.map((answer) => [answer.question_code, answer]));
+    return [
+      nameColumn ? responseIdentityValue(response, nameColumn) : null,
+      ...exportColumns.map((column) => {
+        const question = column.questionsByVersion.get(response.version_id);
+        const answer = byCode.get(column.code);
+        if (!question || !answer || answer.skipped === 1) return null;
+        if (question.type === 'short_text') return answer.text;
+        return generalAnswerCell(question.type, column.optionsByQuestion.get(question.id) ?? [], answer);
+      }),
+      null, null,
+    ];
+  };
+  const hasInvalidText = (cells: WorkbookCell[]) => cells.some((cell) => typeof cell === 'string' && xlsxTextProblem(cell));
+  let invalidRows = 0;
+  return {
+    headers,
+    rowValues,
+    general: {
+      auditColumns: responseExportHeader(combined, exportColumns, identityColumns),
+      guideMappings,
+      metadataHeaders,
+      metadataValues,
+    },
+    inspect(response, answers) {
+      if (hasInvalidText(rowValues(response, answers)) || hasInvalidText(metadataValues(response))) invalidRows += 1;
+    },
+    validate() {
+      if (invalidRows > 0 || hasInvalidText(headers) || hasInvalidText(metadataHeaders) || guideMappings.some(hasInvalidText)) {
+        fail(409, 'xlsx_incompatible_responses', 'Ada teks yang tidak dapat ditulis di Excel. Unduh CSV agar data tetap utuh.', { rows: invalidRows });
+      }
+    },
+  };
+}
+
+async function planTechnostressWorkbook(
+  req: AuthedRequest,
+  versions: VersionRow[],
+  combined: boolean,
+  includeText: boolean,
+  object: string,
+  metadata: Record<string, unknown>,
+): Promise<WorkbookPlan> {
+  if (versions.some((version) => identitySchemaFor(version).builtins.name === 'hidden')) {
+    await audit(req, 'Ekspor XLSX', object, 'gagal', { ...metadata, reason: 'xlsx_incompatible_identity' });
+    fail(409, 'xlsx_incompatible_identity', 'Excel Technostress memerlukan kolom Nama. Pilih versi yang meminta nama atau unduh Excel umum atau CSV.');
+  }
+  const instrument = [];
+  for (const version of versions) {
+    const questions = await questionRows(version.id);
+    if (!includeText && questions.some((question) => question.type === 'short_text')) {
+      await audit(req, 'Ekspor XLSX', object, 'ditolak', { ...metadata, reason: 'forbidden_export_free_text' });
+      fail(403, 'forbidden_export_free_text', 'Excel Technostress memerlukan izin membaca jawaban esai. Minta izin tersebut atau unduh Excel umum atau CSV tanpa jawaban esai.');
+    }
+    const images = versions.length > 1 ? await imagesForVersion(version.id) : [];
+    const items = [];
+    for (const question of questions) {
+      const options = question.type === 'likert' ? await optionRows(question.id) : [];
+      const signature = respondentQuestionSignature(
+        question,
+        [...options].sort((a, b) => (a.value ?? 0) - (b.value ?? 0)),
+        images,
+      );
+      items.push({ ...question, options, signature });
+    }
+    instrument.push({ number: version.number, questions: items });
+  }
+  const plan = planTechnostressExport(instrument);
+  if (plan.issues.length) {
+    const reasons = new Set(plan.issues.map((issue) => issue.type));
+    const problem = reasons.has('unsupported_likert_scale')
+      ? 'Ada pertanyaan Likert yang tidak memakai skala 1 sampai 5.'
+      : reasons.has('ambiguous_header') || reasons.has('duplicate_question_code')
+        ? 'Ada judul kolom atau kode pertanyaan yang sama sehingga jawaban tidak bisa dibedakan.'
+        : reasons.has('invalid_header')
+          ? 'Ada label pertanyaan yang tidak bisa ditulis di Excel.'
+          : reasons.has('unsupported_question_type')
+            ? 'Ada jenis pertanyaan yang tidak didukung Excel Technostress.'
+            : 'Pertanyaan atau skala jawaban berbeda antarversi.';
+    const next = combined && versions.length > 1
+      ? 'Pilih satu versi yang kompatibel untuk Excel Technostress, atau unduh Excel umum atau CSV untuk semua versi.'
+      : 'Unduh Excel umum atau CSV untuk mendapatkan respons tanpa mengubah skala atau judul kolom.';
+    await audit(req, 'Ekspor XLSX', object, 'gagal', { ...metadata, reason: 'xlsx_incompatible_instrument' });
+    fail(409, 'xlsx_incompatible_instrument', `${problem} ${next}`, { issues: plan.issues });
+  }
+  const validator = createTechnostressValidator(plan);
+  return {
+    headers: plan.headers,
+    inspect: validator.inspect,
+    rowValues: validator.rowValues,
+    validate() {
+      const issues = validator.issues();
+      if (issues.length === 0) return;
+      const problems = [];
+      if (issues.some(({ type }) => type === 'unnamed_response')) problems.push('ada respons tanpa nama');
+      if (issues.some(({ type }) => type === 'invalid_likert_value')) problems.push('ada nilai Likert di luar skala 1 sampai 5');
+      if (issues.some(({ type }) => type === 'unsupported_character' || type === 'text_too_long')) problems.push('ada teks yang tidak bisa ditulis di Excel');
+      fail(409, 'xlsx_incompatible_responses', `Data tidak cocok dengan format Excel Technostress: ${problems.join('; ')}. Unduh Excel umum atau CSV.`, { issues });
+    },
+  };
+}
+
+async function exportSurveyWorkbook(
+  req: AuthedRequest,
+  res: Response,
+  survey: SurveyRow,
+  versions: VersionRow[],
+  combined: boolean,
+  includeText: boolean,
+  format: WorkbookFormat,
+  context: { recipient: string; purpose: string },
+): Promise<void> {
+  const scope = combined ? 'semua versi' : `v${versions[0]!.number}`;
+  const object = `${survey.id} · ${scope}`;
+  const suffix = format === 'xlsx_general' ? '-umum' : '';
+  const filename = `hasil-${survey.id}-${scope.replace(' ', '-')}${suffix}.xlsx`;
+  const metadata = { format, individual: true, includeText, filename, ...context };
+  const plan = format === 'xlsx'
+    ? await planTechnostressWorkbook(req, versions, combined, includeText, object, metadata)
+    : await planGeneralWorkbook(survey, versions, combined, includeText);
+
+  // Do not read response data until the start audit is durable.
+  await audit(req, 'Mulai ekspor XLSX', object, 'dimulai', {
+    ...metadata, columns: plan.general?.auditColumns ?? plan.headers, request_accept: requestAccept(req),
+  });
+  const actor: AuditActor = { account: req.account };
+  const state: RunningExport = {
+    audit: () => audit(actor, 'Ekspor XLSX', object, 'gagal', { ...metadata, rows: state.rows, reason: 'shutdown' }),
+    rows: 0,
+    aborted: false,
+    onAbort: new Set(),
+  };
+  const versionIds = versions.map(({ id }) => id);
+  const ensureOpen = () => {
+    if (state.aborted || res.destroyed) throw new ExportAborted();
+  };
+  async function* responseBatches() {
+    for (let after: ResponseDbRow | undefined; ; ) {
+      ensureOpen();
+      const batch = await responseBatch(survey.id, versionIds, after, XLSX_BATCH_SIZE);
+      ensureOpen();
+      yield batch;
+      if (batch.length < XLSX_BATCH_SIZE) return;
+      after = batch.at(-1);
+    }
+  }
+  async function* responseRows() {
+    for await (const batch of responseBatches()) {
+      const answers = await answersForResponses(batch.map(({ id }) => id));
+      ensureOpen();
+      for (const response of batch) {
+        ensureOpen();
+        yield { response, answers: answers.get(response.id) ?? [] };
+      }
+    }
+  }
+  async function* workbookRows() {
+    for await (const { response, answers } of responseRows()) {
+      yield plan.rowValues(response, answers);
+      state.rows += 1;
+    }
+  }
+  async function* workbookMetadataRows(general: NonNullable<WorkbookPlan['general']>) {
+    let dataRow = 2;
+    for await (const batch of responseBatches()) {
+      for (const response of batch) {
+        ensureOpen();
+        yield [dataRow++, ...general.metadataValues(response)];
+      }
+    }
+  }
+  async function prepareWorkbook() {
+    // Preflight and both streamed response sheets must share a snapshot and keyset order.
+    await run('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
+    // Preflight in batches so legacy data errors remain JSON, not partially downloaded workbooks.
+    if (plan.headers.length > 16_384 || (plan.general?.metadataHeaders.length ?? 0) > 16_384) {
+      fail(409, 'xlsx_column_limit', 'Jumlah kolom melebihi batas Excel. Pilih satu versi atau unduh CSV.');
+    }
+    let rowCount = 0;
+    for await (const { response, answers } of responseRows()) {
+      if (++rowCount >= 1_048_576) {
+        fail(409, 'xlsx_row_limit', 'Jumlah respons melebihi batas baris Excel. Pilih satu versi atau unduh CSV.');
+      }
+      plan.inspect(response, answers);
+    }
+    plan.validate();
+    return writeSurveyWorkbook({
+      headers: plan.headers,
+      rowCount,
+      rows: workbookRows(),
+      general: plan.general && {
+        guideMappings: plan.general.guideMappings,
+        metadataHeaders: plan.general.metadataHeaders,
+        metadataRows: workbookMetadataRows(plan.general),
+      },
+      write: async (chunk) => {
+        ensureOpen();
+        if (!res.headersSent) {
+          res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+          res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+          res.setHeader('Cache-Control', 'no-store');
+        }
+        if (!(await writeExportChunk(res, chunk, state))) throw new ExportAborted();
+      },
+    });
+  }
+  runningExports.add(state);
+  try {
+    const finalize = await withTx(prepareWorkbook);
+    ensureOpen();
+    await audit(req, 'Ekspor XLSX', object, 'berhasil', { ...metadata, rows: state.rows });
+    ensureOpen();
+    await finalize();
+    res.end();
+  } catch (error) {
+    if (res.headersSent || state.aborted) res.destroy();
+    if (!state.aborted) {
+      const reason = error instanceof ExportAborted ? 'client_closed' : error instanceof ApiError ? error.code : 'stream_error';
+      await audit(req, 'Ekspor XLSX', object, 'gagal', { ...metadata, rows: state.rows, reason });
+    }
+    if (!(error instanceof ExportAborted)) throw error;
+  } finally {
+    runningExports.delete(state);
+  }
+}
+
 surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
@@ -1772,7 +2211,10 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
       fail(429, 'rate_limited', 'Terlalu banyak ekspor survei dalam satu jam. Coba lagi nanti.');
     }
     const survey = await requireSurvey(req.params.id);
-    const format: ExportFormat = req.query.format === 'codebook' ? 'codebook' : 'csv';
+    const requestedFormat = req.query.format;
+    const format: ExportFormat = requestedFormat === 'codebook' || requestedFormat === 'xlsx' || requestedFormat === 'xlsx_general'
+      ? requestedFormat : 'csv';
+    const workbook = format === 'xlsx' || format === 'xlsx_general';
     if (!(await canExport(req.account, survey))) {
       await audit(req, 'Ekspor hasil', survey.id, 'ditolak', {
         format,
@@ -1781,7 +2223,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
       });
       fail(403, 'forbidden_export', 'Akun ini tidak memiliki izin ekspor pada survei ini.');
     }
-    if (format === 'csv' && !(await canExportIndividual(req.account, survey))) {
+    if (format !== 'codebook' && !(await canExportIndividual(req.account, survey))) {
       await audit(req, 'Ekspor hasil', survey.id, 'ditolak', {
         format,
         reason: 'forbidden_export_individual',
@@ -1790,17 +2232,23 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
       fail(
         403,
         'forbidden_export_individual',
-        'Ekspor CSV memuat data per responden; izin membaca jawaban individual atau pengaturan survei menolaknya. Gunakan format=codebook untuk agregat.',
+        `Ekspor ${workbook ? 'Excel' : 'CSV'} memuat data per responden; izin membaca jawaban individual atau pengaturan survei menolaknya. Gunakan format=codebook untuk agregat.`,
       );
     }
     // KP-03/BF-07: diverifikasi sebelum header CSV atau baris audit ekspor apa pun, jadi penolakan tetap JSON.
-    const context =
-      format === 'csv' ? { recipient: exportContext(req, 'recipient'), purpose: exportContext(req, 'purpose') } : undefined;
+    const label = workbook ? 'Excel' : 'CSV';
+    const context = format === 'codebook' ? undefined
+      : { recipient: exportContext(req, 'recipient', label), purpose: exportContext(req, 'purpose', label) };
     const requested = typeof req.query.version === 'string' ? req.query.version : '';
     const allVersions = !requested || requested === 'all' ? await everPublishedVersions(survey.id) : null;
     if (allVersions && allVersions.length === 0) fail(409, 'no_published_version', 'Belum ada versi terbit untuk survei ini.');
     const version = allVersions ? allVersions[allVersions.length - 1]! : await resultVersion(survey.id, requested);
     const exportVersions = allVersions ?? [version];
+    if (workbook && context) {
+      if (format === 'xlsx' && !version.published_at) fail(404, 'version_not_found', 'Versi hasil tidak ditemukan untuk survei ini.');
+      await exportSurveyWorkbook(req, res, survey, exportVersions, Boolean(allVersions), await canReadFreeText(req.account, survey), format, context);
+      return;
+    }
     const versionNumbers = new Map(exportVersions.map((row) => [row.id, row.number]));
     const questions = await questionRows(version.id);
     const includeText = await canReadFreeText(req.account, survey);
@@ -1910,7 +2358,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
     // `organisasi` = id organisasi pemilik survei atau literal `publik`, `cara_masuk` = asal kiriman.
     const organisasi = survey.organization_id ?? 'publik';
     const identityColumns = exportIdentityColumns(exportVersions);
-    const header = csvExportHeader(Boolean(allVersions), exportColumns, identityColumns);
+    const header = responseExportHeader(Boolean(allVersions), exportColumns, identityColumns);
     const object = allVersions ? `${survey.id} · semua versi` : `${survey.id} · v${version.number}`;
     const filename = allVersions ? `hasil-${survey.id}-semua-versi.csv` : `hasil-${survey.id}-v${version.number}.csv`;
     // KP-03/BF-07: `context` wajib ada pada jalur CSV; konteks ditulis di setiap baris audit ekspor.
@@ -1961,7 +2409,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
         streamAudit.rows = rows;
         for (const response of batch) {
           const answers = answersByResponse.get(response.id) ?? [];
-          const line = `${csvLine(csvResponseValues(response, answers, versionNumbers, version.number, organisasi, exportColumns, includeText, identityColumns))}${CSV_EOL}`;
+          const line = `${csvLine(exportResponseValues(response, answers, versionNumbers, version.number, organisasi, exportColumns, includeText, identityColumns))}${CSV_EOL}`;
           text += line;
           if (artifactParts) {
             const lineBytes = Buffer.byteLength(line, 'utf8');
@@ -1979,7 +2427,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
           res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
         }
         // Shutdown membatalkan penantian drain agar baris 'gagal' bisa ditulis sebelum pool ditutup.
-        const open = text === '' || (await writeCsv(res, text, streamAudit));
+        const open = text === '' || (await writeExportChunk(res, text, streamAudit));
         if (streamAudit.aborted) throw new ExportAborted();
         rows += batch.length;
         if (!open || batch.length < EXPORT_BATCH_SIZE) break;
@@ -2036,8 +2484,8 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
     }
     res.end();
   } catch (error) {
-    if (res.headersSent) {
-      console.error('[api] ekspor CSV terhenti di tengah aliran', error);
+    if (res.headersSent || res.destroyed) {
+      console.error('[api] ekspor terhenti di tengah aliran', error);
       res.destroy();
       return;
     }
@@ -2093,13 +2541,13 @@ surveysRouter.get('/surveys/:id/responses', async (req: AuthedRequest, res: Resp
         limit,
         offset,
       );
-      const numbers = new Map(versions.map((version) => [version.id, version.number]));
+      const byVersion = new Map(versions.map((version) => [version.id, version]));
       const answersByResponse = await answersForResponses(rows.map((response) => response.id));
       await audit(req, 'Baca jawaban individual', `${survey.id} · semua versi`, 'berhasil', { count: rows.length, includeText });
       res.json({
         data: rows.map((response) => ({
-          ...response,
-          version_number: numbers.get(response.version_id),
+          ...responseWithIdentity(response, byVersion.get(response.version_id)!),
+          version_number: byVersion.get(response.version_id)?.number,
           answers: (answersByResponse.get(response.id) ?? []).map((answer) => ({
             question_code: answer.question_code,
             option_id: answer.option_id,
@@ -2131,7 +2579,7 @@ surveysRouter.get('/surveys/:id/responses', async (req: AuthedRequest, res: Resp
     await audit(req, 'Baca jawaban individual', `${survey.id} · v${version.number}`, 'berhasil', { count: rows.length, includeText });
     res.json({
       data: rows.map((response) => ({
-        ...response,
+        ...responseWithIdentity(response, version),
         version_number: version.number,
         answers: (answersByResponse.get(response.id) ?? []).map((answer) => ({
           question_code: answer.question_code,
@@ -2169,7 +2617,7 @@ function parseImageUploadBody(body: unknown): { ownerType: 'question' | 'survey'
 }
 
 /**
- * Gambar yang byte-nya sudah menjadi bagian versi terbit tidak boleh dihapus/diganti pada draf lanjutan.
+ * Gambar dari versi terbit dikunci pada draf lanjutan, kecuali penghapusan salinan banner.
  * Metadata draf memakai id baru setelah copy, jadi storage_key + owner adalah identitas yang stabil.
  */
 async function imageLockedByPublishedVersion(row: SurveyImageRow): Promise<boolean> {
@@ -2201,9 +2649,13 @@ async function ensureEditableImageDraft(survey: { id: string; current_version_id
   if (draft) return draft.id;
   const source = versions.findLast((version) => version.published_at !== null) ?? versions.find((version) => version.id === survey.current_version_id) ?? versions.at(-1);
   if (!source) fail(409, 'no_version', 'Survei belum memiliki versi.');
-  const target = await createDraft(survey.id, noticeVersion, source);
+  return copyImageDraft(survey.id, noticeVersion, source);
+}
+
+async function copyImageDraft(surveyId: string, noticeVersion: string, source: VersionDbRow): Promise<string> {
+  const target = await createDraft(surveyId, noticeVersion, source);
   await writeDraftQuestions(target.id, await questionInputsFor(source.id));
-  await copySurveyImages(source.id, target.id, survey.id);
+  await copySurveyImages(source.id, target.id, surveyId);
   return target.id;
 }
 
@@ -2281,15 +2733,31 @@ surveysRouter.delete('/surveys/:id/images/:imageId', async (req: AuthedRequest, 
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
     const survey = await requireManageSurvey(req.account, req.params.id);
     await withTx(async () => {
-      const row = await get<SurveyImageRow>(
-        `SELECT * FROM survey_images WHERE id = ? AND survey_id = ?
-         AND version_id IN (SELECT id FROM survey_versions WHERE survey_id = ? AND status = 'draft')`,
-        req.params.imageId, survey.id, survey.id,
-      );
+      // Serialkan dengan publikasi agar baris yang dihapus tidak pernah menjadi bagian versi terbit.
+      await get('SELECT id FROM surveys WHERE id = ? FOR NO KEY UPDATE', survey.id);
+      const row = await get<SurveyImageRow>('SELECT * FROM survey_images WHERE id = ? AND survey_id = ?', req.params.imageId, survey.id);
       if (!row) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
-      if (await imageLockedByPublishedVersion(row)) failPublishedImageLocked();
-      storageKey = row.storage_key;
-      await run('DELETE FROM survey_images WHERE id = ?', row.id);
+      const isBanner = row.owner_type === 'survey' && row.owner_key === 'banner';
+      const versions = await versionRows(survey.id);
+      const draft = versions.find((version) => version.status === 'draft');
+      let target = row;
+      if (row.version_id !== draft?.id) {
+        const source = versions.find((version) => version.status === 'published') ?? versions.at(-1);
+        if (!isBanner || draft || !source?.published_at || row.version_id !== source.id) {
+          fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
+        }
+        const notice = await noticeVersionFor(survey.organization_id);
+        const draftId = await copyImageDraft(survey.id, notice.notice_version, source);
+        const copy = await get<SurveyImageRow>(
+          'SELECT * FROM survey_images WHERE version_id = ? AND owner_type = ? AND owner_key = ?',
+          draftId, row.owner_type, row.owner_key,
+        );
+        if (!copy) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
+        target = copy;
+      }
+      if (!isBanner && await imageLockedByPublishedVersion(target)) failPublishedImageLocked();
+      storageKey = target.storage_key;
+      await run('DELETE FROM survey_images WHERE id = ?', target.id);
       await run('UPDATE surveys SET updated_at = ? WHERE id = ?', nowIso(), survey.id);
       await audit(req, 'Hapus gambar survei', survey.id, 'berhasil', { owner_type: row.owner_type, owner_key: row.owner_key });
     });

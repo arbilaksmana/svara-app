@@ -26,6 +26,36 @@ import {
 import { cn } from '../lib/utils';
 import type { ClassIcon } from '../components/rune-icon';
 
+const ACTION_TRANSITION = 'transition-[scale,background-color,border-color,color,box-shadow] duration-150 ease-out';
+const LINK_PRESS = `${ACTION_TRANSITION} motion-safe:active:scale-[0.96]`;
+export const CREATOR_PRESS = `${ACTION_TRANSITION} motion-safe:enabled:not-aria-disabled:active:scale-[0.96]`;
+export const CREATOR_MENU_OPEN = 'aria-expanded:border-action aria-expanded:bg-action-soft aria-expanded:text-action';
+export const CREATOR_ENTER = 'transition-opacity duration-150 ease-out starting:opacity-0';
+
+export function CreatorSwitch({ label, accessibleLabel, checked, onChange, disabled }: {
+  label: string;
+  accessibleLabel?: string;
+  checked: boolean;
+  onChange: (checked: boolean) => void;
+  disabled?: boolean;
+}) {
+  return (
+    <label className="flex min-h-11 items-center gap-2 text-body-sm text-ink has-[:disabled]:text-ink-muted has-[:enabled]:cursor-pointer">
+      <input type="checkbox" role="switch" className="peer sr-only" aria-label={accessibleLabel} checked={checked} disabled={disabled} onChange={(event) => onChange(event.target.checked)} />
+      <span
+        aria-hidden="true"
+        className={cn(
+          'relative h-6 w-11 shrink-0 rounded-full bg-n200 ring-1 ring-control-border ring-inset transition-[background-color,box-shadow] duration-150 ease-out',
+          'peer-checked:bg-action peer-checked:ring-transparent peer-disabled:opacity-50 peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring',
+          'after:absolute after:start-1 after:top-1 after:size-4 after:rounded-full after:bg-white peer-checked:after:translate-x-5 rtl:peer-checked:after:-translate-x-5',
+          'motion-safe:after:transition-[translate] motion-safe:after:duration-150 motion-safe:after:ease-[cubic-bezier(0.2,0,0,1)] motion-reduce:after:transition-none',
+        )}
+      />
+      {label}
+    </label>
+  );
+}
+
 export function CreatorFormDialog({
   open,
   title,
@@ -85,10 +115,10 @@ export function CreatorConfirmDialog({
     <CreatorFormDialog open={open} title={title} description={detail} onClose={() => { if (!busy) onClose(); }} onCloseAutoFocus={onCloseAutoFocus}>
       {children}
       <DialogFooter>
-        <BusyButton type="button" variant="outline" onClick={onClose} disabled={busy}>
+        <BusyButton type="button" variant="outline" className={CREATOR_PRESS} onClick={onClose} disabled={busy}>
           {cancelLabel}
         </BusyButton>
-        <BusyButton type="button" variant={tone} onClick={onConfirm} loading={busy}>
+        <BusyButton type="button" variant={tone} className={CREATOR_PRESS} onClick={onConfirm} loading={busy}>
           {confirmLabel}
         </BusyButton>
       </DialogFooter>
@@ -181,7 +211,7 @@ export function CreatorButton({
   block?: boolean;
 }) {
   return (
-    <BusyButton {...rest} variant={CREATOR_BUTTON_VARIANTS[variant]} className={cn(block && 'w-full', className)}>
+    <BusyButton {...rest} variant={CREATOR_BUTTON_VARIANTS[variant]} className={cn(CREATOR_PRESS, block && 'w-full', className)}>
       {children}
     </BusyButton>
   );
@@ -221,7 +251,7 @@ export function CreatorActionLink({
     );
   }
   return (
-    <Button asChild variant={mapped} className={cn(block && 'w-full', className)}>
+    <Button asChild variant={mapped} className={cn(LINK_PRESS, block && 'w-full', className)}>
       <StateLink to={to} onClick={onClick} ariaCurrent={ariaCurrent}>
         {children}
       </StateLink>
@@ -320,7 +350,7 @@ export function IconActionLink({
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <Button asChild variant="ghost" size="icon" aria-label={label} className={cn(actionTone(danger), className)}>
+        <Button asChild variant="ghost" size="icon" aria-label={label} className={cn(LINK_PRESS, actionTone(danger), className)}>
           <StateLink to={to} ariaLabel={label}>
             <Icon className="size-4" />
             <span className="sr-only">{label}</span>
@@ -362,7 +392,7 @@ export function IconActionButton({
           aria-label={label}
           aria-disabled={disabled || undefined}
           aria-describedby={disabled && disabledReason ? reasonId : undefined}
-          className={cn(disabled && 'cursor-not-allowed opacity-50', actionTone(danger), className)}
+          className={cn(CREATOR_PRESS, disabled && 'cursor-not-allowed opacity-50', actionTone(danger), className)}
           onClick={() => { if (!disabled) onClick(); }}
           loading={loading}
         >

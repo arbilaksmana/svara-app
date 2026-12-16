@@ -1,0 +1,61 @@
+import { strToU8, zipSync } from 'fflate';
+
+export const title = 'Survei Kebun Uji';
+export const labels = ['Seberapa sering kebun dirawat?', 'Apakah Anda setuju kebun diperluas?'];
+export const options = [
+  { label: 'Selalu', value: 7 },
+  { label: 'Sering', value: 4 },
+  { label: 'Tidak Pernah', value: 0 },
+];
+const legend = 'SL = Selalu (7) SR = Sering (4) TP = Tidak Pernah (0)';
+export const textFixture = [title, 'Bagian A', 'Pilihan bersama: Selalu (7); Sering (4); Tidak Pernah (0)', ...labels.map((label, i) => `${i + 1}. ${label}`)].join('\n');
+
+export function p(text: string, properties = '') {
+  return `<w:p>${properties ? `<w:pPr>${properties}</w:pPr>` : ''}<w:r><w:t>${text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</w:t></w:r></w:p>`;
+}
+
+export function word(body: string, extras: Record<string, Uint8Array> = {}) {
+  return Buffer.from(zipSync({
+    '[Content_Types].xml': strToU8('<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'),
+    '_rels/.rels': strToU8('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'),
+    'word/document.xml': strToU8(`<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}</w:body></w:document>`),
+    ...extras,
+  }));
+}
+
+const cell = (text = '', properties = '') => `<w:tc><w:tcPr>${properties}</w:tcPr>${p(text)}</w:tc>`;
+const row = (...cells: string[]) => `<w:tr>${cells.join('')}</w:tr>`;
+
+export const docxFixture = word(p(title, '<w:pStyle w:val="Title"/>') + p(legend) + p('Bagian A') + '<w:tbl>' +
+  row(cell('No', '<w:vMerge w:val="restart"/>'), cell('Pertanyaan', '<w:vMerge w:val="restart"/>'), cell('Jawaban', '<w:gridSpan w:val="3"/>')) +
+  row(cell('', '<w:vMerge/>'), cell('', '<w:vMerge/>'), cell('SL'), cell('SR'), cell('TP')) +
+  labels.map((label, i) => row(cell(`${i + 1}.`), cell(label), cell(), cell(), cell())).join('') + '</w:tbl>');
+
+export function pdf(pages: ReadonlyArray<ReadonlyArray<[number, number, string]>>) {
+  const kids = pages.map((_, index) => `${4 + index * 2} 0 R`).join(' ');
+  const objects = [
+    '<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`,
+    '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
+  ];
+  for (const [index, page] of pages.entries()) {
+    const content = page.map(([x, y, text]) => `BT /F1 11 Tf ${x} ${y} Td (${text.replace(/[\\()]/gu, '\\$&')}) Tj ET`).join('\n');
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + index * 2} 0 R >>`,
+      `<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}\nendstream`);
+  }
+  let output = '%PDF-1.4\n';
+  const offsets = objects.map((object, index) => {
+    const offset = Buffer.byteLength(output);
+    output += `${index + 1} 0 obj\n${object}\nendobj\n`;
+    return offset;
+  });
+  const xref = Buffer.byteLength(output);
+  output += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const offset of offsets) output += `${String(offset).padStart(10, '0')} 00000 n \n`;
+  return Buffer.from(`${output}trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+}
+
+export const pdfFixture = pdf([[
+  [36, 750, title], [36, 720, legend], [36, 699, 'Bagian A'], [36, 674, 'No'], [82, 674, 'Pertanyaan'], [405, 674, 'Jawaban'],
+  [405, 652, 'SL'], [460, 652, 'SR'], [515, 652, 'TP'],
+  ...labels.flatMap((label, index): Array<[number, number, string]> => [[36, 630 - index * 22, `${index + 1}.`], [82, 630 - index * 22, label]]),
+]]);

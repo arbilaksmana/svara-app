@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import type { ConsentPayload, ReceiptData } from './api';
-import type { IdentityDraft } from './respondent-identity';
+import { customIdentityKey, visibleIdentityFields, type IdentityFields } from '../../server/identity-schema';
+import { EMPTY_IDENTITY, type IdentityDraft } from './respondent-identity';
 
 export type DraftValue = {
   optionId: string | null;
@@ -142,6 +143,7 @@ export function readRespondentIdentity(token: string): IdentityDraft {
   const stored = readJson(RESPONDENT_IDENTITY_PREFIX + token) as Partial<IdentityDraft> | null;
   const legacyEmail = stored === null ? readJson(RESPONDENT_EMAIL_PREFIX + token) : null;
   return {
+    ...Object.fromEntries(Object.entries(stored ?? {}).filter(([key, value]) => customIdentityKey(key) && typeof value === 'string')),
     name: typeof stored?.name === 'string' ? stored.name : '',
     email: typeof stored?.email === 'string' ? stored.email : typeof legacyEmail === 'string' ? legacyEmail : '',
     gender: typeof stored?.gender === 'string' ? stored.gender : '',
@@ -155,15 +157,36 @@ export function writeRespondentIdentity(token: string, identity: IdentityDraft):
   else removeKey(RESPONDENT_IDENTITY_PREFIX + token);
 }
 
-export function useRespondentIdentity(token: string) {
+export function clearRespondentIdentity(token: string): void {
+  removeKey(RESPONDENT_EMAIL_PREFIX + token);
+  removeKey(RESPONDENT_IDENTITY_PREFIX + token);
+}
+
+function keepVisibleIdentity(identity: IdentityDraft, fields: IdentityFields): IdentityDraft {
+  return {
+    ...EMPTY_IDENTITY,
+    ...Object.fromEntries(visibleIdentityFields(fields).map(({ key }) => [key, identity[key] ?? ''])),
+  };
+}
+
+export function useRespondentIdentity(token: string, fields?: IdentityFields) {
   const [draft, setDraft] = useState(() => readRespondentIdentity(token));
   useEffect(() => { setDraft(readRespondentIdentity(token)); }, [token]);
+  useEffect(() => {
+    if (!fields) return;
+    const stored = readRespondentIdentity(token);
+    const visible = keepVisibleIdentity(stored, fields);
+    if (Object.entries(stored).some(([key, value]) => value && !visible[key as keyof IdentityDraft])) {
+      writeRespondentIdentity(token, visible);
+    }
+  }, [token, fields]);
+  const visible = fields ? keepVisibleIdentity(draft, fields) : draft;
   const setField = (key: keyof IdentityDraft, value: string) => {
-    const next = { ...draft, [key]: value };
+    const next = { ...visible, [key]: value };
     setDraft(next);
     writeRespondentIdentity(token, next);
   };
-  return [draft, setField] as const;
+  return [visible, setField] as const;
 }
 
 export function hasUnsentAttempt(token: string): boolean {

@@ -9,10 +9,11 @@ import { SURVEY_BANNER_CLASS, SurveyImageFigure } from '../components/SurveyImag
 import { Button } from '../components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
 import { managerSurveyImageUrl } from '../lib/api';
-import { CreatorButton } from './creator-ui';
+import { CREATOR_PRESS, CreatorButton } from './creator-ui';
 import { deleteImage, uploadImage } from '../lib/store';
 import { useToast } from '../components/Toast';
 import type { SurveyImage } from '../lib/types';
+import { cn } from '../lib/utils';
 
 const AddImageIcon = withIconClass(ImageIcon);
 const ReplaceImageIcon = withIconClass(Pencil);
@@ -37,6 +38,7 @@ export function SurveyImageEditor({
   label,
   disabled = false,
   locked = false,
+  removeLocked = locked,
   onBeforeUpload,
   onServerChange,
   compactTrigger = false,
@@ -47,8 +49,10 @@ export function SurveyImageEditor({
   ownerKey: string;
   label: string;
   disabled?: boolean;
-  /** Gambar ini sudah menjadi bagian versi terbit; server tetap menjadi sumber kebenaran penolakan 409. */
+  /** Gambar ini sudah menjadi bagian versi terbit dan tidak bisa diganti. */
   locked?: boolean;
+  /** Default mengikuti lock penggantian; banner boleh dihapus terpisah dari versi terbit. */
+  removeLocked?: boolean;
   onBeforeUpload?: () => Promise<boolean>;
   onServerChange?: () => void;
   /** Bila true dan belum ada gambar, pemicu unggah berupa tombol ikon saja (ditempatkan pemanggil di pojok kartu). */
@@ -127,10 +131,10 @@ export function SurveyImageEditor({
           <div className={`relative mx-auto min-w-28 ${ownerType === 'survey' ? 'w-full' : 'w-fit max-w-full'}`}>
             <SurveyImageFigure image={image} src={managerSurveyImageUrl(surveyId, image.id)} fallbackAlt={label} className={ownerType === 'survey' ? SURVEY_BANNER_CLASS : 'mx-auto max-h-72 w-auto'} />
             <div className="absolute end-2 top-2 flex gap-1">
-              <Button type="button" variant="outline" size="icon" className="size-11 bg-n0" aria-label={`Ganti ${subject}`} title={`Ganti ${subject}`} disabled={busy || locked || unavailable} onClick={() => inputRef.current?.click()}>
+              <Button type="button" variant="outline" size="icon" className={cn('bg-n0', CREATOR_PRESS)} aria-label={`Ganti ${subject}`} title={`Ganti ${subject}`} disabled={busy || locked || unavailable} onClick={() => inputRef.current?.click()}>
                 <ReplaceImageIcon aria-hidden="true" className="size-4" />
               </Button>
-              <Button type="button" variant="outline" size="icon" className="size-11 bg-n0 text-danger" aria-label={`Hapus ${subject}`} title={`Hapus ${subject}`} disabled={busy || locked || unavailable} onClick={() => void remove()}>
+              <Button type="button" variant="outline" size="icon" className={cn('bg-n0 text-danger', CREATOR_PRESS)} aria-label={`Hapus ${subject}`} title={`Hapus ${subject}`} disabled={busy || removeLocked || unavailable} onClick={() => void remove()}>
                 <RemoveImageIcon aria-hidden="true" className="size-4" />
               </Button>
             </div>
@@ -140,7 +144,7 @@ export function SurveyImageEditor({
         <TooltipProvider>
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button type="button" variant="outline" size="icon" className="size-11 bg-n0" aria-label={unavailable ? `Tambah ${subject} (simpan draf terlebih dahulu)` : `Tambah ${subject}`} disabled={busy || unavailable} onClick={() => inputRef.current?.click()}>
+              <Button type="button" variant="outline" size="icon" className={cn('bg-n0', CREATOR_PRESS)} aria-label={unavailable ? `Tambah ${subject} (simpan draf terlebih dahulu)` : `Tambah ${subject}`} disabled={busy || unavailable} onClick={() => inputRef.current?.click()}>
                 <AddImageIcon aria-hidden="true" className="size-4" />
               </Button>
             </TooltipTrigger>
@@ -153,7 +157,11 @@ export function SurveyImageEditor({
         </CreatorButton>
       )}
       {!compactTrigger && unavailable ? <p className="mt-1 text-caption text-ink-muted">Simpan draf untuk mendapatkan kode pertanyaan sebelum menambah gambar.</p> : null}
-      {!compactTrigger && locked ? <p className="mt-1 text-caption text-ink-muted">Gambar versi terbit tidak dapat diganti atau dihapus.</p> : null}
+      {!compactTrigger && locked ? (
+        <p className="mt-1 text-caption text-ink-muted">
+          {removeLocked ? 'Gambar versi terbit tidak dapat diganti atau dihapus.' : 'Banner versi terbit tidak dapat diganti. Hapus hanya berlaku pada draf.'}
+        </p>
+      ) : null}
       {busy && compactTrigger ? <p role="status" className="sr-only">Menyimpan perubahan gambar…</p> : null}
       {!compactTrigger && (busy || message) ? <p role="status" className="mt-1 text-caption text-ink-muted">{busy ? 'Menyimpan perubahan gambar…' : message}</p> : null}
     </div>

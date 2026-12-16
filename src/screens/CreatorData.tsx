@@ -26,15 +26,16 @@ import { Button as UiButton } from '../components/ui/button';
 import { withIconClass } from '../components/rune-icon';
 import { Input as UiInput } from '../components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
-import { CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorButton, CreatorCard, CreatorConfirmDialog, CreatorDivider, CreatorLabel, CreatorPanel, CreatorSectionTitle, IconActionButton, ProfileField } from './creator-ui';
+import { CREATOR_PRESS, CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorButton, CreatorCard, CreatorConfirmDialog, CreatorDivider, CreatorLabel, CreatorPanel, CreatorSectionTitle, IconActionButton, ProfileField } from './creator-ui';
 import { useScreenState } from '../lib/state';
 import { surveyNeverPublished } from './CreatorCore';
 import { ROUTES } from '../lib/routes';
 import type { ConsentRequired, Invitation } from '../lib/types';
 import { findSurvey, versionsFor, questionsFor, publishedVersionFor } from '../lib/fixtures/surveys';
 import { formatInvitationExpiry, formatWIB, formatWIBDate, formatWIBTime, invitationExpiryIsEndOfDay } from '../lib/summary';
-import { getSummary, getResponses, downloadExport, printPublicLinkToken, ApiError, isAllVersionsSummary, type CombinedSummaryItem, type SummaryResult, type IndividualResponse } from '../lib/api';
-import { respondentGenderLabel } from '../lib/respondent-identity';
+import { getSummary, getResponses, downloadExport, printPublicLinkToken, ApiError, isAllVersionsSummary, type CombinedSummaryItem, type SummaryResult, type IndividualResponse, type ExcelExportFormat } from '../lib/api';
+import { identityDisplayValue, identityFieldLabel } from '../lib/respondent-identity';
+import { IDENTITY_LABELS, visibleIdentityFields, type IdentityKey } from '../../server/identity-schema';
 import { useToast } from '../components/Toast';
 import {
   allAssignments,
@@ -78,7 +79,7 @@ const RotateIcon = withIconClass(RotateCw);
 const DownloadCsvIcon = withIconClass(CloudDownload);
 const DownloadCodebookIcon = withIconClass(FileDown);
 
-function ExportIconButton({ label, icon: Icon, disabled, describedBy, onClick }: {
+function ExportButton({ label, icon: Icon, disabled, describedBy, onClick }: {
   label: string;
   icon: typeof DownloadCsvIcon;
   disabled?: boolean;
@@ -88,9 +89,9 @@ function ExportIconButton({ label, icon: Icon, disabled, describedBy, onClick }:
   return (
     <Tooltip>
       <TooltipTrigger asChild>
-        <UiButton type="button" variant="outline" size="icon" aria-label={label} aria-describedby={describedBy} disabled={disabled} onClick={onClick}>
+        <UiButton type="button" variant="outline" size="icon" className={`${CREATOR_PRESS} h-auto min-h-11 w-fit max-w-full px-3 py-2 whitespace-normal text-start`} aria-label={label} aria-describedby={describedBy} disabled={disabled} onClick={onClick}>
           <Icon className="size-4" />
-          <span className="sr-only">{label}</span>
+          {label}
         </UiButton>
       </TooltipTrigger>
       <TooltipContent>{label}</TooltipContent>
@@ -110,7 +111,7 @@ const VERSION_STATUS_VARIANT = {
 /* ---------------- Bagikan ---------------- */
 
 /**
- * Galat konteks ekspor CSV per field. Hanya kunci yang bermasalah diisi agar aria-invalid
+ * Galat konteks ekspor individual per field. Hanya kunci yang bermasalah diisi agar aria-invalid
  * dan fokus pertama yang kosong mengikuti urutan field di formulir.
  */
 export function exportContextErrors(recipient: string, purpose: string): { recipient?: string; purpose?: string } {
@@ -648,6 +649,11 @@ export function SharePage({ id }: { id: string }) {
 
 /* ---------------- Hasil ---------------- */
 
+const EXCEL_FORMAT_NAMES = {
+  xlsx_general: 'Excel',
+  xlsx: 'Excel Technostress',
+} satisfies Record<ExcelExportFormat, string>;
+
 export function ResultsPage({ id }: { id: string }) {
   const notify = useToast();
   const { revision, session, grants, settings, admin } = useStore();
@@ -662,7 +668,10 @@ export function ResultsPage({ id }: { id: string }) {
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<Error | null>(null);
   const [exportRequested, setExportRequested] = useState(false);
-  // BF-07: ekspor CSV per-responden wajib menyebut penerima dan tujuan.
+  const [excelVersion, setExcelVersion] = useState('all');
+  const [excelError, setExcelError] = useState<{ format: ExcelExportFormat; message: string } | null>(null);
+  const [excelBusy, setExcelBusy] = useState<ExcelExportFormat | null>(null);
+  // BF-07: ekspor per responden wajib menyebut penerima dan tujuan.
   const [exportRecipient, setExportRecipient] = useState('');
   const [exportPurpose, setExportPurpose] = useState('');
   const [exportErrors, setExportErrors] = useState<{ recipient?: string; purpose?: string }>({});
@@ -671,29 +680,43 @@ export function ResultsPage({ id }: { id: string }) {
   const [responsesError, setResponsesError] = useState<Error | null>(null);
   const [responsesBusy, setResponsesBusy] = useState(false);
   const [selectedResponse, setSelectedResponse] = useState<IndividualResponse | null>(null);
+  const resultVersions = selectableVersions.filter((version) => version.published_at !== null);
+  const fieldsForResponse = (response: IndividualResponse) => {
+    const version = resultVersions.find((item) => item.id === response.version_id);
+    const fields = visibleIdentityFields(version).map(({ key, label }) => ({ key, label }));
+    if (!version?.identity_schema) {
+      for (const key of ['gender', 'age'] as const) {
+        if (identityDisplayValue(response, key) != null && !fields.some((field) => field.key === key)) {
+          fields.push({ key, label: IDENTITY_LABELS[key] });
+        }
+      }
+    }
+    return fields;
+  };
+  const responseIdentityColumns = new Map<IdentityKey, string>();
+  for (const version of [...resultVersions].reverse()) {
+    for (const { key, label } of visibleIdentityFields(version)) {
+      if (!responseIdentityColumns.has(key)) responseIdentityColumns.set(key, label);
+    }
+  }
+  for (const response of responses ?? []) {
+    for (const { key, label } of fieldsForResponse(response)) {
+      if (!responseIdentityColumns.has(key)) responseIdentityColumns.set(key, label);
+    }
+  }
   const responseColumns: ColumnDef<IndividualResponse>[] = [
-    {
-      accessorKey: 'respondent_name',
-      header: 'Nama responden',
-      cell: ({ row }) => <span className="wrap-anywhere text-body-sm">{row.original.respondent_name ?? 'Tidak tercatat'}</span>,
-    },
-    {
-      accessorKey: 'respondent_email',
-      header: 'Email responden',
-      cell: ({ row }) => row.original.respondent_email
-        ? <span className="break-all text-body-sm text-foreground">{row.original.respondent_email}</span>
-        : <span className="text-muted-foreground">—</span>,
-    },
-    ...(responses?.some((response) => response.respondent_gender) ? [{
-      accessorKey: 'respondent_gender',
-      header: 'Jenis kelamin',
-      cell: ({ row }) => respondentGenderLabel(row.original.respondent_gender) ?? 'Tidak tercatat',
-    } satisfies ColumnDef<IndividualResponse>] : []),
-    ...(responses?.some((response) => response.respondent_age != null) ? [{
-      accessorKey: 'respondent_age',
-      header: 'Usia',
-      cell: ({ row }) => row.original.respondent_age ?? 'Tidak tercatat',
-    } satisfies ColumnDef<IndividualResponse>] : []),
+    ...[...responseIdentityColumns].map(([key, label]): ColumnDef<IndividualResponse> => ({
+      id: `respondent_${key}`,
+      header: identityFieldLabel(key, label),
+      accessorFn: (response) => key === 'age' ? response.respondent_age : identityDisplayValue(response, key),
+      cell: ({ row }) => (
+        <span className="wrap-anywhere text-body-sm">
+          {fieldsForResponse(row.original).some((field) => field.key === key)
+            ? identityDisplayValue(row.original, key) ?? 'Tidak tercatat'
+            : 'Tidak diminta'}
+        </span>
+      ),
+    })),
     {
       accessorKey: 'version_number',
       header: 'Versi',
@@ -766,11 +789,58 @@ export function ResultsPage({ id }: { id: string }) {
   // Cermin server canReadFreeText: pengelola selalu boleh; pemegang grant butuh can_read_free_text.
   // CSV memuat baris per responden: server mensyaratkan izin ekspor dan izin baca individual (canExportIndividual).
   const csvAllowed = exportAllowed && individualAllowed;
-  const csvBlockedReason = !exportAllowed || csvAllowed
+  const individualExportBlockedReason = !exportAllowed || csvAllowed
     ? null
     : myGrants.some((grant) => grants[grant.id]?.read)
-      ? 'Pengaturan survei belum mengizinkan petugas berizin membaca jawaban individual, jadi CSV per responden tidak dapat diunduh. Kodebook tetap dapat diunduh.'
-      : 'CSV memuat jawaban per responden dan memerlukan izin membaca jawaban individual. Administrator dapat memberikan izin itu; kodebook tetap dapat diunduh.';
+      ? 'Pengaturan survei belum mengizinkan petugas membaca jawaban individual, jadi CSV dan Excel tidak dapat diunduh. Kodebook tetap dapat diunduh.'
+      : 'CSV dan Excel memuat jawaban per responden dan memerlukan izin membaca jawaban individual. Administrator dapat memberikan izin itu; kodebook tetap dapat diunduh.';
+  const blockedExportDescription = !denied && individualExportBlockedReason ? 'alasan-ekspor-individual' : undefined;
+  const excelVersions = resultVersions;
+  const excelUnavailable = !csvAllowed || denied || !summary?.total || loading || busy || excelVersions.length === 0;
+
+  const downloadIndividualExport = (format: 'csv' | ExcelExportFormat) => {
+    const missing = exportContextErrors(exportRecipient, exportPurpose);
+    if (missing.recipient || missing.purpose) {
+      setExportErrors(missing);
+      document.getElementById(missing.recipient ? 'ekspor-penerima' : 'ekspor-tujuan')?.focus();
+      return;
+    }
+    setExportErrors({});
+    setBusy(true);
+    if (format !== 'csv') {
+      setExcelError(null);
+      setExcelBusy(format);
+    }
+    const context = { recipient: exportRecipient.trim(), purpose: exportPurpose.trim() };
+    const download = format === 'csv'
+      ? downloadExport(id, 'csv', context)
+      : downloadExport(id, format, context, excelVersion === 'all' ? undefined : excelVersion);
+    void download
+      .then(({ blob, filename }) => {
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = filename;
+        anchor.click();
+        URL.revokeObjectURL(url);
+        if (format === 'csv') setExportRequested(true);
+        notify(format === 'csv' ? 'CSV diunduh.' : `${EXCEL_FORMAT_NAMES[format]} diunduh.`);
+      })
+      .catch((error: unknown) => {
+        if (format !== 'csv') {
+          const message = error instanceof ApiError && error.status !== 0
+            ? error.message
+            : 'Periksa koneksi, lalu coba unduh kembali.';
+          setExcelError({ format, message });
+        } else {
+          notify(error instanceof Error ? error.message : 'Ekspor gagal.', 'danger');
+        }
+      })
+      .finally(() => {
+        setBusy(false);
+        if (format !== 'csv') setExcelBusy(null);
+      });
+  };
 
   const loadResponses = () => {
     setResponsesBusy(true);
@@ -973,7 +1043,7 @@ export function ResultsPage({ id }: { id: string }) {
                     emptyMessage="Belum ada jawaban individual."
                     compact
                     filterPlaceholder="Cari respons…"
-                    filterText={(response) => `${response.id} v${response.version_number ?? ''} ${response.respondent_name ?? ''} ${response.respondent_email ?? ''} ${respondentGenderLabel(response.respondent_gender) ?? ''} ${response.respondent_age ?? ''} ${response.collection_mode} ${response.answers.map((answer) => answer.question_code).join(' ')}`}
+                    filterText={(response) => `${response.id} v${response.version_number ?? ''} ${fieldsForResponse(response).map(({ key }) => identityDisplayValue(response, key) ?? '').join(' ')} ${response.collection_mode} ${response.answers.map((answer) => answer.question_code).join(' ')}`}
                   />
                 </TooltipProvider>
                 <ResponsesPaginationControl shown={responses.length} total={responsesTotal ?? responses.length} busy={responsesBusy} onLoadMore={loadMoreResponses} />
@@ -991,50 +1061,53 @@ export function ResultsPage({ id }: { id: string }) {
               <CreatorBanner tone="info" title="Izin ekspor diperlukan">
                 Akun ini belum memiliki izin ekspor pada survei ini. Administrator dapat memberikan izin ekspor terpisah.
               </CreatorBanner>
-            ) : csvBlockedReason ? (
+            ) : individualExportBlockedReason ? (
               <CreatorBanner tone="info" title="Hanya kodebook yang dapat diunduh">
-                <span id="alasan-csv-nonaktif">{csvBlockedReason}</span>
+                <span id="alasan-ekspor-individual">{individualExportBlockedReason}</span>
               </CreatorBanner>
             ) : null}
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field id="ekspor-penerima" label="Penerima data" hint="Untuk siapa ekspor ini dibuat. Wajib sebelum mengunduh CSV per-responden." required error={exportErrors.recipient}>
+              <Field id="ekspor-penerima" label="Penerima data" hint="Untuk siapa data ini diunduh. Wajib untuk CSV dan Excel." required error={exportErrors.recipient}>
                 {(aria) => <UiInput {...aria} maxLength={200} value={exportRecipient} onChange={(e) => { setExportRecipient(e.target.value); setExportErrors((current) => ({ ...current, recipient: undefined })); }} />}
               </Field>
               <Field id="ekspor-tujuan" label="Pemakaian data" hint="Untuk apa data dipakai. Dicatat di jejak audit." required error={exportErrors.purpose}>
                 {(aria) => <UiInput {...aria} maxLength={200} value={exportPurpose} onChange={(e) => { setExportPurpose(e.target.value); setExportErrors((current) => ({ ...current, purpose: undefined })); }} />}
               </Field>
             </div>
+            {csvAllowed && !denied && excelVersions.length > 1 && (
+              <div className="max-w-sm">
+                <Field id="ekspor-versi-excel" label="Versi untuk Excel" hint="Pilihan ini tidak mengubah cakupan CSV atau kodebook.">
+                  {(aria) => (
+                    <Select value={excelVersion} onValueChange={(value) => { setExcelVersion(value); setExcelError(null); }} disabled={busy}>
+                      <SelectTrigger {...aria} className="h-11 w-full"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">Semua versi</SelectItem>
+                        {excelVersions.map((version) => <SelectItem key={version.id} value={version.id}>Versi {version.number}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </Field>
+              </div>
+            )}
             <div className="flex flex-wrap gap-3">
-              <ExportIconButton
+              <UiButton
+                type="button"
+                className={CREATOR_PRESS}
+                aria-describedby={blockedExportDescription}
+                disabled={excelUnavailable}
+                onClick={() => downloadIndividualExport('xlsx_general')}
+              >
+                <DownloadCsvIcon className="size-4" />
+                Unduh Excel
+              </UiButton>
+              <ExportButton
                 label={exportRequested ? 'CSV sudah diunduh' : 'Unduh CSV'}
                 icon={DownloadCsvIcon}
                 disabled={!csvAllowed || denied || !summary || !summary.total || loading || busy}
-                describedBy={!denied && csvBlockedReason ? 'alasan-csv-nonaktif' : undefined}
-                onClick={() => {
-                  const missing = exportContextErrors(exportRecipient, exportPurpose);
-                  if (missing.recipient || missing.purpose) {
-                    setExportErrors(missing);
-                    document.getElementById(missing.recipient ? 'ekspor-penerima' : 'ekspor-tujuan')?.focus();
-                    return;
-                  }
-                  setExportErrors({});
-                  setBusy(true);
-                  void downloadExport(id, 'csv', { recipient: exportRecipient.trim(), purpose: exportPurpose.trim() })
-                    .then(({ blob, filename }) => {
-                      const url = URL.createObjectURL(blob);
-                      const anchor = document.createElement('a');
-                      anchor.href = url;
-                      anchor.download = filename;
-                      anchor.click();
-                      URL.revokeObjectURL(url);
-                      setExportRequested(true);
-                      notify('CSV diunduh.');
-                    })
-                    .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Ekspor gagal.', 'danger'))
-                    .finally(() => setBusy(false));
-                }}
+                describedBy={blockedExportDescription}
+                onClick={() => downloadIndividualExport('csv')}
               />
-              <ExportIconButton
+              <ExportButton
                 label="Unduh kodebook"
                 icon={DownloadCodebookIcon}
                 disabled={!exportAllowed || denied || !summary || loading || busy}
@@ -1055,6 +1128,31 @@ export function ResultsPage({ id }: { id: string }) {
                 }}
               />
             </div>
+            <details>
+              <summary className="min-h-11 w-fit cursor-pointer rounded-md px-2 py-3 text-body-sm font-semibold text-ink focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                Format lain
+              </summary>
+              <div className="flex flex-col items-start gap-1.5 px-2">
+                <UiButton
+                  type="button"
+                  variant="outline"
+                  className={`${CREATOR_PRESS} h-auto min-h-11 max-w-full whitespace-normal text-start`}
+                  disabled={excelUnavailable}
+                  aria-describedby={blockedExportDescription ? `${blockedExportDescription} petunjuk-impor-technostress` : 'petunjuk-impor-technostress'}
+                  onClick={() => downloadIndividualExport('xlsx')}
+                >
+                  <DownloadCsvIcon className="size-4" />
+                  Unduh untuk impor Technostress
+                </UiButton>
+                <p id="petunjuk-impor-technostress" className="text-caption text-ink-muted">
+                  Hanya untuk Likert skala 1 sampai 5 dan esai. Nama responden wajib diisi.
+                </p>
+              </div>
+            </details>
+            <div role="status" className="text-body-sm text-ink-muted empty:sr-only">
+              {excelBusy ? `Menyiapkan unduhan ${EXCEL_FORMAT_NAMES[excelBusy]}.` : ''}
+            </div>
+            {excelError && <CreatorBanner tone="danger" title={`${EXCEL_FORMAT_NAMES[excelError.format]} tidak dapat diunduh`}>{excelError.message}</CreatorBanner>}
           </CreatorCard>
         </div>
       </StateView>
@@ -1070,10 +1168,9 @@ export function ResultsPage({ id }: { id: string }) {
             <div className="flex flex-col gap-4 px-4 pb-6">
               <dl className="grid gap-3 rounded-lg border border-border p-4 sm:grid-cols-2">
                 <ProfileField label="ID respons"><span className="font-mono">{selectedResponse.id}</span></ProfileField>
-                <ProfileField label="Nama responden">{selectedResponse.respondent_name ?? 'Tidak tercatat'}</ProfileField>
-                <ProfileField label="Email responden">{selectedResponse.respondent_email ?? '—'}</ProfileField>
-                {selectedResponse.respondent_gender && <ProfileField label="Jenis kelamin">{respondentGenderLabel(selectedResponse.respondent_gender)}</ProfileField>}
-                {selectedResponse.respondent_age != null && <ProfileField label="Usia">{selectedResponse.respondent_age} tahun</ProfileField>}
+                {fieldsForResponse(selectedResponse).map(({ key, label }) => (
+                  <ProfileField key={key} label={identityFieldLabel(key, label)}>{identityDisplayValue(selectedResponse, key) ?? 'Tidak tercatat'}</ProfileField>
+                ))}
                 <ProfileField label="Dikirim">{formatWIB(selectedResponse.submitted_at)}</ProfileField>
                 <ProfileField label="Jalur pengisian">{COLLECTION_MODE_LABEL[selectedResponse.collection_mode] ?? selectedResponse.collection_mode}</ProfileField>
                 <ProfileField label="Jumlah jawaban">{selectedResponse.answers.length}</ProfileField>
