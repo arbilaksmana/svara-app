@@ -2446,7 +2446,7 @@ function parseImageUploadBody(body: unknown): { ownerType: 'question' | 'survey'
 }
 
 /**
- * Gambar yang byte-nya sudah menjadi bagian versi terbit tidak boleh dihapus/diganti pada draf lanjutan.
+ * Gambar dari versi terbit dikunci pada draf lanjutan, kecuali penghapusan salinan banner.
  * Metadata draf memakai id baru setelah copy, jadi storage_key + owner adalah identitas yang stabil.
  */
 async function imageLockedByPublishedVersion(row: SurveyImageRow): Promise<boolean> {
@@ -2478,9 +2478,13 @@ async function ensureEditableImageDraft(survey: { id: string; current_version_id
   if (draft) return draft.id;
   const source = versions.findLast((version) => version.published_at !== null) ?? versions.find((version) => version.id === survey.current_version_id) ?? versions.at(-1);
   if (!source) fail(409, 'no_version', 'Survei belum memiliki versi.');
-  const target = await createDraft(survey.id, noticeVersion, source);
+  return copyImageDraft(survey.id, noticeVersion, source);
+}
+
+async function copyImageDraft(surveyId: string, noticeVersion: string, source: VersionDbRow): Promise<string> {
+  const target = await createDraft(surveyId, noticeVersion, source);
   await writeDraftQuestions(target.id, await questionInputsFor(source.id));
-  await copySurveyImages(source.id, target.id, survey.id);
+  await copySurveyImages(source.id, target.id, surveyId);
   return target.id;
 }
 
@@ -2558,15 +2562,31 @@ surveysRouter.delete('/surveys/:id/images/:imageId', async (req: AuthedRequest, 
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
     const survey = await requireManageSurvey(req.account, req.params.id);
     await withTx(async () => {
-      const row = await get<SurveyImageRow>(
-        `SELECT * FROM survey_images WHERE id = ? AND survey_id = ?
-         AND version_id IN (SELECT id FROM survey_versions WHERE survey_id = ? AND status = 'draft')`,
-        req.params.imageId, survey.id, survey.id,
-      );
+      // Serialkan dengan publikasi agar baris yang dihapus tidak pernah menjadi bagian versi terbit.
+      await get('SELECT id FROM surveys WHERE id = ? FOR NO KEY UPDATE', survey.id);
+      const row = await get<SurveyImageRow>('SELECT * FROM survey_images WHERE id = ? AND survey_id = ?', req.params.imageId, survey.id);
       if (!row) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
-      if (await imageLockedByPublishedVersion(row)) failPublishedImageLocked();
-      storageKey = row.storage_key;
-      await run('DELETE FROM survey_images WHERE id = ?', row.id);
+      const isBanner = row.owner_type === 'survey' && row.owner_key === 'banner';
+      const versions = await versionRows(survey.id);
+      const draft = versions.find((version) => version.status === 'draft');
+      let target = row;
+      if (row.version_id !== draft?.id) {
+        const source = versions.find((version) => version.status === 'published') ?? versions.at(-1);
+        if (!isBanner || draft || !source?.published_at || row.version_id !== source.id) {
+          fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
+        }
+        const notice = await noticeVersionFor(survey.organization_id);
+        const draftId = await copyImageDraft(survey.id, notice.notice_version, source);
+        const copy = await get<SurveyImageRow>(
+          'SELECT * FROM survey_images WHERE version_id = ? AND owner_type = ? AND owner_key = ?',
+          draftId, row.owner_type, row.owner_key,
+        );
+        if (!copy) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
+        target = copy;
+      }
+      if (!isBanner && await imageLockedByPublishedVersion(target)) failPublishedImageLocked();
+      storageKey = target.storage_key;
+      await run('DELETE FROM survey_images WHERE id = ?', target.id);
       await run('UPDATE surveys SET updated_at = ? WHERE id = ?', nowIso(), survey.id);
       await audit(req, 'Hapus gambar survei', survey.id, 'berhasil', { owner_type: row.owner_type, owner_key: row.owner_key });
     });

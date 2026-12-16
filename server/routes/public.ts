@@ -612,7 +612,9 @@ function publicPayload(context: PublicContext, includeQuestions = false) {
     consent_version: consentVersionToken(context.version.id),
     questions: includeQuestions ? context.questions : [],
     options: includeQuestions ? context.options : [],
-    images: includeQuestions ? context.images : [],
+    images: includeQuestions ? context.images : context.canSubmit
+      ? context.images.filter((image) => image.owner_type === 'survey' && image.owner_key === 'banner')
+      : [],
     profile: {
       ...context.profile,
       cross_border_transfer:
