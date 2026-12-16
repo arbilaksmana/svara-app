@@ -898,6 +898,7 @@ export function SusunPage({ id }: { id: string }) {
                 ownerKey="banner"
                 label="Banner survei"
                 locked={imageLocked(banner)}
+                removeLocked={false}
                 onBeforeUpload={persist}
                 onServerChange={syncServerUpdatedAt}
               />
