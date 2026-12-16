@@ -1774,7 +1774,7 @@ function identityCodebookRows(versions: VersionRow[], combined: boolean): unknow
   });
 }
 
-function responseExportHeader(allVersions: boolean, exportColumns: ExportColumn[], identityColumns: IdentityColumn[]): string[] {
+function responseMetadataHeader(allVersions: boolean, identityColumns: IdentityColumn[]): string[] {
   return [
     'response_id',
     'respondent_id',
@@ -1787,8 +1787,11 @@ function responseExportHeader(allVersions: boolean, exportColumns: ExportColumn[
     'submitted_at',
     'organisasi',
     'cara_masuk',
-    ...exportColumns.map((question) => question.code),
   ];
+}
+
+function responseExportHeader(allVersions: boolean, exportColumns: ExportColumn[], identityColumns: IdentityColumn[]): string[] {
+  return [...responseMetadataHeader(allVersions, identityColumns), ...exportColumns.map(({ code }) => code)];
 }
 
 function generalAnswerCell(type: 'likert' | 'single_choice', options: OptionDbRow[], answer: AnswerDbRow): WorkbookCell {
@@ -1812,6 +1815,34 @@ function generalAnswerCell(type: 'likert' | 'single_choice', options: OptionDbRo
   return `[Opsi tidak terbaca${value}${reference}]`;
 }
 
+function responseIdentityValue(response: ResponseDbRow, { key, customKey, definitions }: IdentityColumn): WorkbookCell {
+  if (!definitions.has(response.version_id)) return '';
+  if (customKey) return response.respondent_custom?.[customKey] ?? '';
+  return response[key as (typeof IDENTITY_COLUMNS)[number]['key']] ?? '';
+}
+
+function responseMetadataValues(
+  response: ResponseDbRow,
+  versionNumbers: Map<string, number>,
+  fallbackVersionNumber: number,
+  organisasi: string,
+  identityColumns: IdentityColumn[],
+): WorkbookCell[] {
+  return [
+    response.id,
+    response.respondent_id,
+    ...identityColumns.map((column) => responseIdentityValue(response, column)),
+    response.survey_id,
+    versionNumbers.get(response.version_id) ?? fallbackVersionNumber,
+    response.assignment_id ?? '',
+    response.collection_mode,
+    response.identity_source,
+    response.submitted_at,
+    organisasi,
+    response.assignment_id === null ? 'tautan_umum' : 'undangan',
+  ];
+}
+
 function exportResponseValues(
   response: ResponseDbRow,
   answers: AnswerDbRow[],
@@ -1821,34 +1852,16 @@ function exportResponseValues(
   exportColumns: ExportColumn[],
   includeText: boolean,
   identityColumns: IdentityColumn[],
-  format: 'csv' | 'xlsx_general' = 'csv',
 ): WorkbookCell[] {
   const byCode = new Map(answers.map((answer) => [answer.question_code, answer]));
   return [
-    response.id,
-    response.respondent_id,
-    ...identityColumns.map(({ key, customKey, definitions }) => {
-      if (!definitions.has(response.version_id)) return '';
-      if (customKey) return response.respondent_custom?.[customKey] ?? '';
-      return response[key as (typeof IDENTITY_COLUMNS)[number]['key']] ?? '';
-    }),
-    response.survey_id,
-    versionNumbers.get(response.version_id) ?? fallbackVersionNumber,
-    response.assignment_id ?? '',
-    response.collection_mode,
-    response.identity_source,
-    response.submitted_at,
-    organisasi,
-    response.assignment_id === null ? 'tautan_umum' : 'undangan',
+    ...responseMetadataValues(response, versionNumbers, fallbackVersionNumber, organisasi, identityColumns),
     ...exportColumns.map((column) => {
       const versionQuestion = column.questionsByVersion.get(response.version_id);
       if (!versionQuestion) return '';
       const answer = byCode.get(column.code);
       if (!answer || answer.skipped === 1) return '';
       if (versionQuestion.type === 'short_text') return includeText ? answer.text ?? '' : '';
-      if (format === 'xlsx_general') {
-        return generalAnswerCell(versionQuestion.type, column.optionsByQuestion.get(versionQuestion.id) ?? [], answer);
-      }
       if (answer.value !== null && answer.value !== undefined) return answer.value;
       const options = column.optionsByQuestion.get(versionQuestion.id) ?? [];
       const position = options.findIndex((option) => option.id === answer.option_id);
@@ -1924,29 +1937,76 @@ interface WorkbookPlan {
   rowValues(response: ResponseDbRow, answers: AnswerDbRow[]): WorkbookCell[];
   inspect(response: ResponseDbRow, answers: AnswerDbRow[]): void;
   validate(): void;
+  general?: {
+    auditColumns: string[];
+    guideMappings: WorkbookCell[][];
+    metadataHeaders: string[];
+    metadataValues(response: ResponseDbRow): WorkbookCell[];
+  };
 }
+
+const GENERAL_QUESTION_TAGS = { likert: 'Likert', short_text: 'Essay', single_choice: 'Pilihan' } as const;
 
 async function planGeneralWorkbook(
   survey: SurveyRow, versions: VersionRow[], combined: boolean, includeText: boolean,
 ): Promise<WorkbookPlan> {
   const exportColumns = await exportColumnsForVersions(versions, includeText);
   const identityColumns = exportIdentityColumns(versions);
-  const headers = responseExportHeader(combined, exportColumns, identityColumns);
+  const nameColumn = identityColumns.find(({ key }) => key === 'respondent_name');
+  const additionalIdentity = identityColumns.filter(({ key }) => key !== 'respondent_name');
+  const metadataHeaders = ['baris_Data_Survei', ...responseMetadataHeader(combined, additionalIdentity)];
   const versionNumbers = new Map(versions.map(({ id, number }) => [id, number]));
   const fallbackVersionNumber = versions.at(-1)!.number;
-  const rowValues = (response: ResponseDbRow, answers: AnswerDbRow[]) => exportResponseValues(
-    response, answers, versionNumbers, fallbackVersionNumber, survey.organization_id ?? 'publik',
-    exportColumns, includeText, identityColumns, 'xlsx_general',
+  const guideMappings: WorkbookCell[][] = [];
+  const questionHeaders = exportColumns.map((column) => {
+    // Definitions follow the same newest-first order as the combined export columns.
+    const definitions = [...column.questionsByVersion.entries()];
+    const variedType = definitions.some(([, question]) => question.type !== column.type);
+    const varies = variedType || definitions.some(([, question]) => question.label !== column.label);
+    const latestVersionId = definitions[0]![0];
+    if (varies) {
+      for (const [versionId, question] of definitions.reverse()) {
+        guideMappings.push([column.code, `v${versionNumbers.get(versionId)} | ${GENERAL_QUESTION_TAGS[question.type]}`, question.label]);
+      }
+    }
+    const versionTag = varies ? ` (v${versionNumbers.get(latestVersionId)}; lihat panduan)` : '';
+    const typeTag = variedType ? 'Antarversi' : GENERAL_QUESTION_TAGS[column.type];
+    return `[Q][${typeTag}] ${column.code} - ${column.label}${versionTag}`;
+  });
+  const headers = ['name', ...questionHeaders, 'kalkulasi', 'kategori'];
+  const metadataValues = (response: ResponseDbRow) => responseMetadataValues(
+    response, versionNumbers, fallbackVersionNumber, survey.organization_id ?? 'publik', additionalIdentity,
   );
+  const rowValues = (response: ResponseDbRow, answers: AnswerDbRow[]): WorkbookCell[] => {
+    const byCode = new Map(answers.map((answer) => [answer.question_code, answer]));
+    return [
+      nameColumn ? responseIdentityValue(response, nameColumn) : null,
+      ...exportColumns.map((column) => {
+        const question = column.questionsByVersion.get(response.version_id);
+        const answer = byCode.get(column.code);
+        if (!question || !answer || answer.skipped === 1) return null;
+        if (question.type === 'short_text') return answer.text;
+        return generalAnswerCell(question.type, column.optionsByQuestion.get(question.id) ?? [], answer);
+      }),
+      null, null,
+    ];
+  };
+  const hasInvalidText = (cells: WorkbookCell[]) => cells.some((cell) => typeof cell === 'string' && xlsxTextProblem(cell));
   let invalidRows = 0;
   return {
     headers,
     rowValues,
+    general: {
+      auditColumns: responseExportHeader(combined, exportColumns, identityColumns),
+      guideMappings,
+      metadataHeaders,
+      metadataValues,
+    },
     inspect(response, answers) {
-      if (rowValues(response, answers).some((cell) => typeof cell === 'string' && xlsxTextProblem(cell))) invalidRows += 1;
+      if (hasInvalidText(rowValues(response, answers)) || hasInvalidText(metadataValues(response))) invalidRows += 1;
     },
     validate() {
-      if (invalidRows > 0 || headers.some(xlsxTextProblem)) {
+      if (invalidRows > 0 || hasInvalidText(headers) || hasInvalidText(metadataHeaders) || guideMappings.some(hasInvalidText)) {
         fail(409, 'xlsx_incompatible_responses', 'Ada teks yang tidak dapat ditulis di Excel. Unduh CSV agar data tetap utuh.', { rows: invalidRows });
       }
     },
@@ -2041,7 +2101,7 @@ async function exportSurveyWorkbook(
 
   // Do not read response data until the start audit is durable.
   await audit(req, 'Mulai ekspor XLSX', object, 'dimulai', {
-    ...metadata, columns: plan.headers, request_accept: requestAccept(req),
+    ...metadata, columns: plan.general?.auditColumns ?? plan.headers, request_accept: requestAccept(req),
   });
   const actor: AuditActor = { account: req.account };
   const state: RunningExport = {
@@ -2054,19 +2114,24 @@ async function exportSurveyWorkbook(
   const ensureOpen = () => {
     if (state.aborted || res.destroyed) throw new ExportAborted();
   };
-  async function* responseRows() {
+  async function* responseBatches() {
     for (let after: ResponseDbRow | undefined; ; ) {
       ensureOpen();
       const batch = await responseBatch(survey.id, versionIds, after, XLSX_BATCH_SIZE);
       ensureOpen();
+      yield batch;
+      if (batch.length < XLSX_BATCH_SIZE) return;
+      after = batch.at(-1);
+    }
+  }
+  async function* responseRows() {
+    for await (const batch of responseBatches()) {
       const answers = await answersForResponses(batch.map(({ id }) => id));
       ensureOpen();
       for (const response of batch) {
         ensureOpen();
         yield { response, answers: answers.get(response.id) ?? [] };
       }
-      if (batch.length < XLSX_BATCH_SIZE) return;
-      after = batch.at(-1);
     }
   }
   async function* workbookRows() {
@@ -2075,11 +2140,20 @@ async function exportSurveyWorkbook(
       state.rows += 1;
     }
   }
+  async function* workbookMetadataRows(general: NonNullable<WorkbookPlan['general']>) {
+    let dataRow = 2;
+    for await (const batch of responseBatches()) {
+      for (const response of batch) {
+        ensureOpen();
+        yield [dataRow++, ...general.metadataValues(response)];
+      }
+    }
+  }
   async function prepareWorkbook() {
-    // Both passes must see the same responses and answers while submissions continue.
+    // Preflight and both streamed response sheets must share a snapshot and keyset order.
     await run('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
     // Preflight in batches so legacy data errors remain JSON, not partially downloaded workbooks.
-    if (plan.headers.length > 16_384) {
+    if (plan.headers.length > 16_384 || (plan.general?.metadataHeaders.length ?? 0) > 16_384) {
       fail(409, 'xlsx_column_limit', 'Jumlah kolom melebihi batas Excel. Pilih satu versi atau unduh CSV.');
     }
     let rowCount = 0;
@@ -2091,10 +2165,14 @@ async function exportSurveyWorkbook(
     }
     plan.validate();
     return writeSurveyWorkbook({
-      format,
       headers: plan.headers,
       rowCount,
       rows: workbookRows(),
+      general: plan.general && {
+        guideMappings: plan.general.guideMappings,
+        metadataHeaders: plan.general.metadataHeaders,
+        metadataRows: workbookMetadataRows(plan.general),
+      },
       write: async (chunk) => {
         ensureOpen();
         if (!res.headersSent) {

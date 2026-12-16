@@ -46,29 +46,46 @@ function downloadGeneral(id: string, version = 'all', cookie = owner, headers = 
   return call(`/surveys/${id}/export?format=xlsx_general&version=${version}`, cookie, headers);
 }
 
-async function generalRows(response: Response) {
+async function generalWorkbook(response: Response) {
   assert.equal(response.status, 200);
   assert.equal(response.headers.get('content-type'), 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
-  assert.match(response.headers.get('content-disposition') ?? '', /\.xlsx"$/);
+  assert.match(response.headers.get('content-disposition') ?? '', /-umum\.xlsx"$/);
   assert.equal(response.headers.get('cache-control'), 'no-store');
   assert.equal(response.headers.get('x-svara-export-email'), null);
   const zip = unzipSync(new Uint8Array(await response.arrayBuffer()));
-  const xml = strFromU8(zip['xl/worksheets/sheet1.xml']!);
-  assert.doesNotMatch(xml, /<f[\s>]/);
+  const xml = (path: string) => {
+    assert.ok(zip[path], `Missing XLSX part: ${path}`);
+    return strFromU8(zip[path]);
+  };
+  const sheets = [...xml('xl/workbook.xml').matchAll(/<sheet name="([^"]+)"/g)].map((match) => match[1]);
+  assert.deepEqual(sheets, ['Data_Survei', 'Panduan_Pengisian', 'Metadata_Respons']);
   const parser = new XMLParser({
     ignoreAttributes: false,
     parseTagValue: false,
     trimValues: false,
     isArray: (_name, path) => path === 'worksheet.sheetData.row' || path === 'worksheet.sheetData.row.c',
   });
-  const sheet: { worksheet: { sheetData: { row: { c: { '@_t': string; v?: string; is?: { t: string | { '#text': string } } }[] }[] } } } = parser.parse(xml);
-  const [header, ...rows] = sheet.worksheet.sheetData.row.map(({ c }) => c.map((cell) => {
-    if (cell['@_t'] === 'n') return Number(cell.v);
-    const text = cell.is?.t;
-    return (typeof text === 'object' ? text['#text'] : text) ?? null;
-  }));
-  assert.ok(header);
-  return { header, rows: rows.map((row) => Object.fromEntries(header.map((key, index) => [String(key), row[index]]))) };
+  function parseSheet(index: number) {
+    const source = xml(`xl/worksheets/sheet${index}.xml`);
+    assert.doesNotMatch(source, /<f[\s/>]/);
+    const sheet: { worksheet: { sheetData: { row: { c: { '@_t': string; v?: string; is?: { t: string | { '#text': string } } }[] }[] } } } = parser.parse(source);
+    const [header, ...rows] = sheet.worksheet.sheetData.row.map(({ c }) => c.map((cell) => {
+      if (cell['@_t'] === 'n') return Number(cell.v);
+      assert.equal(cell['@_t'], 'inlineStr');
+      const text = cell.is?.t;
+      return (typeof text === 'object' ? text['#text'] : text) ?? null;
+    }));
+    assert.ok(header);
+    return { header, rows };
+  }
+  const data = parseSheet(1);
+  const guide = parseSheet(2);
+  const metadata = parseSheet(3);
+  assert.match(xml('[Content_Types].xml'), /PartName="\/xl\/worksheets\/sheet3\.xml"/);
+  assert.match(xml('xl/_rels/workbook.xml.rels'), /Target="worksheets\/sheet3\.xml" Id="rId3"/);
+  assert.match(xml('xl/worksheets/sheet1.xml'), /<c r="A1" s="1"/);
+  assert.match(xml('xl/styles.xml'), /1E3A8A/);
+  return { data, guide, metadata };
 }
 
 async function rejectDownload(response: Response, status: number, code: string) {
@@ -321,14 +338,20 @@ test('General workbook preserves mixed types, marks unresolved choices, and appl
       `r_xlsx${number}_C`, `r_xlsx${number}`, `v_xlsx_${version}_C`, 'C', option, value, text, skipped);
   }
 
-  const workbook = await generalRows(await downloadGeneral(id));
-  assert.deepEqual(workbook.rows.map((row) => [row.L, row.E, row.C]), [
-    [2.5, '=1+1', '001'],
-    [4, null, '[Opsi tidak terbaca; nilai tersimpan: -2; referensi: v_xlsx_12_C_opt0]'],
-    [3, null, '@literal'],
-    [1, null, null],
-    [1, null, null],
+  const workbook = await generalWorkbook(await downloadGeneral(id));
+  assert.deepEqual(workbook.data.header, [
+    'name', '[Q][Likert] L - Seberapa nyaman?', '[Q][Essay] E - Ceritakan kendala',
+    '[Q][Antarversi] C - Pilihan rahasia (v12; lihat panduan)', 'kalkulasi', 'kategori',
   ]);
+  assert.deepEqual(workbook.data.rows, [
+    [null, 2.5, '=1+1', '001', null, null],
+    ['Campuran Dua', 4, null, '[Opsi tidak terbaca; nilai tersimpan: -2; referensi: v_xlsx_12_C_opt0]', null, null],
+    ['Campuran Tiga', 3, null, '@literal', null, null],
+    ['Campuran Empat', 1, null, null, null, null],
+    ['Campuran Lima', 1, null, null, null, null],
+  ]);
+  assert.deepEqual(workbook.guide.rows.filter(([code]) => code === 'C'),
+    [['C', 'v11 | Pilihan', 'Pilihan rahasia'], ['C', 'v12 | Essay', 'Pilihan rahasia']]);
 
   await rejectDownload(await downloadGeneral(id, 'all', officer), 403, 'forbidden_export');
   await run('UPDATE survey_settings SET allow_individual = 1 WHERE survey_id = ?', id);
@@ -338,17 +361,18 @@ test('General workbook preserves mixed types, marks unresolved choices, and appl
   await rejectDownload(await downloadGeneral(id, 'all', officer), 403, 'forbidden_export_individual');
   await run("UPDATE access_grants SET can_read_individual = 1 WHERE id = 'grant_general'");
   await rejectDownload(await downloadGeneral(id, 'all', officer, { ...context, 'X-Export-Recipient': '' }), 422, 'export_context_required');
-  const restricted = await generalRows(await downloadGeneral(id, 'all', officer));
-  assert.ok(!restricted.header.includes('E'));
-  assert.equal(restricted.rows[0]!.C, '001');
-  assert.equal(restricted.rows[2]!.C, null);
-  assert.doesNotMatch(JSON.stringify(restricted), /=1\+1|@literal/);
-  const scoped = await generalRows(await downloadGeneral(id, 'v_xlsx_12', officer));
-  assert.ok(!scoped.header.includes('C'));
+  const restricted = await generalWorkbook(await downloadGeneral(id, 'all', officer));
+  assert.deepEqual(restricted.data.header,
+    ['name', '[Q][Likert] L - Seberapa nyaman?', '[Q][Pilihan] C - Pilihan rahasia', 'kalkulasi', 'kategori']);
+  assert.equal(restricted.data.rows[0]![2], '001');
+  assert.equal(restricted.data.rows[2]![2], null);
+  assert.doesNotMatch(JSON.stringify(restricted), /=1\+1|@literal|Ceritakan kendala|v12 \| Essay/);
+  const scoped = await generalWorkbook(await downloadGeneral(id, 'v_xlsx_12', officer));
+  assert.deepEqual(scoped.data.header, ['name', '[Q][Likert] L - Seberapa nyaman?', 'kalkulasi', 'kategori']);
   const csv = await call(`/surveys/${id}/export?version=all`, officer, context);
   assert.equal(csv.status, 200);
   const [header, ...rows] = (await csv.text()).trimEnd().split('\r\n').map((line) => line.split(','));
-  assert.deepEqual(restricted.header, header);
+  assert.deepEqual(restricted.metadata.header.slice(1), header!.filter((key) => !['respondent_name', 'L', 'C'].includes(key)));
   assert.deepEqual(rows.map((row) => row[header!.indexOf('C')]), ['-2', '-2', '', '', '']);
 });
 
@@ -412,6 +436,40 @@ test('XLSX selesai jika respons baru masuk setelah validasi dan hanya memuatnya 
   assert.match(xml, /Siswa Uji Baru/);
 });
 
+test('General workbook metadata uses the same snapshot as the data sheet', { timeout: 10_000 }, async () => {
+  const metadataStart = Promise.withResolvers<ServerResponse>();
+  const original = ServerResponse.prototype.write;
+  let paused = false;
+  const spy = mock.method(ServerResponse.prototype, 'write', function (this: ServerResponse, ...args: unknown[]) {
+    const written: boolean = Reflect.apply(original, this, args);
+    const [chunk] = args;
+    if (!paused && chunk instanceof Uint8Array && Buffer.from(chunk).includes('xl/worksheets/sheet3.xml')) {
+      paused = true;
+      metadataStart.resolve(this);
+      return false;
+    }
+    return written;
+  });
+  try {
+    const workbook = generalWorkbook(await downloadGeneral(survey, 'v_xlsx_1'));
+    const stream = await Promise.race([
+      metadataStart.promise,
+      workbook.then(() => { throw new Error('Metadata sheet did not stream'); }),
+    ]);
+    try {
+      await run("UPDATE respondents SET email = 'snapshot-change@example.test' WHERE id = 'p_xlsx1'");
+    } finally {
+      stream.emit('drain');
+    }
+    const result = await workbook;
+    assert.equal(result.data.rows[0]![0], '=1+1');
+    assert.deepEqual(result.metadata.rows[0]!.slice(0, 4), [2, 'r_xlsx1', 'p_xlsx1', 'private1@example.test']);
+  } finally {
+    spy.mock.restore();
+    await run("UPDATE respondents SET email = 'private1@example.test' WHERE id = 'p_xlsx1'");
+  }
+});
+
 test('Technostress rejects all-single-choice and mixed published instruments, including a removed choice', async () => {
   const only = await instrument(7, { choices: 'only' });
   const mixed = await instrument(8, { choices: 'mixed' });
@@ -428,7 +486,7 @@ test('Technostress rejects all-single-choice and mixed published instruments, in
   await scoped.arrayBuffer();
 });
 
-test('General workbook exports all six original-version choice labels for both responses, without requiring names', async (t) => {
+test('General workbook keeps the template layout and all six original choice labels per version', async (t) => {
   const artifactDir = await mkdtemp(join(tmpdir(), 'svara-export-xlsx-'));
   const previousArtifactDir = process.env.EXPORT_FILES_DIR;
   process.env.EXPORT_FILES_DIR = artifactDir;
@@ -455,19 +513,20 @@ test('General workbook exports all six original-version choice labels for both r
       version, id, number, stamp, JSON.stringify(identity),
     );
     await run(
-      "INSERT INTO respondents (id, source, email, name, age, custom_identity, created_at) VALUES (?, 'public_link', ?, ?, 17, ?, ?)",
-      respondent, `${respondent}@example.test`, number === 1 ? null : 'Hidden name', '{"id_class":"001"}', stamp,
+      "INSERT INTO respondents (id, source, email, name, age, custom_identity, created_at) VALUES (?, 'public_link', ?, ?, ?, ?, ?)",
+      respondent, `${respondent}@example.test`, number === 1 ? null : 'Hidden name', 16 + number,
+      JSON.stringify({ id_class: number === 1 ? '001' : '=1+1', id_private: 'Not in schema' }), stamp,
     );
     await run(
       "INSERT INTO responses (id, survey_id, version_id, respondent_id, collection_mode, identity_source, submitted_at, idempotency_key) VALUES (?, ?, ?, ?, 'standalone', 'local', ?, ?)",
       response, id, version, respondent, stamp, `key-${response}`,
     );
     for (let index = 1; index <= 6; index += 1) {
-      const code = `Q${index}`;
+      const code = `Q0${index}`;
       const question = `${version}_${code}`;
       await run(
         "INSERT INTO questions (id, version_id, code, ord, type, required, section, section_key, label) VALUES (?, ?, ?, ?, 'single_choice', 0, 'Bagian 1', 'sec_general', ?)",
-        question, version, code, index, `Pertanyaan ${index}`,
+        question, version, code, index, index === 1 ? (number === 1 ? 'Moda ke sekolah?' : 'Moda pulang sekolah?') : `Pertanyaan ${index}`,
       );
       const legacy = index === 1 && number === 1;
       const value = legacy ? null : index + 10;
@@ -485,16 +544,37 @@ test('General workbook exports all six original-version choice labels for both r
   assert.equal(strict.details.issues.filter((issue: { type: string }) => issue.type === 'unsupported_question_type').length, 6);
   await rejectDownload(await call(`/surveys/${id}/export?format=xlsx&version=v_general_2`, personal, context), 409, 'xlsx_incompatible_identity');
 
-  const workbook = await generalRows(await downloadGeneral(id, 'all', personal));
-  assert.deepEqual(workbook.rows.map((row) => [row.versi, row.respondent_name, row.respondent_age, row['respondent_custom.id_class']]),
-    [[1, null, 17, '001'], [2, null, 17, '001']]);
-  for (const [index, row] of workbook.rows.entries()) {
-    for (let question = 1; question <= 6; question += 1) assert.equal(row[`Q${question}`], `Label ${index + 1}.${question}`);
-  }
+  const response = await downloadGeneral(id, 'all', personal);
+  assert.equal(response.headers.get('content-disposition'), `attachment; filename="hasil-${id}-semua-versi-umum.xlsx"`);
+  const workbook = await generalWorkbook(response);
+  assert.deepEqual(workbook.data.header, [
+    'name', '[Q][Pilihan] Q01 - Moda pulang sekolah? (v2; lihat panduan)', '[Q][Pilihan] Q02 - Pertanyaan 2',
+    '[Q][Pilihan] Q03 - Pertanyaan 3', '[Q][Pilihan] Q04 - Pertanyaan 4', '[Q][Pilihan] Q05 - Pertanyaan 5',
+    '[Q][Pilihan] Q06 - Pertanyaan 6', 'kalkulasi', 'kategori',
+  ]);
+  assert.deepEqual(workbook.data.rows, [
+    [null, 'Label 1.1', 'Label 1.2', 'Label 1.3', 'Label 1.4', 'Label 1.5', 'Label 1.6', null, null],
+    [null, 'Label 2.1', 'Label 2.2', 'Label 2.3', 'Label 2.4', 'Label 2.5', 'Label 2.6', null, null],
+  ]);
+  assert.deepEqual(workbook.guide.header, ['Komponen Kolom', 'Aturan Penulisan', 'Keterangan']);
+  assert.match(JSON.stringify(workbook.guide), /bukan file impor Technostress/i);
+  assert.deepEqual(workbook.guide.rows.filter(([code]) => code === 'Q01'),
+    [['Q01', 'v1 | Pilihan', 'Moda ke sekolah?'], ['Q01', 'v2 | Pilihan', 'Moda pulang sekolah?']]);
+  assert.deepEqual(workbook.metadata.header, [
+    'baris_Data_Survei', 'response_id', 'respondent_id', 'respondent_email', 'respondent_age', 'respondent_custom.id_class',
+    'survey_id', 'versi', 'assignment_id', 'collection_mode', 'identity_source', 'submitted_at', 'organisasi', 'cara_masuk',
+  ]);
+  assert.deepEqual(workbook.metadata.rows, [
+    [2, 'r_general_1', 'p_general_1', 'p_general_1@example.test', 17, '001', id, 1, null, 'standalone', 'local', stamp, 'publik', 'tautan_umum'],
+    [3, 'r_general_2', 'p_general_2', 'p_general_2@example.test', 18, '=1+1', id, 2, null, 'standalone', 'local', stamp, 'publik', 'tautan_umum'],
+  ]);
   assert.equal((await get<{ total: number }>('SELECT COUNT(*) AS total FROM export_artifacts WHERE survey_id = ?', id))!.total, 0);
-  const scoped = await generalRows(await downloadGeneral(id, 'v_general_2', personal));
-  assert.ok(!scoped.header.includes('respondent_name'));
-  assert.deepEqual(scoped.rows.map((row) => [row.response_id, row.survey_version, row.Q1]), [['r_general_2', 2, 'Label 2.1']]);
+  const scoped = await generalWorkbook(await downloadGeneral(id, 'v_general_2', personal));
+  assert.equal(scoped.data.header[1], '[Q][Pilihan] Q01 - Moda pulang sekolah?');
+  assert.deepEqual(scoped.data.rows.map((row) => row.slice(0, 2)), [[null, 'Label 2.1']]);
+  assert.ok(scoped.metadata.header.includes('survey_version'));
+  assert.deepEqual(scoped.metadata.rows.map((row) => [row[0], row[1], row[7]]), [[2, 'r_general_2', 2]]);
+  assert.doesNotMatch(JSON.stringify(scoped.guide), /Moda ke sekolah/);
   await rejectDownload(await downloadGeneral(id, 'v_xlsx_1', personal), 404, 'version_not_found');
 
   const audits = await all<{ action: string; outcome: string; metadata: string }>(
@@ -510,11 +590,11 @@ test('General workbook exports all six original-version choice labels for both r
   assert.equal(csv.status, 200);
   assert.equal(csv.headers.get('x-svara-export-email'), 'queued');
   const [header, ...lines] = (await csv.text()).replace(/^\uFEFF/, '').trimEnd().split('\r\n').map((line) => line.split(','));
-  assert.deepEqual(workbook.header, header);
+  assert.deepEqual(workbook.metadata.header.slice(1), header!.filter((key) => key !== 'respondent_name' && !/^Q0\d$/.test(key)));
   for (const [index, line] of lines.entries()) {
     const entry = Object.fromEntries(header!.map((key, column) => [key, line[column]]));
-    assert.equal(entry.response_id, workbook.rows[index]!.response_id);
-    assert.equal(entry.respondent_email, workbook.rows[index]!.respondent_email);
+    assert.equal(entry.response_id, workbook.metadata.rows[index]![1]);
+    assert.equal(entry.respondent_email, workbook.metadata.rows[index]![3]);
     assert.equal(entry.respondent_name, '');
     assert.deepEqual(header!.filter((key) => /^Q\d/.test(key)).map((key) => entry[key]),
       index === 0 ? ['2', '12', '13', '14', '15', '16'] : ['11', '12', '13', '14', '15', '16']);

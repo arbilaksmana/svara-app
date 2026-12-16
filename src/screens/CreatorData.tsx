@@ -649,17 +649,10 @@ export function SharePage({ id }: { id: string }) {
 
 /* ---------------- Hasil ---------------- */
 
-const EXCEL_FORMATS = {
-  xlsx_general: {
-    name: 'Excel umum',
-    hint: 'Untuk jawaban sesuai isian responden, termasuk pilihan tunggal. Nama responden boleh kosong.',
-  },
-  xlsx: {
-    name: 'Excel Technostress',
-    hint: 'Template tetap untuk Likert skala 1 sampai 5 dan esai. Setiap respons harus mencantumkan nama. Untuk menggabungkan versi, pertanyaan dan skala harus cocok.',
-  },
-} satisfies Record<ExcelExportFormat, { name: string; hint: string }>;
-const EXCEL_FORMAT_ORDER: ExcelExportFormat[] = ['xlsx_general', 'xlsx'];
+const EXCEL_FORMAT_NAMES = {
+  xlsx_general: 'Excel',
+  xlsx: 'Excel Technostress',
+} satisfies Record<ExcelExportFormat, string>;
 
 export function ResultsPage({ id }: { id: string }) {
   const notify = useToast();
@@ -803,6 +796,7 @@ export function ResultsPage({ id }: { id: string }) {
       : 'CSV dan Excel memuat jawaban per responden dan memerlukan izin membaca jawaban individual. Administrator dapat memberikan izin itu; kodebook tetap dapat diunduh.';
   const blockedExportDescription = !denied && individualExportBlockedReason ? 'alasan-ekspor-individual' : undefined;
   const excelVersions = resultVersions;
+  const excelUnavailable = !csvAllowed || denied || !summary?.total || loading || busy || excelVersions.length === 0;
 
   const downloadIndividualExport = (format: 'csv' | ExcelExportFormat) => {
     const missing = exportContextErrors(exportRecipient, exportPurpose);
@@ -830,7 +824,7 @@ export function ResultsPage({ id }: { id: string }) {
         anchor.click();
         URL.revokeObjectURL(url);
         if (format === 'csv') setExportRequested(true);
-        notify(format === 'csv' ? 'CSV diunduh.' : `${EXCEL_FORMATS[format].name} diunduh.`);
+        notify(format === 'csv' ? 'CSV diunduh.' : `${EXCEL_FORMAT_NAMES[format]} diunduh.`);
       })
       .catch((error: unknown) => {
         if (format !== 'csv') {
@@ -1082,7 +1076,7 @@ export function ResultsPage({ id }: { id: string }) {
             </div>
             {csvAllowed && !denied && excelVersions.length > 1 && (
               <div className="max-w-sm">
-                <Field id="ekspor-versi-excel" label="Versi untuk Excel" hint="Berlaku untuk kedua format Excel, bukan untuk CSV atau kodebook.">
+                <Field id="ekspor-versi-excel" label="Versi untuk Excel" hint="Pilihan ini tidak mengubah cakupan CSV atau kodebook.">
                   {(aria) => (
                     <Select value={excelVersion} onValueChange={(value) => { setExcelVersion(value); setExcelError(null); }} disabled={busy}>
                       <SelectTrigger {...aria} className="h-11 w-full"><SelectValue /></SelectTrigger>
@@ -1095,34 +1089,17 @@ export function ResultsPage({ id }: { id: string }) {
                 </Field>
               </div>
             )}
-            <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,14rem),1fr))] gap-3">
-              {EXCEL_FORMAT_ORDER.map((format) => {
-                const { name, hint } = EXCEL_FORMATS[format];
-                const hintId = `ekspor-petunjuk-${format}`;
-                return (
-                  <div key={format} className="flex min-w-0 flex-col items-start gap-1.5">
-                    <UiButton
-                      type="button"
-                      variant="outline"
-                      className={`${CREATOR_PRESS} h-auto min-h-11 max-w-full whitespace-normal text-start`}
-                      aria-label={`Unduh ${name}`}
-                      disabled={!csvAllowed || denied || !summary?.total || loading || busy || excelVersions.length === 0}
-                      aria-describedby={blockedExportDescription ? `${blockedExportDescription} ${hintId}` : hintId}
-                      onClick={() => downloadIndividualExport(format)}
-                    >
-                      <DownloadCsvIcon className="size-4" />
-                      Unduh {name}
-                    </UiButton>
-                    <p id={hintId} className="text-caption text-ink-muted">{hint}</p>
-                  </div>
-                );
-              })}
-            </div>
-            <div role="status" className="text-body-sm text-ink-muted empty:sr-only">
-              {excelBusy ? `Menyiapkan unduhan ${EXCEL_FORMATS[excelBusy].name}.` : ''}
-            </div>
-            {excelError && <CreatorBanner tone="danger" title={`${EXCEL_FORMATS[excelError.format].name} tidak dapat diunduh`}>{excelError.message}</CreatorBanner>}
             <div className="flex flex-wrap gap-3">
+              <UiButton
+                type="button"
+                className={CREATOR_PRESS}
+                aria-describedby={blockedExportDescription}
+                disabled={excelUnavailable}
+                onClick={() => downloadIndividualExport('xlsx_general')}
+              >
+                <DownloadCsvIcon className="size-4" />
+                Unduh Excel
+              </UiButton>
               <ExportButton
                 label={exportRequested ? 'CSV sudah diunduh' : 'Unduh CSV'}
                 icon={DownloadCsvIcon}
@@ -1151,6 +1128,31 @@ export function ResultsPage({ id }: { id: string }) {
                 }}
               />
             </div>
+            <details>
+              <summary className="min-h-11 w-fit cursor-pointer rounded-md px-2 py-3 text-body-sm font-semibold text-ink focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                Format lain
+              </summary>
+              <div className="flex flex-col items-start gap-1.5 px-2">
+                <UiButton
+                  type="button"
+                  variant="outline"
+                  className={`${CREATOR_PRESS} h-auto min-h-11 max-w-full whitespace-normal text-start`}
+                  disabled={excelUnavailable}
+                  aria-describedby={blockedExportDescription ? `${blockedExportDescription} petunjuk-impor-technostress` : 'petunjuk-impor-technostress'}
+                  onClick={() => downloadIndividualExport('xlsx')}
+                >
+                  <DownloadCsvIcon className="size-4" />
+                  Unduh untuk impor Technostress
+                </UiButton>
+                <p id="petunjuk-impor-technostress" className="text-caption text-ink-muted">
+                  Hanya untuk Likert skala 1 sampai 5 dan esai. Nama responden wajib diisi.
+                </p>
+              </div>
+            </details>
+            <div role="status" className="text-body-sm text-ink-muted empty:sr-only">
+              {excelBusy ? `Menyiapkan unduhan ${EXCEL_FORMAT_NAMES[excelBusy]}.` : ''}
+            </div>
+            {excelError && <CreatorBanner tone="danger" title={`${EXCEL_FORMAT_NAMES[excelError.format]} tidak dapat diunduh`}>{excelError.message}</CreatorBanner>}
           </CreatorCard>
         </div>
       </StateView>

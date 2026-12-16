@@ -10,7 +10,7 @@ import { surveys, versions } from '../lib/fixtures/surveys';
 import { refreshBootstrap } from '../lib/store';
 import { ResultsPage } from './CreatorData';
 
-test('Hasil identifies both Excel downloads, their requirements, and the shared version selector', async (t) => {
+test('Hasil offers one main Excel download and keeps the Technostress export under Format lain', async (t) => {
   const id = 'survey-export-test';
   const versionId = 'survey-export-v2';
   const account = {
@@ -39,13 +39,16 @@ test('Hasil identifies both Excel downloads, their requirements, and the shared 
         createElement(SearchParamsContext.Provider, { value: new URLSearchParams() },
           createElement(ToastProvider, null, createElement(ResultsPage, { id }))))),
   );
-  for (const label of ['Unduh Excel umum', 'Unduh Excel Technostress', 'Unduh CSV', 'Unduh kodebook']) {
+  for (const label of ['Unduh CSV', 'Unduh kodebook']) {
     const button = new RegExp(`<button\\b[^>]*aria-label="${label}"[^>]*>`).exec(html)?.[0];
     assert.ok(button, `Tombol ${label} harus punya nama yang dapat diakses`);
     assert.match(button, /\bdisabled=""/, 'Unduhan menunggu ringkasan');
   }
-  assert.match(html, /pilihan tunggal.*Nama responden boleh kosong/);
-  assert.match(html, /Likert skala 1 sampai 5 dan esai.*Setiap respons harus mencantumkan nama/);
+  const [main, otherFormats] = html.split('<details>');
+  assert.match(main!, /<button\b[^>]*\bdisabled=""[^>]*>(?:(?!<\/button>).)*Unduh Excel<\/button>/);
+  assert.doesNotMatch(main!, /Unduh untuk impor Technostress/);
+  assert.match(otherFormats!, /^<summary\b[^>]*>Format lain<\/summary>.*Unduh untuk impor Technostress.*<\/details>/);
+  assert.match(otherFormats!, /Likert skala 1 sampai 5 dan esai.*Nama responden wajib diisi/);
   assert.match(html, /<label for="ekspor-versi-excel"[^>]*>Versi untuk Excel<\/label>/);
 });
 
