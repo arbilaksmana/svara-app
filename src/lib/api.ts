@@ -645,6 +645,8 @@ export async function getResponses(
   return { data: rows, pagination: { total: rows.length, limit: rows.length, offset: 0 } };
 }
 
+export type ExcelExportFormat = 'xlsx_general' | 'xlsx';
+
 /**
  * KP-03/BF-07: ekspor individual mewajibkan recipient+purpose
  * (diteruskan lewat header `X-Export-*`, bukan URL, agar tidak tercatat di log akses). Kodebook tidak
@@ -652,7 +654,7 @@ export async function getResponses(
  */
 export async function downloadExport(
   id: string,
-  format: 'csv' | 'codebook' | 'xlsx',
+  format: 'csv' | 'codebook' | ExcelExportFormat,
   context?: { recipient: string; purpose: string },
   versionId?: string,
 ): Promise<{ blob: Blob; filename: string }> {
@@ -671,17 +673,17 @@ export async function downloadExport(
     throw new ApiError(0, { code: 'network_error', error: 'Server tidak dapat dijangkau.' });
   }
   if (!response.ok) {
-    let body: ApiErrorBody = {};
-    try {
-      body = (await response.json()) as ApiErrorBody;
-    } catch {
-      body = {};
+    const payload: unknown = await response.json().catch(() => null);
+    const body = payload && typeof payload === 'object' ? (payload as ApiErrorBody) : {};
+    if (format !== 'csv' && format !== 'codebook' && (typeof body.error !== 'string' || !body.error.trim())) {
+      body.error = 'Coba unduh kembali. Jika masih gagal, hubungi administrator.';
     }
     throw new ApiError(response.status, body);
   }
   const disposition = response.headers.get('content-disposition') ?? '';
   const match = /filename="([^"]+)"/.exec(disposition);
-  return { blob: await response.blob(), filename: match?.[1] ?? `ekspor-${id}.${format === 'codebook' ? 'md' : format}` };
+  const extension = format === 'codebook' ? 'md' : format === 'csv' ? 'csv' : 'xlsx';
+  return { blob: await response.blob(), filename: match?.[1] ?? `ekspor-${id}.${extension}` };
 }
 
 export interface AdminGrantInput {

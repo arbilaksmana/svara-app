@@ -1,6 +1,7 @@
 import { Zip, ZipDeflate, strToU8 } from 'fflate';
 
-type TechnostressCell = string | number | null;
+export type WorkbookCell = string | number | null;
+export type WorkbookFormat = 'xlsx' | 'xlsx_general';
 
 interface TechnostressOptionInput {
   label: string;
@@ -24,6 +25,7 @@ interface TechnostressInstrumentIssue {
   type:
     | 'duplicate_question_code'
     | 'ambiguous_header'
+    | 'unsupported_question_type'
     | 'unsupported_likert_scale'
     | 'invalid_header'
     | 'question_added_removed'
@@ -91,6 +93,14 @@ const GUIDE_ROWS = [
   ],
 ] as const;
 
+const GENERAL_GUIDE_ROWS = [
+  ['Komponen Kolom', 'Isi', 'Keterangan'],
+  ['Identitas', 'Sesuai versi survei', 'Identitas yang tidak diisi atau tidak diminta pada versi tersebut dibiarkan kosong.'],
+  ['Kode pertanyaan', 'Pilihan tunggal berupa label', 'Label mengikuti opsi versi asal. Nilai Likert ditulis sebagai angka dan jawaban esai sebagai teks.'],
+  ['Sel kosong', 'Tanpa jawaban', 'Pertanyaan yang dilewati atau tidak ada pada versi tersebut dibiarkan kosong.'],
+  ['[Opsi tidak terbaca]', 'Pemetaan opsi tidak lengkap', 'Nilai atau referensi yang tersimpan ditampilkan jika tersedia; tidak ada skor yang ditebak.'],
+] as const;
+
 function supported(question: TechnostressQuestionInput): question is TechnostressQuestionInput & { type: 'likert' | 'short_text' } {
   return question.type === 'likert' || question.type === 'short_text';
 }
@@ -99,7 +109,7 @@ function headerFor(question: TechnostressQuestionInput): string {
   return question.type === 'likert' ? `[Q][Likert] ${question.label}` : `[Q][Essay] ${question.label}`;
 }
 
-function xmlTextProblem(value: string): 'unsupported_character' | 'text_too_long' | null {
+export function xlsxTextProblem(value: string): 'unsupported_character' | 'text_too_long' | null {
   if (value.length > EXCEL_TEXT_MAX) return 'text_too_long';
   for (const char of value) {
     const code = char.codePointAt(0)!;
@@ -139,13 +149,16 @@ export function planTechnostressExport(versions: TechnostressVersionInput[]): Te
         issues.push({ type: 'duplicate_question_code', ...context });
       }
       byCode.set(question.code, question);
-      if (!supported(question)) continue;
       relevantCodes.add(question.code);
+      if (!supported(question)) {
+        issues.push({ type: 'unsupported_question_type', ...context });
+        continue;
+      }
       const header = headerFor(question);
       const headerKey = `${question.type}:${question.label.normalize('NFC').trim().toLowerCase()}`;
       if (headers.has(headerKey)) issues.push({ type: 'ambiguous_header', header, ...context });
       headers.add(headerKey);
-      if (!question.label.trim() || xmlTextProblem(header)) {
+      if (!question.label.trim() || xlsxTextProblem(header)) {
         issues.push({ type: 'invalid_header', ...context });
       }
       if (question.type === 'likert' && !compatibleScale(question)) {
@@ -202,7 +215,7 @@ function validateResponse(
 
   if (typeof response.respondent_name !== 'string' || response.respondent_name.trim() === '') add('unnamed_response');
   else {
-    const problem = xmlTextProblem(response.respondent_name);
+    const problem = xlsxTextProblem(response.respondent_name);
     if (problem) add(problem);
   }
 
@@ -216,7 +229,7 @@ function validateResponse(
         add('invalid_likert_value', column.code);
       }
     } else if (answer.text !== null) {
-      const problem = xmlTextProblem(answer.text);
+      const problem = xlsxTextProblem(answer.text);
       if (problem) add(problem, column.code);
     }
   }
@@ -238,7 +251,7 @@ export function createTechnostressValidator(plan: TechnostressExportPlan) {
     issues(): TechnostressDataIssue[] {
       return [...totals.values()];
     },
-    rowValues(response: TechnostressResponseInput, answers: TechnostressAnswerInput[]): TechnostressCell[] {
+    rowValues(response: TechnostressResponseInput, answers: TechnostressAnswerInput[]): WorkbookCell[] {
       const problems = validateResponse(plan, response, answers);
       if (problems.length > 0) throw new Error(`respons tidak kompatibel dengan format technostress: ${problems.map((issue) => issue.type).join(',')}`);
       const byCode = new Map(answers.map((answer) => [answer.question_code, answer]));
@@ -269,7 +282,7 @@ function columnLetter(index: number): string {
 }
 
 function xmlEscapeText(value: string): string {
-  if (xmlTextProblem(value)) throw new Error('teks tidak dapat direpresentasikan dalam XML XLSX');
+  if (xlsxTextProblem(value)) throw new Error('teks tidak dapat direpresentasikan dalam XML XLSX');
   // Escape the underscore of Excel's own escape syntax so user text stays literal.
   return value.replace(/_(?=x[0-9a-f]{4}_)/gi, '_x005F_')
     .replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('\r', '&#13;');
@@ -287,7 +300,7 @@ function numberCell(ref: string, value: number): string {
   return `<c r="${ref}" t="n"><v>${value}</v></c>`;
 }
 
-function rowXml(rowNumber: number, values: TechnostressCell[], style?: number): string {
+function rowXml(rowNumber: number, values: WorkbookCell[], style?: number): string {
   const cells = values.map((value, index) => {
     const ref = `${columnLetter(index + 1)}${rowNumber}`;
     if (typeof value === 'number') return numberCell(ref, value);
@@ -333,10 +346,11 @@ function appXml(): string {
 }
 
 /** Writes the sheets and returns the finalizer, which must wait for a durable success audit. */
-export async function writeTechnostressWorkbook(options: {
+export async function writeSurveyWorkbook(options: {
+  format: WorkbookFormat;
   headers: string[];
   rowCount: number;
-  rows: AsyncIterable<TechnostressCell[]>;
+  rows: AsyncIterable<WorkbookCell[]>;
   write: (chunk: Uint8Array) => Promise<void>;
 }): Promise<() => Promise<void>> {
   const pending: Uint8Array[] = [];
@@ -376,7 +390,9 @@ export async function writeTechnostressWorkbook(options: {
 
   const columnCount = options.headers.length;
   const lastColumn = columnLetter(columnCount);
-  const dataWidths = options.headers.map((_header, index) => (index === 0 || index >= columnCount - 2 ? 16 : 38));
+  const dataWidths = options.headers.map((_header, index) => (
+    options.format === 'xlsx_general' ? 24 : index === 0 || index >= columnCount - 2 ? 16 : 38
+  ));
   const data = beginEntry('xl/worksheets/sheet1.xml');
   await data(worksheetPrefix(dataWidths, `A1:${lastColumn}${options.rowCount + 1}`));
   await data(rowXml(1, options.headers, 1));
@@ -391,8 +407,9 @@ export async function writeTechnostressWorkbook(options: {
   await data(worksheetSuffix, true);
 
   const guide = beginEntry('xl/worksheets/sheet2.xml');
-  await guide(worksheetPrefix([30, 36, 75], 'A1:C5'));
-  for (const [index, row] of GUIDE_ROWS.entries()) {
+  const guideRows = options.format === 'xlsx_general' ? GENERAL_GUIDE_ROWS : GUIDE_ROWS;
+  await guide(worksheetPrefix([30, 36, 75], `A1:C${guideRows.length}`));
+  for (const [index, row] of guideRows.entries()) {
     await guide(rowXml(index + 1, [...row], index === 0 ? 2 : undefined));
   }
   await guide(worksheetSuffix, true);

@@ -53,11 +53,14 @@ import {
   exportArtifactMaxBytes,
   assertArtifactSize,
 } from '../export-artifacts.ts';
-import { createTechnostressValidator, planTechnostressExport, writeTechnostressWorkbook } from '../technostress-xlsx.ts';
+import {
+  createTechnostressValidator, planTechnostressExport, writeSurveyWorkbook, xlsxTextProblem,
+  type WorkbookCell, type WorkbookFormat,
+} from '../technostress-xlsx.ts';
 
 type QuestionType = 'likert' | 'short_text' | 'single_choice';
 
-type ExportFormat = 'csv' | 'codebook' | 'xlsx';
+type ExportFormat = 'csv' | 'codebook' | WorkbookFormat;
 
 type VersionDbRow = VersionRow;
 
@@ -1771,7 +1774,7 @@ function identityCodebookRows(versions: VersionRow[], combined: boolean): unknow
   });
 }
 
-function csvExportHeader(allVersions: boolean, exportColumns: ExportColumn[], identityColumns: IdentityColumn[]): unknown[] {
+function responseExportHeader(allVersions: boolean, exportColumns: ExportColumn[], identityColumns: IdentityColumn[]): string[] {
   return [
     'response_id',
     'respondent_id',
@@ -1788,7 +1791,28 @@ function csvExportHeader(allVersions: boolean, exportColumns: ExportColumn[], id
   ];
 }
 
-function csvResponseValues(
+function generalAnswerCell(type: 'likert' | 'single_choice', options: OptionDbRow[], answer: AnswerDbRow): WorkbookCell {
+  if (type === 'likert' && Number.isFinite(answer.value)) return answer.value;
+  const position = options.findIndex((option) => option.id === answer.option_id);
+  const referenced = options[position];
+  if (type === 'likert' && referenced) {
+    const value = referenced.value ?? position + 1; // Same legacy NULL-option position as the CSV codebook.
+    if (Number.isFinite(value)) return value;
+  }
+  if (type === 'single_choice') {
+    // Old value-only answers can be resolved by a unique stored value, not by a guessed position.
+    const valueMatches = answer.option_id === null && Number.isFinite(answer.value)
+      ? options.filter((option) => option.value === answer.value) : [];
+    const option = referenced ?? (valueMatches.length === 1 ? valueMatches[0] : undefined);
+    if (option?.label.trim() && !xlsxTextProblem(option.label)) return option.label;
+  }
+  if (answer.option_id === null && answer.value === null && !answer.text) return null;
+  const reference = answer.option_id && !xlsxTextProblem(answer.option_id) ? `; referensi: ${answer.option_id}` : '';
+  const value = answer.value === null ? '' : `; nilai tersimpan: ${answer.value}`;
+  return `[Opsi tidak terbaca${value}${reference}]`;
+}
+
+function exportResponseValues(
   response: ResponseDbRow,
   answers: AnswerDbRow[],
   versionNumbers: Map<string, number>,
@@ -1797,7 +1821,8 @@ function csvResponseValues(
   exportColumns: ExportColumn[],
   includeText: boolean,
   identityColumns: IdentityColumn[],
-): unknown[] {
+  format: 'csv' | 'xlsx_general' = 'csv',
+): WorkbookCell[] {
   const byCode = new Map(answers.map((answer) => [answer.question_code, answer]));
   return [
     response.id,
@@ -1821,6 +1846,9 @@ function csvResponseValues(
       const answer = byCode.get(column.code);
       if (!answer || answer.skipped === 1) return '';
       if (versionQuestion.type === 'short_text') return includeText ? answer.text ?? '' : '';
+      if (format === 'xlsx_general') {
+        return generalAnswerCell(versionQuestion.type, column.optionsByQuestion.get(versionQuestion.id) ?? [], answer);
+      }
       if (answer.value !== null && answer.value !== undefined) return answer.value;
       const options = column.optionsByQuestion.get(versionQuestion.id) ?? [];
       const position = options.findIndex((option) => option.id === answer.option_id);
@@ -1841,13 +1869,13 @@ async function buildCsvArtifactContent(input: {
 }): Promise<Buffer> {
   const maxBytes = exportArtifactMaxBytes();
   const identityColumns = exportIdentityColumns(input.exportVersions);
-  const parts = [`${CSV_BOM}${csvLine(csvExportHeader(input.allVersions, input.exportColumns, identityColumns))}${CSV_EOL}`];
+  const parts = [`${CSV_BOM}${csvLine(responseExportHeader(input.allVersions, input.exportColumns, identityColumns))}${CSV_EOL}`];
   let bytes = Buffer.byteLength(parts[0], 'utf8');
   for (let after: ResponseDbRow | undefined; ; ) {
     const batch = await responseBatch(input.surveyId, input.exportVersions.map((row) => row.id), after);
     const answersByResponse = await answersForResponses(batch.map((response) => response.id));
     for (const response of batch) {
-      const line = `${csvLine(csvResponseValues(
+      const line = `${csvLine(exportResponseValues(
         response,
         answersByResponse.get(response.id) ?? [],
         input.versionNumbers,
@@ -1891,29 +1919,58 @@ export async function buildIndividualSurveyCsvContent(survey: SurveyRow): Promis
   return { filename: `hasil-${survey.id}-semua-versi.csv`, content };
 }
 
-async function exportTechnostress(
+interface WorkbookPlan {
+  headers: string[];
+  rowValues(response: ResponseDbRow, answers: AnswerDbRow[]): WorkbookCell[];
+  inspect(response: ResponseDbRow, answers: AnswerDbRow[]): void;
+  validate(): void;
+}
+
+async function planGeneralWorkbook(
+  survey: SurveyRow, versions: VersionRow[], combined: boolean, includeText: boolean,
+): Promise<WorkbookPlan> {
+  const exportColumns = await exportColumnsForVersions(versions, includeText);
+  const identityColumns = exportIdentityColumns(versions);
+  const headers = responseExportHeader(combined, exportColumns, identityColumns);
+  const versionNumbers = new Map(versions.map(({ id, number }) => [id, number]));
+  const fallbackVersionNumber = versions.at(-1)!.number;
+  const rowValues = (response: ResponseDbRow, answers: AnswerDbRow[]) => exportResponseValues(
+    response, answers, versionNumbers, fallbackVersionNumber, survey.organization_id ?? 'publik',
+    exportColumns, includeText, identityColumns, 'xlsx_general',
+  );
+  let invalidRows = 0;
+  return {
+    headers,
+    rowValues,
+    inspect(response, answers) {
+      if (rowValues(response, answers).some((cell) => typeof cell === 'string' && xlsxTextProblem(cell))) invalidRows += 1;
+    },
+    validate() {
+      if (invalidRows > 0 || headers.some(xlsxTextProblem)) {
+        fail(409, 'xlsx_incompatible_responses', 'Ada teks yang tidak dapat ditulis di Excel. Unduh CSV agar data tetap utuh.', { rows: invalidRows });
+      }
+    },
+  };
+}
+
+async function planTechnostressWorkbook(
   req: AuthedRequest,
-  res: Response,
-  surveyId: string,
   versions: VersionRow[],
   combined: boolean,
   includeText: boolean,
-  context: { recipient: string; purpose: string },
-): Promise<void> {
-  const scope = combined ? 'semua versi' : `v${versions[0]!.number}`;
-  const object = `${surveyId} · ${scope}`;
-  const filename = `hasil-${surveyId}-${scope.replace(' ', '-')}.xlsx`;
-  const metadata = { format: 'xlsx', individual: true, includeText, filename, ...context };
+  object: string,
+  metadata: Record<string, unknown>,
+): Promise<WorkbookPlan> {
   if (versions.some((version) => identitySchemaFor(version).builtins.name === 'hidden')) {
     await audit(req, 'Ekspor XLSX', object, 'gagal', { ...metadata, reason: 'xlsx_incompatible_identity' });
-    fail(409, 'xlsx_incompatible_identity', 'Format Excel ini memerlukan kolom Nama. Pilih versi yang meminta nama atau unduh CSV.');
+    fail(409, 'xlsx_incompatible_identity', 'Excel Technostress memerlukan kolom Nama. Pilih versi yang meminta nama atau unduh Excel umum atau CSV.');
   }
   const instrument = [];
   for (const version of versions) {
     const questions = await questionRows(version.id);
     if (!includeText && questions.some((question) => question.type === 'short_text')) {
       await audit(req, 'Ekspor XLSX', object, 'ditolak', { ...metadata, reason: 'forbidden_export_free_text' });
-      fail(403, 'forbidden_export_free_text', 'Excel memerlukan izin membaca jawaban esai. Minta izin tersebut atau unduh CSV tanpa jawaban esai.');
+      fail(403, 'forbidden_export_free_text', 'Excel Technostress memerlukan izin membaca jawaban esai. Minta izin tersebut atau unduh Excel umum atau CSV tanpa jawaban esai.');
     }
     const images = versions.length > 1 ? await imagesForVersion(version.id) : [];
     const items = [];
@@ -1937,13 +1994,50 @@ async function exportTechnostress(
         ? 'Ada judul kolom atau kode pertanyaan yang sama sehingga jawaban tidak bisa dibedakan.'
         : reasons.has('invalid_header')
           ? 'Ada label pertanyaan yang tidak bisa ditulis di Excel.'
-          : 'Pertanyaan atau skala jawaban berbeda antarversi.';
+          : reasons.has('unsupported_question_type')
+            ? 'Ada jenis pertanyaan yang tidak didukung Excel Technostress.'
+            : 'Pertanyaan atau skala jawaban berbeda antarversi.';
     const next = combined && versions.length > 1
-      ? 'Pilih satu versi yang kompatibel untuk Excel, atau unduh CSV untuk semua versi.'
-      : 'Unduh CSV untuk mendapatkan respons tanpa mengubah skala atau judul kolom.';
+      ? 'Pilih satu versi yang kompatibel untuk Excel Technostress, atau unduh Excel umum atau CSV untuk semua versi.'
+      : 'Unduh Excel umum atau CSV untuk mendapatkan respons tanpa mengubah skala atau judul kolom.';
     await audit(req, 'Ekspor XLSX', object, 'gagal', { ...metadata, reason: 'xlsx_incompatible_instrument' });
     fail(409, 'xlsx_incompatible_instrument', `${problem} ${next}`, { issues: plan.issues });
   }
+  const validator = createTechnostressValidator(plan);
+  return {
+    headers: plan.headers,
+    inspect: validator.inspect,
+    rowValues: validator.rowValues,
+    validate() {
+      const issues = validator.issues();
+      if (issues.length === 0) return;
+      const problems = [];
+      if (issues.some(({ type }) => type === 'unnamed_response')) problems.push('ada respons tanpa nama');
+      if (issues.some(({ type }) => type === 'invalid_likert_value')) problems.push('ada nilai Likert di luar skala 1 sampai 5');
+      if (issues.some(({ type }) => type === 'unsupported_character' || type === 'text_too_long')) problems.push('ada teks yang tidak bisa ditulis di Excel');
+      fail(409, 'xlsx_incompatible_responses', `Data tidak cocok dengan format Excel Technostress: ${problems.join('; ')}. Unduh Excel umum atau CSV.`, { issues });
+    },
+  };
+}
+
+async function exportSurveyWorkbook(
+  req: AuthedRequest,
+  res: Response,
+  survey: SurveyRow,
+  versions: VersionRow[],
+  combined: boolean,
+  includeText: boolean,
+  format: WorkbookFormat,
+  context: { recipient: string; purpose: string },
+): Promise<void> {
+  const scope = combined ? 'semua versi' : `v${versions[0]!.number}`;
+  const object = `${survey.id} · ${scope}`;
+  const suffix = format === 'xlsx_general' ? '-umum' : '';
+  const filename = `hasil-${survey.id}-${scope.replace(' ', '-')}${suffix}.xlsx`;
+  const metadata = { format, individual: true, includeText, filename, ...context };
+  const plan = format === 'xlsx'
+    ? await planTechnostressWorkbook(req, versions, combined, includeText, object, metadata)
+    : await planGeneralWorkbook(survey, versions, combined, includeText);
 
   // Do not read response data until the start audit is durable.
   await audit(req, 'Mulai ekspor XLSX', object, 'dimulai', {
@@ -1957,14 +2051,13 @@ async function exportTechnostress(
     onAbort: new Set(),
   };
   const versionIds = versions.map(({ id }) => id);
-  const validator = createTechnostressValidator(plan);
   const ensureOpen = () => {
     if (state.aborted || res.destroyed) throw new ExportAborted();
   };
   async function* responseRows() {
     for (let after: ResponseDbRow | undefined; ; ) {
       ensureOpen();
-      const batch = await responseBatch(surveyId, versionIds, after, XLSX_BATCH_SIZE);
+      const batch = await responseBatch(survey.id, versionIds, after, XLSX_BATCH_SIZE);
       ensureOpen();
       const answers = await answersForResponses(batch.map(({ id }) => id));
       ensureOpen();
@@ -1978,7 +2071,7 @@ async function exportTechnostress(
   }
   async function* workbookRows() {
     for await (const { response, answers } of responseRows()) {
-      yield validator.rowValues(response, answers);
+      yield plan.rowValues(response, answers);
       state.rows += 1;
     }
   }
@@ -1986,22 +2079,19 @@ async function exportTechnostress(
     // Both passes must see the same responses and answers while submissions continue.
     await run('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY');
     // Preflight in batches so legacy data errors remain JSON, not partially downloaded workbooks.
+    if (plan.headers.length > 16_384) {
+      fail(409, 'xlsx_column_limit', 'Jumlah kolom melebihi batas Excel. Pilih satu versi atau unduh CSV.');
+    }
     let rowCount = 0;
     for await (const { response, answers } of responseRows()) {
       if (++rowCount >= 1_048_576) {
         fail(409, 'xlsx_row_limit', 'Jumlah respons melebihi batas baris Excel. Pilih satu versi atau unduh CSV.');
       }
-      validator.inspect(response, answers);
+      plan.inspect(response, answers);
     }
-    const issues = validator.issues();
-    if (issues.length) {
-      const problems = [];
-      if (issues.some(({ type }) => type === 'unnamed_response')) problems.push('ada respons tanpa nama');
-      if (issues.some(({ type }) => type === 'invalid_likert_value')) problems.push('ada nilai Likert di luar skala 1 sampai 5');
-      if (issues.some(({ type }) => type === 'unsupported_character' || type === 'text_too_long')) problems.push('ada teks yang tidak bisa ditulis di Excel');
-      fail(409, 'xlsx_incompatible_responses', `Data tidak cocok dengan format Excel: ${problems.join('; ')}. Unduh CSV agar tidak ada respons yang terlewat.`, { issues });
-    }
-    return writeTechnostressWorkbook({
+    plan.validate();
+    return writeSurveyWorkbook({
+      format,
       headers: plan.headers,
       rowCount,
       rows: workbookRows(),
@@ -2043,7 +2133,10 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
       fail(429, 'rate_limited', 'Terlalu banyak ekspor survei dalam satu jam. Coba lagi nanti.');
     }
     const survey = await requireSurvey(req.params.id);
-    const format: ExportFormat = req.query.format === 'codebook' || req.query.format === 'xlsx' ? req.query.format : 'csv';
+    const requestedFormat = req.query.format;
+    const format: ExportFormat = requestedFormat === 'codebook' || requestedFormat === 'xlsx' || requestedFormat === 'xlsx_general'
+      ? requestedFormat : 'csv';
+    const workbook = format === 'xlsx' || format === 'xlsx_general';
     if (!(await canExport(req.account, survey))) {
       await audit(req, 'Ekspor hasil', survey.id, 'ditolak', {
         format,
@@ -2061,11 +2154,11 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
       fail(
         403,
         'forbidden_export_individual',
-        `Ekspor ${format === 'xlsx' ? 'Excel' : 'CSV'} memuat data per responden; izin membaca jawaban individual atau pengaturan survei menolaknya. Gunakan format=codebook untuk agregat.`,
+        `Ekspor ${workbook ? 'Excel' : 'CSV'} memuat data per responden; izin membaca jawaban individual atau pengaturan survei menolaknya. Gunakan format=codebook untuk agregat.`,
       );
     }
     // KP-03/BF-07: diverifikasi sebelum header CSV atau baris audit ekspor apa pun, jadi penolakan tetap JSON.
-    const label = format === 'xlsx' ? 'Excel' : 'CSV';
+    const label = workbook ? 'Excel' : 'CSV';
     const context = format === 'codebook' ? undefined
       : { recipient: exportContext(req, 'recipient', label), purpose: exportContext(req, 'purpose', label) };
     const requested = typeof req.query.version === 'string' ? req.query.version : '';
@@ -2073,9 +2166,9 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
     if (allVersions && allVersions.length === 0) fail(409, 'no_published_version', 'Belum ada versi terbit untuk survei ini.');
     const version = allVersions ? allVersions[allVersions.length - 1]! : await resultVersion(survey.id, requested);
     const exportVersions = allVersions ?? [version];
-    if (format === 'xlsx' && context) {
-      if (!version.published_at) fail(404, 'version_not_found', 'Versi hasil tidak ditemukan untuk survei ini.');
-      await exportTechnostress(req, res, survey.id, exportVersions, Boolean(allVersions), await canReadFreeText(req.account, survey), context);
+    if (workbook && context) {
+      if (format === 'xlsx' && !version.published_at) fail(404, 'version_not_found', 'Versi hasil tidak ditemukan untuk survei ini.');
+      await exportSurveyWorkbook(req, res, survey, exportVersions, Boolean(allVersions), await canReadFreeText(req.account, survey), format, context);
       return;
     }
     const versionNumbers = new Map(exportVersions.map((row) => [row.id, row.number]));
@@ -2187,7 +2280,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
     // `organisasi` = id organisasi pemilik survei atau literal `publik`, `cara_masuk` = asal kiriman.
     const organisasi = survey.organization_id ?? 'publik';
     const identityColumns = exportIdentityColumns(exportVersions);
-    const header = csvExportHeader(Boolean(allVersions), exportColumns, identityColumns);
+    const header = responseExportHeader(Boolean(allVersions), exportColumns, identityColumns);
     const object = allVersions ? `${survey.id} · semua versi` : `${survey.id} · v${version.number}`;
     const filename = allVersions ? `hasil-${survey.id}-semua-versi.csv` : `hasil-${survey.id}-v${version.number}.csv`;
     // KP-03/BF-07: `context` wajib ada pada jalur CSV; konteks ditulis di setiap baris audit ekspor.
@@ -2238,7 +2331,7 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
         streamAudit.rows = rows;
         for (const response of batch) {
           const answers = answersByResponse.get(response.id) ?? [];
-          const line = `${csvLine(csvResponseValues(response, answers, versionNumbers, version.number, organisasi, exportColumns, includeText, identityColumns))}${CSV_EOL}`;
+          const line = `${csvLine(exportResponseValues(response, answers, versionNumbers, version.number, organisasi, exportColumns, includeText, identityColumns))}${CSV_EOL}`;
           text += line;
           if (artifactParts) {
             const lineBytes = Buffer.byteLength(line, 'utf8');
