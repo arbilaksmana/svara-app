@@ -12,6 +12,7 @@ export function importSourceLabel(source: ImportLocation): string {
     source.page && `halaman ${source.page}`,
     source.table && `tabel ${source.table}`,
     source.row && `baris ${source.row}`,
+    source.column !== undefined && `kolom ${source.column}`,
     source.paragraph && `baris/paragraf ${source.paragraph}`,
   ].filter(Boolean).join(', ');
 }

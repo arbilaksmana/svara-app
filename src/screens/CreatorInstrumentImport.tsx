@@ -12,7 +12,7 @@ import { Textarea } from '../components/ui/textarea';
 import { proposeSurveyImport, type SurveyScope } from '../lib/api';
 import { rememberImportReview } from '../lib/import-review';
 import { createImportedDraft } from '../lib/store';
-import { SURVEY_FIELD_LIMIT as LIMIT } from '../lib/survey-field-limits';
+import { CreatorInstrumentReview } from './CreatorInstrumentReview';
 
 const FILE_LIMIT = 5_000_000;
 const TEXT_LIMIT = 200_000;
@@ -21,36 +21,12 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   return <Label className="flex min-w-0 flex-col items-start gap-2">{label}{children}</Label>;
 }
 
-function sourceProblem(proposal: ImportProposal): string | null {
-  if (!proposal.questions.length) return 'Tidak ada pertanyaan yang bisa diimpor.';
-  if (proposal.purpose.length > LIMIT.purpose) return `Tujuan survei melebihi ${LIMIT.purpose} karakter.`;
-  if (proposal.instructions.length > LIMIT.instructions) return `Petunjuk pengisian melebihi ${LIMIT.instructions} karakter.`;
-  for (const [index, question] of proposal.questions.entries()) {
-    const label = `Pertanyaan ${index + 1}`;
-    if (!question.label.trim()) return `${label} tidak memiliki teks.`;
-    if (question.label.length > LIMIT.questionLabel || question.hint.length > LIMIT.hint || question.section.length > LIMIT.section) {
-      return `${label} atau bagian terkait terlalu panjang.`;
-    }
-    if (question.type === 'short_text') continue;
-    if (!question.type || question.options.length < 2) return `${label} perlu tipe dan pilihan jawaban yang jelas.`;
-    const labels = question.options.map((option) => option.label.trim().toLocaleLowerCase('id'));
-    const values = question.options.flatMap((option) => option.value === null ? [] : [option.value]);
-    if (labels.some((value) => !value) || question.options.some((option) => option.label.length > LIMIT.optionLabel) ||
-      new Set(labels).size !== labels.length || new Set(values).size !== values.length ||
-      (question.type === 'likert' && values.length !== labels.length)) {
-      return `${label} memiliki pilihan jawaban yang tidak valid.`;
-    }
-  }
-  return null;
-}
-
 export function CreatorInstrumentImport({ scope, disabled, onCreated }: {
   scope: SurveyScope;
   disabled: boolean;
   onCreated: (id: string) => void;
 }) {
   const id = useId();
-  const reviewHeading = useRef<HTMLHeadingElement>(null);
   const sourceHeading = useRef<HTMLHeadingElement>(null);
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState<'file' | 'text'>('file');
@@ -59,23 +35,14 @@ export function CreatorInstrumentImport({ scope, disabled, onCreated }: {
   const [proposal, setProposal] = useState<ImportProposal | null>(null);
   const [draftScope, setDraftScope] = useState<SurveyScope>(scope);
   const [busy, setBusy] = useState(false);
-  const [replacementTitle, setReplacementTitle] = useState('');
   const [error, setError] = useState('');
   const message = (cause: unknown, fallback: string) => setError(cause instanceof Error ? cause.message : fallback);
-
-  const questionKeys = new Set(proposal?.questions.map((question) => question.key));
-  const problem = proposal ? sourceProblem(proposal) : null;
-  const needsTitle = !!proposal && (!proposal.title.trim() || proposal.title.length > LIMIT.title);
-  const flagged = new Set(proposal?.warnings.flatMap(({ code, questionKey }) =>
-    code !== 'identity_not_imported' && questionKey && questionKeys.has(questionKey) ? [questionKey] : [],
-  )).size;
 
   function reset() {
     setSource('file');
     setProposal(null);
     setFile(null);
     setText('');
-    setReplacementTitle('');
     setError('');
   }
 
@@ -93,7 +60,6 @@ export function CreatorInstrumentImport({ scope, disabled, onCreated }: {
         ? await proposeSurveyImport(extension, file)
         : await proposeSurveyImport('text', text);
       setProposal(result);
-      requestAnimationFrame(() => reviewHeading.current?.focus());
     } catch (cause) {
       message(cause, 'Instrumen tidak dapat dibaca. Gunakan sumber lain atau coba lagi.');
     } finally {
@@ -101,16 +67,13 @@ export function CreatorInstrumentImport({ scope, disabled, onCreated }: {
     }
   }
 
-  async function save(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!proposal || busy || problem) return;
+  async function save(corrected: ImportProposal) {
+    if (busy) return;
     setError('');
-    const title = (needsTitle ? replacementTitle : proposal.title).trim();
-    if (!title) return setError('Isi judul survei.');
     setBusy(true);
     try {
-      const detail = await createImportedDraft(draftScope, { ...proposal, title });
-      rememberImportReview(proposal, detail);
+      const detail = await createImportedDraft(draftScope, corrected);
+      rememberImportReview(corrected, detail);
       setOpen(false);
       reset();
       onCreated(detail.survey.id);
@@ -129,46 +92,19 @@ export function CreatorInstrumentImport({ scope, disabled, onCreated }: {
       else reset();
     }}>
       <DialogTrigger asChild><Button type="button" variant="outline" disabled={disabled}>Impor instrumen</Button></DialogTrigger>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto motion-reduce:animate-none">
-        <DialogHeader>
+      <DialogContent className={`max-h-[calc(100dvh-2rem)] overflow-y-auto motion-reduce:animate-none ${proposal ? 'p-4 sm:max-w-3xl sm:p-6' : ''}`}>
+        <DialogHeader className="pr-10 text-left">
           <DialogTitle>Impor instrumen</DialogTitle>
           <DialogDescription>Salin pertanyaan dari sumber ke draf baru tanpa menerbitkannya.</DialogDescription>
         </DialogHeader>
         {proposal ? (
-          <form onSubmit={save} aria-busy={busy} className="grid min-w-0 gap-4">
-            <div className="grid gap-1">
-              <h3 ref={reviewHeading} tabIndex={-1} className="font-semibold">Tinjau hasil impor</h3>
-              <p className="text-sm text-muted-foreground">
-                {proposal.questions.length} pertanyaan ditemukan{flagged > 0 && ` · ${flagged} perlu dicek`}
-              </p>
-            </div>
-            {problem ? (
-              <p role="alert" className="text-sm text-destructive">{problem} Perbaiki sumber, lalu coba impor kembali.</p>
-            ) : (
-              <>
-                {needsTitle ? (
-                  <Field label="Judul survei">
-                    <Input required maxLength={LIMIT.title} value={replacementTitle} disabled={busy}
-                      onChange={(event) => setReplacementTitle(event.target.value)} />
-                  </Field>
-                ) : <p className="wrap-anywhere font-semibold">{proposal.title}</p>}
-                <p className="text-sm text-muted-foreground">
-                  Draf {draftScope === 'organization' ? 'organisasi' : 'individu'}. Periksa dan edit isinya di Susun.
-                </p>
-              </>
-            )}
-            <p role="alert" className="text-sm text-destructive empty:hidden">{error}</p>
-            <div className="flex flex-wrap justify-between gap-2">
-              <Button type="button" variant="outline" disabled={busy} onClick={() => {
-                setProposal(null);
-                setFile(null);
-                setReplacementTitle('');
-                setError('');
-                requestAnimationFrame(() => sourceHeading.current?.focus());
-              }}>Ganti sumber</Button>
-              {!problem && <BusyButton type="submit" loading={busy} disabled={busy}>Buat draf &amp; buka editor</BusyButton>}
-            </div>
-          </form>
+          <CreatorInstrumentReview original={proposal} scope={draftScope} busy={busy} error={error}
+            onSave={save} onBack={() => {
+              setProposal(null);
+              setFile(null);
+              setError('');
+              requestAnimationFrame(() => sourceHeading.current?.focus());
+            }} />
         ) : (
           <form onSubmit={read} aria-busy={busy} className="grid gap-4">
             <h3 ref={sourceHeading} tabIndex={-1} className="font-semibold">Pilih sumber instrumen</h3>

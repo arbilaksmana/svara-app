@@ -17,7 +17,7 @@
     "test:integration-contract": "tsx server/test/integration-contract.test.ts",
     "test:org-integration-visibility": "tsx server/test/org-integration-visibility.test.ts",
     "test:integration-v1": "tsx server/test/integration-v1.test.ts",
-    "test:survey-import": "tsx --test server/test/survey-import-parser.test.ts server/test/survey-import-api.test.ts",
+    "test:survey-import": "tsx --test server/test/survey-import-parser.test.ts server/test/survey-import-api.test.ts src/screens/creator-instrument-import.test.ts",
     "typegen": "next typegen",
     "typecheck": "next typegen && tsc --noEmit && tsc -p server/tsconfig.json --noEmit",
     "build": "pnpm typecheck && next build",
@@ -64,6 +64,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^9.36.0",
+    "@happy-dom/global-registrator": "21.0.4",
     "@tailwindcss/postcss": "4.3.5",
     "@types/express": "^5.0.6",
     "@types/node": "^26.6.6",
