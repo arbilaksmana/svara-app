@@ -46,6 +46,7 @@ export interface ImportParagraphBlock {
   headingLevel?: number;
   indent?: number;
   list?: ImportListMarker;
+  pdfScale?: ImportProposalOption[];
 }
 
 export interface ImportTableCell {
@@ -59,6 +60,7 @@ export interface ImportTableCell {
 export interface ImportTableRow {
   index: number;
   cells: ImportTableCell[];
+  section?: string;
 }
 
 export interface ImportTableBlock {
@@ -138,6 +140,8 @@ export interface ImportProposal {
 export const IMPORT_FILE_MAX_BYTES = 5_000_000;
 export const IMPORT_TEXT_MAX_CHARS = 200_000;
 export const IMPORT_MAX_BLOCKS = 3000;
+export const IMPORT_MAX_QUESTIONS = 300;
+export const IMPORT_MAX_OPTIONS = 50;
 export const IMPORT_DOCX_XML_MAX_BYTES = 4_000_000;
 export const IMPORT_DOCX_EXPANDED_MAX_BYTES = 6_000_000;
 export const IMPORT_PDF_MAX_PAGES = 80;
