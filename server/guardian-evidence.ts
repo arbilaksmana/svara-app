@@ -1,10 +1,10 @@
-import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises';
-import { dirname, resolve } from 'node:path';
+import { resolve } from 'node:path';
 import { fail } from './http.ts';
+import { localStorageRoot, objectStorage, storageObjectKey, streamToBuffer } from './storage.ts';
 
 /**
- * SEC-04/BF-03: bukti wali disimpan di disk, bukan di basis data. Nama berkas di disk
- * diturunkan dari ID consent (acak), tidak pernah dari nama kiriman klien; nama asli
+ * SEC-04/BF-03: bukti wali disimpan di object storage (driver local = disk), bukan di basis data.
+ * Nama objek diturunkan dari ID consent (acak), tidak pernah dari nama kiriman klien; nama asli
  * hanya dicatat di kolom untuk ditampilkan pada layar moderasi.
  */
 export const GUARDIAN_EVIDENCE_MAX_BYTES = 5 * 1024 * 1024;
@@ -22,14 +22,23 @@ export interface GuardianEvidenceUpload {
 }
 
 export function guardianEvidenceDir(): string {
-  const configured = process.env.GUARDIAN_EVIDENCE_DIR?.trim();
-  return resolve(configured || './var/guardian-evidence');
+  return localStorageRoot('guardian-evidence');
+}
+
+function assertGuardianConsentId(consentId: string): void {
+  if (!/^c_[A-Za-z0-9]+$/u.test(consentId)) fail(404, 'evidence_not_found', 'Bukti wali tidak ditemukan.');
 }
 
 /** ID consent berasal dari URL pada route unduhan; hanya bentuk ID acak yang boleh menjadi path. */
 export function guardianEvidencePath(consentId: string): string {
-  if (!/^c_[A-Za-z0-9]+$/u.test(consentId)) fail(404, 'evidence_not_found', 'Bukti wali tidak ditemukan.');
+  assertGuardianConsentId(consentId);
   return resolve(guardianEvidenceDir(), `${consentId}.bin`);
+}
+
+/** Key object storage untuk driver apa pun; validasi ID sama dengan guardianEvidencePath. */
+export function guardianEvidenceKey(consentId: string): string {
+  assertGuardianConsentId(consentId);
+  return storageObjectKey('guardian-evidence', `${consentId}.bin`);
 }
 
 function sniffMime(buffer: Buffer): GuardianEvidenceMime | null {
@@ -94,22 +103,15 @@ export function decodeGuardianEvidence(raw: unknown, declaredMime: unknown, decl
 }
 
 export async function writeGuardianEvidence(consentId: string, upload: GuardianEvidenceUpload): Promise<void> {
-  const path = guardianEvidencePath(consentId);
-  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
-  await writeFile(path, upload.buffer, { mode: 0o600 });
+  await objectStorage().put(guardianEvidenceKey(consentId), upload.buffer, { contentType: upload.mime });
 }
 
 export async function removeGuardianEvidence(consentId: string): Promise<void> {
-  await unlink(guardianEvidencePath(consentId)).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== 'ENOENT') throw error;
-  });
+  await objectStorage().delete(guardianEvidenceKey(consentId));
 }
 
 export async function readGuardianEvidence(consentId: string): Promise<Buffer | null> {
-  try {
-    return await readFile(guardianEvidencePath(consentId));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return null;
-    throw error;
-  }
+  const object = await objectStorage().get(guardianEvidenceKey(consentId));
+  if (!object) return null;
+  return streamToBuffer(object.body);
 }

@@ -215,11 +215,11 @@ test('L-04: akun ditangguhkan lalu diaktifkan kembali lewat /admin/accounts: coo
   const phone = await login('creator.b@svara.local');
   assert.deepEqual([await me(laptop), await me(phone)], [200, 200]);
 
-  const suspended = await call('/admin/accounts/u_creator_b', { method: 'PATCH', cookie: admin, body: { status: 'suspended' } });
+  const suspended = await call('/admin/accounts/u_creator_b', { method: 'PATCH', cookie: admin, body: { status: 'suspended', step_up_password: 'SvaraDemo123!' } });
   assert.equal(suspended.status, 200, suspended.text.slice(0, 200));
   assert.deepEqual([await me(laptop), await me(phone)], [401, 401]);
 
-  const reactivated = await call('/admin/accounts/u_creator_b', { method: 'PATCH', cookie: admin, body: { status: 'active' } });
+  const reactivated = await call('/admin/accounts/u_creator_b', { method: 'PATCH', cookie: admin, body: { status: 'active', step_up_password: 'SvaraDemo123!' } });
   assert.equal(reactivated.status, 200, reactivated.text.slice(0, 200));
   assert.deepEqual([await me(laptop), await me(phone)], [401, 401], 'aktivasi ulang tidak menghidupkan sesi lama');
 
@@ -314,15 +314,17 @@ test('BR-12: mencabut undangan yang sudah dipakai → 409 dan status tetap used'
   assert.equal(revoked.status, 409, revoked.text.slice(0, 200));
   assert.equal(revoked.json?.code, 'invitation_used');
   assert.deepEqual(await select(), before, 'baris undangan tidak berubah');
-  // SEC-09/10: ID undangan (`/s/<invitation id>`) adalah referensi, bukan kredensial, dan statusnya
-  // tegak di konteks undangan. ID seed (`inv_02`) bukan bentuk `newId` sehingga diuji lewat ID asli.
+  // SEC-09/10: status undangan tegak di konteks bertoken. ID undangan adalah referensi internal
+  // dan tidak boleh membuka konteks publik.
   const usedInvitation = await createInvitation(cookie, 'Uji BR-12 terpakai');
   await run(
     "UPDATE invitations SET status = 'used', used_at = ? WHERE id = ?",
     new Date().toISOString(),
     usedInvitation.id,
   );
-  assert.equal(data<{ state: string }>(await call(`/public/surveys/${usedInvitation.id}`)).state, 'used');
+  const byId = await call(`/public/surveys/${usedInvitation.id}`);
+  assert.equal(byId.status, 404, 'ID undangan tidak membuka konteks publik');
+  assert.equal(byId.json?.code, 'token_not_found');
   assert.equal(data<{ state: string }>(await call(`/public/surveys/${usedInvitation.token}`)).state, 'used');
   assert.equal((await call('/public/surveys/undangan-demo')).status, 404, 'bentuk token lama tidak dicari');
   const audited = await get<{ count: number }>(

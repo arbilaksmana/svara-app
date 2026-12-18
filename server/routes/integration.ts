@@ -4,6 +4,7 @@ import type { Request, Response } from 'express';
 import { all, get, nowIso, run, withTx } from '../db.ts';
 import { asString, fail, newId, parseLimit, sendError, sha256Hex } from '../http.ts';
 import { rateLimit } from '../security.ts';
+import { encryptLinkToken } from '../link-token-crypto.ts';
 
 interface SurveyRow {
   id: string;
@@ -130,7 +131,7 @@ async function auditUnknownIntegrationCredential(): Promise<void> {
   await insertIntegrationAudit(
     UNKNOWN_INTEGRATION_ACTOR,
     'Kredensial integrasi tidak dikenal',
-    'endpoint integrasi',
+    'endpoint integrasi · kredensial tidak dikenal',
     'ditolak',
   );
 }
@@ -156,7 +157,7 @@ async function requireIntegrationCredential(req: Request): Promise<IntegrationCr
     await insertIntegrationAudit(
       consumer,
       'Kredensial integrasi kedaluwarsa',
-      scopeObject,
+      `${scopeObject} · token kedaluwarsa`,
       'ditolak',
       scope.organization_id,
     );
@@ -166,7 +167,7 @@ async function requireIntegrationCredential(req: Request): Promise<IntegrationCr
     await insertIntegrationAudit(
       consumer,
       'Cakupan kredensial integrasi tidak sah',
-      scopeObject,
+      `${scopeObject} · cakupan token tidak sah`,
       'ditolak',
       scope.organization_id,
     );
@@ -209,21 +210,29 @@ function serviceReadRateLimit(token: string): void {
 }
 
 /** Cakupan token: survei di luar organisasi/cakupan dijawab sama dengan survei tidak ada. */
-async function assertSurveyInScope(survey: SurveyRow, credential: IntegrationCredential): Promise<void> {
+async function assertSurveyIdInScope(
+  surveyId: string,
+  organizationId: string | null,
+  credential: IntegrationCredential,
+): Promise<void> {
   const { scope } = credential;
   if (
-    (scope.organization_id && survey.organization_id !== scope.organization_id) ||
-    (scope.survey_id && survey.id !== scope.survey_id)
+    (scope.organization_id && organizationId !== scope.organization_id) ||
+    (scope.survey_id && surveyId !== scope.survey_id)
   ) {
     await insertIntegrationAudit(
       credential.consumer,
       'Akses integrasi di luar cakupan',
-      survey.id,
+      surveyId,
       'ditolak',
       scope.organization_id,
     );
     fail(404, 'not_found', 'Survei tidak ditemukan untuk cakupan layanan.');
   }
+}
+
+function assertSurveyInScope(survey: SurveyRow, credential: IntegrationCredential): Promise<void> {
+  return assertSurveyIdInScope(survey.id, survey.organization_id, credential);
 }
 
 /**
@@ -271,7 +280,7 @@ function respondEmptySurveyData(
     survey_version: version?.number ?? null,
     survey_version_status: version?.status ?? null,
     collection_modes: ['standalone', 'integrated'],
-    identity_sources: ['local', 'module_13'],
+    identity_sources: ['local', 'partner'],
     columns: [...SURVEY_DATA_COLUMNS],
     free_text_included: true,
     pagination: { limit, offset, total: 0 },
@@ -329,7 +338,7 @@ integrationRouter.post('/integration/v1/surveys/:id/invitations', async (req: Re
     const invitationId = newId('inv');
     // SEC-09: 4 byte = 32 bit; kode 3 byte (24 bit) dapat brute force dalam hitungan jam.
     const code = `UND-${randomBytes(4).toString('hex').toUpperCase()}`;
-    // SEC-10: token mentah hanya ada di respons ini; basis data menyimpan hash saja.
+    // SEC-10: token mentah hanya ada di respons ini; basis data menyimpan hash untuk pencocokan dan ciphertext untuk pengelola.
     const invitationToken = randomBytes(18).toString('base64url');
     const created = await withTx(async () => {
       // ON CONFLICT menutup balapan retry: pre-check SELECT bisa lolos bersamaan, sedangkan indeks
@@ -347,14 +356,15 @@ integrationRouter.post('/integration/v1/surveys/:id/invitations', async (req: Re
       );
       if (!inserted) return false;
       await run(
-        `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, status, expires_at, used_at, revoked_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, NULL, NULL, ?)`,
+        `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, token_ciphertext, status, expires_at, used_at, revoked_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, NULL, NULL, ?)`,
         invitationId,
         assignmentId,
         survey.id,
         version.id,
         code,
         sha256Hex(invitationToken),
+        encryptLinkToken(invitationToken),
         expiresAt,
         nowIso(),
       );
@@ -369,7 +379,7 @@ integrationRouter.post('/integration/v1/surveys/:id/invitations', async (req: Re
       );
       if (!existing) fail(409, 'assignment_exists', 'Peserta sudah memiliki penugasan untuk survei ini.');
       const invitation = await latestInvitationFor(existing.id);
-      // SEC-10: token mentah tidak dapat diputar ulang; klien memakai endpoint reissue bila perlu
+      // SEC-10: token lama tidak dibuka lewat API integrasi; klien memakai endpoint reissue bila perlu
       // tautan baru. Tidak ada token pada balasan 409.
       res.status(409).json({
         error: 'Peserta sudah memiliki penugasan untuk survei ini.',
@@ -405,7 +415,7 @@ integrationRouter.post('/integration/v1/surveys/:id/invitations', async (req: Re
 });
 
 /**
- * SEC-10: balasan pembuatan memuat token mentah yang tidak disimpan, jadi retry tidak bisa
+ * SEC-10: balasan pembuatan memuat token mentah, tetapi API integrasi tidak membuka ciphertext, jadi retry tidak bisa
  * memutar ulang tautan lama. Penerbitan ulang mencabut undangan aktif dan membuat token baru untuk
  * assignment yang sama, tetap pada `assignments.version_id` meskipun versi itu sudah ditutup.
  */
@@ -421,7 +431,8 @@ integrationRouter.post('/integration/v1/assignments/:id/invitations', async (req
       assignmentId,
     );
     if (!assignment) fail(404, 'not_found', 'Penugasan tidak ditemukan untuk cakupan layanan.');
-    await assertSurveyInScope(assignment, credential);
+    // Cakupan token membandingkan ID survei pemilik assignment, bukan ID assignment itu sendiri.
+    await assertSurveyIdInScope(assignment.survey_id, assignment.organization_id, credential);
     const expiresAt = serviceInvitationExpiresAt(req.body?.expires_at);
     const invitationId = newId('inv');
     // SEC-09/SEC-10: kode dan token baru; token mentah hanya ada di balasan ini.
@@ -438,19 +449,20 @@ integrationRouter.post('/integration/v1/assignments/:id/invitations', async (req
       );
       if (existingResponse) return 'submitted';
       await run(
-        "UPDATE invitations SET status = 'revoked', revoked_at = ? WHERE assignment_id = ? AND status = 'active'",
+        "UPDATE invitations SET status = 'revoked', revoked_at = ?, token_ciphertext = NULL WHERE assignment_id = ? AND status = 'active'",
         nowIso(),
         assignment.id,
       );
       await run(
-        `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, status, expires_at, used_at, revoked_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, 'active', ?, NULL, NULL, ?)`,
+        `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, token_ciphertext, status, expires_at, used_at, revoked_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, NULL, NULL, ?)`,
         invitationId,
         assignment.id,
         assignment.survey_id,
         assignment.version_id,
         code,
         sha256Hex(invitationToken),
+        encryptLinkToken(invitationToken),
         expiresAt,
         nowIso(),
       );
@@ -610,7 +622,7 @@ integrationRouter.get('/integration/v1/survey-data', async (req: Request, res: R
       survey_version: version.number,
       survey_version_status: version.status,
       collection_modes: ['standalone', 'integrated'],
-      identity_sources: ['local', 'module_13'],
+      identity_sources: ['local', 'partner'],
       columns: [...SURVEY_DATA_COLUMNS],
       free_text_included: true,
       pagination: { limit, offset: safeOffset, total },

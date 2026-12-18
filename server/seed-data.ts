@@ -1,6 +1,8 @@
 import { get, nowIso, run, withTx } from './db.ts';
 import { hashPassword, sha256 } from './security.ts';
+import { insertCredentialAccount } from './account-store.ts';
 import { demoSeedEnabled } from './seed-policy.ts';
+import { encryptLinkToken } from './link-token-crypto.ts';
 
 const SEED_PASSWORD = process.env.SEED_PASSWORD ?? 'SvaraDemo123!';
 
@@ -69,17 +71,15 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
       ['u_nonaktif', 'suspended@svara.local', 'Bayu Setiawan', 'creator', 'suspended', SEED_PASSWORD, null],
     ];
     for (const [id, email, name, role, status, password, organizationId] of accounts) {
-      await run(
-        'INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      await insertCredentialAccount({
         id,
         email,
-        name,
-        role,
-        status,
-        await hashPassword(password),
-        createdAt,
+        displayName: name,
+        role: role as 'super_admin' | 'org_admin' | 'creator',
+        status: status as 'active' | 'suspended',
         organizationId,
-      );
+        passwordHash: await hashPassword(password),
+      });
     }
 
     await run(
@@ -335,8 +335,8 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
       ['q_ad01', 'v_demo1_1', 'AD01', 1, 'likert', true, 'Bagian 1 · Penerimaan', 'Alat bantu ini membantu saya menyelesaikan tugas yang diberikan.', null, null, 'adopsi'],
       ['q_ts01', 'v_demo1_1', 'TS01', 2, 'likert', true, 'Bagian 1 · Penerimaan', 'Saya merasa terbebani ketika harus memakai beberapa fitur alat bantu tersebut.', null, null, 'beban'],
       ['q_k02', 'v_demo1_1', 'K02', 3, 'short_text', false, 'Bagian 2 · Kendala', 'Ceritakan kendala yang Anda temui (opsional).', 'Jangan tuliskan nama atau data identitas lain.', null, null],
-      ['q_ad01_v2', 'v_demo1_2', 'AD01', 1, 'likert', true, 'Bagian 1 · Penerimaan', 'Alat bantu ini membantu saya menyelesaikan tugas yang diberikan.', 'Versi draf baru, belum diterbitkan.', null, 'adopsi'],
-      ['q_ts01_v2', 'v_demo1_2', 'TS01', 2, 'likert', true, 'Bagian 1 · Penerimaan', 'Saya merasa terbebani ketika harus memakai beberapa fitur alat bantu tersebut.', 'Versi draf baru, belum diterbitkan.', null, 'beban'],
+      ['q_ad01_v2', 'v_demo1_2', 'AD01', 1, 'likert', true, 'Bagian 1 · Penerimaan', 'Alat bantu ini membantu saya menyelesaikan tugas yang diberikan.', 'Jawab berdasarkan pengalaman Anda memakai alat bantu tersebut.', null, 'adopsi'],
+      ['q_ts01_v2', 'v_demo1_2', 'TS01', 2, 'likert', true, 'Bagian 1 · Penerimaan', 'Saya merasa terbebani ketika harus memakai beberapa fitur alat bantu tersebut.', 'Pertimbangkan seluruh fitur alat bantu, bukan hanya satu fitur.', null, 'beban'],
       ['q_p01', 'v_demo2_1', 'P01', 1, 'likert', true, 'Bagian 1 · Layanan', 'Proses peminjaman mudah saya ikuti.', null, null, 'proses'],
       ['q_p02', 'v_demo2_1', 'P02', 2, 'likert', true, 'Bagian 1 · Layanan', 'Ruang baca nyaman digunakan.', null, null, 'fasilitas'],
       ['q_k01', 'v_demo2_1', 'K01', 3, 'short_text', false, 'Bagian 2 · Komentar', 'Saran singkat untuk layanan (opsional).', 'Jangan tuliskan nama atau data identitas lain.', null, null],
@@ -344,8 +344,8 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
     ];
     for (const [id, version, code, ord, type, required, section, label, hint, group, dimension] of questions) {
       await run(
-        `INSERT INTO questions (id, version_id, code, ord, type, required, section, label, hint, group_code, dimension_code, direction)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
+        `INSERT INTO questions (id, version_id, code, ord, type, required, section, section_key, label, hint, group_code, dimension_code, direction)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL)`,
         id,
         version,
         code,
@@ -353,10 +353,25 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
         type,
         bool(required),
         section,
+        section.startsWith('Bagian 2') ? `sec_${version}_2` : `sec_${version}_1`,
         label,
         hint,
         group,
         dimension,
+      );
+    }
+
+    const sectionRows = new Map<string, { version: string; key: string; name: string }>();
+    for (const [, version, , , , , section] of questions) {
+      const key = section.startsWith('Bagian 2') ? `sec_${version}_2` : `sec_${version}_1`;
+      if (!sectionRows.has(`${version}:${key}`)) sectionRows.set(`${version}:${key}`, { version, key, name: section });
+    }
+    let sectionId = 0;
+    for (const row of sectionRows.values()) {
+      sectionId += 1;
+      await run(
+        'INSERT INTO survey_sections (id, version_id, section_key, ord, name) VALUES (?, ?, ?, ?, ?)',
+        `sec_seed_${sectionId}`, row.version, row.key, sectionId, row.name,
       );
     }
 
@@ -395,19 +410,21 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
       ['inv_04', 'a_demo04', 's_demo1', 'v_demo1_1', 'undanganDemo04DDDDDDDDDD', 'UND-04-KEDALUWARSA', 'expired', '2026-11-08T00:00:00Z', null, null],
       ['inv_p01', 'a_perpus01', 's_demo2', 'v_demo2_1', 'undanganPerpus01AAAAAAAA', 'UND-P01-AKTIF', 'active', '2026-12-31T00:00:00Z', null, null],
     ];
-    // SEC-10: hanya hash token yang disimpan. Token seed berbentuk sama dengan token yang diterbitkan
+    // SEC-10: hash dipakai untuk pencocokan; ciphertext hanya untuk undangan aktif. Token seed berbentuk sama dengan token yang diterbitkan
     // aplikasi (base64url 24 karakter untuk undangan, `pl_` + 16 untuk tautan umum) agar `/s/:token`
-    // menerimanya; nilainya konstanta demo yang ditulis di kode seed, bukan salinan dari basis data.
+    // menerimanya. ID `inv_...` pada seed hanya referensi internal/demo UI, bukan jalur publik; nilai token
+    // adalah konstanta demo yang ditulis di kode seed, bukan salinan dari basis data.
     for (const [id, assignment, survey, version, token, code, status, expires, used, revoked] of invitations) {
       await run(
-        `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, status, expires_at, used_at, revoked_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, token_ciphertext, status, expires_at, used_at, revoked_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         id,
         assignment,
         survey,
         version,
         code,
         sha256(token),
+        status === 'active' ? encryptLinkToken(token) : null,
         status,
         expires,
         used,
@@ -422,12 +439,13 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
     ];
     for (const [id, survey, version, token, label, status] of links) {
       await run(
-        `INSERT INTO public_links (id, survey_id, version_id, token_hash, label, status, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`,
+        `INSERT INTO public_links (id, survey_id, version_id, token_hash, token_ciphertext, label, status, expires_at, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?)`,
         id,
         survey,
         version,
         sha256(token),
+        encryptLinkToken(token),
         label,
         status,
         '2026-11-03T03:00:00Z',

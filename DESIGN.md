@@ -13,10 +13,10 @@ Svara memakai kanvas putih bersih dengan teks netral gelap dan satu biru aksi. W
 
 ```
 background:        #ffffff
-surface:           #f4f7fe
-text:              #303135
-muted text:        #71747d
-border:            #d8dce8
+surface:           #f7f7f7
+text:              #313131
+muted text:        #747474
+border:            #dcdcdc
 accent:            #0064d2   (fill CTA + teks link)
 accent on light:   #0064d2   (teks, ≥4.5:1)
 on accent:         #ffffff
@@ -33,7 +33,7 @@ success:           #0a7a3b
 - Teks isi minimum **16px**; `12px`/`14px` hanya untuk caption/helper/label, bukan paragraf.
 - Semua interaktif wajib punya `:focus-visible` (`outline: 3px solid var(--color-action)` + `outline-offset: 2px`). State "Focused" pada Textfield sumber adalah state form, **bukan** focus ring keyboard.
 - Konversi line-height ke **unitless ratio** (`1.38`, `1.43`, …), jangan `px` seperti sumber, agar aman saat zoom/root font-size berubah.
-- Radius mengikuti empat tier: `4 / 8 / 16 / 999px`. Jangan mencampur tier di satu elemen.
+- Radius mengikuti tier `0 / 4 / 8 / 16 / 24 / 999px`. Tier `24px` hanya untuk permukaan besar/immersive yang disetujui owner (hero split-screen, onboarding, kartu responden), bukan kontrol kecil. Jangan mencampur tier di satu elemen.
 - Bayangan hanya dari tiga token `--shadow-0/1/2`; jangan menulis `box-shadow` lepas.
 - Hormati `prefers-reduced-motion`: matikan shimmer, rotasi banner, dan transisi.
 - Biarkan copywriter yang membatasi jumlah baris; **jangan** set `max-line`/`line-clamp` di kode untuk teks pendek (risiko terpotong di layar kecil).
@@ -41,7 +41,7 @@ success:           #0a7a3b
 ### Don't
 
 - Jangan pakai `Tiket Odyssey Text`, ikon `tds_ic_*`, gradient tier (Silver/Gold/Platinum/Diamond), atau nama "Passport"/"TDS" — aset proprietary tiket.com.
-- Jangan samakan `IconLowEmphasis`/`TextDisabled` (`#AEB2BE`, 2.12:1) dengan teks biasa — hanya untuk state disabled (dikecualikan WCAG) dan dekorasi.
+- Jangan samakan `IconLowEmphasis`/`TextDisabled` (`#B2B2B2`, 2.12:1) dengan teks biasa — hanya untuk state disabled (dikecualikan WCAG) dan dekorasi.
 - Jangan pakai `#0BAE54` sebagai teks/icon status di atas putih (2.92:1). Pakai `#0A7A3B` untuk teks; `#0BAE54` hanya fill.
 - Jangan pakai 10px/`Extra Small` untuk teks yang dibaca; itu label annotation saja.
 - Jangan hardcode breakpoint 840px dari sumber tanpa rekonsiliasi (lihat §Layout) — kolom `Fluid` di tabel sumber bergeser.
@@ -56,15 +56,15 @@ success:           #0a7a3b
 | Name | Value | Token | Role |
 |---|---|---|---|
 | N0 / Paper | `#ffffff` | `--color-n0` | Page canvas, surface kartu, teks invert |
-| N50 ↻ | `#fbfcff` | `--color-n50` | Read-only input surface (sumber: token dipakai, HEX tidak dipublikasikan) |
-| N100 | `#f4f7fe` | `--color-n100` | Disabled surface, read-only, soft panel |
-| N200 | `#d8dce8` | `--color-n200` | Border, divider |
-| Control border | `#8d919c` | `--color-control-border` | Border input/select; 3.15:1 terhadap N0 (WCAG 1.4.11) |
-| N400 | `#aeb2be` | `--color-n400` | Disabled text/icon, icon low-emphasis — **dekoratif saja, bukan teks** |
-| N600 | `#71747d` | `--color-n600` | Muted / low-emphasis text (4.67:1) |
-| N700 | `#4d4f56` | `--color-n700` | High-emphasis icon (8.18:1) |
-| N800 / Ink | `#303135` | `--color-n800` | Primary text, heading, border kontras (12.99:1) |
-| Dark ↻ | `#171918` | `--color-dark` | Surface gelap (Tooltip, dark mode) — diambil dari token CSS situs sumber |
+| N50 ↻ | `#fcfcfc` | `--color-n50` | Read-only input surface (sumber: token dipakai, HEX tidak dipublikasikan) |
+| N100 | `#f7f7f7` | `--color-n100` | Disabled surface, read-only, soft panel |
+| N200 | `#dcdcdc` | `--color-n200` | Border, divider |
+| Control border | `#919191` | `--color-control-border` | Border input/select; 3.15:1 terhadap N0 (WCAG 1.4.11) |
+| N400 | `#b2b2b2` | `--color-n400` | Disabled text/icon, icon low-emphasis — **dekoratif saja, bukan teks** |
+| N600 | `#747474` | `--color-n600` | Muted / low-emphasis text (4.67:1) |
+| N700 | `#4f4f4f` | `--color-n700` | High-emphasis icon (8.18:1) |
+| N800 / Ink | `#313131` | `--color-n800` | Primary text, heading, border kontras (12.99:1) |
+| Dark ↻ | `#191919` | `--color-dark` | Surface gelap (Tooltip, dark mode) — diambil dari token CSS situs sumber |
 
 ### Brand & status
 
@@ -136,8 +136,10 @@ Sumber memakai **`Tiket Odyssey Text`** (TTF proprietary: Regular/SemiBold/Bold/
 |---|---|---|---|
 | Primary | `Inter` (variable, SIL OFL) | `ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif` | `--font-sans` |
 | Code / annotation | `JetBrains Mono` (SIL OFL) | `ui-monospace, SFMono-Regular, Menlo, Consolas, monospace` | `--font-mono` |
+| Accent display ↻ | `Instrument Serif` (400 normal/italic, SIL OFL) | `ui-serif, Georgia, serif` | `--font-serif` |
 
-- **Weights:** 400 · 600 · 700 (sumber: 400/600/700).
+- `Instrument Serif` italic hanya aksen editorial pada heading bergaya hero/landing; tidak untuk body, label, atau kontrol. Pemakaiannya sejak hero landing dan perluasannya adalah keputusan owner (2026-12).
+- **Weights:** 400 · 500 · 600 · 700. Weight 500 hanya untuk aksi auth dan aksi alur responden (keputusan owner 2026-12); weight default tombol tetap 700.
 - **OpenType:** `"kern"` aktif.
 - **Letter spacing:** `-0.01em` pada heading ≥28px, `0` pada body, `+0.03em` pada mono annotation.
 
@@ -157,6 +159,7 @@ Line-height adalah **rasio unitless** (konversi dari px sumber).
 | annotation ↻ | 10px | 700 / 400 | 1.40 (14/10) | **Annotation only — jangan untuk paragraf** | `--text-annotation` |
 
 > Skala sumber "Extra Small 10px / Paragraph" bertentangan dengan aturan web yang aman. Di sini 10px diturunkan perannya jadi annotation, dan body minimum dinaikkan ke 16px.
+> Pengecualian tipografi aksi: tombol auth boleh memakai weight 500 pada `--text-body`; aksi kompak responden boleh memakai `--text-body-sm` + weight 500, dengan target sentuh tetap ≥44px. Pengecualian ini tidak mengubah skala/weight komponen lain.
 > Font-size sebaiknya `rem` di CSS: `1rem = 16px`.
 
 ---
@@ -189,20 +192,21 @@ Line-height adalah **rasio unitless** (konversi dari px sumber).
 | Chips, Label, Countdown | 4px | `--radius-sm` |
 | Button (alt), Input, Tooltip, Coachmark, Accordion, Banner | 8px | `--radius-md` |
 | Bottomsheet, Banner big-rounded | 16px | `--radius-lg` |
+| Permukaan besar/immersive ↻ | 24px | `--radius-2xl` |
 | Badge / chip bulat | 999px | `--radius-full` |
 | Full-bleed (nav, tabs, big rectangle) | 0px | `--radius-none` |
 
-> Sumber juga memakai `6px` pada Button — disatukan ke 8px agar tidak ada tier kelima.
+> Sumber juga memakai `6px` pada Button — disatukan ke 8px. Tier `24px` adalah keputusan owner (2026-12) khusus permukaan hero/immersive besar; button, input, checkbox, dan kontrol kecil lain tetap pada tier 4/8px.
 
 ### Elevation
 
-Shadow color dasar `#303135` (N800). Level 02 varian Android dihapus (tidak relevan di web).
+Shadow color dasar `#313131` (N800). Level 02 varian Android dihapus (tidak relevan di web).
 
 | Level | Name | Value | Token | Purpose |
 |---|---|---|---|---|
 | 00 | Canvas | `none` | `--shadow-0` | Background |
-| 01 | Raised | `0 2px 8px 0 rgba(48,49,53,.16)` | `--shadow-1` | Card, sticky button, snackbar, notification badge, bottom nav |
-| 02 | Overlay | `0 4px 12px 0 rgba(48,49,53,.20)` | `--shadow-2` | Dropdown, popover, drawer, modal, dialog, hover raise |
+| 01 | Raised | `0 2px 8px 0 rgba(49,49,49,.16)` | `--shadow-1` | Card, sticky button, snackbar, notification badge, bottom nav |
+| 02 | Overlay | `0 4px 12px 0 rgba(49,49,49,.20)` | `--shadow-2` | Dropdown, popover, drawer, modal, dialog, hover raise |
 
 **Skala z-index ↻** (sumber menyebut "z-index" tapi tidak pernah memberi angka):
 
@@ -252,13 +256,13 @@ Shadow color dasar `#303135` (N800). Level 02 varian Android dihapus (tidak rele
 Singkatan: **Container / Icon / Text / Dimension / State / Behavior**. Komponen native-app (Bottom Sheet, Navigation Bar Bottom, Coachmark, Countdown) ditandai ↻ dan disarankan **tidak** dipakai di web — gunakan Modal / Sidebar / Tooltip / Timer text.
 
 ### Button
-Fill `--color-action` (primary) atau transparent + 1px `--color-n200` (secondary/ghost). Radius 8px, width `full | hug`, padding `10px 20px` ↻. Text `--text-body` weight 700, `--text-invert` / `--text-activity` / `--text-alert` / `--text-high` / `--text-disabled`. Icon opsional 20×20. States: default · hover (`--color-action-hover`) · active · focus-visible · disabled (`--color-n200` + `--text-disabled`) · loading. Truncation `end`, align-center.
+Fill `--color-action` (primary) atau transparent + 1px `--color-n200` (secondary/ghost). Radius 8px, width `full | hug`, padding `10px 20px` ↻. Text `--text-body` weight 700, `--text-invert` / `--text-activity` / `--text-alert` / `--text-high` / `--text-disabled`. Icon opsional 20×20. States: default · hover (`--color-action-hover`) · active · focus-visible · disabled (`--color-n200` + `--text-disabled`) · loading. Truncation `end`, align-center. Keputusan owner 2026-12: aksi auth dan alur responden boleh memakai weight 500 (`weight="medium"` pada `Button`/`ActionLink`); aksi kompak responden boleh memakai `--text-body-sm`, tetapi tinggi/target tetap ≥44px.
 
 ### Textfield
 Surface `--color-n0` (default) / `--color-n50` (read-only), border 1px `--color-control-border`, radius 8px, height 52px fixed. Outline per state: `--color-control-border` (unfilled/filled/read-only), `--color-danger-fill` (error), `--color-action` (focus/typing). Placeholder `--text-caption` `--text-low`; input `--text-body-sm` `--text-high`; helper `--text-caption` tanpa max-line. Icon 20×20. **Wajib** ada `<label>` terkait dan `aria-describedby` untuk helper/error, plus `aria-invalid` saat error ↻.
 
 ### Checkbox
-Container 20×20 ↻, radius 4px, outline `1px inside`. States: unselected (`N0` + `N400`) · selected (`--color-action`) · error (`N0` + `--color-danger-fill`) · indeterminate (`--color-action`) · read-only (`--color-n100` + `N400`) · disabled. Gunakan input asli + `accent-color: var(--color-action)` ↻.
+Checkbox standar adalah kontrol kustom yang disetujui owner (2026-12): `<input type="checkbox">` asli tetap ada, focusable, dan operable keyboard tetapi disembunyikan visual dengan `sr-only` (**bukan** `display:none`); kotak visual sibling 20×20 (`size-5`), radius 4px, border 1px, tanpa shadow di luar token. Label/container memberi hit area minimum 44px. States: unselected (`N0` + `--color-control-border`) · selected (`--color-action` + ikon centang `--text-invert`) · error (`N0` + `--color-danger-fill`) · indeterminate (`--color-action`) · read-only (`--color-n100` + `N400`) · disabled. Saat input `:focus-visible`, kotak visual menggambar outline `3px solid var(--color-action)` dengan `outline-offset: 2px` lewat varian `peer-focus-visible`.
 
 ### Chips / Badge / Label / Tabs
 - **Chips:** height 32px, radius 4px, `--text-body-sm`; container `N0 / --color-action-soft / --color-n100`; outline `N200 / --color-action / none / --color-danger-fill`. Max 1 baris di desain, **tanpa clamp di kode** ↻; ikon kiri/kanan opsional.
@@ -292,8 +296,8 @@ Container 20×20 ↻, radius 4px, outline `1px inside`. States: unselected (`N0`
 |---|---|---|---|
 | 1 | Canvas | `#ffffff` | Page background |
 | 2 | Card | `#ffffff` | Cards — dipisahkan oleh `--shadow-1` atau border `--color-n200` |
-| 3 | Soft panel | `#f4f7fe` | Disabled / read-only / panel sekunder |
-| 4 | Dark | `#171918` | Tooltip, dark mode surface |
+| 3 | Soft panel | `#f7f7f7` | Disabled / read-only / panel sekunder |
+| 4 | Dark | `#191919` | Tooltip, dark mode surface |
 
 ## Accessibility ↻
 
@@ -310,18 +314,18 @@ Container 20×20 ↻, radius 4px, outline `1px inside`. States: unselected (`N0`
 
 ```
 Quick Color Reference:
-- background: #ffffff        - text: #303135       - muted: #71747d
-- border: #d8dce8            - accent: #0064d2     - on-accent: #ffffff
+- background: #ffffff        - text: #313131       - muted: #747474
+- border: #dcdcdc            - accent: #0064d2     - on-accent: #ffffff
 - danger: #c4382f            - success: #0a7a3b
 ```
 
 **Example Component Prompts**
 
-1. Buat hero section: background `#ffffff`, max-width 1200px, padding section 96px. Headline 56px weight 700 line-height 1.11 `#303135`, letter-spacing -0.01em. Subtext 18px weight 400 `#71747d`. Satu CTA biru `#0064d2` dengan teks putih, radius 8px, padding 10px 20px; secondary ghost outline `#d8dce8`.
-2. Buat primary button: fill `#0064d2`, text `#ffffff`, 16px weight 700, radius 8px, padding 10px 20px. Hover `#0534c1`. Focus-visible outline 3px `#0064d2` offset 2px. Disabled: `#d8dce8` + `#aeb2be`.
-3. Buat textfield: 52px height, radius 8px, border 1px `#d8dce8`, label di atas, placeholder 12px `#71747d`, input 14px `#303135`. State error: border `#f15c59` **dan** teks helper `#c4382f` + `aria-invalid="true"`.
+1. Buat hero section: background `#ffffff`, max-width 1200px, padding section 96px. Headline 56px weight 700 line-height 1.11 `#313131`, letter-spacing -0.01em. Subtext 18px weight 400 `#747474`. Satu CTA biru `#0064d2` dengan teks putih, radius 8px, padding 10px 20px; secondary ghost outline `#dcdcdc`.
+2. Buat primary button: fill `#0064d2`, text `#ffffff`, 16px weight 700, radius 8px, padding 10px 20px. Hover `#0534c1`. Focus-visible outline 3px `#0064d2` offset 2px. Disabled: `#dcdcdc` + `#b2b2b2`.
+3. Buat textfield: 52px height, radius 8px, border 1px `#dcdcdc`, label di atas, placeholder 12px `#747474`, input 14px `#313131`. State error: border `#f15c59` **dan** teks helper `#c4382f` + `aria-invalid="true"`.
 4. Buat status banner: background `#e7f2ff` (info) / `#ffdfdf` (alert) / `#fef8d0` (warning) / `#e2fbed` (success), radius 8px, ikon 24×24 kiri, judul 18px weight 700, body 12px max 2 baris, action link `#0064d2`.
-5. Buat card: `#ffffff`, radius 16px, padding 24px, shadow `0 2px 8px 0 rgba(48,49,53,.16)`. Jangan pakai shadow pada kartu di dalam grid — shadow hanya untuk kartu yang benar-benar melayang.
+5. Buat card: `#ffffff`, radius 16px, padding 24px, shadow `0 2px 8px 0 rgba(49,49,49,.16)`. Jangan pakai shadow pada kartu di dalam grid — shadow hanya untuk kartu yang benar-benar melayang.
 6. Buat chip: height 32px, radius 4px, background `#e7f2ff`, border 1px `#0064d2`, text 14px weight 700 `#0064d2`, ikon kiri 16×16. Tanpa `line-clamp`.
 
 ---
@@ -333,9 +337,9 @@ Quick Color Reference:
 ```css
 :root {
   /* Neutrals */
-  --color-n0: #ffffff;   --color-n50: #fbfcff;  --color-n100: #f4f7fe;
-  --color-n200: #d8dce8; --color-n400: #aeb2be; --color-n600: #71747d;
-  --color-n700: #4d4f56; --color-n800: #303135; --color-dark: #171918;
+  --color-n0: #ffffff;   --color-n50: #fcfcfc;  --color-n100: #f7f7f7;
+  --color-n200: #dcdcdc; --color-n400: #b2b2b2; --color-n600: #747474;
+  --color-n700: #4f4f4f; --color-n800: #313131; --color-dark: #191919;
 
   /* Brand & status */
   --color-action: #0064d2;        --color-action-hover: #0534c1;
@@ -361,7 +365,8 @@ Quick Color Reference:
   /* Fonts */
   --font-sans: 'Inter', ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --weight-regular: 400; --weight-semibold: 600; --weight-bold: 700;
+  --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
+  --weight-regular: 400; --weight-medium: 500; --weight-semibold: 600; --weight-bold: 700;
 
   /* Type scale (unitless leading) */
   --text-display: 3.5rem;    --leading-display: 1.11;
@@ -381,12 +386,12 @@ Quick Color Reference:
 
   /* Radius */
   --radius-none: 0; --radius-sm: 4px; --radius-md: 8px;
-  --radius-lg: 16px; --radius-full: 999px;
+  --radius-lg: 16px; --radius-2xl: 24px; --radius-full: 999px;
 
   /* Elevation + z-index */
   --shadow-0: none;
-  --shadow-1: 0 2px 8px 0 rgba(48, 49, 53, .16);
-  --shadow-2: 0 4px 12px 0 rgba(48, 49, 53, .20);
+  --shadow-1: 0 2px 8px 0 rgba(49, 49, 49, .16);
+  --shadow-2: 0 4px 12px 0 rgba(49, 49, 49, .20);
   --z-base: 0; --z-raised: 10; --z-sticky: 20; --z-nav: 30;
   --z-overlay: 40; --z-modal: 50; --z-toast: 60;
 
@@ -421,8 +426,8 @@ Quick Color Reference:
 
 ```css
 @theme {
-  --color-canvas: #ffffff;      --color-ink: #303135;
-  --color-ink-muted: #71747d;   --color-border: #d8dce8;
+  --color-canvas: #ffffff;      --color-ink: #313131;
+  --color-ink-muted: #747474;   --color-border: #dcdcdc;
   --color-action: #0064d2;      --color-action-hover: #0534c1;
   --color-action-soft: #e7f2ff;
   --color-danger: #c4382f;      --color-danger-soft: #ffdfdf;
@@ -431,6 +436,7 @@ Quick Color Reference:
 
   --font-sans: 'Inter', ui-sans-serif, system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --font-serif: 'Instrument Serif', ui-serif, Georgia, serif;
 
   --text-display: 3.5rem;   --text-display--line-height: 1.11;
   --text-h1: 2.375rem;      --text-h1--line-height: 1.16;
@@ -444,9 +450,9 @@ Quick Color Reference:
   --spacing-4: 24px; --spacing-5: 32px; --spacing-6: 48px;
   --spacing-7: 64px; --spacing-8: 96px; --spacing-9: 128px;
 
-  --radius-sm: 4px; --radius-md: 8px; --radius-lg: 16px; --radius-full: 999px;
-  --shadow-raised: 0 2px 8px 0 rgba(48, 49, 53, .16);
-  --shadow-overlay: 0 4px 12px 0 rgba(48, 49, 53, .20);
+  --radius-sm: 4px; --radius-md: 8px; --radius-lg: 16px; --radius-2xl: 24px; --radius-full: 999px;
+  --shadow-raised: 0 2px 8px 0 rgba(49, 49, 49, .16);
+  --shadow-overlay: 0 4px 12px 0 rgba(49, 49, 49, .20);
 }
 ```
 
@@ -471,7 +477,7 @@ Penyesuaian yang berlaku untuk setiap komponen hasil registry:
 
 `--color-muted` **milik shadcn** (permukaan abu-abu `N100`). Teks sekunder karena itu bernama
 `--color-ink-muted` / `text-ink-muted`, sementara shadcn membacanya sebagai
-`--color-muted-foreground`. `--color-input` (#8d919c) adalah nama semantik batas kontrol dan
+`--color-muted-foreground`. `--color-input` (#919191) adalah nama semantik batas kontrol dan
 dibaca uji kontras `server/test/a11y-shell.test.ts`.
 
 ---
@@ -480,18 +486,18 @@ dibaca uji kontras `server/test/a11y-shell.test.ts`.
 
 | # | Sumber (`tiket.design/system`) | `DESIGN.md` ini | Alasan |
 |---|---|---|---|
-| 1 | Font `Tiket Odyssey Text` (TTF proprietary) — tidak ada di file ekstraksi | `Inter` + `JetBrains Mono` (OFL) | Tidak ada lisensi web-font |
+| 1 | Font `Tiket Odyssey Text` (TTF proprietary) — tidak ada di file ekstraksi | `Inter` + `JetBrains Mono` (OFL), plus `Instrument Serif` sebagai aksen display | Tidak ada lisensi web-font |
 | 2 | Line-height `px` (38/32, 62/56, …) | Rasio unitless | Aman saat zoom / root font-size berubah |
 | 3 | `B400 #007CFF` (3.94:1) untuk fill + teks | `#0064D2` (5.59:1) | WCAG AA, untuk teks link **dan** teks putih di CTA |
 | 4 | `R400 #F15C59` teks (3.27:1), `G500 #0BAE54` teks (2.92:1) | Teks `#C4382F` / `#0A7A3B`; fill lama tetap | Pemisahan peran fill vs teks |
 | 5 | `O400 / O500 / T500` tanpa HEX | `#A85C00 / #8A4F00 / #0B7A6B` | Token bolong; nilai baru didefinisikan & diuji kontras |
-| 6 | `N50, R200, R500` dipakai komponen, tak didokumentasikan | `N50 #FBFCFF`, `R200 #F9A9A7`, `R500 #C4382F` | Implementasi tidak boleh undefined |
+| 6 | `N50, R200, R500` dipakai komponen, tak didokumentasikan | `N50 #FCFCFC`, `R200 #F9A9A7`, `R500 #C4382F` | Implementasi tidak boleh undefined |
 | 7 | 2 skala tipografi (Mobile + Website) | 1 skala (Website) | Web tidak butuh skala native app |
 | 8 | `Extra Small 10px` = "Paragraph" | 10px = annotation only; body min 16px | Keterbacaan web |
 | 9 | Elevation 02 punya varian Android `#000000` | Dihapus | Tidak relevan di web |
 | 10 | "z-index" disebut, angka tidak ada | Skala `--z-*` | Implementable |
 | 11 | Breakpoint desktop mulai 840px, `Fluid` bergeser | Direkonsiliasi + token `--breakpoint-*` | Tabel sumber ambigu |
-| 12 | Radius lepas 4/6/8/16/999/0 per komponen | 5 tier bernama | Konsistensi; 6px disatukan ke 8px |
+| 12 | Radius lepas 4/6/8/16/999/0 per komponen | 6 tier bernama; `24px` hanya permukaan besar/immersive owner-approved | Konsistensi; 6px disatukan ke 8px |
 | 13 | Gradient: 2 HEX stop tanpa arah | `linear-gradient(135deg, …)` | Bisa langsung dipakai CSS |
 | 14 | Tier gradient (loyalty) + `tds_ic_*` | Dihapus / diganti | Aset proprietary |
 | 15 | Bottom Sheet, Nav Bottom, Coachmark, Countdown | Diganti Modal/Sidebar/Tooltip/Timer | Pola native app |

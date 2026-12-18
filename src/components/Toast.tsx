@@ -10,7 +10,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
   return (
     <>
       {children}
-      <Toaster position="bottom-right" />
+      <Toaster position="top-right" />
     </>
   );
 }

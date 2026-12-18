@@ -4,9 +4,11 @@ import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
-import { CreatorListPage, EditorPage, PublishPage, SurveyNav } from '../../src/screens/CreatorCore.tsx';
+import { CreatorListPage } from '../../src/screens/CreatorCore.tsx';
+import { SurveyWorkspaceTabs } from '../../src/screens/creator-workspace.tsx';
 import { HistoryPage, ResultsPage, SettingsPage, SharePage } from '../../src/screens/CreatorData.tsx';
 import { OrgSurveysPage } from '../../src/screens/OrgSurveys.tsx';
+import { SusunPage } from '../../src/screens/CreatorSusun.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import * as store from '../../src/lib/store.ts';
 import type { BootstrapData } from '../../src/lib/api.ts';
@@ -109,29 +111,40 @@ function row(html: string, title: string): string {
   return match[0];
 }
 
-const manageLinks = /href="\/creator\/surveys\/[^"]+\/(edit|preview|publish|share|settings|history)"/;
-const navManageLabels = /Editor|Pratinjau|Publikasi|Bagikan|Pengaturan|Riwayat/;
+const manageLinks = /href="\/creator\/surveys\/[^"]+\/(susun|share|settings|history)"/;
+const navManageLabels = /Susun|Bagikan|Pengaturan|Riwayat/;
 
 function assertManages(surveyId: string): void {
-  const html = render(createElement(SurveyNav, { id: surveyId }));
-  assert.match(html, /href="\/creator\/surveys\/[^"]+\/edit"/, 'Navigasi harus menawarkan Editor');
-  for (const label of ['Editor', 'Pratinjau', 'Publikasi', 'Bagikan', 'Pengaturan', 'Riwayat']) {
+  const html = render(createElement(SurveyWorkspaceTabs, { id: surveyId }));
+  assert.match(html, /href="\/creator\/surveys\/[^"]+\/susun"/, 'Navigasi harus menawarkan Susun');
+  for (const label of ['Susun', 'Bagikan', 'Hasil']) {
     assert.ok(html.includes(label), `Navigasi harus menawarkan ${label}`);
   }
 }
 
 function assertReadsOnly(surveyId: string): void {
-  const html = render(createElement(SurveyNav, { id: surveyId }));
+  const html = render(createElement(SurveyWorkspaceTabs, { id: surveyId }));
   assert.doesNotMatch(html, navManageLabels, 'Hanya hasil yang boleh ditawarkan');
   assert.match(html, new RegExp(`href="/creator/surveys/${surveyId}/results"`));
 }
+
+
+test('canDuplicateAs hanya mengizinkan creator yang mengelola sumber', () => {
+  const creatorSession = { id: CREATOR.id, name: CREATOR.display_name, email: CREATOR.email, role: 'creator' as const, serverRole: 'creator' as const, organizationId: 'org_x' };
+  const orgAdminSession = { id: ORG_X_ADMIN.id, name: ORG_X_ADMIN.display_name, email: ORG_X_ADMIN.email, role: 'org_admin' as const, serverRole: 'org_admin' as const, organizationId: 'org_x' };
+  const superAdminSession = { id: 'u_super', name: 'Super', email: 'super@svara.local', role: 'admin' as const, serverRole: 'super_admin' as const, organizationId: null };
+  assert.equal(store.canDuplicateAs(creatorSession, OWN_GRANTED), true);
+  assert.equal(store.canDuplicateAs(orgAdminSession, IN_ORG_X), false, 'org_admin boleh mengelola tetapi tidak membuat survei baru');
+  assert.equal(store.canDuplicateAs(superAdminSession, IN_ORG_X), false);
+  assert.equal(store.canDuplicateAs(creatorSession, IN_ORG_Y), false, 'creator lintas organisasi tetap tidak mengelola sumber');
+});
 
 test('ORS-01: org_admin membaca jawaban individual dan ekspor pada survei organisasinya', async (t) => {
   await hydrate(ORG_X_ADMIN, t.mock);
   const html = render(createElement(ResultsPage, { id: IN_ORG_X.id }));
   assert.match(html, /Muat jawaban individual/);
   assert.doesNotMatch(html, /Izin baca individual diperlukan/);
-  assert.match(html, /Ekspor diizinkan/);
+  assert.doesNotMatch(html, /Ekspor diizinkan/, 'Izin ekspor cukup tercermin dari tombol aktif, tanpa banner');
 });
 
 test('ORS-01: creator memegang survei sendiri tetapi tidak mendapat hak kelola survei organisasi lain', async (t) => {
@@ -141,17 +154,16 @@ test('ORS-01: creator memegang survei sendiri tetapi tidak mendapat hak kelola s
   assert.match(results, /Izin baca individual diperlukan/);
 });
 
-test('ORS-02a: org_admin organisasi X mendapat tombol kelola di survei organisasi X', async (t) => {
+test('ORS-02a: org_admin organisasi X mendapat tombol kelola tanpa aksi membuat salinan', async (t) => {
   await hydrate(ORG_X_ADMIN, t.mock);
   const html = render(createElement(CreatorListPage));
   const orgRow = row(html, IN_ORG_X.title);
-  assert.match(orgRow, /Buka editor/);
-  assert.match(orgRow, /Salin survei/);
+  assert.match(orgRow, /Buka Susun/);
+  assert.doesNotMatch(orgRow, /Salin survei/, 'duplikat adalah pembuatan survei baru yang khusus creator');
   assert.doesNotMatch(orgRow, /Diberikan akses/);
   assertManages(IN_ORG_X.id);
   for (const screen of [
-    render(createElement(EditorPage, { id: IN_ORG_X.id })),
-    render(createElement(PublishPage, { id: IN_ORG_X.id })),
+    render(createElement(SusunPage, { id: IN_ORG_X.id })),
     render(createElement(SharePage, { id: IN_ORG_X.id })),
     render(createElement(SettingsPage, { id: IN_ORG_X.id })),
     render(createElement(HistoryPage, { id: IN_ORG_X.id })),
@@ -160,12 +172,12 @@ test('ORS-02a: org_admin organisasi X mendapat tombol kelola di survei organisas
   }
 });
 
-test('ORS-02e: daftar survei org_admin menawarkan salin tanpa kontrol pembuatan draf creator', async (t) => {
+test('ORS-02e: daftar survei org_admin tidak menawarkan salin atau kontrol pembuatan draf creator', async (t) => {
   await hydrate(ORG_X_ADMIN, t.mock);
   const html = render(createElement(OrgSurveysPage));
   const orgRow = row(html, IN_ORG_X.title);
-  assert.match(orgRow, /Buka editor/);
-  assert.match(orgRow, /Salin survei/);
+  assert.match(orgRow, /Buka Susun/);
+  assert.doesNotMatch(orgRow, /Salin survei/, 'org_admin tetap mengelola sumber tetapi tidak boleh membuat survei baru lewat duplikat');
   assert.doesNotMatch(html, /Lingkup draf baru|Buat draf baru|Hanya creator dapat membuat survei/);
 });
 
@@ -191,7 +203,7 @@ test('ORS-02b: org_admin organisasi X tidak mendapat tombol kelola di survei org
   assert.doesNotMatch(otherRow, manageLinks);
   assert.match(otherRow, /Lihat hasil/);
   assertReadsOnly(IN_ORG_Y.id);
-  assert.match(render(createElement(EditorPage, { id: IN_ORG_Y.id })), /Survei tidak ditemukan/);
+  assert.match(render(createElement(SusunPage, { id: IN_ORG_Y.id })), /Survei tidak ditemukan/);
 });
 
 test('ORS-02c: org_admin tanpa organisasi tidak mendapat tombol kelola pada survei organization_id NULL', async (t) => {
@@ -207,7 +219,7 @@ test('ORS-02d: creator tetap mengelola survei miliknya, survei ber-grant hanya "
   await hydrate(CREATOR, t.mock);
   const html = render(createElement(CreatorListPage));
   const owned = row(html, OWN_GRANTED.title);
-  assert.match(owned, /Buka editor/);
+  assert.match(owned, /Buka Susun/);
   assert.match(owned, /Salin survei/);
   assert.doesNotMatch(owned, /Diberikan akses/);
   assertManages(OWN_GRANTED.id);

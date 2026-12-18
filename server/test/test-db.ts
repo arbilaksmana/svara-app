@@ -12,6 +12,11 @@ try {
   // Tanpa .env, TEST_DATABASE_URL/DATABASE_URL wajib datang dari shell.
 }
 
+// SEED_PASSWORD adalah pengecualian sengaja dari prioritas shell/.env di atas: sandi seed harus
+// selalu default tes agar fixture deterministik. Bila variabel lokal berbeda dibiarkan hidup,
+// seed memakai sandi itu sedangkan tes login masih memakai 'SvaraDemo123!' sehingga gagal 401 massal.
+process.env.SEED_PASSWORD = 'SvaraDemo123!';
+
 /**
  * Basis data uji wajib terpisah. `TEST_DATABASE_URL` menang atas DATABASE_URL,
  * dan nama basis data harus memuat "test" agar reset schema tidak menyentuh data nyata.

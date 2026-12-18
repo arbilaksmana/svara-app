@@ -202,6 +202,8 @@ async function legacyCsv(includeText: boolean): Promise<string> {
   const header = [
     'response_id',
     'respondent_id',
+    'respondent_email',
+    'respondent_name',
     'survey_id',
     'survey_version',
     'assignment_id',
@@ -217,6 +219,8 @@ async function legacyCsv(includeText: boolean): Promise<string> {
     return [
       response.id,
       response.respondent_id,
+      response.respondent_email ?? '',
+      response.respondent_name ?? '',
       response.survey_id,
       version!.number,
       response.assignment_id ?? '',
@@ -241,7 +245,7 @@ async function legacyCsv(includeText: boolean): Promise<string> {
 /** Kolom berkas CSV survei uji, ditulis eksplisit: kolom tetap lalu kode pertanyaan (teks bebas hanya dengan izin). */
 function exportColumns(includeText: boolean): string[] {
   return [
-    'response_id', 'respondent_id', 'survey_id', 'survey_version', 'assignment_id', 'collection_mode', 'identity_source', 'submitted_at',
+    'response_id', 'respondent_id', 'respondent_email', 'respondent_name', 'survey_id', 'survey_version', 'assignment_id', 'collection_mode', 'identity_source', 'submitted_at',
     'organisasi', 'cara_masuk',
     'L01', 'C01', ...(includeText ? ['T01', 'T02'] : []),
   ];
@@ -273,7 +277,7 @@ async function exportAudits(outcome: string): Promise<string[]> {
   return rows.map((row) => row.metadata ?? '');
 }
 
-const isResponseBatch = (sql: string) => /\bFROM responses\b/i.test(sql) && /ORDER BY submitted_at, id/i.test(sql);
+const isResponseBatch = (sql: string) => /\bFROM responses\b/i.test(sql) && /ORDER BY (?:r\.)?submitted_at, (?:r\.)?id/i.test(sql);
 
 before(async () => {
   process.env.NODE_ENV = 'test';
@@ -563,7 +567,7 @@ test('M6: audit ekspor ditulis sebelum byte pertama dan hanya memuat yang diketa
   );
   // L01 punya 5 opsi dan C01 3 opsi; T01/T02 dibuang karena grant tanpa teks bebas.
   assert.deepEqual(JSON.parse(codebookAudit?.metadata ?? '{}'), {
-    format: 'codebook', rows: 8, includeText: false, individual: false,
+    format: 'codebook', rows: 10, includeText: false, individual: false,
     filename: `kodebook-${surveyId}-v1.csv`, questions: ['L01', 'C01'], request_accept: accept,
   });
 

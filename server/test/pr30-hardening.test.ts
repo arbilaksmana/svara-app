@@ -5,6 +5,7 @@ import { Client } from 'pg';
 // test-db harus dievaluasi sebelum security/db agar DATABASE_URL dipaksa ke basis data uji sebelum pool dibuat.
 import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
 import { hashPassword } from '../security.ts';
+import { insertCredentialAccount } from '../account-store.ts';
 
 const PORT = 3291;
 const BASE = `http://127.0.0.1:${PORT}/api/v1`;
@@ -57,11 +58,14 @@ async function waitForServer(child: ChildProcess): Promise<void> {
   });
 }
 async function insertCreator(id: string, email: string, organizationId: string | null): Promise<void> {
-  await db(
-    `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id)
-     VALUES ($1,$2,$3,'creator','active',$4,$5,$6)`,
-    [id, email, id, await hashPassword('SvaraDemo123!'), new Date().toISOString(), organizationId],
-  );
+  await insertCredentialAccount({
+    id,
+    email,
+    displayName: id,
+    role: 'creator',
+    organizationId,
+    passwordHash: await hashPassword('SvaraDemo123!'),
+  });
 }
 async function insertGrant(id: string, accountId: string, surveyId: string, purpose: string | null = 'Uji hardening'): Promise<void> {
   await db(
@@ -196,7 +200,7 @@ test('invariant akses: keluar organisasi dan promosi super_admin mencabut grant 
 
   await insertCreator('u_promote', 'promote@test.local', null);
   await insertGrant('g_promote', 'u_promote', 's_demo1');
-  const promoted = await call('/admin/accounts/u_promote', { method: 'PATCH', cookie: admin, body: { role: 'super_admin' } });
+  const promoted = await call('/admin/accounts/u_promote', { method: 'PATCH', cookie: admin, body: { role: 'super_admin', step_up_password: 'SvaraDemo123!' } });
   assert.equal(promoted.status, 200, promoted.text);
   assert.equal((await db('SELECT id FROM access_grants WHERE id=$1', ['g_promote'])).length, 0);
   const promoteAudit = await db<{ metadata: string }>(`SELECT metadata FROM audit_logs WHERE action='Ubah akun' AND object='u_promote' ORDER BY at DESC LIMIT 1`);
@@ -207,7 +211,7 @@ test('invariant akses: keluar organisasi dan promosi super_admin mencabut grant 
 test('concurrency akun: patch paralel digabung dari row terkunci dan super admin terakhir tidak hilang', async () => {
   const admin = await session('admin@svara.local');
   const [suspend, move] = await Promise.all([
-    call('/admin/accounts/u_petugas', { method: 'PATCH', cookie: admin, body: { status: 'suspended' } }),
+    call('/admin/accounts/u_petugas', { method: 'PATCH', cookie: admin, body: { status: 'suspended', step_up_password: 'SvaraDemo123!' } }),
     call('/admin/accounts/u_petugas', { method: 'PATCH', cookie: admin, body: { organization_id: 'org_perpus' } }),
   ]);
   assert.equal(suspend.status, 200, suspend.text);
@@ -221,15 +225,18 @@ test('concurrency akun: patch paralel digabung dari row terkunci dan super admin
   // Uji invariant sebelumnya menaikkan u_promote menjadi super_admin; kembalikan agar tepat dua
   // super admin aktif berpartisipasi dalam balapan guard terakhir.
   await db("UPDATE accounts SET role='creator' WHERE id='u_promote'");
-  await db(
-    `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id)
-     VALUES ('u_super2','super2@test.local','Super Kedua','super_admin','active',$1,$2,NULL)`,
-    [await hashPassword('SvaraDemo123!'), new Date().toISOString()],
-  );
+  await insertCredentialAccount({
+    id: 'u_super2',
+    email: 'super2@test.local',
+    displayName: 'Super Kedua',
+    role: 'super_admin',
+    organizationId: null,
+    passwordHash: await hashPassword('SvaraDemo123!'),
+  });
   try {
     const demote = await Promise.all([
-      call('/admin/accounts/u_admin', { method: 'PATCH', cookie: admin, body: { role: 'creator' } }),
-      call('/admin/accounts/u_super2', { method: 'PATCH', cookie: admin, body: { role: 'creator' } }),
+      call('/admin/accounts/u_admin', { method: 'PATCH', cookie: admin, body: { role: 'creator', step_up_password: 'SvaraDemo123!' } }),
+      call('/admin/accounts/u_super2', { method: 'PATCH', cookie: admin, body: { role: 'creator', step_up_password: 'SvaraDemo123!' } }),
     ]);
     assert.deepEqual(demote.map((row) => row.status).sort((a, b) => a - b), [200, 409], demote.map((row) => row.text).join(' / '));
     const active = await db<{ count: number }>(

@@ -4,24 +4,38 @@ import { useEffect, useState } from 'react';
 import type { CSSProperties, ReactNode, RefObject } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import {
-  Building2,
-  ChevronsUpDown,
-  ClipboardList,
-  FileCheck2,
-  FileText,
-  Inbox,
-  LayoutDashboard,
-  KeyRound,
-  Link2,
-  LogOut,
-  Users,
-  type LucideIcon,
-} from 'lucide-react';
+import { ClipboardList } from 'runeicons-react/icons/ClipboardList';
+import { FileText } from 'runeicons-react/icons/FileText';
+import { Inbox } from 'runeicons-react/icons/Inbox';
+import { LayoutGrid } from 'runeicons-react/icons/LayoutGrid';
+import { Lock } from 'runeicons-react/icons/Lock';
+import { Link2 } from 'runeicons-react/icons/Link2';
+import { LogOut } from 'runeicons-react/icons/LogOut';
+import { Shield } from 'runeicons-react/icons/Shield';
+import { Trash2 } from 'runeicons-react/icons/Trash2';
+import { Users } from 'runeicons-react/icons/Users';
+import { ChevronDown } from 'runeicons-react/icons/ChevronDown';
+import { withIconClass, type ClassIcon } from './rune-icon';
+import { BuildingLocal, FileCheckLocal } from './icons-local';
+
+const LayoutDashboard = withIconClass(LayoutGrid);
+const UsersIcon = withIconClass(Users);
+const FileTextIcon = withIconClass(FileText);
+const Link2Icon = withIconClass(Link2);
+const InboxIcon = withIconClass(Inbox);
+const Building2 = withIconClass(BuildingLocal);
+const FileCheck2 = withIconClass(FileCheckLocal);
+const ClipboardListIcon = withIconClass(ClipboardList);
+const ChevronsUpDown = withIconClass(ChevronDown);
+const KeyRound = withIconClass(Lock);
+const LogOutIcon = withIconClass(LogOut);
+const ShieldIcon = withIconClass(Shield);
+const Trash2Icon = withIconClass(Trash2);
 import { BrandMark } from './Brand';
 import { PolicyLinks } from './ui';
 import { useToast } from './Toast';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
+import { DeleteAccountDialog } from './DeleteAccountDialog';
 import { ROUTES } from '../lib/routes';
 import { ORG_PENDING_EVENT, type OrgPendingCounts } from '../lib/api';
 import { activeNavTo, type NavEntry } from '../lib/nav';
@@ -55,13 +69,22 @@ import {
 } from './ui/sidebar';
 
 /**
- * Chrome seluruh halaman super admin (/admin, /admin/accounts, /admin/audit,
- * /admin/integration, /admin/requests) dan ruang organisasi (/admin/org*): Sidebar block
- * shadcn (`inset`, drawer Sheet di mobile) + SidebarInset berisi header halaman.
- * Peran lain tetap memakai chrome lama di Shell.
+ * Sidebar shadcn untuk ruang kerja super admin, admin organisasi, dan kreator.
+ * Di layar kecil sidebar dibuka sebagai drawer.
  */
 
-export type WorkspaceNavGroup = { label: string; items: Array<NavEntry & { icon: LucideIcon; badgeKey?: keyof OrgPendingCounts }> };
+export type WorkspaceNavGroup = { label: string; items: Array<NavEntry & { icon: ClassIcon; badgeKey?: keyof OrgPendingCounts }> };
+
+/** Grup legal dipakai ketiga ruang kerja agar dokumen tidak kembali ke chrome publik saat sudah masuk. */
+function legalNavGroup(privacyHref: string): WorkspaceNavGroup {
+  return {
+    label: 'Informasi legal',
+    items: [
+      { to: privacyHref, label: 'Kebijakan privasi', icon: ShieldIcon },
+      { to: ROUTES.terms, label: 'Ketentuan layanan', icon: FileTextIcon },
+    ],
+  };
+}
 
 const ADMIN_NAV_GROUPS: WorkspaceNavGroup[] = [
   {
@@ -71,12 +94,13 @@ const ADMIN_NAV_GROUPS: WorkspaceNavGroup[] = [
   {
     label: 'Operasional',
     items: [
-      { to: ROUTES.adminAccounts, label: 'Akun & izin', icon: Users },
-      { to: ROUTES.adminAudit, label: 'Log audit', icon: FileText },
-      { to: ROUTES.adminIntegration, label: 'Integrasi', icon: Link2 },
-      { to: ROUTES.adminRequests, label: 'Permintaan data', icon: Inbox },
+      { to: ROUTES.adminAccounts, label: 'Akun & izin', icon: UsersIcon },
+      { to: ROUTES.adminAudit, label: 'Log audit', icon: FileTextIcon },
+      { to: ROUTES.adminIntegration, label: 'Integrasi', icon: Link2Icon },
+      { to: ROUTES.adminRequests, label: 'Permintaan data', icon: InboxIcon },
     ],
   },
+  legalNavGroup(ROUTES.privacy),
 ];
 
 /** Navigasi ruang organisasi untuk org_admin: ringkasan, pengaturan, bukti pendukung, dan daftar survei. */
@@ -86,14 +110,21 @@ export const ORG_NAV_GROUPS: WorkspaceNavGroup[] = [
     items: [
       { to: ROUTES.adminOrgSummary, label: 'Ringkasan', icon: LayoutDashboard },
       { to: ROUTES.adminOrg, label: 'Organisasi', icon: Building2 },
-      { to: ROUTES.adminOrgMembers, label: 'Anggota', icon: Users },
+      { to: ROUTES.adminOrgMembers, label: 'Anggota', icon: UsersIcon },
       { to: ROUTES.adminOrgEvidence, label: 'Bukti pendukung', icon: FileCheck2, badgeKey: 'evidencePending' },
-      { to: ROUTES.adminOrgDataRequests, label: 'Permintaan data', icon: Inbox, badgeKey: 'dataRequestsPending' },
+      { to: ROUTES.adminOrgDataRequests, label: 'Permintaan data', icon: InboxIcon, badgeKey: 'dataRequestsPending' },
     ],
   },
   {
     label: 'Survei',
-    items: [{ to: ROUTES.creatorOrg, label: 'Daftar survei', icon: ClipboardList, aliases: [`${ROUTES.creator}/surveys`] }],
+    items: [{ to: ROUTES.creatorOrg, label: 'Daftar survei', icon: ClipboardListIcon, aliases: [`${ROUTES.creator}/surveys`] }],
+  },
+];
+
+const CREATOR_NAV_GROUPS: WorkspaceNavGroup[] = [
+  {
+    label: 'Survei',
+    items: [{ to: ROUTES.creator, label: 'Daftar survei', icon: ClipboardListIcon }],
   },
 ];
 
@@ -125,7 +156,7 @@ function NavMenu({ pathname, groups, label, badges }: { pathname: string; groups
                           if (!allowNavigation(event, guard)) event.preventDefault();
                         }}
                       >
-                        <item.icon aria-hidden="true" />
+                        <item.icon className="size-4" aria-hidden="true" />
                         {item.label}
                       </Link>
                     </SidebarMenuButton>
@@ -154,7 +185,10 @@ function NavUser() {
   const { session } = useStore();
   const guard = useNavigationGuard();
   const [passwordDialog, setPasswordDialog] = useState(false);
+  const [deleteDialog, setDeleteDialog] = useState(false);
   if (!session) return null;
+  // Super admin tidak memiliki penghapusan akun mandiri; server juga menolaknya.
+  const canDeleteAccount = session.role !== 'admin';
 
   const initials = session.name
     .split(/\s+/u)
@@ -194,9 +228,15 @@ function NavUser() {
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuItem onSelect={() => setPasswordDialog(true)}>
-              <KeyRound aria-hidden="true" />
+              <KeyRound className="size-4" aria-hidden="true" />
               Ganti kata sandi
             </DropdownMenuItem>
+            {canDeleteAccount && (
+              <DropdownMenuItem variant="destructive" onSelect={() => setDeleteDialog(true)}>
+                <Trash2Icon className="size-4" aria-hidden="true" />
+                Hapus akun
+              </DropdownMenuItem>
+            )}
             <DropdownMenuItem
               variant="destructive"
               onSelect={() => {
@@ -207,12 +247,13 @@ function NavUser() {
                 });
               }}
             >
-              <LogOut aria-hidden="true" />
+              <LogOutIcon className="size-4" aria-hidden="true" />
               Keluar
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>
         <ChangePasswordDialog open={passwordDialog} onClose={() => setPasswordDialog(false)} />
+        {canDeleteAccount && <DeleteAccountDialog open={deleteDialog} onClose={() => setDeleteDialog(false)} />}
       </SidebarMenuItem>
     </SidebarMenu>
   );
@@ -261,6 +302,7 @@ export function AdminShell({
   brandLabel = 'Super admin',
   homeTo = ROUTES.admin,
   crumbFallback = 'Admin',
+  bottomInset = false,
   privacyHref,
   children,
 }: {
@@ -276,7 +318,8 @@ export function AdminShell({
   brandLabel?: string;
   homeTo?: string;
   crumbFallback?: string;
-  /** Bila ada, footer legal dirender dengan konteks privasi ini (mis. ?org= untuk ruang organisasi). */
+  bottomInset?: boolean;
+  /** URL privasi untuk tautan legal, termasuk konteks organisasi bila tersedia. */
   privacyHref?: string;
   children: ReactNode;
 }) {
@@ -316,13 +359,15 @@ export function AdminShell({
           <div className="flex w-full items-center gap-1 px-4 lg:gap-2 lg:px-6">
             <SidebarTrigger className="-ms-1" />
             <Separator orientation="vertical" className="mx-2 data-[orientation=vertical]:h-4" />
-            <h1 className="min-w-0 truncate text-base font-medium wrap-anywhere">
-              {hideHeading ? pageLabel : title}
-            </h1>
+            {hideHeading ? (
+              <p className="min-w-0 truncate text-base font-medium wrap-anywhere">{pageLabel}</p>
+            ) : (
+              <h1 className="min-w-0 truncate text-base font-medium wrap-anywhere">{title}</h1>
+            )}
           </div>
         </header>
 
-        <main id="konten-utama" ref={mainRef} tabIndex={-1} className="flex-1 focus:outline-none">
+        <main id="konten-utama" ref={mainRef} tabIndex={-1} className={`flex-1 focus:outline-none ${bottomInset ? 'pb-24 lg:pb-0' : ''}`}>
           <div className="@container/main flex flex-1 flex-col gap-2">
             <div className="flex flex-col gap-4 py-4 md:gap-6 md:py-6 px-4 lg:px-6">
               {!hideHeading && subtitle && (
@@ -346,6 +391,19 @@ export function AdminShell({
 
 type AdminShellProps = Parameters<typeof AdminShell>[0];
 
+export function CreatorShell({ privacyHref = ROUTES.privacy, ...props }: AdminShellProps) {
+  return (
+    <AdminShell
+      {...props}
+      navGroups={[...CREATOR_NAV_GROUPS, legalNavGroup(privacyHref)]}
+      navLabel="Navigasi kreator"
+      brandLabel="Kreator"
+      homeTo={ROUTES.creator}
+      crumbFallback="Survei"
+    />
+  );
+}
+
 export function OrgAdminShell(props: AdminShellProps) {
   const { orgPendingCounts } = useStore();
 
@@ -364,7 +422,7 @@ export function OrgAdminShell(props: AdminShellProps) {
   return (
     <AdminShell
       {...props}
-      navGroups={ORG_NAV_GROUPS}
+      navGroups={[...ORG_NAV_GROUPS, legalNavGroup(props.privacyHref ?? ROUTES.privacy)]}
       navBadges={orgPendingCounts ?? undefined}
       navLabel="Navigasi organisasi"
       brandLabel="Admin organisasi"
@@ -373,3 +431,4 @@ export function OrgAdminShell(props: AdminShellProps) {
     />
   );
 }
+

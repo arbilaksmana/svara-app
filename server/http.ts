@@ -2,6 +2,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { Response } from 'express';
 import { all, get, nowIso, run } from './db.ts';
 import type { AccountRow, AuthedRequest } from './security.ts';
+import type { IdentitySchema } from './identity-schema.ts';
 
 export class ApiError extends Error {
   readonly status: number;
@@ -84,6 +85,10 @@ export interface VersionRow {
   notice_version: string;
   published_at: string | null;
   closed_at: string | null;
+  identity_gender_enabled: boolean;
+  identity_age_enabled: boolean;
+  identity_schema?: IdentitySchema | null;
+  /** Batas akhir masa tenggang kiriman untuk versi closed; NULL berarti tidak ada masa tenggang. */
 }
 
 export interface GrantRow {
@@ -154,26 +159,36 @@ export async function accessibleSurveys(account: AccountRow): Promise<SurveyRow[
   if (account.role === 'super_admin') {
     return all<SurveyRow>('SELECT * FROM surveys ORDER BY updated_at DESC, id');
   }
+  // Grant kedaluwarsa tidak ikut menyumbang survei, baik bagi creator maupun peran lain.
+  const now = new Date().toISOString();
   if (account.role === 'org_admin' && account.organization_id !== null) {
     return all<SurveyRow>(
       `SELECT s.* FROM surveys s
         WHERE s.organization_id = ?
+           OR (s.owner_id = ? AND (s.organization_id IS NULL OR s.organization_id = ?))
+           OR EXISTS (
+                SELECT 1 FROM access_grants g
+                 WHERE g.survey_id = s.id AND g.account_id = ?
+                   AND (g.expires_at IS NULL OR g.expires_at > ?))
         ORDER BY s.updated_at DESC, s.id`,
       account.organization_id,
+      account.id,
+      account.organization_id,
+      account.id,
+      now,
     );
   }
-  // Grant kedaluwarsa tidak ikut menyumbang survei, baik bagi creator maupun peran lain.
-  const now = new Date().toISOString();
   if (account.role === 'creator') {
     return all<SurveyRow>(
       `SELECT s.* FROM surveys s
-        WHERE s.owner_id = ?
+        WHERE (s.owner_id = ? AND (s.organization_id IS NULL OR s.organization_id = ?))
            OR EXISTS (
                 SELECT 1 FROM access_grants g
                  WHERE g.survey_id = s.id AND g.account_id = ?
                    AND (g.expires_at IS NULL OR g.expires_at > ?))
         ORDER BY s.updated_at DESC, s.id`,
       account.id,
+      account.organization_id,
       account.id,
       now,
     );
@@ -208,9 +223,9 @@ export async function grantFor(accountId: string, surveyId: string): Promise<Gra
 
 export async function settingsFor(
   surveyId: string,
-): Promise<{ allow_results: number; allow_individual: number } | undefined> {
-  return get<{ allow_results: number; allow_individual: number }>(
-    'SELECT allow_results, allow_individual FROM survey_settings WHERE survey_id = ?',
+): Promise<{ allow_results: number; allow_individual: number; response_notifications: number } | undefined> {
+  return get<{ allow_results: number; allow_individual: number; response_notifications: number }>(
+    'SELECT allow_results, allow_individual, response_notifications FROM survey_settings WHERE survey_id = ?',
     surveyId,
   );
 }
@@ -432,7 +447,7 @@ export function actorFor(req: AuditActor): string {
 type AuditOutcome = 'berhasil' | 'ditolak' | 'gagal' | 'dimulai';
 
 /** Audit hanya menyimpan metadata operasional; token, kata sandi, dan jawaban tidak boleh masuk. */
-async function insertAudit(
+export async function insertAudit(
   actor: string,
   accountId: string | null,
   organizationId: string | null,

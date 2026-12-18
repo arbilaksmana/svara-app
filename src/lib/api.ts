@@ -11,6 +11,7 @@ import type {
   OrgNoticeVersion,
   OrgProfile,
   OrganizationSummary,
+  OrganizationType,
   PlatformProfile,
   AuditLog,
   DeploymentProfile,
@@ -23,28 +24,42 @@ import type {
   Question,
   QuestionOption,
   Survey,
+  SurveyImage,
   SurveyNotice,
   SurveyProfile,
   SurveyVersion,
 } from './types';
 import { mockResponse } from './mock-preview';
+import type { IdentityFields, RespondentIdentityPayload } from './respondent-identity';
+import type { IdentitySchema, IdentityValues } from '../../server/identity-schema';
+import type { ImportProposal, ImportSourceKind } from '../../server/import-instrument/types';
+import {
+  demoCreateConsent,
+  demoPublicContext,
+  demoPublicForm,
+  demoSubmitResponse,
+  isDemoSurveyToken,
+} from './demo-survey';
 
 interface ApiErrorBody {
   error?: string;
   code?: string;
   details?: unknown;
+  reason?: string;
 }
 
 export class ApiError extends Error {
   status: number;
   code: string;
   details: unknown;
+  reason?: string;
 
   constructor(status: number, body: ApiErrorBody) {
     super(body.error ?? 'Permintaan tidak dapat diselesaikan.');
     this.status = status;
     this.code = body.code ?? `http_${status}`;
     this.details = body.details;
+    this.reason = body.reason;
   }
 }
 
@@ -63,22 +78,33 @@ interface CallOptions {
   method?: string;
   body?: unknown;
   headers?: Record<string, string>;
+  rawBody?: Blob | string;
 }
 
-async function call<T>(path: string, options: CallOptions = {}): Promise<T> {
+/** Event browser saat server menolak workspace karena sandi provisioned belum dirotasi. */
+export const PASSWORD_CHANGE_REQUIRED_EVENT = 'svara:password-change-required';
+
+function emitPasswordChangeRequired(): void {
+  if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+    window.dispatchEvent(new CustomEvent(PASSWORD_CHANGE_REQUIRED_EVENT));
+  }
+}
+
+async function request(path: string, options: CallOptions = {}): Promise<unknown> {
   const mocked = mockResponse(path, options.method ?? 'GET');
-  if (mocked !== null) return mocked as T;
+  if (mocked !== null) return mocked;
   const headers = new Headers(options.headers);
   headers.set('Accept', 'application/json');
   headers.set('X-Svara-Client', 'web');
   if (options.body !== undefined) headers.set('Content-Type', 'application/json');
+  if (options.rawBody !== undefined) headers.set('Content-Type', 'application/octet-stream');
   let response: Response;
   try {
     response = await fetch(`/api/v1${path}`, {
       method: options.method ?? 'GET',
       credentials: 'same-origin',
       headers,
-      body: options.body === undefined ? undefined : JSON.stringify(options.body),
+      body: options.rawBody ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
     });
   } catch {
     throw new ApiError(0, { code: 'network_error', error: 'Server tidak dapat dijangkau. Periksa koneksi lalu coba lagi.' });
@@ -91,10 +117,17 @@ async function call<T>(path: string, options: CallOptions = {}): Promise<T> {
   }
   if (!response.ok) {
     const body = payload && typeof payload === 'object' ? (payload as ApiErrorBody) : {};
-    throw new ApiError(response.status, body);
+    const error = new ApiError(response.status, body);
+    if (error.code === 'password_change_required') emitPasswordChangeRequired();
+    throw error;
   }
+  return payload;
+}
+
+async function call<T>(path: string, options: CallOptions = {}): Promise<T> {
+  const payload = await request(path, options);
   if (payload && typeof payload === 'object' && 'data' in payload) {
-    return payload.data as T;
+    return (payload as { data: T }).data;
   }
   return payload as T;
 }
@@ -110,12 +143,13 @@ export interface BootstrapData {
   versions: SurveyVersion[];
   questions: Array<Question & { ord?: number }>;
   options: QuestionOption[];
+  images?: SurveyImage[];
   /** SEC-10: undangan tidak membawa token; token hanya ada pada respons penerbitan. */
   invitations: Array<Invitation & { token?: string | null; token_hash?: string }>;
   /** SEC-10: `token`/`url` kosong dan `token_hash` tidak dikirim; token hanya dari respons penerbitan. */
   publicLinks: Array<PublicLink & { token?: string | null; url?: string | null; token_hash?: string }>;
   assignments: Array<{ id: string; survey_id: string; version_id: string; label: string; participant_ref: string }>;
-  settings: Record<string, { allowResults: boolean; allowIndividual: boolean; consentRequired: ConsentRequired }>;
+  settings: Record<string, { allowResults: boolean; allowIndividual: boolean; consentRequired: ConsentRequired; responseNotifications?: boolean }>;
   grants: AccessGrant[];
   accounts: Account[];
   organizations: OrganizationSummary[];
@@ -125,6 +159,14 @@ export interface BootstrapData {
   integrationEventsHasMore?: boolean;
   dataRequests: Array<Record<string, unknown>>;
   serverTime: string;
+}
+
+export interface AuthConfig {
+  googleSignInEnabled: boolean;
+}
+
+export async function getAuthConfig(): Promise<AuthConfig> {
+  return call<AuthConfig>('/auth/config');
 }
 
 export async function bootstrap(): Promise<BootstrapData> {
@@ -173,15 +215,26 @@ export async function revokeIntegrationToken(
   );
 }
 
+/** Menghapus baris token yang sudah dicabut; server menolak (409) token yang masih aktif. */
+export async function deleteIntegrationToken(id: string): Promise<{ ok: boolean; id: string }> {
+  return call<{ ok: boolean; id: string }>(`/admin/integration/tokens/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+  });
+}
+
 export async function me(): Promise<{ account: (Account & { email: string }) | null }> {
   return call<{ account: (Account & { email: string }) | null }>('/auth/me');
 }
 
 export async function login(email: string, password: string): Promise<{ account: Account & { email: string } }> {
-  return call<{ account: Account & { email: string } }>('/auth/login', {
+  const result = await call<{ account: Account & { email: string } }>('/auth/login', {
     method: 'POST',
     body: { email, password },
   });
+  // Login tetap berhasil untuk akun provisioned; bootstrap berikutnya pasti ditolak server,
+  // jadi dialog wajib dibuka sejak respons login tanpa menunggu galat pertama workspace.
+  if (result.account.password_change_required === true) emitPasswordChangeRequired();
+  return result;
 }
 
 export interface RegisterInput {
@@ -208,10 +261,102 @@ export async function changePassword(input: { current_password: string; new_pass
   return call<{ ok: boolean }>('/auth/change-password', { method: 'POST', body: input });
 }
 
+export async function redeemOrganizationInvite(code: string): Promise<{ account: Account & { email: string } }> {
+  return call<{ account: Account & { email: string } }>('/auth/organization-invite/redeem', {
+    method: 'POST',
+    body: { code },
+  });
+}
+
+export interface CreateOrganizationSelfServiceInput {
+  name: string;
+  type: OrganizationType;
+}
+
+/** Creator tanpa organisasi membuat organisasi baru dan menjadi admin organisasinya. */
+export async function createOrganizationSelfService(
+  input: CreateOrganizationSelfServiceInput,
+): Promise<{ account: Account & { email: string } }> {
+  return call<{ account: Account & { email: string } }>('/auth/organization/create', {
+    method: 'POST',
+    body: input,
+  });
+}
+
+export async function dismissInviteOnboarding(): Promise<{ account: Account & { email: string } }> {
+  return call<{ account: Account & { email: string } }>('/auth/organization-invite/dismiss', {
+    method: 'POST',
+  });
+}
+
+
+async function authRequest<T>(path: string, body: Record<string, unknown>): Promise<T> {
+  const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/json', 'X-Svara-Client': 'web' });
+  let response: Response;
+  try {
+    response = await fetch(`/api/auth${path}`, { method: 'POST', credentials: 'same-origin', headers, body: JSON.stringify(body) });
+  } catch {
+    throw new ApiError(0, { code: 'network_error', error: 'Server tidak dapat dijangkau. Periksa koneksi lalu coba lagi.' });
+  }
+  const payload = await response.json().catch(() => null) as { error?: string; message?: string; code?: string } | null;
+  if (!response.ok) {
+    throw new ApiError(response.status, {
+      code: payload?.code ?? `http_${response.status}`,
+      error: payload?.error ?? payload?.message ?? 'Permintaan autentikasi tidak dapat diselesaikan.',
+    });
+  }
+  return payload as T;
+}
+
+/**
+ * Memulai OAuth Google; Better Auth mengembalikan URL persetujuan yang kemudian diikuti browser.
+ * Memakai `callbackURL: '/'` (bukan `newUserCallbackURL`) agar gerbang root `src/app/page.tsx`
+ * menentukan tujuan secara seragam dari status akun terbaru di DB: creator baru/lama tanpa
+ * organisasi dan belum dismiss ke `/onboarding`, selain itu ke `homeForRole` (termasuk org_admin/admin).
+ *
+ * `next` dibawa sebagai query pada `/` agar gerbang root dapat meneruskannya ke
+ * postLoginDestination; validasi keamanan tetap terjadi di sisi konsumsi lewat safeLoginNext,
+ * jadi nilai mentah tidak berbahaya di sini.
+ */
+export function googleSignInCallbackUrl(next?: string | null): string {
+  const trimmed = next?.trim();
+  return trimmed ? `/?next=${encodeURIComponent(trimmed)}` : '/';
+}
+
+/** Better Auth menerima callback relatif same-origin; kegagalan OAuth kembali ke login dengan next yang sama. */
+export function googleSignInErrorCallbackUrl(next?: string | null): string {
+  const trimmed = next?.trim();
+  return `/auth/login${trimmed ? `?next=${encodeURIComponent(trimmed)}` : ''}`;
+}
+
+export async function beginGoogleSignIn(next?: string | null): Promise<void> {
+  const effectiveNext = next ?? new URLSearchParams(window.location.search).get('next');
+  const result = await authRequest<{ url?: string }>('/sign-in/social', {
+    provider: 'google',
+    callbackURL: googleSignInCallbackUrl(effectiveNext),
+    errorCallbackURL: googleSignInErrorCallbackUrl(effectiveNext),
+  });
+  if (!result.url) throw new ApiError(500, { code: 'oauth_unavailable', error: 'Login Google belum tersedia.' });
+  window.location.assign(result.url);
+}
+
+export async function requestPasswordReset(email: string): Promise<{ status?: boolean; message?: string }> {
+  return authRequest('/request-password-reset', { email, redirectTo: '/auth/reset-password' });
+}
+
+export async function resetPassword(token: string, newPassword: string): Promise<{ status?: boolean }> {
+  return authRequest('/reset-password', { token, newPassword });
+}
+
+export async function resendVerificationEmail(email: string): Promise<{ status?: boolean; message?: string }> {
+  return authRequest('/send-verification-email', { email, callbackURL: '/auth/login?verified=1' });
+}
+
 export interface SurveyDetail {
   survey: Survey;
   versions: SurveyVersion[];
   questions: Array<Question & { options: QuestionOption[] }>;
+  images?: SurveyImage[];
   profile: SurveyProfile;
 }
 
@@ -224,26 +369,51 @@ export interface QuestionPayload {
   type: Question['type'];
   required: boolean;
   section: string;
+  section_key?: string;
   label: string;
   hint: string | null;
   group_code: string | null;
   dimension_code: string | null;
   direction: string | null;
-  options: Array<{ label: string; value: number }>;
+  options: Array<{ label: string; value: number | null }>;
 }
 
-export interface SurveyPayload {
+export interface SurveyPayload extends Partial<IdentityFields> {
   title: string;
   purpose: string;
   object_label: string;
   instructions: string;
+  /** Stempel versi yang menjadi dasar edit; server menolak 409 bila survei sudah berubah. */
+  base_updated_at?: string | null;
   questions: QuestionPayload[];
 }
 
 export type SurveyScope = 'individual' | 'organization';
 
+const NEW_DRAFT_IDENTITY: IdentitySchema = {
+  builtins: { name: 'required', email: 'hidden', age: 'hidden', gender: 'hidden' },
+  custom: [],
+};
+
 export async function createSurvey(title: string, ownerScope?: SurveyScope): Promise<SurveyDetail> {
-  return call<SurveyDetail>('/surveys', { method: 'POST', body: { title, owner_scope: ownerScope } });
+  return call<SurveyDetail>('/surveys', {
+    method: 'POST', body: { title, owner_scope: ownerScope, identity_schema: NEW_DRAFT_IDENTITY },
+  });
+}
+
+export function proposeSurveyImport(kind: ImportSourceKind, source: Blob | string): Promise<ImportProposal> {
+  return call(`/survey-import/proposal/${kind}`, { method: 'POST', rawBody: source });
+}
+
+export function createImportedDraft(ownerScope: SurveyScope, proposal: ImportProposal): Promise<SurveyDetail> {
+  const { title, purpose, object_label, instructions } = proposal;
+  const questions = proposal.questions.map(({ label, hint, required, section, type, options }) => ({
+    label, hint, required, section, type, options: type === 'short_text' ? [] : options,
+  }));
+  return call('/surveys/import-draft', {
+    method: 'POST',
+    body: { title, purpose, object_label, instructions, questions, owner_scope: ownerScope, confirmed: true, identity_schema: NEW_DRAFT_IDENTITY },
+  });
 }
 
 export interface InstrumentChange {
@@ -281,6 +451,18 @@ export async function duplicateSurvey(id: string): Promise<SurveyDetail> {
   return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/duplicate`, { method: 'POST' });
 }
 
+export async function deleteSurvey(id: string): Promise<void> {
+  await call(`/surveys/${encodeURIComponent(id)}`, { method: 'DELETE' });
+}
+
+export async function restoreSurvey(id: string): Promise<SurveyDetail> {
+  return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/restore`, { method: 'POST' });
+}
+
+export async function restoreVersion(id: string, versionId: string): Promise<SurveyDetail> {
+  return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/restore`, { method: 'POST' });
+}
+
 export async function closeSurvey(id: string): Promise<void> {
   await call(`/surveys/${encodeURIComponent(id)}/close`, { method: 'POST' });
 }
@@ -293,10 +475,11 @@ export async function createInvitation(
   id: string,
   label: string,
   expiresAt: string,
+  recipientEmail?: string,
 ): Promise<{ invitation: Invitation; token: string; url: string }> {
   return call<{ invitation: Invitation; token: string; url: string }>(
     `/surveys/${encodeURIComponent(id)}/invitations`,
-    { method: 'POST', body: { label, expires_at: expiresAt } },
+    { method: 'POST', body: { label, expires_at: expiresAt, recipient_email: recipientEmail?.trim() || undefined } },
   );
 }
 
@@ -311,11 +494,45 @@ export async function revokeInvitation(id: string): Promise<void> {
   await call(`/invitations/${encodeURIComponent(id)}/revoke`, { method: 'POST' });
 }
 
-export async function saveSettings(id: string, allowResults: boolean, allowIndividual: boolean, consentRequired: ConsentRequired): Promise<void> {
+export async function reissueInvitation(id: string): Promise<{ invitation: Invitation; token: string; url: string }> {
+  return call<{ invitation: Invitation; token: string; url: string }>(`/invitations/${encodeURIComponent(id)}/reissue`, { method: 'POST' });
+}
+
+export async function saveSettings(
+  id: string,
+  allowResults: boolean,
+  allowIndividual: boolean,
+  consentRequired: ConsentRequired,
+  responseNotifications = true,
+): Promise<void> {
   await call(`/surveys/${encodeURIComponent(id)}/settings`, {
     method: 'PUT',
-    body: { allowResults, allowIndividual, consent_required: consentRequired },
+    body: { allowResults, allowIndividual, consent_required: consentRequired, responseNotifications },
   });
+}
+
+export interface SurveyImageUploadInput {
+  owner_type: 'question' | 'survey';
+  owner_key: string;
+  alt_text?: string | null;
+  file_base64: string;
+}
+
+export async function uploadSurveyImage(id: string, input: SurveyImageUploadInput): Promise<{ image_id: string; detail: SurveyDetail }> {
+  return call<{ image_id: string; detail: SurveyDetail }>(`/surveys/${encodeURIComponent(id)}/images`, { method: 'POST', body: input });
+}
+
+export async function deleteSurveyImage(id: string, imageId: string): Promise<SurveyDetail> {
+  return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/images/${encodeURIComponent(imageId)}`, { method: 'DELETE' });
+}
+
+export function managerSurveyImageUrl(surveyId: string, imageId: string): string {
+  return `/api/v1/surveys/${encodeURIComponent(surveyId)}/images/${encodeURIComponent(imageId)}/file`;
+}
+
+export function publicSurveyImageUrl(token: string, imageId: string): string {
+  if (isDemoSurveyToken(token)) return '/scene-edu.webp';
+  return `/api/v1/public/surveys/${encodeURIComponent(token)}/images/${encodeURIComponent(imageId)}`;
 }
 
 export interface SummaryOption {
@@ -323,6 +540,7 @@ export interface SummaryOption {
   label: string;
   value: number | null;
   count: number;
+  legacy?: boolean;
 }
 
 export interface SummaryItem {
@@ -346,14 +564,34 @@ export interface VersionSummary {
   status: string;
   /** NULL bila jumlah respons di bawah ambang k-anonim (SEC-16). */
   total: number | null;
-  /** Ambang yang berlaku saat `total` NULL; menjelaskan jumlah yang ditahan. */
+  /** Dipertahankan demi kompatibilitas; selalu null sejak penghapusan ambang (keputusan owner 2026-12-06). */
   fewer_than: number | null;
   items: SummaryItem[];
 }
 
-export async function getSummary(id: string, versionId?: string): Promise<VersionSummary> {
+export interface CombinedSummaryItem extends SummaryItem {
+  present_in: number[];
+  changed: boolean;
+  changed_at: string | null;
+}
+
+export interface AllVersionsSummary {
+  scope: 'all';
+  survey_id: string;
+  total: number | null;
+  versions: Array<{ version_id: string; number: number; status: string; total: number | null }>;
+  items: CombinedSummaryItem[];
+}
+
+export type SummaryResult = VersionSummary | AllVersionsSummary;
+
+export function isAllVersionsSummary(summary: SummaryResult | null): summary is AllVersionsSummary {
+  return Boolean(summary && 'scope' in summary && summary.scope === 'all');
+}
+
+export async function getSummary(id: string, versionId?: string): Promise<SummaryResult> {
   const query = versionId ? `?version=${encodeURIComponent(versionId)}` : '';
-  return call<VersionSummary>(`/surveys/${encodeURIComponent(id)}/summary${query}`);
+  return call<SummaryResult>(`/surveys/${encodeURIComponent(id)}/summary${query}`);
 }
 
 export interface ResponseAnswer {
@@ -367,55 +605,85 @@ export interface ResponseAnswer {
 export interface IndividualResponse {
   id: string;
   respondent_id: string;
+  respondent_email: string | null;
+  respondent_name: string | null;
+  respondent_gender: string | null;
+  respondent_age: number | null;
+  respondent_custom?: IdentityValues;
   submitted_at: string;
   collection_mode: string;
   identity_source: string;
+  version_id?: string;
+  version_number?: number;
   answers: ResponseAnswer[];
 }
 
-export async function getResponses(id: string, versionId: string): Promise<IndividualResponse[]> {
-  return call<IndividualResponse[]>(
-    `/surveys/${encodeURIComponent(id)}/responses?version=${encodeURIComponent(versionId)}`,
-  );
+export interface ResponsesPage {
+  data: IndividualResponse[];
+  pagination: { total: number; limit: number; offset: number };
 }
 
+export async function getResponses(
+  id: string,
+  options: { limit?: number; offset?: number; version?: string } = {},
+): Promise<ResponsesPage> {
+  const params = new URLSearchParams();
+  if (options.version) params.set('version', options.version);
+  if (options.limit !== undefined) params.set('limit', String(options.limit));
+  if (options.offset !== undefined) params.set('offset', String(options.offset));
+  const query = params.toString();
+  const payload = await request(`/surveys/${encodeURIComponent(id)}/responses${query ? `?${query}` : ''}`);
+  if (payload && typeof payload === 'object' && 'data' in payload) {
+    const envelope = payload as { data: IndividualResponse[]; pagination?: { total: number; limit: number; offset: number } };
+    const rows = Array.isArray(envelope.data) ? envelope.data : [];
+    return {
+      data: rows,
+      pagination: envelope.pagination ?? { total: rows.length, limit: rows.length, offset: 0 },
+    };
+  }
+  const rows = Array.isArray(payload) ? payload as IndividualResponse[] : [];
+  return { data: rows, pagination: { total: rows.length, limit: rows.length, offset: 0 } };
+}
+
+export type ExcelExportFormat = 'xlsx_general' | 'xlsx';
+
 /**
- * KP-03/BF-07: ekspor CSV memuat baris per-responden, jadi server mewajibkan recipient+purpose
+ * KP-03/BF-07: ekspor individual mewajibkan recipient+purpose
  * (diteruskan lewat header `X-Export-*`, bukan URL, agar tidak tercatat di log akses). Kodebook tidak
  * mengirim keduanya.
  */
 export async function downloadExport(
   id: string,
-  versionId: string,
-  format: 'csv' | 'codebook',
+  format: 'csv' | 'codebook' | ExcelExportFormat,
   context?: { recipient: string; purpose: string },
+  versionId?: string,
 ): Promise<{ blob: Blob; filename: string }> {
   const headers: Record<string, string> = { 'X-Svara-Client': 'web' };
-  if (format === 'csv' && context) {
+  if (format !== 'codebook' && context) {
     headers['X-Export-Recipient'] = context.recipient;
     headers['X-Export-Purpose'] = context.purpose;
   }
   let response: Response;
   try {
     response = await fetch(
-      `/api/v1/surveys/${encodeURIComponent(id)}/export?version=${encodeURIComponent(versionId)}&format=${format}`,
+      `/api/v1/surveys/${encodeURIComponent(id)}/export?${versionId ? `version=${encodeURIComponent(versionId)}&` : ''}format=${format}`,
       { credentials: 'same-origin', headers },
     );
   } catch {
     throw new ApiError(0, { code: 'network_error', error: 'Server tidak dapat dijangkau.' });
   }
   if (!response.ok) {
-    let body: ApiErrorBody = {};
-    try {
-      body = (await response.json()) as ApiErrorBody;
-    } catch {
-      body = {};
+    const payload: unknown = await response.json().catch(() => null);
+    const body = payload && typeof payload === 'object' ? (payload as ApiErrorBody) : {};
+    if (format !== 'csv' && format !== 'codebook' && (typeof body.error !== 'string' || !body.error.trim())) {
+      body.error = 'Coba unduh kembali. Jika masih gagal, hubungi administrator.';
     }
     throw new ApiError(response.status, body);
   }
   const disposition = response.headers.get('content-disposition') ?? '';
   const match = /filename="([^"]+)"/.exec(disposition);
-  return { blob: await response.blob(), filename: match?.[1] ?? `ekspor-${id}.${format === 'csv' ? 'csv' : 'md'}` };
+  const extension = format === 'codebook' ? 'md' : format === 'csv' ? 'csv' : 'xlsx';
+  return { blob: await response.blob(), filename: match?.[1] ?? `ekspor-${id}.${extension}` };
 }
 
 export interface AdminGrantInput {
@@ -453,8 +721,10 @@ export interface AdminStats {
    * Kunci 'YYYY-MM-DDTHH' (today), 'YYYY-MM-DD' (7d/30d), atau 'YYYY-MM' (6m).
    */
   chart: Array<{ point: string; responses: number }>;
-  perCreator: Array<{ id: string; display_name: string; surveys: number; responses: number }>;
+  perCreator: Array<{ id: string; display_name: string; email?: string | null; surveys: number; responses: number }>;
   perSurvey: Array<{ id: string; title: string; owner: string; versions: number; responses: number }>;
+  /** Event integrasi terbaru untuk kartu log di ringkasan; urut terbaru lebih dulu. */
+  recentEvents: IntegrationEvent[];
 }
 
 
@@ -557,6 +827,8 @@ export interface DataRequestUpdated {
   status: DataRequestStatus;
   responded_at: string | null;
   response_channel: string | null;
+  /** Status `rejected`: true bila email pemberitahuan masuk antrean, false bila kontak bukan email atau antrean gagal. */
+  rejection_notified?: boolean;
 }
 
 export async function updateDataRequest(id: string, input: DataRequestUpdate): Promise<DataRequestUpdated> {
@@ -597,11 +869,12 @@ export interface PublicContextData {
   guardianRequired: boolean;
   retryOnly?: true;
   survey: Pick<Survey, 'title' | 'purpose' | 'object_label' | 'instructions' | 'organization_id'>;
-  version: Pick<SurveyVersion, 'number' | 'notice_version'>;
+  version: Pick<SurveyVersion, 'number' | 'notice_version'> & IdentityFields;
   /** Token buram versi yang dirender; wajib dikirim balik saat mencatat persetujuan. */
   consent_version: string;
   questions: Omit<Question, 'version_id'>[];
   options: QuestionOption[];
+  images?: SurveyImage[];
   profile: DeploymentProfile;
   notice: Notice;
   invitation: Pick<Invitation, 'code' | 'status'> | null;
@@ -619,6 +892,7 @@ export async function getPublicPolicy(): Promise<PublicPolicyData> {
 }
 
 export async function publicContext(token: string): Promise<PublicContextData> {
+  if (isDemoSurveyToken(token)) return demoPublicContext();
   return call<PublicContextData>(`/public/surveys/${encodeURIComponent(token)}`);
 }
 
@@ -631,9 +905,11 @@ export interface PublicFormData extends PublicContextData {
   };
 }
 
-export async function publicForm(token: string, consentId: string, view: 'form' | 'review'): Promise<PublicFormData> {
+export async function publicForm(token: string, consentId: string, view: 'form' | 'review', versionId?: string): Promise<PublicFormData> {
+  if (isDemoSurveyToken(token)) return demoPublicForm(consentId);
+  const versionQuery = versionId ? `&version_id=${encodeURIComponent(versionId)}` : '';
   return call<PublicFormData>(
-    `/public/surveys/${encodeURIComponent(token)}/${view}?consent_id=${encodeURIComponent(consentId)}`,
+    `/public/surveys/${encodeURIComponent(token)}/${view}?consent_id=${encodeURIComponent(consentId)}${versionQuery}`,
   );
 }
 
@@ -644,6 +920,7 @@ export interface ConsentPayload {
   notice_version: string;
   guardian_evidence_status: 'not_required' | 'self_attested';
   guardian_evidence_ref: string | null;
+  consent_version?: string;
 }
 
 export interface ConsentRecord {
@@ -674,6 +951,7 @@ export async function createConsent(
   guardianEvidenceRef: string | null,
   guardianEvidenceFile: File | null = null,
 ): Promise<ConsentRecord> {
+  if (isDemoSurveyToken(token)) return demoCreateConsent();
   const body: Record<string, unknown> = {
     version_id: versionId,
     respondent_click: true,
@@ -708,15 +986,24 @@ export async function submitResponse(
   idempotencyKey: string,
   consentId: string,
   answers: AnswerPayload[],
+  identity: RespondentIdentityPayload,
+  versionId?: string,
 ): Promise<ReceiptData> {
+  if (isDemoSurveyToken(token)) return demoSubmitResponse(idempotencyKey);
   return call<ReceiptData>(`/public/surveys/${encodeURIComponent(token)}/responses`, {
     method: 'POST',
     headers: { 'Idempotency-Key': idempotencyKey },
-    body: { consent_id: consentId, answers },
+    body: {
+      consent_id: consentId,
+      answers,
+      ...(versionId ? { version_id: versionId } : {}),
+      ...identity,
+    },
   });
 }
 
 export async function getReceipt(token: string, responseId: string, idempotencyKey: string): Promise<ReceiptData> {
+  if (isDemoSurveyToken(token)) return demoSubmitResponse(idempotencyKey, responseId);
   return call<ReceiptData>(
     `/public/surveys/${encodeURIComponent(token)}/receipt/${encodeURIComponent(responseId)}`,
     { headers: { 'Idempotency-Key': idempotencyKey } },
@@ -724,8 +1011,8 @@ export async function getReceipt(token: string, responseId: string, idempotencyK
 }
 
 /**
- * SEC-09: penukaran kode mengembalikan URL formulir berisi ID undangan, bukan token undangan. Token
- * hanya ada sebagai hash di server.
+ * SEC-09/SEC-10: penukaran kode mengembalikan URL formulir bertoken panjang. ID undangan tetap
+ * referensi internal dan tidak diterima sebagai jalur publik.
  */
 export async function resolveInvitationCode(code: string): Promise<{ url: string }> {
   return call<{ url: string }>('/public/invitations/resolve', {
@@ -736,7 +1023,7 @@ export async function resolveInvitationCode(code: string): Promise<{ url: string
 
 export async function adminSaveAccount(
   id: string,
-  patch: { role?: string; status?: string; organization_id?: string | null },
+  patch: { role?: string; status?: string; organization_id?: string | null; display_name?: string; step_up_password?: string },
 ): Promise<void> {
   await call(`/admin/accounts/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch });
 }
@@ -925,4 +1212,74 @@ export function guardianEvidenceFileUrl(consentId: string): string {
 
 export function guardianEvidencePreviewUrl(consentId: string): string {
   return `${guardianEvidenceFileUrl(consentId)}?preview=1`;
+}
+
+/* ---------------- Hapus akun mandiri ---------------- */
+
+export type AccountDeletionMode = 'delete_now' | 'export_first';
+
+export interface AccountDeletionBlocker {
+  organization_id: string;
+  organization_name: string;
+  surveys: number;
+}
+
+export interface AccountDeletionSummary {
+  individual_surveys: number;
+  organization_surveys: number;
+  responses: number;
+  can_delete: boolean;
+  reason?: 'super_admin';
+  blockers: AccountDeletionBlocker[];
+}
+
+export interface AccountDeletionRequestResult {
+  request_id: string;
+  email_masked: string;
+  mode: AccountDeletionMode;
+  expires_at: string;
+  summary: AccountDeletionSummary;
+}
+
+export interface AccountDeletionPreview {
+  email_masked: string;
+  mode: AccountDeletionMode;
+  expires_at: string;
+  summary: AccountDeletionSummary;
+}
+
+export interface AccountDeletionResult {
+  surveys_deleted: number;
+  responses_deleted: number;
+  surveys_reassigned: number;
+  export_artifacts: number;
+}
+
+export async function getAccountDeletionSummary(): Promise<AccountDeletionSummary> {
+  return call<AccountDeletionSummary>('/account/deletion/summary');
+}
+
+/**
+ * Permintaan hapus akun tidak langsung menghapus: server mengirim tautan konfirmasi ke email akun.
+ * Token mentah tidak pernah dikembalikan di respons ini.
+ */
+export async function requestAccountDeletion(input: {
+  mode: AccountDeletionMode;
+  current_password?: string;
+}): Promise<AccountDeletionRequestResult> {
+  return call<AccountDeletionRequestResult>('/account/deletion/request', {
+    method: 'POST',
+    body: {
+      mode: input.mode,
+      ...(input.current_password ? { current_password: input.current_password } : {}),
+    },
+  });
+}
+
+export async function previewAccountDeletion(token: string): Promise<AccountDeletionPreview> {
+  return call<AccountDeletionPreview>(`/account/deletion/confirm?token=${encodeURIComponent(token)}`);
+}
+
+export async function confirmAccountDeletion(token: string): Promise<AccountDeletionResult> {
+  return call<AccountDeletionResult>('/account/deletion/confirm', { method: 'POST', body: { token } });
 }

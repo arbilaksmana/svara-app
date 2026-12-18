@@ -12,6 +12,7 @@ import { app } from '../app.ts';
 import { migrate, resetSchema } from '../migrate.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
 import { hashPassword } from '../security.ts';
+import { insertCredentialAccount } from '../account-store.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
@@ -453,11 +454,13 @@ const NOTICE_TEXT_COLUMNS = [
 
 test('instalasi tanpa seed sebelum bootstrap: galat onboarding menyebut organisasi dan notice platform, bukan survei', async () => {
   await resetTestDatabase();
-  await sql(
-    `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at)
-     VALUES ('u_root', 'root@yayasan.example.org', 'Root', 'super_admin', 'active', $1, '2026-11-22T00:00:00.000Z')`,
-    [await hashPassword(PASSWORD)],
-  );
+  await insertCredentialAccount({
+    id: 'u_root',
+    email: 'root@yayasan.example.org',
+    displayName: 'Root',
+    role: 'super_admin',
+    passwordHash: await hashPassword(PASSWORD),
+  });
   const admin = await login('root@yayasan.example.org');
   const body = uiOrganizationInput('Yayasan Tanpa Profil', 'admin.tanpa.profil@example.org');
   const response = await request('/admin/organizations', 'POST', body, { Cookie: admin });
@@ -480,7 +483,7 @@ test('instalasi tanpa seed sebelum bootstrap: galat onboarding menyebut organisa
   assert.equal(result.organization.name, 'Yayasan Tanpa Profil');
 });
 
-test('instalasi tanpa seed: pnpm admin:bootstrap menyiapkan profil + notice platform templat, lalu onboarding dari UI 201', async () => {
+test('instalasi tanpa seed: pnpm admin:bootstrap menyiapkan profil + notice platform final, lalu onboarding dari UI 201', async () => {
   await resetTestDatabase();
   const bootstrap = runAdminBootstrap('root@yayasan.example.org');
   assert.equal(bootstrap.status, 0, `admin:bootstrap: ${bootstrap.stderr}`);
@@ -500,9 +503,12 @@ test('instalasi tanpa seed: pnpm admin:bootstrap menyiapkan profil + notice plat
   assert.ok(platformNotice, 'bootstrap membuat notice platform untuk platform_profile.notice_version');
   for (const column of NOTICE_TEXT_COLUMNS) {
     const text = platformNotice[column]!;
-    assert.match(text, /^\[Templat awal: wajib ditinjau pengelola platform; bukan teks hukum final\]/, `${column}: ${text}`);
-    assert.doesNotMatch(text, /wali|orang tua|anak/i, `${column} tidak berteks wali/anak: ${text}`);
+    assert.doesNotMatch(text, /Templat awal/, `${column} tidak boleh lagi bertanda templat: ${text}`);
+    assert.ok(text.length > 40, `${column} memuat konten nyata, bukan placeholder: ${text}`);
   }
+  assert.match(platformNotice.child_data_text!, /orang tua|wali/i, 'ketentuan data anak menyebut persetujuan orang tua/wali');
+  assert.match(platformNotice.data_categories!, /Nama, alamat email/, 'kategori data memuat nama+email yang memang selalu dikumpulkan');
+  assert.match(platformNotice.contact!, /kode pelacakan/, 'kontak menunjuk kanal permintaan data yang benar-benar ada');
   assert.deepEqual(
     await sql('SELECT notice_version FROM organizations WHERE id = $1', [result.organization.id]),
     [{ notice_version: platformNotice.version }],
@@ -511,7 +517,7 @@ test('instalasi tanpa seed: pnpm admin:bootstrap menyiapkan profil + notice plat
     `SELECT version, ${NOTICE_TEXT_COLUMNS.join(', ')} FROM organization_notices WHERE organization_id = $1`,
     [result.organization.id],
   );
-  assert.deepEqual(organizationNotices, [platformNotice], 'notice awal organisasi = salinan notice platform templat');
+  assert.deepEqual(organizationNotices, [platformNotice], 'notice awal organisasi = salinan notice platform');
 
   // Halaman /admin/platform membaca dan menyimpan profil yang dibuat bootstrap.
   const profile = await request('/admin/platform-profile', 'GET', undefined, { Cookie: admin });

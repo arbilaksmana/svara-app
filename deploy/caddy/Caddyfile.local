@@ -1,0 +1,18 @@
+{
+	admin off
+}
+
+# Uji lokal tanpa Cloudflare/TLS. Jangan pakai file ini di VPS produksi.
+:80 {
+	encode zstd gzip
+
+	@api path /api /api/*
+	reverse_proxy @api api:3001
+
+	reverse_proxy web:3000
+}
+
+# Health internal container; tidak dipetakan ke host.
+:8080 {
+	respond /healthz 200
+}

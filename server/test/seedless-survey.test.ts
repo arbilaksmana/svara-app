@@ -6,6 +6,7 @@ import { Client } from 'pg';
 import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
 import { app } from '../app.ts';
 import { hashPassword } from '../security.ts';
+import { insertCredentialAccount } from '../account-store.ts';
 
 /**
  * KP-10 / NEW-PO-04: POST /surveys tidak lagi bergantung pada tabel `profiles` legacy. Instalasi tanpa seed
@@ -55,11 +56,14 @@ async function seedlessSchema(): Promise<void> {
 }
 
 async function account(email: string, role: 'super_admin' | 'creator', organizationId: string | null): Promise<string> {
-  await sql(
-    `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id)
-     VALUES ($1, $2, $3, $4, 'active', $5, '2026-01-01T00:00:00.000Z', $6)`,
-    [`u_${Math.random().toString(36).slice(2)}`, email, email, role, await hashPassword(PASSWORD), organizationId],
-  );
+  await insertCredentialAccount({
+    id: `u_${Math.random().toString(36).slice(2)}`,
+    email,
+    displayName: email,
+    role,
+    organizationId,
+    passwordHash: await hashPassword(PASSWORD),
+  });
   return email;
 }
 

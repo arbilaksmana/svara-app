@@ -1,6 +1,7 @@
 import { all, get, nowIso } from './db.ts';
 import { DATA_REQUEST_COLUMNS } from './data-requests.ts';
 import { redactAuditRow, type AccountRow } from './security.ts';
+import { decryptLinkToken } from './link-token-crypto.ts';
 import { integrationEventsPage, type IntegrationEventRecord } from './integration-events-page.ts';
 import {
   accessibleSurveys,
@@ -59,6 +60,7 @@ interface QuestionRow {
   type: string;
   required: number;
   section: string;
+  section_key: string;
   label: string;
   hint: string | null;
   group_code: string | null;
@@ -84,6 +86,11 @@ interface InvitationRow {
   used_at: string | null;
   revoked_at: string | null;
   token_hash: string;
+  token_ciphertext?: string | null;
+  recipient_email: string | null;
+  email_status: string | null;
+  email_sent_at: string | null;
+  email_error: string | null;
 }
 
 interface PublicLinkRow {
@@ -91,8 +98,10 @@ interface PublicLinkRow {
   survey_id: string;
   version_id: string;
   token_hash: string;
+  token_ciphertext?: string | null;
   label: string;
   status: string;
+  closed_reason: string | null;
   expires_at: string | null;
 }
 
@@ -186,10 +195,11 @@ export interface BootstrapPayload {
   versions: unknown[];
   questions: unknown[];
   options: unknown[];
+  images: unknown[];
   invitations: unknown[];
   publicLinks: unknown[];
   assignments: unknown[];
-  settings: Record<string, { allowResults: boolean; allowIndividual: boolean; consentRequired: string }>;
+  settings: Record<string, { allowResults: boolean; allowIndividual: boolean; consentRequired: string; responseNotifications: boolean }>;
   grants: unknown[];
   accounts: unknown[];
   organizations: OrganizationRow[];
@@ -223,6 +233,7 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
       versions: [],
       questions: [],
       options: [],
+      images: [],
       invitations: [],
       publicLinks: [],
       assignments: [],
@@ -261,6 +272,13 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
         ...questionIds,
       )
     : [];
+  const images = versionIds.length
+    ? await all<Record<string, unknown>>(
+        `SELECT id, survey_id, version_id, owner_type, owner_key, mime_type, size_bytes, width, height, alt_text, sha256
+           FROM survey_images WHERE version_id IN (${placeholders(versionIds)}) ORDER BY version_id, owner_type, owner_key`,
+        ...versionIds,
+      )
+    : [];
 
   const versionQuestionIds = new Map<string, string[]>();
   const questionOptionIds = new Map<string, string[]>();
@@ -284,24 +302,33 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
   const invitations = manageableSurveyIds.length
     ? (
         await all<InvitationRow>(
-          `SELECT * FROM invitations WHERE survey_id IN (${placeholders(manageableSurveyIds)}) ORDER BY created_at DESC`,
+          `SELECT invitations.*, eo.status AS email_status, eo.sent_at AS email_sent_at, eo.last_error AS email_error
+             FROM invitations
+             LEFT JOIN LATERAL (
+               SELECT status, sent_at, last_error, created_at
+                 FROM email_outbox
+                WHERE invitation_id = invitations.id
+                ORDER BY created_at DESC, id DESC
+                LIMIT 1
+             ) eo ON true
+            WHERE survey_id IN (${placeholders(manageableSurveyIds)})
+            ORDER BY invitations.created_at DESC`,
           ...manageableSurveyIds,
         )
-      ).map((row) => ({
-        ...row,
-        // SEC-10/BR-10: token undangan adalah kredensial satu kali; salinan tersimpannya milik form
-        // penerbitan, bukan payload bootstrap.
-        token: null,
-        status:
+      ).map((row) => {
+        const status =
           row.status !== 'active'
             ? row.status
             : row.expires_at && new Date(row.expires_at).getTime() < Date.now()
               ? 'expired'
               : versionStatus.get(row.version_id) !== 'published'
                 ? 'closed'
-                : row.status,
-        token_hash: '',
-      }))
+                : row.status;
+        const { token_ciphertext: ciphertext, ...rest } = row;
+        // Bootstrap ini hanya memuat survei yang dapat dikelola akun. Token dibuka hanya untuk
+        // undangan aktif; hash dan ciphertext tidak pernah keluar ke klien.
+        return { ...rest, token: status === 'active' ? decryptLinkToken(ciphertext) : null, status, token_hash: '' };
+      })
     : [];
   const publicLinks = manageableSurveyIds.length
     ? (
@@ -317,11 +344,12 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
             : row.status === 'active' && version?.status === 'closed'
               ? 'closed'
               : row.status;
-        // SEC-10: token mentah tidak lagi dikirim ke browser; token hanya keluar sekali pada respons
-        // publish dan dapat dicetak ulang oleh pemegang izin lewat POST /surveys/:id/public-link/token.
-        // URL bertoken tidak dimiliki lagi oleh baris dan hash tidak ikut dikirim: token adalah milik
-        // penerbitan (SEC-10), bukan payload yang dibaca berulang.
-        return { ...row, token: null, token_hash: '', url: null, status };
+        // SEC-10: hash dan ciphertext tidak dikirim. Pengelola survei (satu-satunya penerima bootstrap
+        // ini) mendapat token tautan umum aktif yang dibuka dari ciphertext, agar tautan tetap terlihat
+        // tanpa cetak ulang. Tautan nonaktif dan baris tanpa ciphertext tetap tanpa token.
+        const { token_ciphertext: ciphertext, ...rest } = row;
+        const token = status === 'active' ? decryptLinkToken(ciphertext) : null;
+        return { ...rest, token, token_hash: '', url: token ? `/s/${token}` : null, status };
       })
     : [];
   const assignments = manageableSurveyIds.length
@@ -371,7 +399,7 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
 
   const surveyConsentRequired = new Map(surveys.map((survey) => [survey.id, survey.consent_required]));
   const settingsRows = surveyIds.length
-    ? await all<{ survey_id: string; allow_results: number; allow_individual: number }>(
+    ? await all<{ survey_id: string; allow_results: number; allow_individual: number; response_notifications: number }>(
         `SELECT * FROM survey_settings WHERE survey_id IN (${placeholders(surveyIds)})`,
         ...surveyIds,
       )
@@ -383,6 +411,7 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
         allowResults: boolean(row.allow_results),
         allowIndividual: boolean(row.allow_individual),
         consentRequired: surveyConsentRequired.get(row.survey_id) ?? 'tidak',
+        responseNotifications: boolean(row.response_notifications ?? 1),
       },
     ]),
   );
@@ -408,6 +437,7 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
       option_ids: questionOptionIds.get(row.id) ?? [],
     })),
     options: options.map((row) => ({ ...row, order: row.ord })),
+    images,
     invitations,
     publicLinks,
     assignments,

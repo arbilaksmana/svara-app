@@ -53,6 +53,8 @@ test('SSR /privacy?org menampilkan dokumen teks, nama organisasi, dan kontak sco
   );
   assert.match(html, /Kebijakan privasi SMK Nusantara/);
   assert.match(html, /Dokumen privasi teks milik SMK Nusantara\./);
+  assert.match(html, /href="#legal-org-document"/, 'TOC harus menaut ke dokumen organisasi yang dirender');
+  assert.match(html, /data-legal-section="legal-org-document"/, 'Dokumen organisasi harus menjadi target scroll-spy');
   assert.match(html, /privasi@smk\.test/);
   assert.doesNotMatch(html, /Kanal kontak pengendali belum ditetapkan/);
 });
@@ -104,7 +106,7 @@ test('SSR /privacy generik menampilkan picker loading, bukan klaim fallback plat
 });
 
 test('kontrol organisasi membedakan loading, daftar kosong/gagal, dan daftar tersedia', () => {
-  const noop = () => {};
+  const noop = () => { };
   const loading = render(createElement(DataRequestOrganizationControl, {
     organizations: null,
     organizationId: '',
@@ -159,7 +161,7 @@ const RECEIPT_CTX: PublicContextData = {
   survey: {
     title: 'Survei Organisasi', purpose: 'Uji', object_label: 'Siswa', instructions: '', organization_id: 'org_smk',
   },
-  version: { number: 1, notice_version: '1.2' },
+  version: { number: 1, notice_version: '1.2', identity_gender_enabled: false, identity_age_enabled: false },
   consent_version: 'djE',
   questions: [],
   options: [],
@@ -186,7 +188,7 @@ const countMatches = (html: string, pattern: string) => html.split(pattern).leng
 
 test('SSR pengantar menampilkan satu tautan privasi yang sesuai dengan organisasi survei', () => {
   const html = render(createElement(IntroView, {
-    token: 'pl_org', ctx: RECEIPT_CTX, attempt: 'none', onChoose: () => {}, reload: () => {},
+    token: 'pl_org', ctx: RECEIPT_CTX, attempt: 'none', onChoose: () => { }, reload: () => { },
   }), '/s/pl_org');
   assert.equal(countMatches(html, orgHref), 1, 'Pengantar menautkan dokumen privasi organisasi tepat sekali');
   assert.equal(countMatches(html, 'href="/terms"'), 1, 'Ketentuan layanan ditampilkan tepat sekali');
@@ -197,9 +199,11 @@ test('SSR formulir menyediakan navigasi ke pengantar tanpa mengulang tautan lega
   const html = render(createElement(FormPage, {
     token: 'pl_org', initialContext: RECEIPT_CTX, initialConsent: CONSENT,
   }), '/s/pl_org/form');
+  // navigasi utama formulir wajib berada di landmark nav berlabel (tautan keluar sengaja
+  // dipisah di bawah kartu sesuai redesign, tetapi tetap harus ada dan dapat ditab)
   const navigation = html.match(/<nav[^>]*aria-label="Navigasi formulir"[^>]*>[\s\S]*?<\/nav>/)?.[0] ?? '';
   assert.match(navigation, /href="\/s\/pl_org"[^>]*>[\s\S]*?Kembali ke pengantar/);
-  assert.match(navigation, /href="\/"[^>]*>[\s\S]*?Tinggalkan formulir/);
+  assert.match(html, /href="\/"[^>]*>[\s\S]*?Tinggalkan formulir/);
   assert.doesNotMatch(html, /href="\/(?:privacy|terms)(?:[?"#])/);
 });
 

@@ -6,14 +6,18 @@ import { DATA_REQUEST_COLUMNS } from '../data-requests.ts';
 import { ORGANIZATION_TYPE_SET, ORGANIZATION_TYPES } from '../organization-types.ts';
 import { noticeVersionForNewOrganization, provisionNoticesForNewOrganization } from '../notice-provisioning.ts';
 import type { AuthedRequest } from '../security.ts';
-import { hashPassword, passwordPolicyError, redactAuditRow, requireRole, revokeSessionsOnStatusChange } from '../security.ts';
+import { hashPassword, passwordPolicyError, rateLimit, redactAuditRow, requireRole, revokeSessionsOnStatusChange, verifyPassword } from '../security.ts';
+import { insertCredentialAccount } from '../account-store.ts';
+import { enqueueDataRequestOutcomeEmail, enqueueDataRequestRejectionEmail } from '../email-events.ts';
 import { integrationEventsPage, normalizeIntegrationEvent, type IntegrationEventRecord } from '../integration-events-page.ts';
+import { recipientEmailOrNull } from '../mailer.ts';
 import { statsChartSql, statsRange } from '../stats-chart.ts';
 import {
   asBoolean,
   asString,
   audit,
   fail,
+  insertAudit,
   newId,
   parseLimit,
   pathParam,
@@ -44,7 +48,7 @@ interface GrantInput {
 }
 
 /**
- * BR-06: `expires_at` masa lalu ditolak — super admin yang ingin mencabut grant menghapus barisnya.
+ * BR-06: `expires_at` masa lalu ditolak â€” super admin yang ingin mencabut grant menghapus barisnya.
  * Nilai tak-terurai atau tanpa zona waktu ditolak agar kedaluwarsa tidak ambigu antar zona.
  */
 function grantExpiry(raw: unknown, allowPast = false): string | null {
@@ -229,8 +233,62 @@ adminRouter.get('/admin/accounts', async (req: AuthedRequest, res: Response) => 
   }
 });
 
+async function auditStepUpFailure(req: AuthedRequest, object: string, reason: string): Promise<void> {
+  await audit(req, 'Ubah akun', object, 'gagal', { reason });
+}
+
+/**
+ * Mutasi role/status adalah tindakan berdampak tinggi: selain sesi super admin, aktor wajib
+ * membuktikan ulang sandi credential-nya pada setiap request. Kegagalan pra-verifikasi tidak
+ * menghitung rate limit; percobaan yang benar-benar menjalankan verifikasi dibatasi agar endpoint
+ * ini tidak menjadi oracle brute-force sandi super admin.
+ */
+async function requireStepUpPassword(req: AuthedRequest, body: Record<string, unknown>, object: string): Promise<void> {
+  const supplied = body.step_up_password;
+  if (typeof supplied !== 'string' || supplied.length === 0) {
+    await auditStepUpFailure(req, object, 'step_up_required');
+    fail(403, 'step_up_required', 'Perubahan peran atau status akun wajib dikonfirmasi dengan kata sandi Anda.');
+  }
+  const credential = await get<{ password: string | null }>(
+    "SELECT password FROM account WHERE provider_id = 'credential' AND user_id = ?",
+    req.account!.id,
+  );
+  if (!credential?.password) {
+    await auditStepUpFailure(req, object, 'step_up_unavailable');
+    fail(403, 'step_up_unavailable', 'Akun Anda tidak memiliki kata sandi. Keluar, lalu pilih "Lupa kata sandi?" di halaman masuk untuk mengatur kata sandi.');
+  }
+  if (!rateLimit({ key: `stepup:${req.account!.id}`, limit: 5, windowMs: 15 * 60 * 1000 })) {
+    await auditStepUpFailure(req, object, 'rate_limited');
+    fail(429, 'rate_limited', 'Terlalu banyak percobaan konfirmasi kata sandi. Coba lagi beberapa menit lagi.');
+  }
+  if (!(await verifyPassword(supplied, credential.password))) {
+    await auditStepUpFailure(req, object, 'step_up_invalid');
+    fail(403, 'step_up_invalid', 'Kata sandi Anda tidak cocok. Perubahan peran atau status dibatalkan.');
+  }
+}
+
 adminRouter.patch('/admin/accounts/:id', async (req: AuthedRequest, res: Response) => {
   try {
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const hasRole = Object.prototype.hasOwnProperty.call(body, 'role');
+    const hasStatus = Object.prototype.hasOwnProperty.call(body, 'status');
+    const hasDisplayName = Object.prototype.hasOwnProperty.call(body, 'display_name');
+    if (hasRole && (typeof body.role !== 'string' || !['super_admin', 'org_admin', 'creator'].includes(body.role))) {
+      fail(422, 'validation_error', 'Peran akun tidak dikenal.');
+    }
+    if (hasStatus && (typeof body.status !== 'string' || !['active', 'suspended'].includes(body.status))) {
+      fail(422, 'validation_error', 'Status akun tidak dikenal.');
+    }
+    let displayName: string | null = null;
+    if (hasDisplayName) {
+      if (typeof body.display_name !== 'string') fail(422, 'validation_error', 'display_name harus berupa teks.');
+      displayName = body.display_name.replace(/\s+/g, ' ').trim();
+      if (displayName.length < 2 || displayName.length > 120) {
+        fail(422, 'validation_error', 'display_name harus 2-120 karakter.');
+      }
+    }
+    if (hasRole || hasStatus) await requireStepUpPassword(req, body, pathParam(req, 'id'));
+
     let updated!: AccountRow;
     await withTx(async () => {
       // Mutasi akun diserialkan dengan advisory lock transaksi: guard "super admin terakhir" membaca
@@ -272,11 +330,13 @@ adminRouter.patch('/admin/accounts/:id', async (req: AuthedRequest, res: Respons
       }
       const leavesOrganization = account.organization_id !== null && account.organization_id !== organizationId;
       const promotedToSuperAdmin = account.role !== 'super_admin' && role === 'super_admin';
+      const nextDisplayName = hasDisplayName ? displayName! : account.display_name;
       await run(
-        'UPDATE accounts SET role = ?, status = ?, organization_id = ? WHERE id = ?',
+        'UPDATE accounts SET role = ?, status = ?, organization_id = ?, display_name = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?',
         role,
         status,
         organizationId,
+        nextDisplayName,
         account.id,
       );
       const revoked = new Map<string, StoredGrantRow>();
@@ -312,6 +372,7 @@ adminRouter.patch('/admin/accounts/:id', async (req: AuthedRequest, res: Respons
         role,
         status,
         organization_id: organizationId,
+        ...(hasDisplayName ? { display_name: nextDisplayName } : {}),
         ...(revokedRows.length > 0
           ? {
               revoked_grants: revokedRows.map(storedGrantAuditRow),
@@ -322,7 +383,7 @@ adminRouter.patch('/admin/accounts/:id', async (req: AuthedRequest, res: Respons
             }
           : {}),
       });
-      updated = { ...account, role, status, organization_id: organizationId };
+      updated = { ...account, role, status, organization_id: organizationId, display_name: nextDisplayName };
     });
     res.json({ data: updated });
   } catch (error) {
@@ -418,17 +479,15 @@ adminRouter.post('/admin/organizations', async (req: AuthedRequest, res: Respons
         noticeVersion,
         createdAt,
       );
-      await run(
-        `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at,
-                               consent_version, consent_accepted_at, organization_id)
-         VALUES (?, ?, ?, 'org_admin', 'active', ?, ?, NULL, NULL, ?)`,
-        accountId,
-        adminEmail,
-        adminName,
-        await hashPassword(adminPassword),
-        createdAt,
+      await insertCredentialAccount({
+        id: accountId,
+        email: adminEmail,
+        displayName: adminName,
+        role: 'org_admin',
         organizationId,
-      );
+        passwordHash: await hashPassword(adminPassword),
+        passwordChangeRequired: true,
+      });
       // Tanpa notice, survei publik organisasi baru gagal notice_version_unavailable; provisioning
       // berjalan dalam transaksi yang sama agar organisasi tanpa notice tidak pernah terlihat.
       return provisionNoticesForNewOrganization(organizationId, noticeVersion, noticeProfile);
@@ -690,7 +749,7 @@ async function replaceGrants(accountId: string, grants: GrantInput[], grantedBy:
  * `grantedBy` adalah super admin pemanggil: pemberi grant tidak dapat dipalsukan lewat payload.
  * `storedFor` memetakan survey_id ke baris grant yang tersimpan. Replace semantics menulis ulang
  * seluruh baris, jadi baris yang dikirim identik dengan yang tersimpan mewarisi purpose NULL
- * warisan (pra-migrasi 021) dan granted_by aslinya — data lama tidak mengunci akun dan provenance
+ * warisan (pra-migrasi 021) dan granted_by aslinya â€” data lama tidak mengunci akun dan provenance
  * tidak tertimpa setiap kali izin akun disentuh. `survey_id` NULL hanya diterima bila memang sudah
  * tersimpan: grant tanpa survei tidak memberi akses apa pun, jadi baris baru semacam itu ditolak.
  */
@@ -978,6 +1037,27 @@ adminRouter.post('/admin/integration/tokens/:id/revoke', async (req: AuthedReque
   }
 });
 
+adminRouter.delete('/admin/integration/tokens/:id', async (req: AuthedRequest, res: Response) => {
+  try {
+    const id = pathParam(req, 'id');
+    const existing = await get<IntegrationTokenRow>(`${INTEGRATION_TOKEN_SELECT} WHERE t.id = ?`, id);
+    if (!existing) fail(404, 'integration_token_not_found', 'Token integrasi tidak ditemukan.');
+    // Hanya token yang sudah dicabut boleh dihapus: baris aktif wajib dicabut lebih dulu agar
+    // akses consumer tidak berhenti tanpa dialog pencabutan dan jejaknya.
+    if (!existing.revoked_at) {
+      fail(409, 'integration_token_not_revoked', 'Cabut token sebelum menghapusnya.');
+    }
+    const credential = serializeIntegrationToken(existing);
+    await withTx(async () => {
+      await run('DELETE FROM integration_token_scopes WHERE id = ? AND revoked_at IS NOT NULL', id);
+      await audit(req, 'Hapus token integrasi', id, 'berhasil', integrationTokenAuditMetadata(credential));
+    });
+    res.json({ data: { ok: true, id } });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
 adminRouter.get('/admin/integration', async (req: AuthedRequest, res: Response) => {
   try {
     if (req.query.cursor !== undefined && typeof req.query.cursor !== 'string') {
@@ -1006,7 +1086,7 @@ adminRouter.post('/admin/integration/:id/retry', async (req: AuthedRequest, res:
       if (!response) {
         await run(
           "UPDATE integration_events SET attempts = attempts + 1, status = 'failed', last_error = ? WHERE id = ?",
-          'Respons tidak ditemukan; retry tidak boleh menandai terkirim.',
+          'Respons sumber tidak ditemukan; event tidak dijalankan ulang.',
           event.id,
         );
         await audit(req, 'Retry integrasi', event.event_id, 'gagal', { reason: 'response_missing' });
@@ -1026,10 +1106,10 @@ adminRouter.post('/admin/integration/:id/retry', async (req: AuthedRequest, res:
     }
     await run(
       "UPDATE integration_events SET attempts = attempts + 1, status = 'failed', last_error = ? WHERE id = ?",
-      'Baca ulang schema melalui endpoint integrasi; retry tidak membuktikan pengiriman data.',
+      'Tipe event ini hanya jejak pembacaan; ulangi dari endpoint integrasi, bukan dari layar ini.',
       event.id,
     );
-    await audit(req, 'Retry integrasi', event.event_id, 'gagal', { reason: 'not_a_delivery_event' });
+    await audit(req, 'Ulangi event integrasi', event.event_id, 'gagal', { reason: 'not_a_delivery_event' });
     const updated = await get<IntegrationEventRecord>('SELECT * FROM integration_events WHERE id = ?', event.id);
     fail(409, 'not_delivery_event', 'Event baca-schema tidak dapat ditandai terkirim lewat retry. Gunakan endpoint integrasi.', {
       event: updated ? normalizeIntegrationEvent(updated) : null,
@@ -1038,6 +1118,46 @@ adminRouter.post('/admin/integration/:id/retry', async (req: AuthedRequest, res:
     sendError(res, error);
   }
 });
+
+/** Keputusan notifikasi pemohon; dibentuk di dalam transaksi, diantrekan sesudah commit. */
+interface DataRequestNotification {
+  notifyAttempted: boolean;
+  rejected: boolean;
+  requestId: string;
+  type: string;
+  outcomeNote: string | null;
+  organizationId: string | null;
+  recipientEmail?: string;
+  responderName?: string;
+}
+
+const NOTIFY_FAILED_ACTION = 'Pemberitahuan permintaan data tidak terkirim';
+
+/**
+ * Antrekan email tindak lanjut permintaan data. `decision.recipientEmail` hanya terisi untuk transisi
+ * yang perlu memberitahu pemohon; kontak non-email atau antrean gagal dicatat di audit agar
+ * pengelola tahu pemohon belum diberi tahu.
+ */
+async function settleDataRequestNotification(decision: DataRequestNotification): Promise<boolean> {
+  if (!decision.notifyAttempted) return false;
+  if (!decision.recipientEmail) {
+    await insertAudit('sistem', null, decision.organizationId, NOTIFY_FAILED_ACTION, decision.requestId, 'gagal', {
+      reason: 'contact_not_email',
+    });
+    return false;
+  }
+  const payload = { ...decision, recipientEmail: decision.recipientEmail, responderName: decision.responderName ?? 'Svara' };
+  try {
+    if (decision.rejected) await enqueueDataRequestRejectionEmail(payload);
+    else await enqueueDataRequestOutcomeEmail(payload);
+    return true;
+  } catch (error) {
+    await insertAudit('sistem', null, decision.organizationId, NOTIFY_FAILED_ACTION, decision.requestId, 'gagal', {
+      reason: error instanceof Error ? error.message.slice(0, 200) : 'unknown',
+    });
+    return false;
+  }
+}
 
 adminRouter.get('/admin/data-requests', async (_req: AuthedRequest, res: Response) => {
   try {
@@ -1049,42 +1169,86 @@ adminRouter.get('/admin/data-requests', async (_req: AuthedRequest, res: Respons
 
 adminRouter.patch('/admin/data-requests/:id', async (req: AuthedRequest, res: Response) => {
   try {
-    const row = await get<{ id: string }>('SELECT id FROM data_requests WHERE id = ?', pathParam(req, 'id'));
-    if (!row) fail(404, 'request_not_found', 'Permintaan data tidak ditemukan.');
     const status = typeof req.body?.status === 'string' ? req.body.status : 'handled';
-    if (!['pending', 'in_progress', 'handled', 'rejected'].includes(status)) {
-      fail(422, 'validation_error', 'Status permintaan tidak dikenal.');
-    }
     const note = typeof req.body?.outcome_note === 'string' ? req.body.outcome_note.trim() : null;
     const responseChannel = asString(req.body?.response_channel ?? '', 'response_channel', 80).trim();
-    // Verifikasi pemohon = balasan pengelola ke kontak yang diberikan; tanpa bukti balasan
-    // status 'handled' tidak boleh diklaim.
-    if (status === 'handled' && !responseChannel) {
-      fail(422, 'response_evidence_required', 'Status handled wajib mencatat response_channel sebagai bukti balasan.');
-    }
-    const at = nowIso();
-    const actor = req.account?.id ?? null;
-    await run(
-      `UPDATE data_requests
-          SET status = ?, outcome_note = ?, handled_by = ?, updated_at = ?,
-              responded_at = CASE WHEN ? = '' THEN responded_at ELSE ? END,
-              responded_by = CASE WHEN ? = '' THEN responded_by ELSE ? END,
-              response_channel = CASE WHEN ? = '' THEN response_channel ELSE ? END
-        WHERE id = ?`,
-      status,
-      note,
-      actor,
-      at,
-      responseChannel,
-      at,
-      responseChannel,
-      actor,
-      responseChannel,
-      responseChannel,
-      row.id,
-    );
-    await audit(req, 'Tangani permintaan data', row.id, 'berhasil', { status, response_channel: responseChannel });
-    res.json({ data: { ok: true, status, responded_at: responseChannel ? at : null, response_channel: responseChannel || null } });
+    const at = await withTx(async () => {
+      const row = await get<{ id: string; status: string; type: string; contact: string; organization_id: string | null }>(
+        'SELECT id, status, type, contact, organization_id FROM data_requests WHERE id = ? FOR UPDATE',
+        pathParam(req, 'id'),
+      );
+      if (!row) fail(404, 'request_not_found', 'Permintaan data tidak ditemukan.');
+      if (!['pending', 'in_progress', 'handled', 'rejected'].includes(status)) {
+        fail(422, 'validation_error', 'Status permintaan tidak dikenal.');
+      }
+      // Verifikasi pemohon = balasan pengelola ke kontak yang diberikan; tanpa bukti balasan
+      // status 'handled' tidak boleh diklaim.
+      if (status === 'handled' && !responseChannel) {
+        fail(422, 'response_evidence_required', 'Status handled wajib mencatat response_channel sebagai bukti balasan.');
+      }
+      const recipient = status === 'handled' || status === 'rejected' ? recipientEmailOrNull(row.contact) : null;
+      if (status === 'handled' && !recipient) {
+        fail(422, 'validation_error', 'Kontak permintaan bukan alamat email yang valid, sehingga bukti balasan email tidak dapat dicatat.');
+      }
+      const now = nowIso();
+      const actor = req.account?.id ?? null;
+      await run(
+        `UPDATE data_requests
+            SET status = ?, outcome_note = ?, handled_by = ?, updated_at = ?,
+                responded_at = CASE WHEN ? = '' THEN responded_at ELSE ? END,
+                responded_by = CASE WHEN ? = '' THEN responded_by ELSE ? END,
+                response_channel = CASE WHEN ? = '' THEN response_channel ELSE ? END
+          WHERE id = ?`,
+        status,
+        note,
+        actor,
+        now,
+        responseChannel,
+        now,
+        responseChannel,
+        actor,
+        responseChannel,
+        responseChannel,
+        row.id,
+      );
+      await audit(req, 'Tangani permintaan data', row.id, 'berhasil', { status, response_channel: responseChannel });
+      // Kembalikan keputusan email ke luar transaksi: antrean email tidak boleh menahan kunci baris.
+      // Selesai membutuhkan kanal balasan; ditolak selalu memberi tahu bila kontak berupa email.
+      const firstTransition = row.status !== status;
+      const decision: DataRequestNotification = {
+        notifyAttempted: firstTransition && (status === 'handled' || status === 'rejected'),
+        rejected: status === 'rejected',
+        requestId: row.id,
+        type: row.type,
+        outcomeNote: note,
+        organizationId: row.organization_id,
+      };
+      if (decision.notifyAttempted && recipient) {
+        const platformName = (await get<{ organization_name: string }>(
+          "SELECT organization_name FROM platform_profile WHERE id = 'platform'",
+        ))?.organization_name.trim() || 'Svara';
+        const organizationName = row.organization_id
+          ? (await get<{ name: string }>('SELECT name FROM organizations WHERE id = ?', row.organization_id))?.name.trim()
+          : undefined;
+        decision.recipientEmail = recipient;
+        decision.responderName = organizationName ? `${organizationName} melalui ${platformName}` : platformName;
+      }
+      return { at: now, decision };
+    });
+    const outcomeAt = at.at;
+    // Selesai dan ditolak sama-sama memberi tahu pemohon lewat email; keputusan kanal dibuat di
+    // dalam transaksi (recipientEmail hanya terisi untuk transisi yang memang perlu mengirim).
+    // Kegagalan antrean tidak boleh mengubah status yang sudah tersimpan; dicatat ke audit.
+    const notified = await settleDataRequestNotification(at.decision);
+    res.json({
+      data: {
+        ok: true,
+        status,
+        responded_at: responseChannel ? outcomeAt : null,
+        response_channel: responseChannel || null,
+        rejection_notified: status === 'rejected' ? notified : undefined,
+      },
+    });
   } catch (error) {
     sendError(res, error);
   }
@@ -1101,15 +1265,15 @@ adminRouter.get('/admin/stats', async (req: AuthedRequest, res: Response) => {
         responses: await count('SELECT COUNT(*) AS count FROM responses'),
         pendingRequests: await count("SELECT COUNT(*) AS count FROM data_requests WHERE status = 'pending'"),
         chart: await all<{ point: string; responses: number }>(statsChartSql(range)),
-        perCreator: await all<{ id: string; display_name: string; surveys: number; responses: number }>(
-          `SELECT a.id, a.display_name,
+        perCreator: await all<{ id: string; display_name: string; email: string | null; surveys: number; responses: number }>(
+          `SELECT a.id, a.display_name, a.email,
                   COUNT(DISTINCT s.id) AS surveys,
                   COUNT(DISTINCT r.id) AS responses
              FROM accounts a
              LEFT JOIN surveys s ON s.owner_id = a.id
              LEFT JOIN responses r ON r.survey_id = s.id
              WHERE a.role = 'creator'
-            GROUP BY a.id, a.display_name
+            GROUP BY a.id, a.display_name, a.email
             ORDER BY a.display_name`,
         ),
         perSurvey: await all<{ id: string; title: string; owner: string; versions: number; responses: number }>(
@@ -1123,6 +1287,13 @@ adminRouter.get('/admin/stats', async (req: AuthedRequest, res: Response) => {
             GROUP BY s.id, s.title, s.updated_at, a.display_name
             ORDER BY s.updated_at DESC`,
         ),
+        recentEvents: (
+          await all<IntegrationEventRecord>(
+            `SELECT * FROM integration_events
+              ORDER BY at::timestamptz DESC, id DESC
+              LIMIT 5`,
+          )
+        ).map((event) => ({ ...normalizeIntegrationEvent(event), simulated: Boolean(event.simulated) })),
       },
     });
   } catch (error) {

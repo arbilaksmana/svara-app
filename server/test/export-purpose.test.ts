@@ -4,6 +4,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 
 import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
 import { hashPassword } from '../security.ts';
+import { insertCredentialAccount } from '../account-store.ts';
 import { all, get, run } from '../db.ts';
 
 const PORT = '3193';
@@ -27,11 +28,13 @@ before(async () => {
   await run(
     "INSERT INTO profiles (id, organization_name, organization_type, policy_url, terms_url, notice_version) VALUES ('p_kp03', 'Organisasi KP-03', 'organization', 'https://contoh.local/privasi', 'https://contoh.local/ketentuan', '1')",
   );
-  await run(
-    "INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at) VALUES ('u_kp03', 'owner.kp03@svara.local', 'Pemilik KP-03', 'creator', 'active', ?, ?)",
-    await hashPassword(PASSWORD),
-    now,
-  );
+  await insertCredentialAccount({
+    id: 'u_kp03',
+    email: 'owner.kp03@svara.local',
+    displayName: 'Pemilik KP-03',
+    role: 'creator',
+    passwordHash: await hashPassword(PASSWORD),
+  });
   await run(
     "INSERT INTO surveys (id, owner_id, profile_id, title, purpose, object_label, instructions, status, created_at, updated_at) VALUES ('s_kp03', 'u_kp03', 'p_kp03', 'Survei KP-03', 'Tujuan', 'Karyawan', '', 'published', ?, ?)",
     now,
@@ -43,7 +46,7 @@ before(async () => {
   );
   await run("UPDATE surveys SET current_version_id = 'v_kp03_1' WHERE id = 's_kp03'");
   await run(
-    "INSERT INTO questions (id, version_id, code, ord, type, required, section, label) VALUES ('q_kp03', 'v_kp03_1', 'AD01', 1, 'likert', 1, 'Bagian 1', 'Saya puas')",
+    "INSERT INTO questions (id, version_id, code, ord, type, required, section, section_key, label) VALUES ('q_kp03', 'v_kp03_1', 'AD01', 1, 'likert', 1, 'Bagian 1', 'sec_kp03', 'Saya puas')",
   );
   server = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
     env: { ...process.env, PORT, DATABASE_URL: databaseUrl, NODE_ENV: 'test' },
@@ -189,7 +192,9 @@ test('KP-03: konteks ekspor hanya tersimpan di audit_logs.metadata, bukan di sur
   );
   assert.deepEqual(
     columns.map((column) => `${column.table_name}.${column.column_name}`).sort(),
-    ['access_grants.purpose', 'notices.purpose', 'organization_notices.purpose', 'platform_notices.purpose', 'surveys.purpose'],
+    // 044 menambah export_artifacts.purpose untuk jenis artifact (ekspor survei vs salinan hapus
+    // akun), bukan konteks recipient/purpose ekspor; konteks tetap hanya di audit_logs.metadata.
+    ['access_grants.purpose', 'export_artifacts.purpose', 'notices.purpose', 'organization_notices.purpose', 'platform_notices.purpose', 'surveys.purpose'],
     'tidak ada kolom konteks ekspor baru di luar audit_logs.metadata',
   );
   const stored = await all<{ metadata: string | null }>(

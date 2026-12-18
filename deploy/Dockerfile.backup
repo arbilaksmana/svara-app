@@ -1,0 +1,22 @@
+# syntax=docker/dockerfile:1
+
+# Digest multi-arch postgres:17.12-alpine3.23 (diperbarui 2026-11-21; dirilis >7 hari saat pin).
+FROM postgres:17.12-alpine3.23@sha256:57a828ad76b719bbed499fc30f71754bbe37d78c8c4c990a1a2096380b8d7ca5
+
+# Versi paket dipin agar build tidak diam-diam menarik rilis baru. Saat Alpine menghapus versi lama,
+# upgrade eksplisit dilakukan di PR terpisah setelah umur rilis >= 7 hari.
+RUN apk add --no-cache \
+    age=1.2.1-r15 \
+    aws-cli=2.32.7-r0 \
+    jq=1.8.2-r0 \
+    supercronic=0.2.39-r6
+
+COPY deploy/scripts/backup.sh /usr/local/bin/svara-backup
+COPY deploy/scripts/restore.sh /usr/local/bin/svara-restore
+COPY deploy/scripts/backup-entrypoint.sh /usr/local/bin/svara-backup-entrypoint
+RUN chmod 755 /usr/local/bin/svara-backup /usr/local/bin/svara-restore /usr/local/bin/svara-backup-entrypoint
+
+ENV HOME=/tmp \
+    TZ=UTC
+USER postgres
+CMD ["svara-backup-entrypoint"]

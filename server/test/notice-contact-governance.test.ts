@@ -15,9 +15,10 @@ import * as respondent from '../../src/screens/Respondent.tsx';
 import * as store from '../../src/lib/store.ts';
 import type { BootstrapData, PublicContextData } from '../../src/lib/api.ts';
 import { app } from '../app.ts';
-import { all, closePool, run } from '../db.ts';
+import { all, closePool, get, run } from '../db.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
 import { hashPassword } from '../security.ts';
+import { insertCredentialAccount } from '../account-store.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
@@ -222,17 +223,16 @@ async function seedGovernanceOrg(): Promise<void> {
     [GOV_ADMIN, 'orgadmin@tata-kelola.test', 'org_admin'],
     [GOV_CREATOR, 'kreator@tata-kelola.test', 'creator'],
   ] as const) {
-    await run(
-      `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id)
-       VALUES (?, ?, ?, ?, 'active', ?, '2026-11-20T00:00:00.000Z', ?)
-       ON CONFLICT (id) DO NOTHING`,
-      id,
-      email,
-      'Pengelola Tata Kelola',
-      role,
-      hash,
-      GOV_ORG,
-    );
+    if (!(await get<{ id: string }>('SELECT id FROM accounts WHERE id = ?', id))) {
+      await insertCredentialAccount({
+        id,
+        email,
+        displayName: 'Pengelola Tata Kelola',
+        role,
+        organizationId: GOV_ORG,
+        passwordHash: hash,
+      });
+    }
   }
   const published = 'v_gov_published';
   const drafts = [

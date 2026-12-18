@@ -18,6 +18,8 @@ process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
 process.env.SEED_PASSWORD = 'SvaraDemo123!';
 const SERVICE_TOKEN = 'm13-service-invitations-token-0123456789';
+/** Kredensial BeCraft yang dibatasi ke satu survei, sesuai laporan blocker reissue. */
+const SURVEY_SERVICE_TOKEN = 'm13-service-survey-scope-token-0123456789';
 
 interface Result {
   status: number;
@@ -85,6 +87,18 @@ async function request(
 
 function createInvitation(surveyId: string, body: Record<string, unknown>): Promise<Result> {
   return request(`/integration/v1/surveys/${surveyId}/invitations`, { method: 'POST', body, csrfHeader: false });
+}
+
+async function managerCookie(): Promise<string> {
+  const result = await request('/auth/login', {
+    method: 'POST',
+    auth: null,
+    body: { email: 'creator.a@svara.local', password: process.env.SEED_PASSWORD },
+  });
+  assert.equal(result.status, 200, JSON.stringify(result.json));
+  const cookie = result.headers.getSetCookie().find((value) => value.startsWith('svara_session='));
+  assert.ok(cookie, 'cookie sesi Better Auth tidak ada');
+  return cookie.split(';')[0]!;
 }
 
 /** Bentuk respons diperiksa di perbatasan HTTP sebelum field-nya dipakai. */
@@ -160,7 +174,7 @@ async function submitInvitation(token: string, idempotencyKey: string): Promise<
     auth: null,
     cookie: session,
     idempotencyKey,
-    body: { consent_id: consentId, answers: DEMO2_ANSWERS },
+    body: { consent_id: consentId, respondent_name: 'Peserta Uji', respondent_email: 'responden-integrasi@example.test', answers: DEMO2_ANSWERS },
   });
 }
 
@@ -183,9 +197,16 @@ async function ensureRepublishDraft(): Promise<void> {
   );
   // Salin pertanyaan opsi v1 agar alur publik lengkap (consent -> jawab) bisa dijalankan pada v2.
   await run(
-    `INSERT INTO questions (id, version_id, code, ord, type, required, section, label, hint, group_code, dimension_code, direction)
-     SELECT id || '_v2', ?, code, ord, type, required, section, label, hint, group_code, dimension_code, direction
+    `INSERT INTO questions (id, version_id, code, ord, type, required, section, section_key, label, hint, group_code, dimension_code, direction)
+     SELECT id || '_v2', ?, code, ord, type, required, section, section_key, label, hint, group_code, dimension_code, direction
        FROM questions WHERE version_id = 'v_demo2_1'
+     ON CONFLICT (id) DO NOTHING`,
+    REPUBLISH_VERSION_ID,
+  );
+  await run(
+    `INSERT INTO survey_sections (id, version_id, section_key, ord, name)
+     SELECT id || '_v2', ?, section_key, ord, name
+       FROM survey_sections WHERE version_id = 'v_demo2_1'
      ON CONFLICT (id) DO NOTHING`,
     REPUBLISH_VERSION_ID,
   );
@@ -221,6 +242,12 @@ before(async () => {
     tokenHash(SERVICE_TOKEN),
     'org_smk',
     'layanan-13',
+  );
+  await run(
+    'INSERT INTO integration_token_scopes (token_hash, survey_id, consumer) VALUES (?, ?, ?)',
+    tokenHash(SURVEY_SERVICE_TOKEN),
+    's_demo2',
+    'layanan-13-survei',
   );
   server = app.listen(0, '127.0.0.1');
   await once(server, 'listening');
@@ -311,19 +338,11 @@ test('POST layanan menolak permintaan tanpa kredensial atau dengan bearer salah'
 });
 
 test('POST pengelola tetap menolak tanpa header x-svara-client (403 csrf_header_required)', async () => {
-  const sessionToken = 'sesi-csrf-manager-m13';
-  const now = new Date();
-  await run(
-    'INSERT INTO sessions (token_hash, account_id, created_at, expires_at) VALUES (?, ?, ?, ?)',
-    tokenHash(sessionToken),
-    'u_creator_a',
-    now.toISOString(),
-    new Date(now.getTime() + 3_600_000).toISOString(),
-  );
+  const cookie = await managerCookie();
   const blocked = await request('/surveys/s_demo1/invitations', {
     method: 'POST',
     auth: null,
-    cookie: `svara_session=${sessionToken}`,
+    cookie,
     csrfHeader: false,
     body: { label: 'Regresi CSRF pengelola' },
   });
@@ -384,6 +403,8 @@ test('GET survey-data menyaring assignment_id, total ikut filter, dan tanpa filt
     idempotencyKey: 'm13-filter-assignment-1',
     body: {
       consent_id: consentId,
+      respondent_name: 'Peserta Uji',
+      respondent_email: 'responden-undangan@example.test',
       answers: [
         { question_code: 'P01', text: '4' },
         { question_code: 'P02', text: '2' },
@@ -522,6 +543,39 @@ test('POST reissue mencabut undangan aktif lama dan token baru bisa dipakai', as
 
   const submitted = await submitInvitation(second.token, 'm13-reissue-token-1');
   assert.equal(submitted.status, 201, JSON.stringify(submitted.json));
+});
+
+test('token cakupan satu survei dapat membuat lalu menerbitkan ulang undangan pada survei itu', async () => {
+  const created = await request('/integration/v1/surveys/s_demo2/invitations', {
+    method: 'POST',
+    auth: SURVEY_SERVICE_TOKEN,
+    body: { participant_ref: 'becraft-survey-scope-001', label: 'Cakupan survei' },
+    csrfHeader: false,
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  const first = invitationData(created.json.data);
+
+  // Blocker modul 13: reissue membandingkan ID assignment dengan cakupan survei sehingga 404.
+  const reissued = await request(`/integration/v1/assignments/${first.assignment_id}/invitations`, {
+    method: 'POST',
+    auth: SURVEY_SERVICE_TOKEN,
+    body: {},
+    csrfHeader: false,
+  });
+  assert.equal(reissued.status, 201, JSON.stringify(reissued.json));
+  const second = invitationData(reissued.json.data);
+  assert.equal(second.assignment_id, first.assignment_id);
+  assert.notEqual(second.invitation_id, first.invitation_id);
+
+  // Cakupan tetap ditegakkan: assignment survei lain tidak boleh terbit ulang dengan token ini.
+  const crossSurvey = await request('/integration/v1/assignments/a_demo01/invitations', {
+    method: 'POST',
+    auth: SURVEY_SERVICE_TOKEN,
+    body: {},
+    csrfHeader: false,
+  });
+  assert.equal(crossSurvey.status, 404, JSON.stringify(crossSurvey.json));
+  assert.equal(crossSurvey.json.code, 'not_found');
 });
 
 test('POST reissue setelah submit mengembalikan 409 already_submitted', async () => {
@@ -716,4 +770,44 @@ test('GET status assignment di luar cakupan atau bukan milik survei mengembalika
   const otherSurvey = await request('/integration/v1/surveys/s_demo1/assignments/a_perpus01');
   assert.equal(otherSurvey.status, 404, JSON.stringify(otherSurvey.json));
   assert.equal(otherSurvey.json.code, 'not_found');
+});
+
+test('undangan layanan menyimpan ciphertext dan reissue mengosongkan ciphertext lama', async () => {
+  const created = await createInvitation('s_demo2', { participant_ref: 'cipher-service-001', label: 'Cipher layanan' });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  const first = invitationData(created.json.data);
+  const firstRow = await get<{ token_ciphertext: string | null }>('SELECT token_ciphertext FROM invitations WHERE id = ?', first.invitation_id);
+  assert.ok(firstRow?.token_ciphertext && !firstRow.token_ciphertext.includes(first.token), 'ciphertext layanan bukan token mentah');
+
+  const reissued = await reissueInvitation(first.assignment_id);
+  assert.equal(reissued.status, 201, JSON.stringify(reissued.json));
+  const second = invitationData(reissued.json.data);
+  const oldRow = await get<{ token_ciphertext: string | null; status: string }>('SELECT token_ciphertext, status FROM invitations WHERE id = ?', first.invitation_id);
+  assert.equal(oldRow?.status, 'revoked');
+  assert.equal(oldRow?.token_ciphertext, null, 'reissue mengosongkan ciphertext undangan lama');
+  const newRow = await get<{ token_ciphertext: string | null }>('SELECT token_ciphertext FROM invitations WHERE id = ?', second.invitation_id);
+  assert.ok(newRow?.token_ciphertext && !newRow.token_ciphertext.includes(second.token), 'ciphertext undangan baru tersimpan');
+});
+
+test('reissue pengelola menangani undangan lama tanpa ciphertext tanpa mengarang token lama', async () => {
+  const cookie = await managerCookie();
+  const created = await request('/surveys/s_demo1/invitations', {
+    method: 'POST',
+    auth: null,
+    cookie,
+    body: { label: 'Undangan lama', expires_at: '2027-01-01' },
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.json));
+  const createdData = created.json.data as { invitation: { id: string }; token: string };
+  await run('UPDATE invitations SET token_ciphertext = NULL WHERE id = ?', createdData.invitation.id);
+
+  const reissued = await request(`/invitations/${createdData.invitation.id}/reissue`, { method: 'POST', auth: null, cookie, body: {} });
+  assert.equal(reissued.status, 201, JSON.stringify(reissued.json));
+  const next = reissued.json.data as { invitation: { id: string; assignment_id: string }; token: string };
+  assert.notEqual(next.token, createdData.token, 'reissue membuat token baru, bukan menebak token lama');
+  const oldRow = await get<{ status: string; token_ciphertext: string | null }>('SELECT status, token_ciphertext FROM invitations WHERE id = ?', createdData.invitation.id);
+  assert.equal(oldRow?.status, 'revoked');
+  assert.equal(oldRow?.token_ciphertext, null);
+  const newRow = await get<{ token_ciphertext: string | null }>('SELECT token_ciphertext FROM invitations WHERE id = ?', next.invitation.id);
+  assert.ok(newRow?.token_ciphertext && !newRow.token_ciphertext.includes(next.token), 'token reissue pengelola tersimpan terenkripsi');
 });

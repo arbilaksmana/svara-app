@@ -10,6 +10,8 @@ import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts'
 import { anonymizeExpiredDataRequests, retentionDays } from '../data-request-retention.ts';
 import { provisionOrganizationNotice } from '../notice-provisioning.ts';
 import { hashPassword } from '../security.ts';
+import { insertCredentialAccount } from '../account-store.ts';
+import { verificationTokenFromEmail, waitForAuthEmail } from './auth-email.ts';
 
 const PORT = 3191;
 const BASE = `http://127.0.0.1:${PORT}/api/v1`;
@@ -91,6 +93,16 @@ function session(email: string): Promise<string> {
     sessions.set(email, cached);
   }
   return cached;
+}
+
+async function verifyRegisteredEmail(email: string): Promise<void> {
+  const mail = await waitForAuthEmail(databaseUrl, email, 'Verifikasi email');
+  const token = verificationTokenFromEmail(mail.text_body);
+  const authBase = BASE.replace(/\/api\/v1$/u, '/api/auth');
+  const verified = await fetch(`${authBase}/verify-email?token=${encodeURIComponent(token)}&callbackURL=${encodeURIComponent('/auth/login?verified=1')}`, {
+    redirect: 'manual',
+  });
+  assert.equal(verified.status, 302, `verifikasi email harus redirect: ${verified.status}`);
 }
 
 function consentCookie(result: Result): string {
@@ -339,7 +351,7 @@ test('UIX-01/BR-01: creator melihat survei ber-grant tanpa memperoleh hak kelola
     assert.deepEqual(await list(creator), expected, 'gabungan milik + grant terurut tanpa duplikasi');
     assert.deepEqual((await bootstrap(creator)).surveys.map((s) => s.id), expected);
     await setGrants('u_orgadmin', ['s_demo3']);
-    assert.deepEqual(await list(orgAdmin), ['s_demo1', 's_demo2', 's_demo4'], 'grant tidak melebarkan lingkup org_admin');
+    assert.deepEqual(await list(orgAdmin), expected, 'grant aktif ikut menyumbang visibilitas org_admin tanpa hak kelola');
     assert.deepEqual(await list(admin), expected, 'super_admin tetap melihat seluruh survei');
     await setGrants('u_petugas', []);
     assert.deepEqual(await list(officer), [], 'pencabutan grant langsung menghapus visibilitas');
@@ -496,10 +508,10 @@ test('AC02: draf tidak lengkap tersimpan, blokir publikasi, salin konfigurasi ta
   assert.equal(publishCopy.status, 200, publishCopy.text);
   const copySummary = await call(`/surveys/${copy.survey.id}/summary?version=${copyVersionId}`, { cookie });
   assert.equal(copySummary.status, 200);
-  // SEC-16: versi tanpa respons tidak mengungkap angka nol; ambangnya dilaporkan.
+  // Keputusan owner 2026-12-06: tanpa ambang — versi tanpa respons menampilkan total 0.
   assert.deepEqual(
     { total: (copySummary.json as { data: { total: number | null; fewer_than: number | null } }).data.total },
-    { total: null },
+    { total: 0 },
   );
 });
 
@@ -606,7 +618,13 @@ test('AC05/AC06/AC07: consent server-side, validasi, satu undangan satu respons,
     method: 'POST',
     cookie,
     idempotencyKey: 'kunci-validasi-001',
-    body: { consent_id: consent.consent_id, version_id: 'v_demo1_1', answers: [] },
+    body: {
+      consent_id: consent.consent_id,
+      version_id: 'v_demo1_1',
+      respondent_name: 'Peserta Uji',
+      respondent_email: 'peserta-uji@example.test',
+      answers: [],
+    },
   });
   assert.equal(missingAnswers.status, 422);
   const issues = (missingAnswers.json as { details: { fields: string[] } }).details.fields;
@@ -615,6 +633,8 @@ test('AC05/AC06/AC07: consent server-side, validasi, satu undangan satu respons,
   const body = {
     consent_id: consent.consent_id,
     version_id: 'v_demo1_1',
+    respondent_name: 'Peserta Uji',
+    respondent_email: 'peserta-uji@example.test',
     answers: [
       { question_code: 'AD01', option_id: 'q_ad01_opt3' },
       { question_code: 'TS01', option_id: 'q_ts01_opt2' },
@@ -701,13 +721,12 @@ test('AC03: tautan umum, kedaluwarsa, pencabutan, dan kode undangan', async () =
   const cookie = await session('creator.a@svara.local');
   const resolve = await call('/public/invitations/resolve', { method: 'POST', body: { code: 'UND-01-AKTIF' } });
   assert.equal(resolve.status, 200);
-  // SEC-09: token undangan hanya tersimpan sebagai hash; penukaran kode mengembalikan URL formulir
-  // berisi ID undangan, bukan token mentah.
+  // SEC-09/SEC-10: penukaran kode mengembalikan URL formulir bertoken panjang. ID undangan tetap
+  // referensi internal dan tidak boleh menjadi jalur publik.
   const resolvedInvite = (resolve.json as { data: { token?: string; url: string } }).data;
   assert.equal(resolvedInvite.token, undefined);
-  // ID seed `inv_01` bukan bentuk `newId` yang dikenali pembaca publik; yang diuji adalah kontrak
-  // resolver (URL formulir tanpa kredensial).
-  assert.equal(resolvedInvite.url, '/s/inv_01');
+  assert.equal(resolvedInvite.url, '/s/undanganDemo01AAAAAAAAAA');
+  assert.equal(resolvedInvite.url.includes('inv_01'), false);
 
   const past = await call('/surveys/s_demo1/invitations', {
     method: 'POST',
@@ -1075,7 +1094,7 @@ test('Kebutuhan bukti persetujuan milik survei: organisasi boleh, personal ditol
   const settings = data<{ allowResults: boolean; allowIndividual: boolean; consentRequired: string }>(
     await call(`/surveys/${organization.survey.id}/settings`, { cookie: owner }),
   );
-  assert.deepEqual(settings, { allowResults: true, allowIndividual: false, consentRequired: 'wajib_upload' });
+  assert.deepEqual(settings, { allowResults: true, allowIndividual: false, consentRequired: 'wajib_upload', responseNotifications: true });
   const personalContext = data<{ guardianRequired: boolean; consent_version: string }>(
     await call(`/public/surveys/${(await publicTokenFor(personal.survey.id, owner))}`),
   );
@@ -1177,17 +1196,17 @@ test('AC09/AC11: hasil, CSV, codebook, izin ekspor, dan audit akses', async () =
   const header = officerCsv.text.replace('\uFEFF', '').split('\r\n')[0]!;
   assert.equal(
     header,
-    'response_id,respondent_id,survey_id,survey_version,assignment_id,collection_mode,identity_source,submitted_at,organisasi,cara_masuk,AD01,TS01,K02',
+    'response_id,respondent_id,respondent_email,respondent_name,survey_id,survey_version,assignment_id,collection_mode,identity_source,submitted_at,organisasi,cara_masuk,AD01,TS01,K02',
   );
   // Kolom pembeda tetap di akhir daftar kolom tetap: organisasi pemilik atau `publik`, lalu asal kiriman.
   const dataRows = officerCsv.text.replace('\uFEFF', '').trim().split('\r\n').slice(1).map((line) => line.split(','));
   assert.ok(dataRows.length > 0);
   for (const row of dataRows) {
-    assert.equal(row[8], 'org_smk', 'organisasi = id organisasi pemilik survei');
-    assert.equal(row[9], row[4] ? 'undangan' : 'tautan_umum', 'cara_masuk mengikuti assignment_id');
+    assert.equal(row[10], 'org_smk', 'organisasi = id organisasi pemilik survei');
+    assert.equal(row[11], row[6] ? 'undangan' : 'tautan_umum', 'cara_masuk mengikuti assignment_id');
   }
   assert.ok(!header.toLowerCase().includes('token'));
-  assert.ok(!header.toLowerCase().includes('name'));
+  assert.ok(!header.includes('display_name'));
   assert.ok(officerCsv.text.includes('Perlu panduan singkat.'), 'teks bebas tampil untuk penerima berizin');
 
   // Pemilik kini berhak penuh (keputusan user): teks bebas ikut untuk pemilik.
@@ -1262,6 +1281,8 @@ test('AC09: formula, kutip, dan baris baru dinetralkan tanpa mengubah nilai ters
     idempotencyKey: 'kunci-formula-0001',
     body: {
       consent_id: consent.consent_id,
+      respondent_name: 'Peserta Uji',
+      respondent_email: 'peserta-formula@example.test',
       answers: [
         { question_code: 'AD01', option_id: 'q_ad01_opt3' },
         { question_code: 'TS01', option_id: 'q_ts01_opt2' },
@@ -1350,7 +1371,7 @@ test('AC12: akun, izin terpisah, dan perubahan berlaku pada permintaan berikutny
   const patched = await call('/admin/accounts/u_creator_b', {
     method: 'PATCH',
     cookie: admin,
-    body: { status: 'suspended' },
+    body: { status: 'suspended', step_up_password: 'SvaraDemo123!' },
   });
   assert.equal(patched.status, 200);
   const blockedLogin = await call('/auth/login', {
@@ -1358,7 +1379,7 @@ test('AC12: akun, izin terpisah, dan perubahan berlaku pada permintaan berikutny
     body: { email: 'creator.b@svara.local', password: 'SvaraDemo123!' },
   });
   assert.equal(blockedLogin.status, 401);
-  await call('/admin/accounts/u_creator_b', { method: 'PATCH', cookie: admin, body: { status: 'active' } });
+  await call('/admin/accounts/u_creator_b', { method: 'PATCH', cookie: admin, body: { status: 'active', step_up_password: 'SvaraDemo123!' } });
   // L-04: penangguhan menghapus semua sesi akun, jadi cookie cache lama tidak berlaku lagi.
   sessions.delete('creator.b@svara.local');
 
@@ -1498,7 +1519,7 @@ test('Super admin menetapkan organisasi akun dan lingkupnya berlaku pada permint
     const asOrgAdmin = await call('/admin/accounts/u_creator_b', {
       method: 'PATCH',
       cookie: admin,
-      body: { role: 'org_admin', organization_id: 'org_smk' },
+      body: { role: 'org_admin', organization_id: 'org_smk', step_up_password: 'SvaraDemo123!' },
     });
     assert.equal(asOrgAdmin.status, 200);
     const profile = await call('/org/profile', { cookie: outsider });
@@ -1516,7 +1537,7 @@ test('Super admin menetapkan organisasi akun dan lingkupnya berlaku pada permint
     const promoted = await call('/admin/accounts/u_creator_b', {
       method: 'PATCH',
       cookie: admin,
-      body: { role: 'super_admin' },
+      body: { role: 'super_admin', step_up_password: 'SvaraDemo123!' },
     });
     assert.equal(promoted.status, 422);
     const promotedBody = promoted.json as { code?: string } | null;
@@ -1525,7 +1546,7 @@ test('Super admin menetapkan organisasi akun dan lingkupnya berlaku pada permint
     const restored = await call('/admin/accounts/u_creator_b', {
       method: 'PATCH',
       cookie: admin,
-      body: { role: 'creator', organization_id: null },
+      body: { role: 'creator', organization_id: null, step_up_password: 'SvaraDemo123!' },
     });
     assert.equal(restored.status, 200);
     assert.equal(data<{ organization_id: string | null }>(restored).organization_id, null);
@@ -1615,6 +1636,15 @@ test('Super admin membuat organisasi baru sekaligus admin pertamanya', async () 
   assert.equal(bootstrap.accounts.find((row) => row.id === result.account.id)?.role, 'org_admin');
 
   const fresh = await login(email, 'SvaraBaru123!x');
+  const forced = await call('/org/profile', { cookie: fresh });
+  assert.equal(forced.status, 403, 'admin provisioned harus mengganti sandi awal sebelum memakai workspace');
+  assert.equal((forced.json as { code?: string } | null)?.code, 'password_change_required');
+  const rotated = await call('/auth/change-password', {
+    method: 'POST',
+    cookie: fresh,
+    body: { current_password: 'SvaraBaru123!x', new_password: 'SvaraRotasi123!x' },
+  });
+  assert.equal(rotated.status, 200, rotated.text);
   const profile = data<{ source: string; profile: { organization_name: string } }>(
     await call('/org/profile', { cookie: fresh }),
   );
@@ -1646,11 +1676,14 @@ test('Super admin membuat organisasi baru sekaligus admin pertamanya', async () 
     // End-to-end: creator milik organisasi baru menerbitkan survei, lalu pengantar publiknya harus 200
     // dengan notice yang baru diprovision (bukan notice_version_unavailable).
     const creatorEmail = 'creator.baru@svara.local';
-    await stored.query(
-      `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id)
-       VALUES ('u_orgbaru_creator', $1, 'Kreator Baru', 'creator', 'active', $2, $3, $4)`,
-      [creatorEmail, await hashPassword('SvaraDemo123!'), new Date().toISOString(), result.organization.id],
-    );
+    await insertCredentialAccount({
+      id: 'u_orgbaru_creator',
+      email: creatorEmail,
+      displayName: 'Kreator Baru',
+      role: 'creator',
+      organizationId: result.organization.id,
+      passwordHash: await hashPassword('SvaraDemo123!'),
+    });
     const creatorCookie = await login(creatorEmail);
     const ownSurvey = data<{ survey: { id: string } }>(await call('/surveys', {
       method: 'POST', cookie: creatorCookie, body: { title: 'Survei organisasi baru', owner_scope: 'organization' },
@@ -1870,7 +1903,12 @@ test('Retry identik setelah publish berikutnya tetap mengembalikan bukti yang sa
   const consentId = data<{ consent_id: string }>(consent).consent_id;
   const respondent = consentCookie(consent);
   const key = 'retry-identik-publish-0001';
-  const body = { consent_id: consentId, answers: [{ question_code: 'Q1', text: 'Jawaban tetap' }] };
+  const body = {
+    consent_id: consentId,
+    respondent_name: 'Peserta Uji',
+    respondent_email: 'peserta-retry@example.test',
+    answers: [{ question_code: 'Q1', text: 'Jawaban tetap' }],
+  };
   const first = await call(`/public/surveys/${token}/responses`, {
     method: 'POST', cookie: respondent, idempotencyKey: key, body,
   });
@@ -1931,6 +1969,8 @@ test('AC13: 30 kiriman paralel pada satu tautan umum masing-masing menghasilkan 
         idempotencyKey: `beban-kunci-${index}-abcdef`,
         body: {
           consent_id: consentId,
+          respondent_name: 'Peserta Uji',
+          respondent_email: `responden-beban-${index}@example.test`,
           answers: [
             { question_code: 'P01', option_id: 'q_p01_opt3' },
             { question_code: 'P02', option_id: 'q_p02_opt2' },
@@ -2026,7 +2066,7 @@ test('NEW-01: job retensi menganonimkan permintaan data >365 hari dan idempoten'
   }
 });
 
-test('Registrasi publik membuat creator baru dan langsung memberi sesi', async () => {
+test('Registrasi publik mewajibkan verifikasi email sebelum sesi pertama', async () => {
   const email = 'creator.baru@contoh.test';
   const password = 'SandiBaru123!';
 
@@ -2049,25 +2089,29 @@ test('Registrasi publik membuat creator baru dan langsung memberi sesi', async (
     body: { name: 'Creator Baru', email, password, acceptTerms: true },
   });
   assert.equal(created.status, 201, created.text);
-  const rawCookie = created.headers.get('set-cookie') ?? '';
-  assert.ok(rawCookie.startsWith('svara_session='), 'registrasi harus memasang cookie sesi');
-  const cookie = rawCookie.split(';')[0]!;
+  assert.equal(created.headers.get('set-cookie'), null, 'registrasi tidak boleh memasang sesi sebelum email diverifikasi');
   const account = (created.json as {
-    data: { account: { id: string; email: string; role: string; status: string } };
+    data: { account: { id: string; email: string; role: string; status: string }; verificationRequired?: boolean };
   }).data.account;
   assert.equal(account.email, email);
   assert.equal(account.role, 'creator');
   assert.equal(account.status, 'active');
+  assert.equal((created.json as { data: { verificationRequired?: boolean } }).data.verificationRequired, true);
+
+  const beforeVerify = await call('/auth/login', { method: 'POST', body: { email, password } });
+  assert.equal(beforeVerify.status, 403, 'akun email+sandi baru ditolak sebelum verifikasi');
+  assert.equal((beforeVerify.json as { code?: string }).code, 'email_not_verified');
 
   const stored = new Client({ connectionString: databaseUrl });
   await stored.connect();
   try {
-    const row = await stored.query<{ consent_version: string | null; consent_accepted_at: string | null }>(
-      'SELECT consent_version, consent_accepted_at FROM accounts WHERE id = $1',
+    const row = await stored.query<{ consent_version: string | null; consent_accepted_at: string | null; email_verified: boolean }>(
+      'SELECT consent_version, consent_accepted_at, email_verified FROM accounts WHERE id = $1',
       [account.id],
     );
     assert.equal(row.rows[0]?.consent_version, '2026-11-19');
     assert.ok(row.rows[0]?.consent_accepted_at, 'timestamp persetujuan harus tersimpan');
+    assert.equal(row.rows[0]?.email_verified, false, 'akun baru mulai sebagai belum terverifikasi');
     const audit = await stored.query<{ metadata: string | null }>(
       "SELECT metadata FROM audit_logs WHERE actor = $1 AND action = 'Registrasi'",
       [account.id],
@@ -2082,6 +2126,12 @@ test('Registrasi publik membuat creator baru dan langsung memberi sesi', async (
     await stored.end();
   }
 
+  await verifyRegisteredEmail(email);
+  const login = await call('/auth/login', { method: 'POST', body: { email, password } });
+  assert.equal(login.status, 200, login.text);
+  const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0]!;
+  assert.ok(cookie.startsWith('svara_session='), 'login setelah verifikasi memasang cookie sesi');
+
   const bootstrap = data<{ account: { email: string }; surveys: unknown[]; accounts: unknown[] }>(
     await call('/bootstrap', { cookie }),
   );
@@ -2093,11 +2143,15 @@ test('Registrasi publik membuat creator baru dan langsung memberi sesi', async (
     method: 'POST',
     body: { name: 'Creator Lain', email, password, acceptTerms: true },
   });
-  assert.equal(duplicate.status, 409);
-  assert.equal((duplicate.json as { code?: string }).code, 'email_taken');
-
-  const login = await call('/auth/login', { method: 'POST', body: { email, password } });
-  assert.equal(login.status, 200, login.text);
+  assert.notEqual(duplicate.status, 500, duplicate.text);
+  const count = new Client({ connectionString: databaseUrl });
+  await count.connect();
+  try {
+    const rows = await count.query<{ count: number }>('SELECT COUNT(*)::int AS count FROM accounts WHERE email = $1', [email]);
+    assert.equal(rows.rows[0]?.count, 1, 'respons duplikat boleh dibuat generik demi anti-enumerasi, tetapi akun tidak boleh berganda');
+  } finally {
+    await count.end();
+  }
 });
 
 test('Bootstrap super admin memuat seluruh grant non-super-admin beserta purpose dan expires_at', async () => {
@@ -2439,7 +2493,11 @@ test('Lingkup organisasi: pemilik, org_admin, dan isolasi antar organisasi', asy
     body: { name: 'Creator Luar Org', email: outsiderEmail, password: 'SandiOrg123!', acceptTerms: true },
   });
   assert.equal(registered.status, 201, registered.text);
-  const outsiderCookie = (registered.headers.get('set-cookie') ?? '').split(';')[0]!;
+  assert.equal(registered.headers.get('set-cookie'), null, 'akun luar org juga wajib verifikasi sebelum sesi');
+  await verifyRegisteredEmail(outsiderEmail);
+  const outsiderLogin = await call('/auth/login', { method: 'POST', body: { email: outsiderEmail, password: 'SandiOrg123!' } });
+  assert.equal(outsiderLogin.status, 200, outsiderLogin.text);
+  const outsiderCookie = (outsiderLogin.headers.get('set-cookie') ?? '').split(';')[0]!;
   const outsider = new Client({ connectionString: databaseUrl });
   await outsider.connect();
   try {
@@ -3213,7 +3271,7 @@ test('SEC-02: consent menolak notice yang berubah sejak intro dan mencatat notic
   }
 });
 
-test('Tautan umum v1 menyajikan v2 dan menyimpan respons pada v2', async (t) => {
+test('Tautan umum stabil menyajikan versi terbit terbaru dan menyimpan respons pada versi itu', async (t) => {
   const cookie = await session('creator.a@svara.local');
   async function createSurvey(title: string) {
     const { survey } = data<{ survey: { id: string } }>(await call('/surveys', {
@@ -3239,6 +3297,7 @@ test('Tautan umum v1 menyajikan v2 dan menyimpan respons pada v2', async (t) => 
   const title = 'Survei riwayat tautan';
   const path = await createSurvey(title);
   const v1 = await publish(path, title, 'Q1');
+  const stableToken = v1.publicLink.token;
   const v1Intro = data<{ consent_version: string }>(await call(`/public/surveys/${v1.publicLink.token}`));
   // Referensi wali wajib dikirim: tanpa itu fixture gagal 422 di setup (bukan di assertion remap) pada
   // profil yang mewajibkan wali, sehingga bukti merah tidak pernah mencapai perilaku yang diuji.
@@ -3254,13 +3313,13 @@ test('Tautan umum v1 menyajikan v2 dan menyimpan respons pada v2', async (t) => 
   assert.equal(oldConsent.status, 201, oldConsent.text);
   const otherTitle = 'Survei kedua';
   const otherSurvey = await createSurvey(otherTitle);
-  await publish(otherSurvey, otherTitle, 'OTHER1');
+  const otherFirst = await publish(otherSurvey, otherTitle, 'OTHER1');
   await publish(otherSurvey, otherTitle, 'OTHER2');
-  const other = await publish(otherSurvey, otherTitle, 'OTHER3');
-  const otherPath = `/public/surveys/${other.publicLink.token}`;
+  await publish(otherSurvey, otherTitle, 'OTHER3');
+  const otherPath = `/public/surveys/${otherFirst.publicLink.token}`;
   const v2 = await publish(path, title, 'Q2');
-  const oldPath = `/public/surveys/${v1.publicLink.token}`;
-  const currentPath = `/public/surveys/${v2.publicLink.token}`;
+  const oldPath = `/public/surveys/${stableToken}`;
+  const currentPath = `/public/surveys/${stableToken}`;
   const key = 'kiriman-tautan-v1-0001';
   let receiptRequest: { path: string; cookie: string } | undefined;
   type LinkContext = { state: string; canSubmit: boolean; consent_version: string; version: { number: number } };
@@ -3274,9 +3333,9 @@ test('Tautan umum v1 menyajikan v2 dan menyimpan respons pada v2', async (t) => 
     assert.equal(context.canSubmit, true);
     assert.ok(!response.text.includes(v1.version.id) && !response.text.includes(v2.version.id));
     const { consent_id: oldConsentId } = data<{ consent_id: string }>(oldConsent);
-    const stale = await call(`${oldPath}/form?consent_id=${oldConsentId}`, { cookie: consentCookie(oldConsent) });
-    assert.equal(stale.status, 409, stale.text);
-    assert.equal(stale.json?.code, 'consent_context_mismatch');
+    const continued = await call(`${oldPath}/form?consent_id=${oldConsentId}`, { cookie: consentCookie(oldConsent) });
+    assert.equal(continued.status, 200, continued.text);
+    assert.equal(data<{ version: { number: number } }>(continued).version.number, 2, 'consent lama yang masih sah memakai konteks versi terbaru');
 
     const issued = await call(`${oldPath}/consent`, {
       method: 'POST', body: { version_id: context.consent_version, respondent_click: true, eligibility: true, guardian_evidence_ref: 'ref-wali-versi' },
@@ -3291,7 +3350,12 @@ test('Tautan umum v1 menyajikan v2 dan menyimpan respons pada v2', async (t) => 
 
     const submitted = await call(`${oldPath}/responses`, {
       method: 'POST', cookie: respondent, idempotencyKey: key,
-      body: { consent_id, answers: [{ question_code: 'Q2', text: 'Jawaban versi dua' }] },
+      body: {
+        consent_id,
+        respondent_name: 'Peserta Uji',
+        respondent_email: 'peserta-versi-dua@example.test',
+        answers: [{ question_code: 'Q2', text: 'Jawaban versi dua' }],
+      },
     });
     assert.equal(submitted.status, 201, submitted.text);
     const { response_id } = data<{ response_id: string }>(submitted);
@@ -3307,7 +3371,7 @@ test('Tautan umum v1 menyajikan v2 dan menyimpan respons pada v2', async (t) => 
     }
   });
 
-  await t.test('token versi aktif tetap melayani versi miliknya', async () => {
+  await t.test('token yang sama tetap aktif setelah versi baru terbit', async () => {
     const current = data<LinkContext>(await call(currentPath, { redirect: 'manual' }));
     assert.equal(current.state, 'active');
     assert.equal(current.canSubmit, true);
@@ -3315,8 +3379,8 @@ test('Tautan umum v1 menyajikan v2 dan menyimpan respons pada v2', async (t) => 
   });
 
   await t.test('token v1 langsung menyajikan v3 setelah publikasi ketiga', async () => {
-    const v3 = await publish(path, title, 'Q3');
-    const latest = data<LinkContext>(await call(`/public/surveys/${v3.publicLink.token}`));
+    await publish(path, title, 'Q3');
+    const latest = data<LinkContext>(await call(`/public/surveys/${stableToken}`));
     assert.equal(latest.version.number, 3);
     assert.deepEqual(data(await call(oldPath)), latest);
     assert.deepEqual(data(await call(currentPath)), latest);

@@ -9,6 +9,7 @@ import {
   assignments,
   invitations,
   publicLinks,
+  surveyImages,
 } from './fixtures/surveys';
 import { profiles } from './fixtures/profiles';
 import {
@@ -46,8 +47,6 @@ import type {
   SurveyVersion,
 } from './types';
 
-const NOTE_KEY = 'svara.integration.note.v1';
-
 export interface Session {
   id: string;
   name: string;
@@ -56,6 +55,8 @@ export interface Session {
   role: 'creator' | 'org_admin' | 'admin';
   serverRole: Role;
   organizationId: string | null;
+  inviteOnboardingDismissedAt?: string | null;
+  passwordChangeRequired?: boolean;
 }
 
 export interface SettingsState {
@@ -63,6 +64,7 @@ export interface SettingsState {
   allowIndividual: boolean;
   /** `tidak` | `wajib_upload`; hanya survei organisasi boleh `wajib_upload`. */
   consentRequired: ConsentRequired;
+  responseNotifications?: boolean;
   savedAt: string | null;
 }
 
@@ -113,7 +115,6 @@ export interface Snapshot {
   settings: Record<string, SettingsState>;
   grants: Record<string, GrantState>;
   drafts: Record<string, DraftState>;
-  integrationNote: string;
   stats: AdminStats | null;
   statsError: string | null;
   /** Statistik ringkasan organisasi; `null` sampai pemuatan pertama berhasil. */
@@ -155,13 +156,6 @@ let drafts: Record<string, DraftState> = {};
 let surveyProfiles: Record<string, SurveyProfile> = {};
 /** Notice per survei dari sumber kebijakan yang sama dengan halaman publik. */
 let surveyNotices: Record<string, SurveyNotice | null> = {};
-let integrationNote = '';
-try {
-  integrationNote = localStorage.getItem(NOTE_KEY) ?? '';
-} catch {
-  integrationNote = '';
-}
-
 let revision = 0;
 let snapshot: Snapshot = buildSnapshot();
 const listeners = new Set<() => void>();
@@ -177,7 +171,6 @@ function buildSnapshot(): Snapshot {
     settings,
     grants,
     drafts,
-    integrationNote,
     stats,
     statsError,
     orgStats: orgStatsData,
@@ -220,6 +213,8 @@ function mapSession(account: (Account & { email?: string }) | null): Session | n
     role: account.role === 'super_admin' ? 'admin' : account.role === 'org_admin' ? 'org_admin' : 'creator',
     serverRole: account.role,
     organizationId: account.organization_id ?? null,
+    inviteOnboardingDismissedAt: account.invite_onboarding_dismissed_at ?? null,
+    passwordChangeRequired: account.password_change_required === true,
   };
 }
 
@@ -243,15 +238,15 @@ function hydrate(data: api.BootstrapData): void {
     })),
   );
   replace(options, data.options);
+  replace(surveyImages, data.images ?? []);
   replace(assignments, data.assignments);
-  // SEC-10: server tidak lagi mengirim token pada bootstrap; nilai kosong menjaga bentuk tipe untuk fixture
-  // lama. Undangan hanya dapat dibuka dari tautan yang sudah dibagikan, tautan umum dicetak ulang lewat
-  // `printPublicLinkToken`.
+  // SEC-10: server hanya mengirim token undangan aktif kepada pengelola survei. Nilai null berarti
+  // undangan nonaktif atau baris lama tanpa ciphertext; UI tidak boleh mengarang token.
   replace(
     invitations,
     data.invitations.map((invitation) => ({
       ...invitation,
-      token: '',
+      token: invitation.token ?? null,
       status: invitation.status as Invitation['status'],
     })),
   );
@@ -259,8 +254,8 @@ function hydrate(data: api.BootstrapData): void {
     publicLinks,
     data.publicLinks.map((link) => ({
       ...link,
-      token: '',
-      url: '',
+      token: link.token ?? '',
+      url: link.url ?? '',
       status: link.status as PublicLink['status'],
     })),
   );
@@ -299,6 +294,7 @@ function hydrate(data: api.BootstrapData): void {
         allowResults: value.allowResults,
         allowIndividual: value.allowIndividual,
         consentRequired: value.consentRequired,
+        responseNotifications: value.responseNotifications ?? true,
         savedAt: data.serverTime,
       },
     ]),
@@ -362,24 +358,53 @@ export async function signIn(email: string, password: string): Promise<Session> 
   const result = await api.login(email, password);
   session = mapSession(result.account);
   if (!session) throw new Error('Akun tidak dikenali.');
-  const data = await api.bootstrap();
-  hydrate(data);
+  // Akun provisioned memang tidak boleh membaca bootstrap sampai sandinya dirotasi. Jangan ubah
+  // login yang sah menjadi kegagalan; dialog forced dari interceptor API memandu langkah berikutnya.
+  if (!session.passwordChangeRequired) {
+    const data = await api.bootstrap();
+    hydrate(data);
+  }
   ready = true;
   error = null;
   emit();
   return session;
 }
 
-export async function register(input: api.RegisterInput): Promise<Session> {
-  const result = await api.register(input);
+export async function register(input: api.RegisterInput): Promise<void> {
+  await api.register(input);
+}
+
+export async function redeemOrganizationInvite(code: string): Promise<Session> {
+  const result = await api.redeemOrganizationInvite(code);
   session = mapSession(result.account);
   if (!session) throw new Error('Akun tidak dikenali.');
-  const data = await api.bootstrap();
-  hydrate(data);
-  ready = true;
-  error = null;
+  emit();
+  await refreshAfterWrite();
+  return session;
+}
+
+export async function createOrganizationSelfService(input: api.CreateOrganizationSelfServiceInput): Promise<Session> {
+  const result = await api.createOrganizationSelfService(input);
+  session = mapSession(result.account);
+  if (!session) throw new Error('Akun tidak dikenali.');
+  emit();
+  await refreshAfterWrite();
+  return session;
+}
+
+export async function dismissInviteOnboarding(): Promise<Session> {
+  const result = await api.dismissInviteOnboarding();
+  session = mapSession(result.account);
+  if (!session) throw new Error('Akun tidak dikenali.');
   emit();
   return session;
+}
+
+/** Dipanggil setelah endpoint ganti sandi berhasil; bootstrap berikutnya sudah boleh dibaca. */
+export function markPasswordChangeCompleted(): void {
+  if (!session) return;
+  session = { ...session, passwordChangeRequired: false };
+  emit();
 }
 
 export async function signOut(): Promise<void> {
@@ -409,14 +434,39 @@ export async function createSurvey(ownerScope: SurveyScope, title = 'Survei baru
   return detail.survey.id;
 }
 
-export async function saveDraft(surveyId: string, payload: api.SurveyPayload): Promise<string> {
+export async function createImportedDraft(...args: Parameters<typeof api.createImportedDraft>): Promise<api.SurveyDetail> {
+  const detail = await api.createImportedDraft(...args);
+  await refreshAfterWrite();
+  return detail;
+}
+
+async function writeSurveyDraft(surveyId: string, payload: api.SurveyPayload): Promise<{ detail: api.SurveySaveResult; savedAt: string }> {
   const detail = await api.saveSurvey(surveyId, payload);
   const savedAt = new Date().toISOString();
   const codes: Record<string, string> = {};
   for (const question of detail.questions) codes[question.id] = question.code;
   drafts = { ...drafts, [surveyId]: { title: payload.title, codes, savedAt } };
   await refreshAfterWrite();
+  return { detail, savedAt };
+}
+
+export async function saveDraft(surveyId: string, payload: api.SurveyPayload): Promise<string> {
+  const { savedAt } = await writeSurveyDraft(surveyId, payload);
   return savedAt;
+}
+
+export async function saveDraftWithDetail(surveyId: string, payload: api.SurveyPayload): Promise<{ detail: api.SurveySaveResult; savedAt: string }> {
+  return writeSurveyDraft(surveyId, payload);
+}
+
+export async function uploadImage(surveyId: string, input: api.SurveyImageUploadInput): Promise<void> {
+  await api.uploadSurveyImage(surveyId, input);
+  await refreshAfterWrite();
+}
+
+export async function deleteImage(surveyId: string, imageId: string): Promise<void> {
+  await api.deleteSurveyImage(surveyId, imageId);
+  await refreshAfterWrite();
 }
 
 export async function publishVersion(surveyId: string): Promise<string | null> {
@@ -435,14 +485,36 @@ export async function createInvitation(
   surveyId: string,
   label: string,
   expiresAt: string,
+  recipientEmail?: string,
 ): Promise<{ code: string; token: string }> {
-  const result = await api.createInvitation(surveyId, label, expiresAt);
+  const result = await api.createInvitation(surveyId, label, expiresAt, recipientEmail);
   await refreshAfterWrite();
   return { code: result.invitation.code, token: result.token };
 }
 
 export async function revokeInvitation(invitationId: string): Promise<void> {
   await api.revokeInvitation(invitationId);
+  await refreshAfterWrite();
+}
+
+export async function reissueInvitation(invitationId: string): Promise<{ code: string; token: string }> {
+  const result = await api.reissueInvitation(invitationId);
+  await refreshAfterWrite();
+  return { code: result.invitation.code, token: result.token };
+}
+
+export async function deleteDraftSurvey(surveyId: string): Promise<void> {
+  await api.deleteSurvey(surveyId);
+  await refreshAfterWrite();
+}
+
+export async function restoreSurvey(surveyId: string): Promise<void> {
+  await api.restoreSurvey(surveyId);
+  await refreshAfterWrite();
+}
+
+export async function restoreSurveyVersion(surveyId: string, versionId: string): Promise<void> {
+  await api.restoreVersion(surveyId, versionId);
   await refreshAfterWrite();
 }
 
@@ -461,13 +533,10 @@ export async function saveSettings(
   allowResults: boolean,
   allowIndividual: boolean,
   consentRequired: ConsentRequired,
+  responseNotifications = true,
 ): Promise<void> {
-  await api.saveSettings(surveyId, allowResults, allowIndividual, consentRequired);
-  settings = {
-    ...settings,
-    [surveyId]: { allowResults, allowIndividual, consentRequired, savedAt: new Date().toISOString() },
-  };
-  emit();
+  await api.saveSettings(surveyId, allowResults, allowIndividual, consentRequired, responseNotifications);
+  await refreshAfterWrite();
 }
 
 export async function saveGrants(next: Record<string, GrantState>): Promise<void> {
@@ -660,22 +729,22 @@ export function cancelDataRequestsLoad(): void {
   emit();
 }
 
-export function setIntegrationNote(note: string): void {
-  integrationNote = note;
-  try {
-    localStorage.setItem(NOTE_KEY, note);
-  } catch {
-    // Catatan tetap hidup selama sesi ini.
-  }
-  emit();
-}
-
 export function localSettingsFor(surveyId: string): SettingsState | undefined {
   return settings[surveyId];
 }
 
+export function grantActive(grant: Pick<AccessGrant, 'expires_at'>, now = Date.now()): boolean {
+  if (grant.expires_at === null) return true;
+  const at = Date.parse(grant.expires_at);
+  return Number.isFinite(at) && at > now;
+}
+
 export function localGrantsFor(accountId: string): AccessGrant[] {
-  return accessGrants.filter((grant) => grant.account_id === accountId);
+  return accessGrants.filter((grant) => grant.account_id === accountId && grantActive(grant));
+}
+
+export function expiredGrantsFor(accountId: string): AccessGrant[] {
+  return accessGrants.filter((grant) => grant.account_id === accountId && !grantActive(grant));
 }
 
 export function sessionRole(): Role | null {
@@ -700,13 +769,26 @@ export function canManageAs(
   survey: Pick<Survey, 'owner_id' | 'organization_id'> | null | undefined,
 ): boolean {
   if (!session || !survey) return false;
-  if (survey.owner_id === session.id) return true;
+  if (survey.owner_id === session.id) {
+    return survey.organization_id == null || session.organizationId === survey.organization_id;
+  }
   return (
     session.serverRole === 'org_admin' &&
     session.organizationId !== null &&
     survey.organization_id != null &&
     survey.organization_id === session.organizationId
   );
+}
+
+/**
+ * Duplikat membuat survei baru, jadi mengikuti invariant POST /surveys: hanya creator.
+ * Pengelolaan sumber tetap disyaratkan lewat canManageAs.
+ */
+export function canDuplicateAs(
+  session: Session | null,
+  survey: Pick<Survey, 'owner_id' | 'organization_id'> | null | undefined,
+): boolean {
+  return session?.serverRole === 'creator' && canManageAs(session, survey);
 }
 
 export function ensureAccount(account: Account | undefined): Account | undefined {
