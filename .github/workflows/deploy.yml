@@ -1,0 +1,33 @@
+name: Deploy
+
+# Auto-deploy ke VPS esalab — model PULL (tahan firewall upstream):
+# VPS memeriksa GitHub tiap menit; tidak ada koneksi masuk yang dibutuhkan.
+#
+# Gerbang produksi: CI hijau di main -> workflow ini menyalin commit yang lulus
+# ke branch `deploy/production`. Watcher di VPS hanya men-deploy commit yang
+# ada di branch itu, sehingga kode gagal tes tidak pernah terdeploy.
+# Staging tidak butuh gerbang: branch `staging` itu sendiri sinyalnya.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+
+permissions:
+  contents: write
+
+jobs:
+  approve-production-deploy:
+    if: >-
+      github.event_name == 'workflow_run'
+      && github.event.workflow_run.conclusion == 'success'
+      && github.event.workflow_run.head_branch == 'main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Tandai commit lulus CI sebagai sah untuk deploy produksi
+        run: |
+          git init -q approve-tmp && cd approve-tmp
+          git remote add origin "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}.git"
+          git fetch -q --depth 1 origin "${{ github.event.workflow_run.head_sha }}"
+          git push -q origin "${{ github.event.workflow_run.head_sha }}:refs/heads/deploy/production" --force
+          echo "deploy/production sekarang menunjuk ${{ github.event.workflow_run.head_sha }}"

@@ -1,13 +1,7 @@
-import { CreatorPage } from '../../../../../components/CreatorPage';
-import { PublishPage } from '../../../../../screens/CreatorCore';
-
-export const metadata = { title: 'Publikasi versi' };
+import { permanentRedirect } from 'next/navigation';
+import { ROUTES } from '../../../../../lib/routes';
 
 export default async function Page({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  return (
-    <CreatorPage>
-      <PublishPage id={id} />
-    </CreatorPage>
-  );
+  permanentRedirect(ROUTES.creatorSusun(id));
 }

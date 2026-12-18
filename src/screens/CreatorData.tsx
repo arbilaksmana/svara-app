@@ -1,10 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import type { ColumnDef } from '@tanstack/react-table';
+import { CloudDownload } from 'runeicons-react/icons/CloudDownload';
 import { Copy } from 'runeicons-react/icons/Copy';
+import { FileDown } from 'runeicons-react/icons/FileDown';
 import { Eye } from 'runeicons-react/icons/Eye';
-import { Link } from 'runeicons-react/icons/Link';
+import { RotateCw } from 'runeicons-react/icons/RotateCw';
 import { X } from 'runeicons-react/icons/X';
 import { Shell } from '../components/Shell';
 import {
@@ -18,17 +21,21 @@ import { Field } from '../components/ui/field';
 import { DataTable } from '../components/data-table';
 import { Badge as UiBadge } from '../components/ui/badge';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '../components/ui/sheet';
-import { TooltipProvider } from '../components/ui/tooltip';
+import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
+import { Button as UiButton } from '../components/ui/button';
 import { withIconClass } from '../components/rune-icon';
 import { Input as UiInput } from '../components/ui/input';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../components/ui/select';
-import { CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorButton, CreatorCard, CreatorConfirmDialog, CreatorDivider, CreatorLabel, CreatorPanel, CreatorSectionTitle, IconActionButton, IconActionLink, ProfileField } from './creator-ui';
+import { CREATOR_PRESS, CheckboxField, CreatorActionLink, CreatorBadge, CreatorBanner, CreatorButton, CreatorCard, CreatorConfirmDialog, CreatorDivider, CreatorLabel, CreatorPanel, CreatorSectionTitle, IconActionButton, ProfileField } from './creator-ui';
 import { useScreenState } from '../lib/state';
+import { surveyNeverPublished } from './CreatorCore';
 import { ROUTES } from '../lib/routes';
-import type { ConsentRequired } from '../lib/types';
+import type { ConsentRequired, Invitation } from '../lib/types';
 import { findSurvey, versionsFor, questionsFor, publishedVersionFor } from '../lib/fixtures/surveys';
-import { formatInvitationExpiry, formatWIB } from '../lib/summary';
-import { getSummary, getResponses, downloadExport, printPublicLinkToken, ApiError, type VersionSummary, type IndividualResponse } from '../lib/api';
+import { formatInvitationExpiry, formatWIB, formatWIBDate, formatWIBTime, invitationExpiryIsEndOfDay } from '../lib/summary';
+import { getSummary, getResponses, downloadExport, printPublicLinkToken, ApiError, isAllVersionsSummary, type CombinedSummaryItem, type SummaryResult, type IndividualResponse, type ExcelExportFormat } from '../lib/api';
+import { identityDisplayValue, identityFieldLabel } from '../lib/respondent-identity';
+import { IDENTITY_LABELS, visibleIdentityFields, type IdentityKey } from '../../server/identity-schema';
 import { useToast } from '../components/Toast';
 import {
   allAssignments,
@@ -38,18 +45,29 @@ import {
   canManageAs,
   closeVersion,
   createInvitation,
+  reissueInvitation,
   localGrantsFor,
+  expiredGrantsFor,
   refreshAfterWrite,
   revokeInvitation,
   saveSettings,
   surveyNoticeOf,
   surveyProfileOf,
   useStore,
+  deleteDraftSurvey,
+  restoreSurvey,
+  restoreSurveyVersion,
 } from '../lib/store';
-import { MissingSurvey, SurveyNav } from './CreatorCore';
+import { MissingSurvey, inaccessibleSurveySubtitle } from './CreatorCore';
+import { SurveyWorkspaceChrome } from './creator-workspace';
+import { absoluteRespondentUrl, readPublicLinkToken, rememberPublicLinkToken, resolvePublicLinkTokenLinkId, type StoredPublicLinkToken } from '../lib/public-link-token';
+import { publicLinkEffectiveState } from '../lib/public-links';
+import { sectionDisplayName } from '../components/survey-render';
 import {
   COLLECTION_MODE_LABEL,
   CONSENT_REQUIRED_LABEL,
+  EMAIL_SEND_STATUS_LABEL,
+  EMAIL_SEND_STATUS_TONE,
   INVITATION_STATUS_LABEL,
   INVITATION_STATUS_TONE,
   ORGANIZATION_TYPE_LABEL,
@@ -57,9 +75,31 @@ import {
 } from '../lib/labels';
 
 const CopyIcon = withIconClass(Copy);
+const RotateIcon = withIconClass(RotateCw);
+const DownloadCsvIcon = withIconClass(CloudDownload);
+const DownloadCodebookIcon = withIconClass(FileDown);
+
+function ExportButton({ label, icon: Icon, disabled, describedBy, onClick }: {
+  label: string;
+  icon: typeof DownloadCsvIcon;
+  disabled?: boolean;
+  describedBy?: string;
+  onClick: () => void;
+}) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <UiButton type="button" variant="outline" size="icon" className={`${CREATOR_PRESS} h-auto min-h-11 w-fit max-w-full px-3 py-2 whitespace-normal text-start`} aria-label={label} aria-describedby={describedBy} disabled={disabled} onClick={onClick}>
+          <Icon className="size-4" />
+          {label}
+        </UiButton>
+      </TooltipTrigger>
+      <TooltipContent>{label}</TooltipContent>
+    </Tooltip>
+  );
+}
 const EyeIcon = withIconClass(Eye);
 const XIcon = withIconClass(X);
-const LinkIcon = withIconClass(Link);
 
 const VERSION_STATUS_VARIANT = {
   draft: 'secondary',
@@ -70,51 +110,206 @@ const VERSION_STATUS_VARIANT = {
 
 /* ---------------- Bagikan ---------------- */
 
+/**
+ * Galat konteks ekspor individual per field. Hanya kunci yang bermasalah diisi agar aria-invalid
+ * dan fokus pertama yang kosong mengikuti urutan field di formulir.
+ */
+export function exportContextErrors(recipient: string, purpose: string): { recipient?: string; purpose?: string } {
+  const errors: { recipient?: string; purpose?: string } = {};
+  if (!recipient.trim()) errors.recipient = 'Penerima data wajib diisi.';
+  if (!purpose.trim()) errors.purpose = 'Pemakaian data wajib diisi.';
+  return errors;
+}
+
+/** Tanggal kalender lokal dalam format input date, tanpa pergeseran zona UTC. */
+function localDateInputValue(offsetDays = 0): string {
+  const date = new Date();
+  date.setDate(date.getDate() + offsetDays);
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+export function shouldReplaceStoredPublicLinkToken(storedToken: string | null, bootstrapToken: string | null, bootstrapActive: boolean): boolean {
+  return Boolean(bootstrapActive && bootstrapToken && storedToken !== bootstrapToken);
+}
+
+export function invitationEffectiveStatus(invitation: Pick<Invitation, 'status' | 'expires_at'>, now = Date.now()): Invitation['status'] {
+  if (invitation.status !== 'active') return invitation.status;
+  if (invitation.expires_at === null) return 'active';
+  const at = Date.parse(invitation.expires_at);
+  return Number.isNaN(at) || at < now ? 'expired' : 'active';
+}
+
+export function answerQuestionLabel(questionLabel: string | undefined, code: string): string {
+  return questionLabel ?? code;
+}
+
+export function combinedPresenceLabel(presentIn: number[], latestNumber = Math.max(...presentIn, 0)): string {
+  const present = [...new Set(presentIn)].sort((a, b) => a - b);
+  if (present.length === 0) return 'Tidak ada di versi terbit';
+  const contiguous = present.every((number, index) => index === 0 || number === present[index - 1]! + 1);
+  const first = present[0]!;
+  const last = present[present.length - 1]!;
+  if (contiguous && first > 1 && last >= latestNumber) return `Sejak v${first}`;
+  if (contiguous && first === 1 && last === 1) return 'Ada di v1';
+  if (contiguous && first === 1 && present.length > 1) return `Ada di v1–v${last}`;
+  if (contiguous && first > 1) return `Ada di v${first}${last === first ? '' : `–v${last}`}`;
+  return `Ada di ${present.map((number) => `v${number}`).join(', ')}`;
+}
+
+export function changedVersionsLabel(item: { changed?: boolean; changed_at?: string | null }): string | null {
+  if (!item.changed) return null;
+  return item.changed_at ? `Diubah ${formatWIB(item.changed_at)}` : 'Diubah pada versi terbaru';
+}
+
+export function CombinedSummaryItemCard({ item, index, latestNumber, showPresence }: { item: CombinedSummaryItem; index: number; latestNumber?: number; showPresence: boolean }) {
+  const changedLabel = changedVersionsLabel(item);
+  return (
+    <CreatorCard className="flex flex-col gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          {sectionDisplayName(item.section) && <CreatorLabel>{sectionDisplayName(item.section)}</CreatorLabel>}
+          <p className="mt-1 text-body font-bold text-ink">{index + 1}. {item.label}</p>
+          {(showPresence || changedLabel) && (
+            <div className="mt-2 flex flex-wrap gap-2">
+              {showPresence && <CreatorBadge tone="neutral">{combinedPresenceLabel(item.present_in, latestNumber)}</CreatorBadge>}
+              {changedLabel && <CreatorBadge tone="warning">{changedLabel}</CreatorBadge>}
+            </div>
+          )}
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <CreatorBadge tone="neutral">Terjawab {item.answered}</CreatorBadge>
+          <CreatorBadge tone="neutral">Dilewati {item.skipped}</CreatorBadge>
+          <CreatorBadge tone="info">Total {item.total}</CreatorBadge>
+        </div>
+      </div>
+      <CreatorDivider />
+      {item.type === 'short_text' ? (
+        <p className="text-body-sm text-ink">{item.free_text_count > 0 ? `${item.free_text_count} isian teks dalam dataset gabungan.` : 'Belum ada jawaban'}</p>
+      ) : (
+        <ul className="flex flex-col">
+          {item.options.map((option) => (
+            <li key={option.option_id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-n200 py-2 last:border-0">
+              <Code>{option.value ?? '—'}</Code>
+              <span className="min-w-0 flex-1 text-body-sm text-ink">{option.label}</span>
+              {option.legacy && <CreatorBadge tone="warning">opsi lama</CreatorBadge>}
+              <span className="text-body-sm font-bold text-ink">{option.count}</span>
+              <span className="w-12 text-right text-body-sm text-ink-muted">
+                {item.answered === 0 ? '—' : `${Math.round((option.count / item.answered) * 100)}%`}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </CreatorCard>
+  );
+}
+
+export function historyActionTone(action: 'close' | 'archive' | 'restore' | 'delete' | null): 'danger' | 'primary' {
+  return action === 'restore' ? 'primary' : 'danger';
+}
+
+/** Sel tanggal-waktu bertumpuk dua baris: tanggal di atas, jam di bawah, agar kolom tabel tidak melebar. */
+export function StackedWIB({ iso }: { iso: string }) {
+  return (
+    <div className="flex flex-col">
+      <span>{formatWIBDate(iso)}</span>
+      <span className="text-caption text-muted-foreground">{formatWIBTime(iso)}</span>
+    </div>
+  );
+}
+
+export function ResponsesPaginationControl({ shown, total, busy, onLoadMore }: { shown: number; total: number; busy: boolean; onLoadMore: () => void }) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+      <p className="text-body-sm text-ink-muted" role="status">Menampilkan {shown} dari {total}</p>
+      {shown < total ? <CreatorButton variant="secondary" loading={busy} disabled={busy} onClick={onLoadMore}>Muat lebih banyak</CreatorButton> : null}
+    </div>
+  );
+}
+
 export function SharePage({ id }: { id: string }) {
-  const { state, link } = useScreenState('creator-share');
+  const { state } = useScreenState('creator-share');
   const notify = useToast();
   const { revision, session } = useStore();
   void revision;
   const survey = findSurvey(id);
   const canManage = canManageAs(session, survey);
-  const hasPublishedVersion = Boolean(publishedVersionFor(id));
+  const latestPublishedVersion = publishedVersionFor(id);
+  const hasPublishedVersion = Boolean(latestPublishedVersion);
   const canInvite = hasPublishedVersion && survey?.status !== 'closed' && survey?.status !== 'archived' && state !== 'closed';
   const [label, setLabel] = useState('');
-  const [expiresAt, setExpiresAt] = useState('2026-12-31');
+  const [labelError, setLabelError] = useState<string | null>(null);
+  const labelInputRef = useRef<HTMLInputElement | null>(null);
+  const [expiresAt, setExpiresAt] = useState(() => localDateInputValue(30));
+  const [recipientEmail, setRecipientEmail] = useState('');
   const [busy, setBusy] = useState(false);
   const [shareError, setShareError] = useState<string | null>(null);
   const [newInvite, setNewInvite] = useState<{ code: string; token: string } | null>(null);
+  const newInviteRef = useRef<HTMLDivElement | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<{ id: string; code: string } | null>(null);
+
+  useEffect(() => {
+    if (newInvite) newInviteRef.current?.focus();
+  }, [newInvite]);
 
   const links = allPublicLinks().filter((linkItem) => linkItem.survey_id === id);
   const invites = allInvitations().filter((invite) => invite.survey_id === id);
   const assignments = allAssignments();
   const [copied, setCopied] = useState<string | null>(null);
-  const [printedLink, setPrintedLink] = useState<string | null>(null);
+  const [printedLink, setPrintedLink] = useState<StoredPublicLinkToken | null>(null);
   const [printBusy, setPrintBusy] = useState(false);
   const [tokenConfirm, setTokenConfirm] = useState(false);
 
   const invitationColumns: ColumnDef<(typeof invites)[number]>[] = [
     {
       accessorKey: 'code',
-      header: 'Kode tampilan',
+      header: 'Tautan undangan',
       enableHiding: false,
       cell: ({ row }) => {
         const invite = row.original;
+        const active = invitationEffectiveStatus(invite) === 'active';
+        const url = invite.token ? absoluteRespondentUrl(invite.token) : null;
         return (
-          <div className="flex min-w-36 flex-col gap-1">
-            <Code>{invite.code}</Code>
-            {invite.token && invite.status === 'active' ? (
-              <span className="flex items-center gap-1">
-                <IconActionLink to={ROUTES.respondentIntro(invite.token)} label={`Buka undangan ${invite.code}`} icon={EyeIcon} />
+          <div className="flex min-w-52 flex-col gap-1">
+            {active && url ? (
+              <span className="flex min-w-0 items-center gap-1">
+                <PlainLink to={ROUTES.respondentIntro(invite.token ?? '')} className="min-h-[44px] min-w-0 flex-1 truncate font-mono text-caption" aria-label={`Buka undangan ${invite.code}`}>
+                  {url}
+                </PlainLink>
                 <IconActionButton
                   label={`Salin tautan undangan ${invite.code}`}
                   icon={CopyIcon}
-                  onClick={() => void copyLink(`${window.location.origin}/s/${invite.token}`, invite.token ?? '')}
+                  onClick={() => void copyLink(url, invite.token ?? '')}
                 />
                 {copied === invite.token ? <span className="text-caption text-muted-foreground">Tersalin</span> : null}
               </span>
-            ) : null}
+            ) : active ? (
+              <span className="flex flex-wrap items-center gap-2">
+                <span className="text-caption text-muted-foreground">Tautan tidak tersedia</span>
+                <CreatorButton
+                  type="button"
+                  variant="secondary"
+                  className="min-h-10 px-3 text-caption"
+                  aria-label={`Buat ulang tautan undangan ${invite.code}`}
+                  disabled={busy}
+                  onClick={() => {
+                    setBusy(true);
+                    setShareError(null);
+                    void reissueInvitation(invite.id)
+                      .then((created) => {
+                        setNewInvite(created);
+                        notify(`Tautan undangan ${created.code} dibuat.`);
+                      })
+                      .catch((error: unknown) => setShareError(error instanceof Error ? error.message : 'Tautan undangan gagal dibuat ulang.'))
+                      .finally(() => setBusy(false));
+                  }}
+                >
+                  Buat ulang tautan
+                </CreatorButton>
+              </span>
+            ) : (
+              <span className="text-caption text-muted-foreground">Tautan tidak aktif</span>
+            )}
           </div>
         );
       },
@@ -125,9 +320,22 @@ export function SharePage({ id }: { id: string }) {
       cell: ({ row }) => {
         const assignment = assignments.find((a) => a.id === row.original.assignment_id);
         return (
-          <div className="flex min-w-40 flex-col gap-1">
-            <span>{assignment?.label ?? 'Tanpa label'}</span>
-            <span className="font-mono text-caption text-muted-foreground">{assignment?.participant_ref ?? '—'}</span>
+          <span className="min-w-40">{assignment?.label ?? 'Tanpa label'}</span>
+        );
+      },
+    },
+    {
+      id: 'email',
+      header: 'Email',
+      cell: ({ row }) => {
+        const invite = row.original;
+        if (!invite.recipient_email) return <span className="text-muted-foreground">—</span>;
+        return (
+          <div className="flex min-w-44 flex-col gap-1">
+            <span className="break-all text-body-sm">{invite.recipient_email}</span>
+            {invite.email_status ? (
+              <UiBadge variant={EMAIL_SEND_STATUS_TONE[invite.email_status]}>{EMAIL_SEND_STATUS_LABEL[invite.email_status]}</UiBadge>
+            ) : null}
           </div>
         );
       },
@@ -135,29 +343,37 @@ export function SharePage({ id }: { id: string }) {
     {
       accessorKey: 'status',
       header: 'Status',
-      cell: ({ row }) => <UiBadge variant={INVITATION_STATUS_TONE[row.original.status]}>{INVITATION_STATUS_LABEL[row.original.status]}</UiBadge>,
+      cell: ({ row }) => {
+        const effectiveStatus = invitationEffectiveStatus(row.original);
+        return <UiBadge variant={INVITATION_STATUS_TONE[effectiveStatus]}>{INVITATION_STATUS_LABEL[effectiveStatus]}</UiBadge>;
+      },
     },
     {
       accessorKey: 'expires_at',
       header: 'Berlaku sampai',
-      cell: ({ row }) => (row.original.expires_at ? formatInvitationExpiry(row.original.expires_at) : 'Belum ada'),
+      cell: ({ row }) => {
+        if (!row.original.expires_at) return 'Tanpa batas';
+        return invitationExpiryIsEndOfDay(row.original.expires_at)
+          ? formatInvitationExpiry(row.original.expires_at)
+          : <StackedWIB iso={row.original.expires_at} />;
+      },
     },
     {
       accessorKey: 'used_at',
       header: 'Dipakai',
-      cell: ({ row }) => (row.original.used_at ? formatWIB(row.original.used_at) : 'Belum ada'),
+      cell: ({ row }) => (row.original.used_at ? <StackedWIB iso={row.original.used_at} /> : 'Belum ada'),
     },
     {
       accessorKey: 'revoked_at',
       header: 'Dicabut',
-      cell: ({ row }) => (row.original.revoked_at ? formatWIB(row.original.revoked_at) : 'Belum ada'),
+      cell: ({ row }) => (row.original.revoked_at ? <StackedWIB iso={row.original.revoked_at} /> : 'Belum ada'),
     },
     {
       id: 'actions',
       header: 'Aksi',
       enableSorting: false,
       enableHiding: false,
-      cell: ({ row }) => row.original.status === 'active' ? (
+      cell: ({ row }) => invitationEffectiveStatus(row.original) === 'active' ? (
         <div className="flex justify-end">
           <IconActionButton
             label={`Cabut undangan ${row.original.code}`}
@@ -178,11 +394,12 @@ export function SharePage({ id }: { id: string }) {
     setPrintBusy(true);
     void printPublicLinkToken(id)
       .then((issued) => {
-        setPrintedLink(issued.token);
-        notify('Token tautan umum baru diterbitkan; tautan lama tidak berlaku lagi.');
+        setPrintedLink({ linkId: issued.id, token: issued.token });
+        rememberPublicLinkToken(id, issued.token, issued.id);
+        notify('Tautan umum baru diterbitkan; tautan lama tidak berlaku lagi.');
         return refreshAfterWrite();
       })
-      .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Token gagal diterbitkan.', 'danger'))
+      .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Tautan gagal diganti.', 'danger'))
       .finally(() => setPrintBusy(false));
   }
 
@@ -197,189 +414,196 @@ export function SharePage({ id }: { id: string }) {
     }
   }
 
-  const publicLinkColumns: ColumnDef<(typeof links)[number]>[] = [
-    {
-      id: 'token',
-      header: 'Token',
-      enableHiding: false,
-      cell: ({ row }) => {
-        const linkItem = row.original;
-        return (
-          <div className="flex min-w-56 flex-col gap-1">
-            {printedLink && linkItem.status === 'active' ? (
-              <span className="break-all font-mono text-body-sm font-bold tracking-mono text-foreground">/s/{printedLink}</span>
-            ) : (
-              <span className="text-body-sm text-muted-foreground">Token tidak ditampilkan lagi setelah dibuat.</span>
-            )}
-            <span className="text-caption text-muted-foreground">{linkItem.label}</span>
-          </div>
-        );
-      },
-    },
-    {
-      accessorKey: 'status',
-      header: 'Status',
-      cell: ({ row }) => <UiBadge variant={row.original.status === 'active' ? 'success' : 'warning'}>{row.original.status === 'active' ? 'Aktif' : 'Tidak aktif'}</UiBadge>,
-    },
-    {
-      id: 'actions',
-      header: 'Aksi',
-      enableSorting: false,
-      enableHiding: false,
-      cell: ({ row }) => {
-        const linkItem = row.original;
-        const inactive = linkItem.status !== 'active';
-        return (
-          <div className="flex items-center justify-end gap-1">
-            <IconActionButton
-              label={printedLink ? 'Terbitkan ulang token' : 'Tampilkan token'}
-              icon={LinkIcon}
-              loading={printBusy}
-              disabled={state === 'loading' || state === 'closed' || inactive}
-              onClick={() => {
-                setShareError(null);
-                setTokenConfirm(true);
-              }}
-            />
-            <IconActionButton
-              label="Salin tautan umum"
-              icon={CopyIcon}
-              disabled={!printedLink || inactive}
-              onClick={() => void copyLink(`${window.location.origin}/s/${printedLink}`, printedLink ?? '')}
-            />
-            <IconActionLink
-              to={ROUTES.respondentIntro(printedLink ?? '')}
-              label="Buka sebagai responden"
-              icon={EyeIcon}
-              disabled={!printedLink || inactive}
-              disabledReason="Tampilkan token lebih dulu"
-            />
-            {printedLink && copied === printedLink ? <span className="text-caption text-muted-foreground">Tersalin</span> : null}
-            {inactive ? <span className="text-caption text-muted-foreground">Tautan nonaktif tidak menerima jawaban.</span> : null}
-          </div>
-        );
-      },
-    },
-  ];
+  const linkStateFor = (linkItem: (typeof links)[number]) => publicLinkEffectiveState({
+    link: linkItem,
+    version: versionsFor(id).find((version) => version.id === linkItem.version_id),
+    survey,
+    latestPublishedVersion,
+  });
+
+  const bootstrapActiveLink = links.find((linkItem) => Boolean(linkItem.token) && linkStateFor(linkItem).active) ?? null;
+  const bootstrapActiveLinkId = bootstrapActiveLink?.id ?? null;
+  const bootstrapActiveToken = bootstrapActiveLink?.token ?? null;
+  useEffect(() => {
+    const stored = readPublicLinkToken(id);
+    if (bootstrapActiveLinkId && bootstrapActiveToken && shouldReplaceStoredPublicLinkToken(stored?.token ?? null, bootstrapActiveToken, true)) {
+      rememberPublicLinkToken(id, bootstrapActiveToken, bootstrapActiveLinkId);
+      setPrintedLink({ linkId: bootstrapActiveLinkId, token: bootstrapActiveToken });
+      return;
+    }
+    setPrintedLink(stored);
+  }, [id, bootstrapActiveLinkId, bootstrapActiveToken]);
+
+  // Token hanya milik satu baris: baris dengan id yang tersimpan, atau baris versi terbit
+  // terbaru untuk token tanpa id (publish / nilai sessionStorage lawas).
+  const printedLinkRowId = resolvePublicLinkTokenLinkId(printedLink, links, latestPublishedVersion?.id);
+  const printedTokenFor = (linkItem: (typeof links)[number]) => {
+    const bootstrapToken = linkStateFor(linkItem).active ? linkItem.token || null : null;
+    return bootstrapToken ?? (printedLink && printedLinkRowId === linkItem.id ? printedLink.token : null);
+  };
+  const canonicalLink = links.find((linkItem) => linkItem.version_id === latestPublishedVersion?.id && linkStateFor(linkItem).active)
+    ?? links.find((linkItem) => linkStateFor(linkItem).active)
+    ?? null;
+  const canonicalLinkState = canonicalLink ? linkStateFor(canonicalLink) : null;
+  const canonicalToken = canonicalLink ? printedTokenFor(canonicalLink) : null;
+  const canonicalUrl = canonicalToken ? absoluteRespondentUrl(canonicalToken) : null;
+  const canRotateLink = Boolean(canonicalLinkState?.active) && state !== 'loading' && state !== 'closed';
 
   if (!survey || !canManage) {
     return (
-      <Shell kind="creator" title="Bagikan survei" subtitle="Survei tidak ditemukan.">
+      <Shell kind="creator" title="Bagikan survei" subtitle={inaccessibleSurveySubtitle(survey)}>
         <MissingSurvey />
       </Shell>
     );
   }
 
   const shareBody = (
-    <Shell kind="creator" title="Bagikan survei" subtitle="Bagikan tautan umum atau kirim undangan individual kepada peserta.">
+    <Shell kind="creator" title="Ruang kerja survei">
+      <SurveyWorkspaceChrome id={id} activeTab="share" />
       <StateView
         routeId="creator-share"
         state={state}
         emptyTitle="Belum ada tautan atau undangan"
-        emptyDetail="Buat tautan umum atau undangan individual untuk mulai menerima jawaban."
+        emptyDetail="Buat tautan umum atau undangan khusus untuk mulai menerima jawaban."
         permissionDetail="Hanya pemilik atau admin organisasi survei yang dapat membuat dan mencabut undangan."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
           {state === 'success' && <SuccessBanner title="Tautan siap dibagikan">Salin tautan atau kirim kode undangan kepada peserta.</SuccessBanner>}
           {state === 'validation' && <ValidationSummary items={['Masa berlaku undangan harus diisi.', 'Kode undangan tidak boleh sama dengan kode yang sudah ada.']} />}
           {state === 'expired' && <CreatorBanner tone="warning" title="Tautan kedaluwarsa">Tautan yang kedaluwarsa tidak menerima kiriman baru.</CreatorBanner>}
           {state === 'revoked' && <CreatorBanner tone="danger" title="Undangan dicabut">Kode yang dicabut tidak dapat dipakai lagi.</CreatorBanner>}
           {shareError && <CreatorBanner tone="danger" title="Tindakan gagal">{shareError}</CreatorBanner>}
-          {newInvite && (
-            <CreatorBanner tone="success" title={`Undangan ${newInvite.code} dibuat`}>
-              <div className="flex flex-wrap items-center gap-3">
-                <PlainLink to={ROUTES.respondentIntro(newInvite.token)} className="min-h-[44px] break-all">/s/{newInvite.token}</PlainLink>
-                <CreatorButton
-                  type="button"
-                  variant="ghost"
-                  onClick={() => void copyLink(`${window.location.origin}/s/${newInvite.token}`, newInvite.token)}
-                  className="px-2 text-caption font-bold text-action underline decoration-1 underline-offset-4 hover:text-action-hover"
-                >
-                  {copied === newInvite.token ? 'Tersalin' : 'Salin tautan'}
-                </CreatorButton>
-              </div>
-            </CreatorBanner>
-          )}
 
-          <CreatorCard className="flex flex-col gap-3">
-            <CreatorSectionTitle>Tautan umum</CreatorSectionTitle>
-            <CreatorBanner tone="info" title="Tautan umum tidak menjamin satu respons per orang">
-              Kiriman ganda dari orang yang sama dicegah, tetapi tautan umum tidak memastikan satu orang hanya mengisi sekali.
-            </CreatorBanner>
-            <TooltipProvider>
-              <DataTable
-                columns={publicLinkColumns}
-                data={links}
-                caption="Daftar tautan umum survei"
-                emptyMessage="Belum ada tautan umum untuk survei ini. Terbitkan versi untuk membuatnya."
-                compact
-              />
-            </TooltipProvider>
-            <p className="text-caption text-ink-muted">
-              Token hanya disimpan sebagai hash. Simpan tautan yang dibagikan; menampilkan token menerbitkan token baru dan mematikan tautan sebelumnya.
+          <CreatorCard className="flex flex-col gap-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <CreatorSectionTitle>Tautan umum</CreatorSectionTitle>
+              <UiBadge variant={canonicalLinkState?.active ? 'success' : 'warning'}>{canonicalLinkState?.active ? 'Aktif' : 'Tidak aktif'}</UiBadge>
+            </div>
+            <p className="max-w-[70ch] text-body-sm text-ink-muted">
+              Pakai tautan ini bila siapa saja boleh mengisi survei. Tautan tetap sama saat Anda menerbitkan perubahan dan selalu membuka versi terbaru.
             </p>
+            <div className="relative rounded-lg border border-border bg-n50 p-4 pr-28">
+              {canonicalUrl && canonicalLinkState?.active ? (
+                <p className="break-all font-mono text-body-sm font-bold tracking-mono text-foreground">{canonicalUrl}</p>
+              ) : (
+                <p className="text-body-sm text-ink-muted">
+                  {canonicalLink ? 'Token tidak ditampilkan lagi setelah dibuat. Salin tautan segera setelah menggantinya.' : 'Belum ada tautan umum aktif. Terbitkan survei untuk membuatnya.'}
+                </p>
+              )}
+              {canonicalLinkState?.detail && <p className="mt-2 text-caption text-ink-muted">{canonicalLinkState.detail}</p>}
+              <div className="absolute right-2 top-2 flex gap-1">
+                <IconActionButton label={canonicalToken && copied === canonicalToken ? 'Tersalin' : 'Salin tautan'} icon={CopyIcon} disabled={!canonicalUrl || !canonicalLinkState?.active} onClick={() => canonicalUrl && void copyLink(canonicalUrl, canonicalToken ?? '')} />
+                <IconActionButton label="Ganti tautan" icon={RotateIcon} disabled={!canRotateLink || printBusy} onClick={() => {
+                  setShareError(null);
+                  setTokenConfirm(true);
+                }} />
+              </div>
+            </div>
           </CreatorCard>
 
-          <CreatorCard className="flex flex-col gap-3">
+          <CreatorCard className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <CreatorSectionTitle>Undangan individual</CreatorSectionTitle>
+              <CreatorSectionTitle>Undangan khusus</CreatorSectionTitle>
               <CreatorBadge tone="neutral">{invites.length} kode</CreatorBadge>
             </div>
-            <CreatorDivider />
-            <TooltipProvider>
-              <DataTable
-                columns={invitationColumns}
-                data={invites}
-                caption="Daftar undangan individual survei"
-                emptyMessage="Belum ada undangan individual."
-                compact
-                filterPlaceholder="Cari undangan…"
-                filterText={(invite) => {
-                  const assignment = assignments.find((a) => a.id === invite.assignment_id);
-                  return `${invite.code} ${assignment?.label ?? ''} ${assignment?.participant_ref ?? ''}`;
-                }}
-              />
-            </TooltipProvider>
-            <p className="text-caption text-ink-muted">
-              Kode yang dipakai untuk mengisi berbeda dari ID pseudonim yang diekspor. Hash token tidak ditampilkan.
+            <p className="max-w-[70ch] text-body-sm text-ink-muted">
+              Pakai undangan khusus bila setiap peserta hanya boleh mengisi sekali. Tiap orang mendapat kode dan tautan berbeda.
             </p>
-          </CreatorCard>
-
-          <CreatorCard className="flex flex-col gap-3">
-            <CreatorSectionTitle>Buat undangan baru</CreatorSectionTitle>
             {!hasPublishedVersion && (
               <p className="text-caption text-ink-muted">Terbitkan satu versi terlebih dahulu; undangan hanya dapat dibuat untuk versi terbit.</p>
             )}
             {hasPublishedVersion && !canInvite && (
               <p className="text-caption text-ink-muted">Survei sudah ditutup atau diarsipkan, sehingga undangan baru tidak dapat dibuat.</p>
             )}
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Field id="penugasan-baru" label="Label penugasan">
-                {(aria) => <UiInput {...aria} value={label} onChange={(e) => setLabel(e.target.value)} placeholder="Nama kelas atau kelompok" />}
+            <div className="grid gap-3 @2xl/main:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(10rem,14rem)_auto]">
+              <Field id="penugasan-baru" label="Label penugasan" error={labelError ?? undefined}>
+                {(aria) => (
+                  <UiInput
+                    ref={labelInputRef}
+                    {...aria}
+                    value={label}
+                    onChange={(e) => {
+                      setLabel(e.target.value);
+                      if (labelError) setLabelError(null);
+                    }}
+                    placeholder="Nama kelas atau kelompok"
+                  />
+                )}
+              </Field>
+              <Field id="email-penerima-baru" label="Email penerima" hint="Opsional. Bila diisi, undangan dikirim ke alamat ini.">
+                {(aria) => (
+                  <UiInput
+                    {...aria}
+                    type="email"
+                    value={recipientEmail}
+                    onChange={(e) => setRecipientEmail(e.target.value)}
+                    placeholder="nama@contoh.org"
+                    autoComplete="off"
+                  />
+                )}
               </Field>
               <Field id="kedaluwarsa-baru" label="Berlaku sampai" hint="Kode tidak berlaku setelah tanggal ini.">
-                {(aria) => <UiInput {...aria} type="date" value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />}
+                {(aria) => <UiInput {...aria} type="date" min={localDateInputValue()} value={expiresAt} onChange={(e) => setExpiresAt(e.target.value)} />}
               </Field>
+              <div className="@2xl/main:pt-7">
+                <CreatorButton className="w-full @2xl/main:w-auto" disabled={state === 'loading' || !canInvite || busy} loading={busy} onClick={() => {
+                  if (!label.trim()) {
+                    setLabelError('Isi label penugasan terlebih dahulu.');
+                    labelInputRef.current?.focus();
+                    return;
+                  }
+                  setLabelError(null);
+                  setBusy(true);
+                  setShareError(null);
+                  setNewInvite(null);
+                  void createInvitation(id, label.trim(), expiresAt, recipientEmail.trim() || undefined)
+                    .then((created) => {
+                      setLabel('');
+                      setRecipientEmail('');
+                      setNewInvite(created);
+                      notify(`Undangan ${created.code} dibuat.`);
+                    })
+                    .catch((error: unknown) => setShareError(error instanceof Error ? error.message : 'Undangan gagal dibuat.'))
+                    .finally(() => setBusy(false));
+                }}>Buat kode undangan</CreatorButton>
+              </div>
             </div>
-            <div className="flex flex-wrap gap-3">
-              <CreatorButton disabled={state === 'loading' || !canInvite || busy} loading={busy} onClick={() => {
-                if (!label.trim()) { notify('Isi label penugasan terlebih dahulu.', 'danger'); return; }
-                setBusy(true);
-                setShareError(null);
-                setNewInvite(null);
-                void createInvitation(id, label.trim(), expiresAt)
-                  .then((created) => {
-                    setLabel('');
-                    setNewInvite(created);
-                    notify(`Undangan ${created.code} dibuat.`);
-                  })
-                  .catch((error: unknown) => setShareError(error instanceof Error ? error.message : 'Undangan gagal dibuat.'))
-                  .finally(() => setBusy(false));
-              }}>Buat kode undangan</CreatorButton>
-              <CreatorActionLink to={link(ROUTES.creatorHistory(id))} variant="secondary">Lihat riwayat versi</CreatorActionLink>
-            </div>
+            {newInvite && (
+              <div ref={newInviteRef} tabIndex={-1} className="scroll-mt-24">
+                <CreatorBanner tone="success" title={`Undangan ${newInvite.code} dibuat`}>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <PlainLink to={ROUTES.respondentIntro(newInvite.token)} className="min-h-[44px] break-all">{absoluteRespondentUrl(newInvite.token)}</PlainLink>
+                    <CreatorButton
+                      type="button"
+                      variant="secondary"
+                      onClick={() => void copyLink(absoluteRespondentUrl(newInvite.token), newInvite.token)}
+                    >
+                      {copied === newInvite.token ? 'Tersalin' : 'Salin tautan'}
+                    </CreatorButton>
+                  </div>
+                </CreatorBanner>
+              </div>
+            )}
+            {invites.length > 0 ? (
+              <div className="flex flex-col gap-3 pt-2">
+                <TooltipProvider>
+                  <DataTable
+                    columns={invitationColumns}
+                    data={invites}
+                    caption="Daftar undangan khusus survei"
+                    emptyMessage="Belum ada undangan khusus."
+                    compact
+                    filterPlaceholder="Cari undangan…"
+                    filterText={(invite) => {
+                      const assignment = assignments.find((a) => a.id === invite.assignment_id);
+                      return `${invite.code} ${assignment?.label ?? ''} ${assignment?.participant_ref ?? ''} ${invite.recipient_email ?? ''}`;
+                    }}
+                  />
+                </TooltipProvider>
+              </div>
+            ) : (
+              <p className="pt-2 text-body-sm text-ink-muted">Belum ada undangan khusus.</p>
+            )}
           </CreatorCard>
         </div>
       </StateView>
@@ -392,9 +616,9 @@ export function SharePage({ id }: { id: string }) {
       {shareBody}
       <CreatorConfirmDialog
         open={tokenConfirm}
-        title="Terbitkan token tautan umum baru?"
-        detail="Tautan umum yang lama langsung berhenti berlaku dan tidak bisa dipulihkan. Salin dan simpan tautan baru setelah token ditampilkan."
-        confirmLabel="Tampilkan token"
+        title="Ganti tautan umum?"
+        detail="Tautan umum yang lama langsung berhenti berlaku dan tidak bisa dipulihkan. Responden harus memakai tautan baru."
+        confirmLabel="Ganti tautan"
         tone="primary"
         onClose={() => setTokenConfirm(false)}
         onConfirm={() => {
@@ -425,6 +649,11 @@ export function SharePage({ id }: { id: string }) {
 
 /* ---------------- Hasil ---------------- */
 
+const EXCEL_FORMAT_NAMES = {
+  xlsx_general: 'Excel',
+  xlsx: 'Excel Technostress',
+} satisfies Record<ExcelExportFormat, string>;
+
 export function ResultsPage({ id }: { id: string }) {
   const notify = useToast();
   const { revision, session, grants, settings, admin } = useStore();
@@ -434,37 +663,69 @@ export function ResultsPage({ id }: { id: string }) {
   const survey = admin?.surveys.find((entry) => entry.id === id);
   const versionList = versionsFor(id);
   const selectableVersions = versionList.filter((version) => version.status !== 'draft');
-  const fallbackVersion = publishedVersionFor(id)?.id ?? selectableVersions[0]?.id ?? '';
-  const [versionId, setVersionId] = useState(fallbackVersion);
-  useEffect(() => {
-    if (versionId && versionList.some((version) => version.id === versionId)) return;
-    if (fallbackVersion) setVersionId(fallbackVersion);
-  }, [versionId, fallbackVersion, versionList]);
-  const [summary, setSummary] = useState<VersionSummary | null>(null);
+  const [summary, setSummary] = useState<SummaryResult | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState(false);
   const [loadError, setLoadError] = useState<Error | null>(null);
   const [exportRequested, setExportRequested] = useState(false);
-  // BF-07: ekspor CSV per-responden wajib menyebut penerima dan tujuan.
+  const [excelVersion, setExcelVersion] = useState('all');
+  const [excelError, setExcelError] = useState<{ format: ExcelExportFormat; message: string } | null>(null);
+  const [excelBusy, setExcelBusy] = useState<ExcelExportFormat | null>(null);
+  // BF-07: ekspor per responden wajib menyebut penerima dan tujuan.
   const [exportRecipient, setExportRecipient] = useState('');
   const [exportPurpose, setExportPurpose] = useState('');
-  const exportContextReady = exportRecipient.trim().length > 0 && exportPurpose.trim().length > 0;
-  useEffect(() => { setExportRequested(false); }, [versionId]);
+  const [exportErrors, setExportErrors] = useState<{ recipient?: string; purpose?: string }>({});
   const [responses, setResponses] = useState<IndividualResponse[] | null>(null);
+  const [responsesTotal, setResponsesTotal] = useState<number | null>(null);
   const [responsesError, setResponsesError] = useState<Error | null>(null);
   const [responsesBusy, setResponsesBusy] = useState(false);
   const [selectedResponse, setSelectedResponse] = useState<IndividualResponse | null>(null);
+  const resultVersions = selectableVersions.filter((version) => version.published_at !== null);
+  const fieldsForResponse = (response: IndividualResponse) => {
+    const version = resultVersions.find((item) => item.id === response.version_id);
+    const fields = visibleIdentityFields(version).map(({ key, label }) => ({ key, label }));
+    if (!version?.identity_schema) {
+      for (const key of ['gender', 'age'] as const) {
+        if (identityDisplayValue(response, key) != null && !fields.some((field) => field.key === key)) {
+          fields.push({ key, label: IDENTITY_LABELS[key] });
+        }
+      }
+    }
+    return fields;
+  };
+  const responseIdentityColumns = new Map<IdentityKey, string>();
+  for (const version of [...resultVersions].reverse()) {
+    for (const { key, label } of visibleIdentityFields(version)) {
+      if (!responseIdentityColumns.has(key)) responseIdentityColumns.set(key, label);
+    }
+  }
+  for (const response of responses ?? []) {
+    for (const { key, label } of fieldsForResponse(response)) {
+      if (!responseIdentityColumns.has(key)) responseIdentityColumns.set(key, label);
+    }
+  }
   const responseColumns: ColumnDef<IndividualResponse>[] = [
+    ...[...responseIdentityColumns].map(([key, label]): ColumnDef<IndividualResponse> => ({
+      id: `respondent_${key}`,
+      header: identityFieldLabel(key, label),
+      accessorFn: (response) => key === 'age' ? response.respondent_age : identityDisplayValue(response, key),
+      cell: ({ row }) => (
+        <span className="wrap-anywhere text-body-sm">
+          {fieldsForResponse(row.original).some((field) => field.key === key)
+            ? identityDisplayValue(row.original, key) ?? 'Tidak tercatat'
+            : 'Tidak diminta'}
+        </span>
+      ),
+    })),
     {
-      accessorKey: 'id',
-      header: 'Respons',
-      enableHiding: false,
-      cell: ({ row }) => <span className="font-mono text-caption text-foreground">{row.original.id}</span>,
+      accessorKey: 'version_number',
+      header: 'Versi',
+      cell: ({ row }) => `v${row.original.version_number ?? '?'}`,
     },
     {
       accessorKey: 'submitted_at',
       header: 'Dikirim',
-      cell: ({ row }) => formatWIB(row.original.submitted_at),
+      cell: ({ row }) => <StackedWIB iso={row.original.submitted_at} />,
     },
     {
       accessorKey: 'collection_mode',
@@ -494,11 +755,10 @@ export function ResultsPage({ id }: { id: string }) {
   ];
 
   useEffect(() => {
-    if (!versionId) return;
     let cancelled = false;
     setLoading(true);
     setLoadError(null);
-    void getSummary(id, versionId)
+    void getSummary(id)
       .then((data) => {
         if (!cancelled) setSummary(data);
       })
@@ -514,41 +774,109 @@ export function ResultsPage({ id }: { id: string }) {
     return () => {
       cancelled = true;
     };
-  }, [id, versionId]);
+  }, [id]);
 
   const denied = loadError instanceof ApiError && loadError.status === 403;
   const responsesDenied = responsesError instanceof ApiError && responsesError.status === 403;
   // Grant dibaca dari bootstrap server lewat store, bukan fixture (NEW-UX-A), tetapi tetap per akun+survei.
   const myGrants = localGrantsFor(session?.id ?? '').filter((grant) => grant.survey_id === id);
   const canManage = canManageAs(session, survey);
+  const expiredGrants = expiredGrantsFor(session?.id ?? '').filter((grant) => grant.survey_id === id);
+  const accessExpired = !canManage && myGrants.length === 0 && expiredGrants.length > 0;
   // Server: canExport/canReadIndividual/canExportIndividual mengembalikan true untuk pengelola (pemilik atau org_admin lingkup).
   const exportAllowed = canManage || myGrants.some((grant) => grants[grant.id]?.export);
   const individualAllowed = canManage || (myGrants.some((grant) => grants[grant.id]?.read) && Boolean(settings[id]?.allowIndividual));
   // Cermin server canReadFreeText: pengelola selalu boleh; pemegang grant butuh can_read_free_text.
-  const freeTextAllowed = canManage || myGrants.some((grant) => grants[grant.id]?.text);
   // CSV memuat baris per responden: server mensyaratkan izin ekspor dan izin baca individual (canExportIndividual).
   const csvAllowed = exportAllowed && individualAllowed;
-  const csvBlockedReason = !exportAllowed || csvAllowed
+  const individualExportBlockedReason = !exportAllowed || csvAllowed
     ? null
     : myGrants.some((grant) => grants[grant.id]?.read)
-      ? 'Pengaturan survei belum mengizinkan petugas berizin membaca jawaban individual, jadi CSV per responden tidak dapat diunduh. Kodebook tetap dapat diunduh.'
-      : 'CSV memuat jawaban per responden dan memerlukan izin membaca jawaban individual. Administrator dapat memberikan izin itu; kodebook tetap dapat diunduh.';
+      ? 'Pengaturan survei belum mengizinkan petugas membaca jawaban individual, jadi CSV dan Excel tidak dapat diunduh. Kodebook tetap dapat diunduh.'
+      : 'CSV dan Excel memuat jawaban per responden dan memerlukan izin membaca jawaban individual. Administrator dapat memberikan izin itu; kodebook tetap dapat diunduh.';
+  const blockedExportDescription = !denied && individualExportBlockedReason ? 'alasan-ekspor-individual' : undefined;
+  const excelVersions = resultVersions;
+  const excelUnavailable = !csvAllowed || denied || !summary?.total || loading || busy || excelVersions.length === 0;
+
+  const downloadIndividualExport = (format: 'csv' | ExcelExportFormat) => {
+    const missing = exportContextErrors(exportRecipient, exportPurpose);
+    if (missing.recipient || missing.purpose) {
+      setExportErrors(missing);
+      document.getElementById(missing.recipient ? 'ekspor-penerima' : 'ekspor-tujuan')?.focus();
+      return;
+    }
+    setExportErrors({});
+    setBusy(true);
+    if (format !== 'csv') {
+      setExcelError(null);
+      setExcelBusy(format);
+    }
+    const context = { recipient: exportRecipient.trim(), purpose: exportPurpose.trim() };
+    const download = format === 'csv'
+      ? downloadExport(id, 'csv', context)
+      : downloadExport(id, format, context, excelVersion === 'all' ? undefined : excelVersion);
+    void download
+      .then(({ blob, filename }) => {
+        const url = URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = filename;
+        anchor.click();
+        URL.revokeObjectURL(url);
+        if (format === 'csv') setExportRequested(true);
+        notify(format === 'csv' ? 'CSV diunduh.' : `${EXCEL_FORMAT_NAMES[format]} diunduh.`);
+      })
+      .catch((error: unknown) => {
+        if (format !== 'csv') {
+          const message = error instanceof ApiError && error.status !== 0
+            ? error.message
+            : 'Periksa koneksi, lalu coba unduh kembali.';
+          setExcelError({ format, message });
+        } else {
+          notify(error instanceof Error ? error.message : 'Ekspor gagal.', 'danger');
+        }
+      })
+      .finally(() => {
+        setBusy(false);
+        if (format !== 'csv') setExcelBusy(null);
+      });
+  };
 
   const loadResponses = () => {
     setResponsesBusy(true);
     setResponsesError(null);
-    void getResponses(id, versionId)
-      .then((data) => setResponses(data))
+    void getResponses(id, { limit: 100, offset: 0 })
+      .then((page) => {
+        setResponses(page.data);
+        setResponsesTotal(page.pagination.total);
+      })
       .catch((error: unknown) => {
         setResponses(null);
+        setResponsesTotal(null);
         setResponsesError(error instanceof Error ? error : new Error('Jawaban individual gagal dimuat.'));
       })
       .finally(() => setResponsesBusy(false));
   };
 
+  const loadMoreResponses = () => {
+    if (!responses) {
+      loadResponses();
+      return;
+    }
+    setResponsesBusy(true);
+    setResponsesError(null);
+    void getResponses(id, { limit: 100, offset: responses.length })
+      .then((page) => {
+        setResponses([...responses, ...page.data]);
+        setResponsesTotal(page.pagination.total);
+      })
+      .catch((error: unknown) => setResponsesError(error instanceof Error ? error : new Error('Jawaban individual gagal dimuat.')))
+      .finally(() => setResponsesBusy(false));
+  };
+
   if (!survey) {
     return (
-      <Shell kind="creator" title="Hasil per versi" subtitle="Survei tidak ditemukan.">
+      <Shell kind="creator" title="Hasil survei" subtitle={inaccessibleSurveySubtitle(survey)}>
         <MissingSurvey />
       </Shell>
     );
@@ -557,7 +885,8 @@ export function ResultsPage({ id }: { id: string }) {
   // Draf tidak menerima kiriman; tanpa versi terbit tidak ada selector, ringkasan, atau ekspor yang bisa dipakai.
   if (selectableVersions.length === 0) {
     return (
-      <Shell kind="creator" title="Hasil per versi" subtitle="Distribusi jawaban per versi. Opsi tanpa pemilih tetap ditampilkan sebagai nol.">
+      <Shell kind="creator" title="Ruang kerja survei">
+        <SurveyWorkspaceChrome id={id} activeTab="results" />
         <StateView
           routeId="creator-results"
           state={state}
@@ -565,14 +894,14 @@ export function ResultsPage({ id }: { id: string }) {
           emptyDetail="Hasil hanya tersedia setelah versi diterbitkan."
           permissionDetail="Unduhan jawaban individual memerlukan izin ekspor terpisah."
         >
-          <div className="flex flex-col gap-5">
-            <SurveyNav id={id} />
+          <div className="mt-5 flex flex-col gap-5">
+            <p className="max-w-[70ch] text-body text-ink-muted">Semua jawaban dari versi yang pernah terbit digabung menurut kode pertanyaan. Opsi tanpa pemilih tetap ditampilkan sebagai nol.</p>
             <EmptyState
               title="Belum ada versi diterbitkan"
-              action={canManage ? <CreatorActionLink to={ROUTES.creatorPublish(id)}>Lanjut ke publikasi</CreatorActionLink> : undefined}
+              action={canManage ? <CreatorActionLink to={ROUTES.creatorSusun(id)}>Lanjut ke Susun</CreatorActionLink> : undefined}
             >
               {canManage
-                ? 'Hasil dan ekspor tersedia setelah versi diterbitkan. Terbitkan draf dari halaman publikasi untuk mulai menerima jawaban.'
+                ? 'Hasil dan ekspor tersedia setelah versi diterbitkan. Terbitkan draf dari halaman Susun untuk mulai menerima jawaban.'
                 : 'Hasil dan ekspor tersedia setelah pemilik atau admin organisasi menerbitkan versi.'}
             </EmptyState>
           </div>
@@ -582,7 +911,8 @@ export function ResultsPage({ id }: { id: string }) {
   }
 
   return (
-    <Shell kind="creator" title="Hasil per versi" subtitle="Distribusi jawaban per versi. Opsi tanpa pemilih tetap ditampilkan sebagai nol.">
+    <Shell kind="creator" title="Ruang kerja survei">
+      <SurveyWorkspaceChrome id={id} activeTab="results" />
       <StateView
         routeId="creator-results"
         state={state}
@@ -590,41 +920,23 @@ export function ResultsPage({ id }: { id: string }) {
         emptyDetail="Hasil hanya tersedia setelah versi diterbitkan."
         permissionDetail="Unduhan jawaban individual memerlukan izin ekspor terpisah."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
+          <p className="max-w-[70ch] text-body text-ink-muted">Semua jawaban dari versi yang pernah terbit digabung menurut kode pertanyaan. Opsi tanpa pemilih tetap ditampilkan sebagai nol.</p>
 
           {state === 'success' && <SuccessBanner title="Ringkasan diperbarui">Data dibaca dari respons final yang tersimpan.</SuccessBanner>}
           {state === 'closed' && <CreatorBanner tone="warning" title="Versi ditutup">Hasil versi yang ditutup tetap dapat dibaca sesuai retensi.</CreatorBanner>}
+          {accessExpired && (
+            <CreatorBanner tone="warning" title="Akses kamu sudah berakhir">
+              Izin khusus untuk survei ini sudah melewati masa berlaku, jadi hasil dan jawaban individual tidak lagi dibuka untuk akun ini. Minta administrator memperbarui izin bila masih diperlukan.
+            </CreatorBanner>
+          )}
 
           <CreatorCard className="flex flex-col gap-4">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div>
-                <CreatorLabel htmlFor="pilih-versi">Versi</CreatorLabel>
-                <Select
-                  value={versionId}
-                  onValueChange={(value) => {
-                    setVersionId(value);
-                    setResponses(null);
-                    setResponsesError(null);
-                  }}
-                >
-                  <SelectTrigger id="pilih-versi" className="mt-1 w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {selectableVersions.map((v) => (
-                      <SelectItem key={v.id} value={v.id}>Versi {v.number} · {STATUS_LABEL[v.status]}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="flex flex-col justify-end gap-2">
-                <CreatorLabel>Total kiriman final</CreatorLabel>
-                <p className="text-h2 font-bold text-ink">
-                  {loading ? '…' : summary?.total ?? (summary?.fewer_than != null ? `< ${summary.fewer_than}` : 0)}
-                </p>
-              </div>
+            <div className="flex flex-col gap-2">
+              <CreatorLabel>Total kiriman final</CreatorLabel>
+              <p className="text-h2 font-bold text-ink">
+                {loading ? '…' : summary?.total ?? 0}
+              </p>
             </div>
             <p className="text-caption text-ink-muted">
               Jawaban opsional yang kosong tidak dihitung sebagai nilai nol.
@@ -635,19 +947,17 @@ export function ResultsPage({ id }: { id: string }) {
                 Akun ini tidak memiliki izin membaca hasil pada survei ini.
               </CreatorBanner>
             )}
-            {!loading && summary?.fewer_than != null && (
-              <CreatorBanner tone="info" title="Hasil kelompok kecil ditahan">
-                {`Ringkasan baru ditampilkan setelah versi ini menerima sedikitnya ${summary.fewer_than} respons, agar jawaban tidak dapat menunjuk satu orang.`}
-              </CreatorBanner>
-            )}
           </CreatorCard>
 
-          {summary?.items.map((item) => (
+          {isAllVersionsSummary(summary) && summary.items.map((item, itemIndex) => (
+            <CombinedSummaryItemCard key={`${item.question_id}-${item.present_in.join('-')}`} item={item} index={itemIndex} latestNumber={summary.versions.at(-1)?.number} showPresence={summary.versions.length > 1} />
+          ))}
+          {summary && !isAllVersionsSummary(summary) && summary.items.map((item, itemIndex) => (
             <CreatorCard key={item.question_id} className="flex flex-col gap-3">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
-                  <CreatorLabel><Code>{item.code}</Code> · {item.section}</CreatorLabel>
-                  <p className="mt-1 text-body font-bold text-ink">{item.label}</p>
+                  {sectionDisplayName(item.section) && <CreatorLabel>{sectionDisplayName(item.section)}</CreatorLabel>}
+                  <p className="mt-1 text-body font-bold text-ink">{itemIndex + 1}. {item.label}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <CreatorBadge tone="neutral">Terjawab {item.answered}</CreatorBadge>
@@ -689,24 +999,21 @@ export function ResultsPage({ id }: { id: string }) {
                 </ul>
               )}
               {item.answered === 0 && item.type !== 'short_text' && (
-                <CreatorBanner tone="neutral" title="Belum ada jawaban">Penyebut nol tidak dibagi; opsi tetap ditampilkan sebagai nol.</CreatorBanner>
+                <CreatorBanner tone="neutral" title="Belum ada jawaban">Belum ada jawaban untuk pertanyaan ini. Semua pilihan tetap ditampilkan dengan jumlah nol.</CreatorBanner>
               )}
             </CreatorCard>
           ))}
           {!loading && summary && summary.total === 0 && (
-            <CreatorBanner tone="neutral" title="Belum ada respons">Versi ini belum menerima kiriman final.</CreatorBanner>
+            <CreatorBanner tone="neutral" title="Belum ada respons">Survei ini belum menerima kiriman final.</CreatorBanner>
           )}
 
           <CreatorCard className="flex flex-col gap-3">
             <CreatorSectionTitle>Jawaban individual</CreatorSectionTitle>
             <p className="text-body-sm text-ink-muted">
-              Akses ini memerlukan izin membaca jawaban individual dan setiap pembacaan tercatat pada log audit.{' '}
-              {freeTextAllowed
-                ? 'Isian teks bebas hanya untuk penerima berizin; akun ini sudah memegang izin itu.'
-                : 'Teks bebas hanya tampil dengan izin terpisah.'}
+              Muat jawaban untuk melihat isian setiap responden satu per satu.
             </p>
             <div>
-              <CreatorButton variant="secondary" loading={responsesBusy} disabled={responsesBusy || denied || !individualAllowed || !versionId} onClick={loadResponses}>
+              <CreatorButton variant="secondary" loading={responsesBusy} disabled={responsesBusy || denied || !individualAllowed} onClick={loadResponses}>
                 Muat jawaban individual
               </CreatorButton>
             </div>
@@ -724,20 +1031,23 @@ export function ResultsPage({ id }: { id: string }) {
               <CreatorBanner tone="danger" title="Jawaban individual gagal dimuat">{responsesError.message}</CreatorBanner>
             )}
             {responses && responses.length === 0 && (
-              <CreatorBanner tone="neutral" title="Belum ada jawaban">Versi ini belum memiliki respons final.</CreatorBanner>
+              <CreatorBanner tone="neutral" title="Belum ada jawaban">Survei ini belum memiliki respons final.</CreatorBanner>
             )}
             {responses && responses.length > 0 && (
-              <TooltipProvider>
-                <DataTable
-                  columns={responseColumns}
-                  data={responses}
-                  caption="Daftar jawaban individual versi ini"
-                  emptyMessage="Belum ada jawaban individual."
-                  compact
-                  filterPlaceholder="Cari respons…"
-                  filterText={(response) => `${response.id} ${response.collection_mode} ${response.answers.map((answer) => answer.question_code).join(' ')}`}
-                />
-              </TooltipProvider>
+              <>
+                <TooltipProvider>
+                  <DataTable
+                    columns={responseColumns}
+                    data={responses}
+                    caption="Daftar jawaban individual survei"
+                    emptyMessage="Belum ada jawaban individual."
+                    compact
+                    filterPlaceholder="Cari respons…"
+                    filterText={(response) => `${response.id} v${response.version_number ?? ''} ${fieldsForResponse(response).map(({ key }) => identityDisplayValue(response, key) ?? '').join(' ')} ${response.collection_mode} ${response.answers.map((answer) => answer.question_code).join(' ')}`}
+                  />
+                </TooltipProvider>
+                <ResponsesPaginationControl shown={responses.length} total={responsesTotal ?? responses.length} busy={responsesBusy} onLoadMore={loadMoreResponses} />
+              </>
             )}
           </CreatorCard>
 
@@ -751,54 +1061,59 @@ export function ResultsPage({ id }: { id: string }) {
               <CreatorBanner tone="info" title="Izin ekspor diperlukan">
                 Akun ini belum memiliki izin ekspor pada survei ini. Administrator dapat memberikan izin ekspor terpisah.
               </CreatorBanner>
-            ) : csvBlockedReason ? (
+            ) : individualExportBlockedReason ? (
               <CreatorBanner tone="info" title="Hanya kodebook yang dapat diunduh">
-                <span id="alasan-csv-nonaktif">{csvBlockedReason}</span>
+                <span id="alasan-ekspor-individual">{individualExportBlockedReason}</span>
               </CreatorBanner>
-            ) : (
-              <CreatorBanner tone="info" title="Ekspor diizinkan">
-                CSV UTF-8 per versi dan kodebook. Nama tidak masuk ekspor standar; token tidak pernah diekspor.
-              </CreatorBanner>
-            )}
+            ) : null}
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field id="ekspor-penerima" label="Penerima data" hint="Untuk siapa ekspor ini dibuat. Wajib sebelum mengunduh CSV per-responden." required>
-                {(aria) => <UiInput {...aria} maxLength={200} value={exportRecipient} onChange={(e) => setExportRecipient(e.target.value)} />}
+              <Field id="ekspor-penerima" label="Penerima data" hint="Untuk siapa data ini diunduh. Wajib untuk CSV dan Excel." required error={exportErrors.recipient}>
+                {(aria) => <UiInput {...aria} maxLength={200} value={exportRecipient} onChange={(e) => { setExportRecipient(e.target.value); setExportErrors((current) => ({ ...current, recipient: undefined })); }} />}
               </Field>
-              <Field id="ekspor-tujuan" label="Pemakaian data" hint="Untuk apa data dipakai. Dicatat di jejak audit." required>
-                {(aria) => <UiInput {...aria} maxLength={200} value={exportPurpose} onChange={(e) => setExportPurpose(e.target.value)} />}
+              <Field id="ekspor-tujuan" label="Pemakaian data" hint="Untuk apa data dipakai. Dicatat di jejak audit." required error={exportErrors.purpose}>
+                {(aria) => <UiInput {...aria} maxLength={200} value={exportPurpose} onChange={(e) => { setExportPurpose(e.target.value); setExportErrors((current) => ({ ...current, purpose: undefined })); }} />}
               </Field>
             </div>
+            {csvAllowed && !denied && excelVersions.length > 1 && (
+              <div className="max-w-sm">
+                <Field id="ekspor-versi-excel" label="Versi untuk Excel" hint="Pilihan ini tidak mengubah cakupan CSV atau kodebook.">
+                  {(aria) => (
+                    <Select value={excelVersion} onValueChange={(value) => { setExcelVersion(value); setExcelError(null); }} disabled={busy}>
+                      <SelectTrigger {...aria} className="h-11 w-full"><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">Semua versi</SelectItem>
+                        {excelVersions.map((version) => <SelectItem key={version.id} value={version.id}>Versi {version.number}</SelectItem>)}
+                      </SelectContent>
+                    </Select>
+                  )}
+                </Field>
+              </div>
+            )}
             <div className="flex flex-wrap gap-3">
-              <CreatorButton
-                variant="secondary"
-                disabled={!csvAllowed || denied || !summary || !summary.total || loading || busy || !exportContextReady}
-                aria-describedby={!denied && csvBlockedReason ? 'alasan-csv-nonaktif' : undefined}
-                loading={busy}
-                onClick={() => {
-                  setBusy(true);
-                  void downloadExport(id, versionId, 'csv', { recipient: exportRecipient.trim(), purpose: exportPurpose.trim() })
-                    .then(({ blob, filename }) => {
-                      const url = URL.createObjectURL(blob);
-                      const anchor = document.createElement('a');
-                      anchor.href = url;
-                      anchor.download = filename;
-                      anchor.click();
-                      URL.revokeObjectURL(url);
-                      setExportRequested(true);
-                      notify('CSV diunduh.');
-                    })
-                    .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Ekspor gagal.', 'danger'))
-                    .finally(() => setBusy(false));
-                }}
+              <UiButton
+                type="button"
+                className={CREATOR_PRESS}
+                aria-describedby={blockedExportDescription}
+                disabled={excelUnavailable}
+                onClick={() => downloadIndividualExport('xlsx_general')}
               >
-                {exportRequested ? 'CSV sudah diunduh' : 'Unduh CSV'}
-              </CreatorButton>
-              <CreatorButton
-                variant="secondary"
+                <DownloadCsvIcon className="size-4" />
+                Unduh Excel
+              </UiButton>
+              <ExportButton
+                label={exportRequested ? 'CSV sudah diunduh' : 'Unduh CSV'}
+                icon={DownloadCsvIcon}
+                disabled={!csvAllowed || denied || !summary || !summary.total || loading || busy}
+                describedBy={blockedExportDescription}
+                onClick={() => downloadIndividualExport('csv')}
+              />
+              <ExportButton
+                label="Unduh kodebook"
+                icon={DownloadCodebookIcon}
                 disabled={!exportAllowed || denied || !summary || loading || busy}
                 onClick={() => {
                   setBusy(true);
-                  void downloadExport(id, versionId, 'codebook')
+                  void downloadExport(id, 'codebook')
                     .then(({ blob, filename }) => {
                       const url = URL.createObjectURL(blob);
                       const anchor = document.createElement('a');
@@ -811,13 +1126,33 @@ export function ResultsPage({ id }: { id: string }) {
                     .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Ekspor gagal.', 'danger'))
                     .finally(() => setBusy(false));
                 }}
-              >
-                Unduh kodebook
-              </CreatorButton>
+              />
             </div>
-            <p className="text-caption text-ink-muted">
-              Teks bebas dan jawaban individual memerlukan izin terpisah; aktivitas ekspor tercatat pada log audit.
-            </p>
+            <details>
+              <summary className="min-h-11 w-fit cursor-pointer rounded-md px-2 py-3 text-body-sm font-semibold text-ink focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                Format lain
+              </summary>
+              <div className="flex flex-col items-start gap-1.5 px-2">
+                <UiButton
+                  type="button"
+                  variant="outline"
+                  className={`${CREATOR_PRESS} h-auto min-h-11 max-w-full whitespace-normal text-start`}
+                  disabled={excelUnavailable}
+                  aria-describedby={blockedExportDescription ? `${blockedExportDescription} petunjuk-impor-technostress` : 'petunjuk-impor-technostress'}
+                  onClick={() => downloadIndividualExport('xlsx')}
+                >
+                  <DownloadCsvIcon className="size-4" />
+                  Unduh untuk impor Technostress
+                </UiButton>
+                <p id="petunjuk-impor-technostress" className="text-caption text-ink-muted">
+                  Hanya untuk Likert skala 1 sampai 5 dan esai. Nama responden wajib diisi.
+                </p>
+              </div>
+            </details>
+            <div role="status" className="text-body-sm text-ink-muted empty:sr-only">
+              {excelBusy ? `Menyiapkan unduhan ${EXCEL_FORMAT_NAMES[excelBusy]}.` : ''}
+            </div>
+            {excelError && <CreatorBanner tone="danger" title={`${EXCEL_FORMAT_NAMES[excelError.format]} tidak dapat diunduh`}>{excelError.message}</CreatorBanner>}
           </CreatorCard>
         </div>
       </StateView>
@@ -833,6 +1168,9 @@ export function ResultsPage({ id }: { id: string }) {
             <div className="flex flex-col gap-4 px-4 pb-6">
               <dl className="grid gap-3 rounded-lg border border-border p-4 sm:grid-cols-2">
                 <ProfileField label="ID respons"><span className="font-mono">{selectedResponse.id}</span></ProfileField>
+                {fieldsForResponse(selectedResponse).map(({ key, label }) => (
+                  <ProfileField key={key} label={identityFieldLabel(key, label)}>{identityDisplayValue(selectedResponse, key) ?? 'Tidak tercatat'}</ProfileField>
+                ))}
                 <ProfileField label="Dikirim">{formatWIB(selectedResponse.submitted_at)}</ProfileField>
                 <ProfileField label="Jalur pengisian">{COLLECTION_MODE_LABEL[selectedResponse.collection_mode] ?? selectedResponse.collection_mode}</ProfileField>
                 <ProfileField label="Jumlah jawaban">{selectedResponse.answers.length}</ProfileField>
@@ -840,9 +1178,11 @@ export function ResultsPage({ id }: { id: string }) {
               <div className="flex flex-col gap-2">
                 <h3 className="text-body-sm font-bold text-foreground">Jawaban per item</h3>
                 <dl className="flex flex-col gap-2">
-                  {selectedResponse.answers.map((answer) => (
+                  {selectedResponse.answers.map((answer, answerIndex) => {
+                    const resultQuestion = questionsFor(selectedResponse.version_id ?? '').find((question) => question.code === answer.question_code);
+                    return (
                     <div key={`${selectedResponse.id}-${answer.question_code}`} className="rounded-md border border-border p-3">
-                      <dt className="font-mono text-caption font-bold text-foreground">{answer.question_code}</dt>
+                      <dt className="text-caption font-bold text-foreground">{answerIndex + 1}. {answerQuestionLabel(resultQuestion?.label, answer.question_code)}</dt>
                       <dd className="mt-1 text-body-sm text-foreground">
                         {answer.skipped
                           ? 'Dilewati'
@@ -853,7 +1193,8 @@ export function ResultsPage({ id }: { id: string }) {
                               : '—'}
                       </dd>
                     </div>
-                  ))}
+                    );
+                  })}
                 </dl>
               </div>
             </div>
@@ -880,6 +1221,7 @@ export function SettingsPage({ id }: { id: string }) {
   const [allowResults, setAllowResults] = useState(settings[id]?.allowResults ?? true);
   const [allowIndividual, setAllowIndividual] = useState(settings[id]?.allowIndividual ?? false);
   const [consentRequired, setConsentRequired] = useState<ConsentRequired>(settings[id]?.consentRequired ?? 'tidak');
+  const [responseNotifications, setResponseNotifications] = useState(settings[id]?.responseNotifications ?? true);
   const [busy, setBusy] = useState(false);
   // Bukti pendukung hanya untuk survei organisasi; survei personal selalu persetujuan diri.
   const organizationSurvey = Boolean(survey?.organization_id);
@@ -889,26 +1231,27 @@ export function SettingsPage({ id }: { id: string }) {
     setAllowResults(settings[id]?.allowResults ?? true);
     setAllowIndividual(settings[id]?.allowIndividual ?? false);
     setConsentRequired(settings[id]?.consentRequired ?? 'tidak');
+    setResponseNotifications(settings[id]?.responseNotifications ?? true);
   }, [id, settings]);
 
   if (!survey || !canManage) {
     return (
-      <Shell kind="creator" title="Pengaturan dan pemberitahuan" subtitle="Survei tidak ditemukan.">
+      <Shell kind="creator" title="Pengaturan dan pemberitahuan" subtitle={inaccessibleSurveySubtitle(survey)}>
         <MissingSurvey />
       </Shell>
     );
   }
 
   return (
-    <Shell kind="creator" title="Pengaturan dan pemberitahuan" subtitle="Kelola pemberitahuan, retensi, dan hak akses hasil untuk survei ini.">
+    <Shell kind="creator" title="Ruang kerja survei">
+      <SurveyWorkspaceChrome id={id} />
       <StateView
         routeId="creator-settings"
         state={state}
         permissionDetail="Pengaturan hanya dapat diubah pemilik atau admin organisasi survei."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
+          <p className="max-w-[70ch] text-body text-ink-muted">Kelola pemberitahuan, retensi, dan hak akses hasil untuk survei ini.</p>
           {state === 'success' && <SuccessBanner title="Pengaturan tersimpan">Hak akses hasil dan kebutuhan bukti persetujuan diperbarui.</SuccessBanner>}
           {state === 'validation' && <ValidationSummary items={['Kontak permintaan data tidak boleh kosong.', 'Masa retensi harus ditetapkan.']} />}
 
@@ -917,7 +1260,7 @@ export function SettingsPage({ id }: { id: string }) {
             {profile ? (
               <dl className="grid gap-4 rounded-lg border border-border p-4 sm:grid-cols-2">
                 <ProfileField label="Nama organisasi">{profile.organization_name}</ProfileField>
-                <ProfileField label="Tipe organisasi">{ORGANIZATION_TYPE_LABEL[profile.organization_type]}</ProfileField>
+                <ProfileField label="Tipe organisasi">{profile.organization_type === 'platform' ? 'Platform' : ORGANIZATION_TYPE_LABEL[profile.organization_type]}</ProfileField>
                 <ProfileField label="Kebutuhan bukti persetujuan">{CONSENT_REQUIRED_LABEL[consentRequired]}</ProfileField>
                 <ProfileField label="Masa retensi">{profile.retention_days === null ? 'Mengikuti kebijakan pengendali' : `${profile.retention_days} hari`}</ProfileField>
                 <ProfileField label="Kontak permintaan data"><ContactChannel contact={profile.data_request_contact} empty="Belum ditetapkan pengendali." /></ProfileField>
@@ -990,16 +1333,29 @@ export function SettingsPage({ id }: { id: string }) {
           </CreatorCard>
 
           <CreatorCard className="flex flex-col gap-3">
-            <CreatorSectionTitle>Akses hasil</CreatorSectionTitle>
-            <CheckboxField id="izin-agregat" label="Pembuat survei boleh melihat ringkasan agregat" checked={allowResults} onChange={setAllowResults} />
-            <CheckboxField id="izin-individual" label="Pembuat survei boleh membaca jawaban individual" checked={allowIndividual} onChange={setAllowIndividual} />
+            <CreatorSectionTitle>Email respons baru</CreatorSectionTitle>
+            <CheckboxField
+              id="email-respons-baru"
+              label="Kirim notifikasi respons baru"
+              checked={responseNotifications}
+              onChange={setResponseNotifications}
+            />
             <p className="text-caption text-ink-muted">
-              Izin baca individual, izin ekspor, dan izin teks bebas adalah tiga izin terpisah.
+              Bila aktif, pemilik survei menerima satu email ringkas untuk setiap respons baru. Email tidak memuat isi jawaban.
+            </p>
+          </CreatorCard>
+
+          <CreatorCard className="flex flex-col gap-3">
+            <CreatorSectionTitle>Akses hasil</CreatorSectionTitle>
+            <CheckboxField id="izin-agregat" label="Pemegang izin akses boleh melihat ringkasan agregat" checked={allowResults} onChange={setAllowResults} />
+            <CheckboxField id="izin-individual" label="Pemegang izin akses boleh membaca jawaban individual" checked={allowIndividual} onChange={setAllowIndividual} />
+            <p className="text-caption text-ink-muted">
+              Pembuat survei dan admin organisasi selalu dapat melihat hasil lengkap. Izin baca individual, izin ekspor, dan izin teks bebas adalah tiga izin terpisah untuk pemegang izin akses.
             </p>
             <div className="flex flex-wrap gap-3">
               <CreatorButton disabled={state === 'loading' || state === 'closed' || busy} loading={busy} onClick={() => {
                 setBusy(true);
-                void saveSettings(id, allowResults, allowIndividual, organizationSurvey ? consentRequired : 'tidak')
+                void saveSettings(id, allowResults, allowIndividual, organizationSurvey ? consentRequired : 'tidak', responseNotifications)
                   .then(() => notify('Pengaturan berhasil disimpan.'))
                   .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Pengaturan gagal disimpan.', 'danger'))
                   .finally(() => setBusy(false));
@@ -1024,9 +1380,11 @@ export function HistoryPage({ id }: { id: string }) {
   const canManage = canManageAs(session, survey);
   const versionList = versionsFor(id);
   const activeVersion = versionList.find((version) => version.status === 'published');
-  const archived = survey?.status === 'archived' || state === 'closed';
-  const [pending, setPending] = useState<'close' | 'archive' | null>(null);
+  const archived = survey?.status === 'archived';
+  const [pending, setPending] = useState<'close' | 'archive' | 'restore' | 'delete' | null>(null);
+  const [restoreTarget, setRestoreTarget] = useState<(typeof versionList)[number] | null>(null);
   const [busy, setBusy] = useState(false);
+  const router = useRouter();
   const versionColumns: ColumnDef<(typeof versionList)[number]>[] = [
     {
       accessorKey: 'number',
@@ -1054,18 +1412,34 @@ export function HistoryPage({ id }: { id: string }) {
       header: 'Jumlah item',
       accessorFn: (version) => questionsFor(version.id).length,
     },
+    {
+      id: 'actions',
+      header: 'Aksi',
+      enableSorting: false,
+      enableHiding: false,
+      cell: ({ row }) => row.original.published_at ? (
+        <CreatorButton
+          variant="secondary"
+          disabled={busy}
+          onClick={() => setRestoreTarget(row.original)}
+        >
+          Kembalikan ke versi ini
+        </CreatorButton>
+      ) : <span className="text-caption text-muted-foreground">Draf belum terbit</span>,
+    },
   ];
 
   if (!survey || !canManage) {
     return (
-      <Shell kind="creator" title="Riwayat versi" subtitle="Survei tidak ditemukan.">
+      <Shell kind="creator" title="Riwayat versi" subtitle={inaccessibleSurveySubtitle(survey)}>
         <MissingSurvey />
       </Shell>
     );
   }
 
   const historyBody = (
-    <Shell kind="creator" title="Riwayat versi" subtitle="Lihat versi yang pernah diterbitkan, tutup penerimaan, atau arsipkan survei.">
+    <Shell kind="creator" title="Ruang kerja survei">
+      <SurveyWorkspaceChrome id={id} />
       <StateView
         routeId="creator-history"
         state={state}
@@ -1073,18 +1447,17 @@ export function HistoryPage({ id }: { id: string }) {
         emptyDetail="Versi dibuat saat publikasi pertama."
         permissionDetail="Riwayat hanya dapat dibaca pemilik atau admin organisasi survei."
       >
-        <div className="flex flex-col gap-5">
-
-          <SurveyNav id={id} />
+        <div className="mt-5 flex flex-col gap-5">
+          <p className="max-w-[70ch] text-body text-ink-muted">Versi adalah catatan perubahan survei. Anda dapat mengembalikan versi lama ke draf, lalu menerbitkannya kembali.</p>
           {state === 'success' && <SuccessBanner title="Status versi diperbarui">Riwayat tetap tersimpan.</SuccessBanner>}
           {state === 'closed' && <CreatorBanner tone="warning" title="Versi lama ditutup">Kiriman baru ditolak; riwayat versi lama tetap dapat dibaca.</CreatorBanner>}
 
           <CreatorCard className="flex flex-col gap-3">
-            <CreatorSectionTitle>Daftar versi</CreatorSectionTitle>
+            <CreatorSectionTitle>Log versi terbit</CreatorSectionTitle>
             <DataTable
               columns={versionColumns}
               data={versionList}
-              caption="Riwayat versi survei"
+              caption="Log versi terbit survei"
               emptyMessage="Belum ada versi."
               compact
             />
@@ -1093,16 +1466,17 @@ export function HistoryPage({ id }: { id: string }) {
           <CreatorCard className="flex flex-col gap-3">
             <CreatorSectionTitle>Aturan siklus hidup</CreatorSectionTitle>
             <ul className="flex list-inside list-disc flex-col gap-2 text-body-sm text-ink">
-              <li>Draf ke terbit menghasilkan snapshot tetap beserta tautan yang mengarah ke versi itu.</li>
-              <li>Formulir A yang sedang dibuka tetap mengirim ke A selama penerimaan A masih terbuka.</li>
-              <li>Penutupan menghentikan kiriman baru dan merekam waktu penutupan.</li>
+              <li>Satu tautan umum selalu membuka versi terbit terbaru.</li>
+              <li>Versi lama adalah catatan instrumen; jawaban lama tetap tergabung dalam hasil.</li>
+              <li>Responden yang sedang mengisi saat survei diperbarui diminta memeriksa ulang jawabannya pada versi terbaru.</li>
+              <li>Menutup survei atau mengarsipkannya menghentikan semua penerimaan seketika.</li>
               <li>Pengarsipan mengatur visibilitas pengelolaan tanpa menghapus riwayat.</li>
               <li>Salin survei tidak membawa respons, undangan, izin khusus, atau bukti persetujuan.</li>
             </ul>
             <CreatorPanel className="mt-2">
-              <p className="text-body-sm font-bold text-ink">Contoh versi A dan B</p>
+              <p className="text-body-sm font-bold text-ink">Satu tautan, selalu versi terbaru</p>
               <p className="mt-1 text-body-sm text-ink-muted">
-                Versi 2 berstatus draf. Formulir yang terbuka pada versi 1 tidak dipindahkan diam-diam ke versi 2.
+                Bagikan satu tautan umum kepada siapa saja, atau buat kode khusus per orang bila setiap peserta hanya boleh mengisi sekali. Riwayat versi tidak memisahkan hasil; semua jawaban ditampilkan bersama.
               </p>
             </CreatorPanel>
           </CreatorCard>
@@ -1115,14 +1489,32 @@ export function HistoryPage({ id }: { id: string }) {
             >
               {activeVersion ? `Tutup versi ${activeVersion.number}` : 'Tidak ada versi aktif'}
             </CreatorButton>
-            <CreatorButton
-              variant="danger"
-              disabled={state === 'loading' || archived || busy}
-              onClick={() => setPending('archive')}
-            >
-              {archived ? 'Survei sudah diarsipkan' : 'Arsipkan survei'}
-            </CreatorButton>
-            <CreatorActionLink to={link(ROUTES.creatorResults(id))} variant="secondary">Lihat hasil per versi</CreatorActionLink>
+            {archived ? (
+              <CreatorButton
+                disabled={state === 'loading' || busy}
+                onClick={() => setPending('restore')}
+              >
+                Pulihkan survei
+              </CreatorButton>
+            ) : (
+              <CreatorButton
+                variant="danger"
+                disabled={state === 'loading' || busy}
+                onClick={() => setPending('archive')}
+              >
+                Arsipkan survei
+              </CreatorButton>
+            )}
+            {survey && surveyNeverPublished(versionList) && (
+              <CreatorButton
+                variant="danger"
+                disabled={state === 'loading' || busy}
+                onClick={() => setPending('delete')}
+              >
+                Hapus draf
+              </CreatorButton>
+            )}
+            <CreatorActionLink to={link(ROUTES.creatorResults(id))} variant="secondary">Lihat hasil survei</CreatorActionLink>
           </div>
         </div>
       </StateView>
@@ -1135,25 +1527,76 @@ export function HistoryPage({ id }: { id: string }) {
       {historyBody}
       <CreatorConfirmDialog
         open={pending !== null}
-        tone="danger"
-        title={pending === 'archive' ? 'Arsipkan survei ini?' : `Tutup versi ${activeVersion?.number ?? ''}?`}
+        tone={historyActionTone(pending)}
+        title={pending === 'archive'
+          ? 'Arsipkan survei ini?'
+          : pending === 'restore'
+            ? 'Pulihkan survei ini?'
+            : pending === 'delete'
+              ? `Hapus draf “${survey?.title ?? ''}”?`
+              : `Tutup versi ${activeVersion?.number ?? ''}?`}
         detail={pending === 'archive'
-          ? 'Survei disembunyikan dari daftar aktif dan semua tautan publiknya ditutup. Riwayat, respons, dan versi tetap tersimpan.'
-          : 'Responden tidak dapat lagi mengirim jawaban ke versi ini. Versi yang sudah ditutup tidak dapat dibuka kembali.'}
-        confirmLabel={pending === 'archive' ? 'Arsipkan survei' : 'Tutup versi'}
+          ? 'Survei disembunyikan dari daftar bawaan dan semua tautan publiknya ditutup. Riwayat, respons, dan versi tetap tersimpan. Pulihkan kapan saja dari filter Arsip.'
+          : pending === 'restore'
+            ? 'Survei kembali berstatus Ditutup dan dapat diubah lalu diterbitkan ulang. Tautan lama tetap tidak aktif.'
+            : pending === 'delete'
+              ? 'Draf dan semua pertanyaannya dihapus permanen dan tidak dapat dipulihkan.'
+              : 'Responden tidak dapat lagi mengirim jawaban ke versi ini. Versi yang sudah ditutup tidak dapat dibuka kembali.'}
+        confirmLabel={pending === 'archive' ? 'Arsipkan survei' : pending === 'restore' ? 'Pulihkan survei' : pending === 'delete' ? 'Hapus draf' : 'Tutup versi'}
         busy={busy}
         onClose={() => setPending(null)}
         onConfirm={() => {
           const action = pending;
           if (!action) return;
           setBusy(true);
-          const request = action === 'archive' ? archiveSurvey(id) : closeVersion(id);
+          const request =
+            action === 'archive'
+              ? archiveSurvey(id)
+              : action === 'restore'
+                ? restoreSurvey(id)
+                : action === 'delete'
+                  ? deleteDraftSurvey(id)
+                  : closeVersion(id);
           void request
             .then(() => {
-              notify(action === 'archive' ? 'Survei diarsipkan. Riwayat tetap dapat dibaca.' : `Versi ${activeVersion?.number ?? ''} ditutup. Kiriman baru tidak diterima.`);
+              if (action === 'delete') {
+                notify('Draf dihapus.');
+                setPending(null);
+                router.push(link(ROUTES.creator));
+                return;
+              }
+              notify(
+                action === 'archive'
+                  ? 'Survei diarsipkan. Riwayat tetap dapat dibaca.'
+                  : action === 'restore'
+                    ? 'Survei dipulihkan dengan status Ditutup.'
+                    : `Versi ${activeVersion?.number ?? ''} ditutup. Kiriman baru tidak diterima.`,
+              );
               setPending(null);
             })
             .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Tindakan gagal.', 'danger'))
+            .finally(() => setBusy(false));
+        }}
+      />
+      <CreatorConfirmDialog
+        open={Boolean(restoreTarget)}
+        tone="primary"
+        title={restoreTarget ? `Kembalikan ke versi ${restoreTarget.number}?` : ''}
+        detail="Isi versi ini disalin ke draf terbaru. Versi terbit lama dan semua jawabannya tetap tersimpan; perubahan baru hanya berlaku setelah Anda menerbitkan draf."
+        confirmLabel="Kembalikan ke versi ini"
+        busy={busy}
+        onClose={() => setRestoreTarget(null)}
+        onConfirm={() => {
+          const target = restoreTarget;
+          if (!target) return;
+          setBusy(true);
+          void restoreSurveyVersion(id, target.id)
+            .then(() => {
+              notify(`Versi ${target.number} disalin ke draf terbaru.`);
+              setRestoreTarget(null);
+              router.push(link(ROUTES.creatorSusun(id)));
+            })
+            .catch((error: unknown) => notify(error instanceof Error ? error.message : 'Versi gagal dikembalikan.', 'danger'))
             .finally(() => setBusy(false));
         }}
       />

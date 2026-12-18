@@ -1,6 +1,11 @@
 import * as React from "react"
 import { cn } from "@/lib/utils"
-import { ChevronRight, MoreHorizontal } from "lucide-react"
+import { ChevronRight } from "runeicons-react/icons/ChevronRight"
+import { withIconClass } from "../rune-icon"
+import { MoreHorizontalLocal } from "../icons-local"
+
+const ChevronRightIcon = withIconClass(ChevronRight)
+const EllipsisIcon = withIconClass(MoreHorizontalLocal)
 import { Slot } from "radix-ui"
 
 function Breadcrumb({ ...props }: React.ComponentProps<"nav">) {
@@ -74,7 +79,7 @@ function BreadcrumbSeparator({
       className={cn("[&>svg]:size-3.5", className)}
       {...props}
     >
-      {children ?? <ChevronRight />}
+      {children ?? <ChevronRightIcon className="size-3.5" />}
     </li>
   )
 }
@@ -91,7 +96,7 @@ function BreadcrumbEllipsis({
       className={cn("flex size-9 items-center justify-center", className)}
       {...props}
     >
-      <MoreHorizontal className="size-4" />
+      <EllipsisIcon className="size-4" />
       <span className="sr-only">More</span>
     </span>
   )

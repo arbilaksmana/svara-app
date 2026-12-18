@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes, scryptSync } from 'node:crypto';
 import { once } from 'node:events';
 import type { Server } from 'node:http';
@@ -14,6 +14,8 @@ const { app } = await import('../app.ts');
 const { get } = await import('../db.ts');
 const { seedDemoIfEmpty } = await import('../seed-data.ts');
 const { hashPassword, parseCookies, rateLimitBucketCount, resetRateLimits, sessionCookieName, trustProxySetting, verifyPassword } = await import('../security.ts');
+const { betterAuthConfigurationProblem } = await import('../auth.ts');
+const { emailDisabledWarning, publicLinkKeyProblem, sessionTtlProblem } = await import('../runtime-config.ts');
 
 const DEMO_PASSWORD = 'SvaraDemo123!';
 
@@ -406,6 +408,7 @@ function restoreEnv(snapshot: EnvSnapshot): void {
   }
 }
 
+
 test('OPS-04: produksi dengan APP_ORIGIN https memaksa cookie Secure dan HSTS pada permintaan HTTPS', async () => {
   const env = snapshotEnv();
   const trustProxy = app.get('trust proxy');
@@ -509,3 +512,189 @@ test('OPS-04: dev tetap tanpa Secure/HSTS walau APP_ORIGIN https', async () => {
     restoreEnv(env);
   }
 });
+
+function productionEnv(extra: Record<string, string> = {}): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = {
+    ...process.env,
+    NODE_ENV: 'production',
+    DATABASE_URL: databaseUrl,
+    APP_ORIGIN: 'http://127.0.0.1:3000',
+    BETTER_AUTH_SECRET: `ci-${randomBytes(24).toString('hex')}`,
+    PUBLIC_LINK_TOKEN_KEY: randomBytes(32).toString('base64'),
+    PORT: '3294',
+    HOST: '127.0.0.1',
+    SEED_DEMO: '0',
+    COOKIE_SECURE: '0',
+    ENABLE_HSTS: '0',
+  };
+  delete env.GOOGLE_CLIENT_ID;
+  delete env.GOOGLE_CLIENT_SECRET;
+  delete env.BETTER_AUTH_URL;
+  Object.assign(env, extra);
+  return env;
+}
+
+function productionStart(extra: Record<string, string> = {}, remove: string[] = []) {
+  const env = productionEnv(extra);
+  for (const key of remove) delete env[key];
+  return spawnSync(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
+    env,
+    encoding: 'utf8',
+    timeout: 10_000,
+  });
+}
+
+async function withProductionServer<T>(check: (base: string) => Promise<T>): Promise<T> {
+  const child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
+    env: productionEnv(),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  const base = 'http://127.0.0.1:3294';
+  const ready = Promise.withResolvers<void>();
+  let output = '';
+  child.stdout?.setEncoding('utf8').on('data', (chunk) => {
+    output += String(chunk);
+    if (output.includes('[api] Svara berjalan')) ready.resolve();
+  });
+  child.stderr?.setEncoding('utf8').on('data', (chunk) => { output += String(chunk); });
+  child.once('exit', (code) => ready.reject(new Error(`server produksi keluar (${code}): ${output}`)));
+  ready.promise.catch(() => {});
+  try {
+    await ready.promise;
+    return await check(base);
+  } finally {
+    child.removeAllListeners('exit');
+    child.kill();
+    if (child.exitCode === null) await once(child, 'exit');
+  }
+}
+
+test('AUTH-PROD-01: secret produksi wajib aman dan Google opsional tetapi harus sepasang', () => {
+  const valid = {
+    NODE_ENV: 'production',
+    APP_ORIGIN: 'https://app.example.org',
+    BETTER_AUTH_SECRET: 'x'.repeat(48),
+  };
+  assert.equal(betterAuthConfigurationProblem(valid), null, 'produksi tanpa Google boleh start');
+  assert.equal(
+    betterAuthConfigurationProblem({ ...valid, GOOGLE_CLIENT_ID: 'id-only' }),
+    'Google OAuth belum lengkap: isi GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET keduanya, atau kosongkan keduanya.',
+  );
+  assert.equal(
+    betterAuthConfigurationProblem({ ...valid, GOOGLE_CLIENT_SECRET: 'secret-only' }),
+    'Google OAuth belum lengkap: isi GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET keduanya, atau kosongkan keduanya.',
+  );
+  const missing = betterAuthConfigurationProblem({ NODE_ENV: 'production', APP_ORIGIN: valid.APP_ORIGIN });
+  assert.match(missing ?? '', /BETTER_AUTH_SECRET/);
+  const shortSecret = 'pendek-rahasia';
+  const short = betterAuthConfigurationProblem({ ...valid, BETTER_AUTH_SECRET: shortSecret });
+  assert.match(short ?? '', /minimal 32/);
+  assert.equal(short?.includes(shortSecret), false, 'pesan tidak boleh membocorkan nilai secret');
+  assert.match(
+    betterAuthConfigurationProblem({ ...valid, BETTER_AUTH_SECRET: 'svara-development-only-better-auth-secret-32bytes' }) ?? '',
+    /nilai development/,
+  );
+});
+
+test('AUTH-PROD-02: start produksi tanpa Google jalan, status auth melaporkan Google nonaktif, dan social login jelas', async () => {
+  await withProductionServer(async (base) => {
+    const health = await fetch(`${base}/api/v1/health`);
+    assert.equal(health.status, 200, await health.text());
+    const config = await fetch(`${base}/api/v1/auth/config`);
+    const configText = await config.text();
+    assert.equal(config.status, 200, configText);
+    assert.deepEqual(JSON.parse(configText), { data: { googleSignInEnabled: false } });
+    const social = await fetch(`${base}/api/auth/sign-in/social`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Svara-Client': 'web' },
+      body: JSON.stringify({ provider: 'google', callbackURL: '/creator' }),
+    });
+    assert.equal(social.status, 422);
+    assert.deepEqual(await social.json(), {
+      error: 'Login dengan Google tidak aktif pada deployment ini.',
+      code: 'google_signin_disabled',
+    });
+  });
+});
+
+test('START-PROD-01: PUBLIC_LINK_TOKEN_KEY dan SESSION_TTL_HOURS diverifikasi sebelum server menerima permintaan', () => {
+  const valid = {
+    NODE_ENV: 'production',
+    APP_ORIGIN: 'https://app.example.org',
+    BETTER_AUTH_SECRET: 'x'.repeat(48),
+  };
+  assert.match(publicLinkKeyProblem(valid) ?? '', /PUBLIC_LINK_TOKEN_KEY wajib/);
+  assert.equal(publicLinkKeyProblem({}), null, 'dev tanpa kunci tetap boleh start');
+  assert.equal(publicLinkKeyProblem({ ...valid, PUBLIC_LINK_TOKEN_KEY: randomBytes(32).toString('base64') }), null);
+  assert.match(
+    publicLinkKeyProblem({ ...valid, PUBLIC_LINK_TOKEN_KEY: 'pendek' }) ?? '',
+    /32 byte/,
+    'kunci salah format ditolak saat start, bukan saat permintaan pertama',
+  );
+
+  assert.equal(sessionTtlProblem({}), null);
+  assert.equal(sessionTtlProblem({ SESSION_TTL_HOURS: '8' }), null);
+  assert.match(sessionTtlProblem({ SESSION_TTL_HOURS: '0' }) ?? '', /SESSION_TTL_HOURS/);
+  assert.match(sessionTtlProblem({ SESSION_TTL_HOURS: 'delapan' }) ?? '', /SESSION_TTL_HOURS/);
+
+  const noKey = productionStart({}, ['PUBLIC_LINK_TOKEN_KEY']);
+  assert.notEqual(noKey.status, 0, noKey.stdout + noKey.stderr);
+  assert.match(noKey.stdout + noKey.stderr, /PUBLIC_LINK_TOKEN_KEY wajib/);
+});
+
+test('START-PROD-02: SMTP kosong di produksi tetap start dan email nonaktif', async () => {
+  const empty = { NODE_ENV: 'production', SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', SMTP_FROM: '' };
+  assert.match(emailDisabledWarning(empty) ?? '', /email nonaktif: SMTP_HOST, SMTP_USER, SMTP_PASS, SMTP_FROM/);
+  assert.equal(emailDisabledWarning({ ...empty, NODE_ENV: 'development' }), null, 'di luar produksi driver log sudah terlihat');
+  const complete = { NODE_ENV: 'production', SMTP_HOST: 'smtp.resend.com', SMTP_USER: 'resend', SMTP_PASS: 'kunci', SMTP_FROM: 'Svara <a@b.test>' };
+  assert.equal(emailDisabledWarning(complete), null);
+  const child = spawn(process.execPath, ['--import', 'tsx', 'server/index.ts'], {
+    env: productionEnv({ SMTP_HOST: '', SMTP_USER: '', SMTP_PASS: '', SMTP_FROM: '' }),
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  child.stdout?.setEncoding('utf8').on('data', (chunk) => { output += String(chunk); });
+  child.stderr?.setEncoding('utf8').on('data', (chunk) => { output += String(chunk); });
+  const ready = Promise.withResolvers<void>();
+  const scan = (): void => { if (output.includes('[api] Svara berjalan')) ready.resolve(); };
+  child.stdout?.on('data', scan);
+  child.stderr?.on('data', scan);
+  const killer = setTimeout(() => child.kill(), 8000);
+  try {
+    await ready.promise;
+    assert.equal(output.split('[email] email nonaktif:').length - 1, 1, `peringatan email harus satu kali: ${output}`);
+    assert.doesNotMatch(output, /smtp\.resend\.com|api-key/, 'pesan hanya nama variabel, bukan nilai');
+  } finally {
+    clearTimeout(killer);
+    child.kill();
+    if (child.exitCode === null) await once(child, 'exit');
+  }
+});
+
+test('START-PROD-03: GOOGLE_* kosong tidak mematikan login email/sandi', async () => {
+  assert.equal(betterAuthConfigurationProblem({ NODE_ENV: 'production', APP_ORIGIN: 'https://app.example.org', BETTER_AUTH_SECRET: 'x'.repeat(48) }), null);
+  await withProductionServer(async (base) => {
+    const body = JSON.stringify({ email: 'tidak-ada@svara.local', password: 'SalahSekali123!' });
+    const headers = { 'Content-Type': 'application/json', 'X-Svara-Client': 'web', Origin: 'http://127.0.0.1:3000' };
+    for (const path of ['/api/auth/sign-in/email', '/api/v1/auth/login']) {
+      const response = await fetch(`${base}${path}`, { method: 'POST', headers, body });
+      const text = await response.text();
+      assert.equal(response.status, 401, `${path}: ${text}`);
+      assert.doesNotMatch(text, /google_signin_disabled/, `${path} tetap melayani tanpa Google`);
+    }
+  });
+});
+
+test('AUTH-PROD-03: Google hanya satu sisi atau secret produksi hilang menggagalkan start tanpa membocorkan nilai', () => {
+  const partialSecret = 'google-secret-sangat-rahasia';
+  const partial = productionStart({ GOOGLE_CLIENT_SECRET: partialSecret });
+  assert.notEqual(partial.status, 0, partial.stdout + partial.stderr);
+  assert.match(partial.stdout + partial.stderr, /GOOGLE_CLIENT_ID dan GOOGLE_CLIENT_SECRET/);
+  assert.equal((partial.stdout + partial.stderr).includes(partialSecret), false, 'output start tidak membocorkan client secret');
+
+  const missing = productionStart({}, ['BETTER_AUTH_SECRET']);
+  assert.notEqual(missing.status, 0, missing.stdout + missing.stderr);
+  assert.match(missing.stdout + missing.stderr, /BETTER_AUTH_SECRET/);
+});
+
+

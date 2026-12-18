@@ -227,6 +227,8 @@ test('SEC-16: ringkasan menyembunyikan hitungan kelompok kecil', async () => {
       idempotencyKey: `kanon-${index}-${Date.now()}`,
       body: {
         consent_id: form.consent.consent_id,
+        respondent_name: 'Peserta Uji',
+        respondent_email: `responden-kanon-${index}@example.test`,
         answers: [
           { question_code: 'Q1', option_id: q1.option_ids[0] },
           { question_code: 'Q2', text: `catatan ${index}` },
@@ -241,9 +243,10 @@ test('SEC-16: ringkasan menyembunyikan hitungan kelompok kecil', async () => {
   const hidden = data<{ total: number | null; fewer_than: number | null; items: unknown[] }>(
     await call(`/surveys/${surveyId}/summary?version=${versionId}`, { cookie: creator }),
   );
-  assert.equal(hidden.total, null, 'total di bawah ambang tidak diungkap');
-  assert.equal(hidden.fewer_than, 5);
-  assert.deepEqual(hidden.items, [], 'pecahan per pertanyaan juga ditahan');
+  // Keputusan owner 2026-12-06: ambang 5 dihapus — dua respons pun menampilkan ringkasan penuh.
+  assert.equal(hidden.total, 2, 'total kecil tetap diungkap');
+  assert.equal(hidden.fewer_than, null);
+  assert.equal((hidden.items as Array<{ code: string; options: Array<{ count: number }> }>).find((item) => item.code === 'Q1')?.options[0]?.count, 2, 'hitungan opsi kecil tetap benar');
   // Super admin tanpa grant tetap ditolak (DOC-01: pemilik dan org_admin membaca tanpa grant, super
   // admin tidak); ambang sendiri berlaku pada jalur mana pun yang boleh membaca ringkasan.
   const adminHidden = await call(`/surveys/${surveyId}/summary?version=${versionId}`, { cookie: admin });
@@ -493,7 +496,7 @@ test('BR-06/SEC-14: grant lintas tenant mencatat pemberi, tujuan, dan kedaluwars
   assert.deepEqual(kept.rows, [{ granted_by: 'u_admin', expires_at: expiredAt }]);
 });
 
-test('SEC-09: kode undangan tidak dapat ditebak dan resolver tidak menyajikan token mentah', async () => {
+test('SEC-09/SEC-10: kode undangan tidak dapat ditebak dan resolver menukarnya dengan URL bertoken panjang', async () => {
   const creator = await session('creator.a@svara.local');
   const created = await call('/surveys/s_demo1/invitations', {
     method: 'POST',
@@ -510,18 +513,20 @@ test('SEC-09: kode undangan tidak dapat ditebak dan resolver tidak menyajikan to
   });
   assert.equal(resolved.status, 200, resolved.text);
   const payload = data<Record<string, unknown>>(resolved);
-  assert.equal(payload.token, undefined, 'resolver tidak mengembalikan token mentah');
+  assert.equal(payload.token, undefined, 'token hanya berada di path URL, bukan field terpisah');
   assert.equal(typeof payload.url, 'string');
-  assert.equal(String(payload.url).includes(invitation.token), false, 'URL tidak memuat token undangan');
+  assert.equal(payload.url, `/s/${invitation.token}`, 'penukaran kode mengembalikan token panjang undangan');
 
-  // Tautan dari resolver tetap membuka formulir undangan lewat ID undangan (tanpa token di URL).
+  // Tautan dari resolver membuka formulir undangan; ID undangan sendiri bukan kredensial publik.
   const target = String(payload.url).replace(/^\/s\//u, '');
-  assert.match(target, /^inv_[0-9a-f]+$/u, 'penukaran kode mengembalikan ID undangan, bukan token');
+  assert.match(target, /^[A-Za-z0-9_-]{24}$/u, 'penukaran kode mengembalikan token panjang');
   const form = await call(`/public/surveys/${target}`);
   assert.equal(form.status, 200, `${target}: ${form.text}`);
   assert.match(form.text, /UND-/u);
-  // ID undangan hasil penukaran kode tetap tunduk pada status: formulir undangan yang sudah terpakai
-  // menolak permintaan baris baru, dan ID acak tidak ditemukan.
+  const byId = await call(`/public/surveys/${invitation.invitation.id}`);
+  assert.equal(byId.status, 404, 'ID undangan tidak boleh membuka formulir');
+  assert.equal(byId.json?.code, 'token_not_found');
+  // Undangan yang sudah terpakai menolak penukaran kode, dan ID acak tidak ditemukan.
   const used = await call('/public/invitations/resolve', { method: 'POST', body: { code: 'UND-02-TERPAKAI' } });
   assert.equal(used.status, 409);
   assert.equal(code(used), 'invitation_inactive');
@@ -570,7 +575,7 @@ test('SEC-10: /s/:token bentuk yang tidak pernah diterbitkan tidak menyentuh bas
   }
 });
 
-test('SEC-10/BR-10: bootstrap tidak memuat salinan token mentah; tautan publik memakai hash saja', async () => {
+test('SEC-10/BR-10: token undangan aktif terenkripsi hanya terbuka untuk pengelola; tautan umum juga dari ciphertext', async () => {
   const creator = await session('creator.a@svara.local');
   const created = await call('/surveys/s_demo1/invitations', {
     method: 'POST',
@@ -582,19 +587,19 @@ test('SEC-10/BR-10: bootstrap tidak memuat salinan token mentah; tautan publik m
 
   const bootstrap = await call('/bootstrap', { cookie: creator });
   assert.equal(bootstrap.status, 200, bootstrap.text);
-  assert.equal(bootstrap.text.includes(issued.token), false, 'bootstrap tidak boleh memuat token undangan mentah');
+  assert.equal(bootstrap.text.includes(issued.token), true, 'pengelola menerima token undangan aktif yang terdekripsi');
   const payload = data<{
     invitations: Array<{ id: string; token?: string | null }>;
     publicLinks: Array<{ id: string; survey_id: string; token?: string | null; token_hash?: string; url?: string | null }>;
   }>(bootstrap);
   const invitation = payload.invitations.find((row) => row.id === issued.invitation.id);
-  assert.equal(invitation?.token, null, 'bootstrap tidak memuat salinan token undangan');
+  assert.equal(invitation?.token, issued.token, 'bootstrap pengelola memuat token undangan aktif dari ciphertext');
   const links = payload.publicLinks.filter((row) => row.survey_id === 's_demo1');
   assert.ok(links.length > 0);
   for (const row of links) {
-    assert.equal(row.token, null, 'bootstrap tidak memuat token tautan umum');
-    assert.equal(row.url, null, 'bootstrap tidak membentuk URL bertoken');
     assert.equal(row.token_hash, '', 'bootstrap tidak mengirim hash token tautan umum');
+    assert.equal(row.url, row.token ? `/s/${row.token}` : null, 'URL hanya dibentuk dari token yang dibuka');
+    if ((row as { status?: string }).status !== 'active') assert.equal(row.token, null, 'tautan nonaktif tidak membawa token');
   }
   const issuedLink = data<{ token: string; url: string }>(
     await call('/surveys/s_demo1/public-link/token', { method: 'POST', cookie: creator }),
@@ -602,10 +607,20 @@ test('SEC-10/BR-10: bootstrap tidak memuat salinan token mentah; tautan publik m
   // Token hanya keluar pada respons cetak ulang; path `/s/<token>` membandingkan hash saja.
   assert.equal((await call(`/public/surveys/${issuedLink.token}`)).status, 200, issuedLink.url);
   assert.equal((await call(`/public/surveys/${issuedLink.token}x`)).status, 404);
+  const afterReissue = data<{ publicLinks: Array<{ survey_id: string; status: string; token?: string | null }> }>(await call('/bootstrap', { cookie: creator }));
+  const activeLinks = afterReissue.publicLinks.filter((row) => row.survey_id === 's_demo1' && row.status === 'active');
+  assert.deepEqual(activeLinks.map((row) => row.token), [issuedLink.token], 'pengelola melihat tautan umum aktif tanpa cetak ulang');
+  const raw = (await sql<{ token_ciphertext: string | null }>("SELECT token_ciphertext FROM public_links WHERE survey_id = $1 AND status = 'active'", ['s_demo1'])).rows[0];
+  assert.ok(raw?.token_ciphertext && !raw.token_ciphertext.includes(issuedLink.token), 'basis data menyimpan ciphertext, bukan token mentah');
+  const rawInvitation = (await sql<{ token_ciphertext: string | null }>('SELECT token_ciphertext FROM invitations WHERE id = $1', [issued.invitation.id])).rows[0];
+  assert.ok(rawInvitation?.token_ciphertext && !rawInvitation.token_ciphertext.includes(issued.token), 'basis data menyimpan ciphertext undangan, bukan token mentah');
+  assert.equal((await call(`/invitations/${issued.invitation.id}/revoke`, { method: 'POST', cookie: creator })).status, 200);
+  const afterRevoke = (await sql<{ token_ciphertext: string | null }>('SELECT token_ciphertext FROM invitations WHERE id = $1', [issued.invitation.id])).rows[0];
+  assert.equal(afterRevoke?.token_ciphertext, null, 'pencabutan mengosongkan ciphertext undangan');
 
   // Super admin tidak lagi menerima seluruh grant berisi grantor.
   const admin = await session('admin@svara.local');
   const adminBootstrap = await call('/bootstrap', { cookie: admin });
-  assert.equal(adminBootstrap.text.includes(issued.token), false);
+  assert.equal(adminBootstrap.text.includes(issued.token), false, 'non-pengelola tidak menerima token undangan');
 });
 

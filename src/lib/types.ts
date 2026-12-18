@@ -1,4 +1,5 @@
 /** Tipe domain Modul 14. Mengikuti PRD §6 dan §1.2. Semua data bersifat sintetis. */
+import type { IdentityFields } from '../../server/identity-schema';
 
 export type OrganizationType =
   | 'school'
@@ -30,7 +31,8 @@ export interface DeploymentProfile {
 export interface SurveyProfile {
   id: string;
   organization_name: string;
-  organization_type: OrganizationType;
+  /** Profil platform menyimpan 'platform' (lihat PlatformProfile); organisasi memakai OrganizationType. */
+  organization_type: OrganizationType | 'platform';
   policy_url: string;
   terms_url: string;
   retention_days: number | null;
@@ -60,7 +62,7 @@ export interface Survey {
 
 export type VersionStatus = 'draft' | 'published' | 'closed' | 'archived';
 
-export interface SurveyVersion {
+export interface SurveyVersion extends IdentityFields {
   id: string;
   survey_id: string;
   number: number;
@@ -81,6 +83,8 @@ export interface Question {
   type: QuestionType;
   required: boolean;
   section: string;
+  /** Kunci stabil bagian dalam satu versi; tetap saat nama bagian diganti. */
+  section_key?: string;
   label: string;
   hint: string | null;
   group_code: string | null;
@@ -110,6 +114,8 @@ export interface Assignment {
 /** 'closed' hanya status tampilan undangan survei: versinya sudah tidak terbit (baris DB tetap 'active'). */
 export type InvitationStatus = 'active' | 'used' | 'revoked' | 'expired' | 'closed';
 
+export type EmailSendStatus = 'queued' | 'sending' | 'sent' | 'logged' | 'failed';
+
 export interface Invitation {
   id: string;
   assignment_id: string;
@@ -123,11 +129,17 @@ export interface Invitation {
   revoked_at: string | null;
   /** Hash token hanya untuk kontrak; tidak pernah dirender pada UI (PRD §9.1). */
   token_hash: string;
-  /** Token tautan undangan. Hanya tersedia bagi pengelola survei. */
-  token?: string;
+  /** Token tautan undangan aktif. Hanya tersedia bagi pengelola survei yang berhak. */
+  token?: string | null;
+  /** Alamat penerima bila undangan khusus diminta dikirim lewat email. */
+  recipient_email?: string | null;
+  /** Status terakhir antrean email undangan; null berarti tidak ada email. */
+  email_status?: EmailSendStatus | null;
+  email_sent_at?: string | null;
+  email_error?: string | null;
 }
 
-export type LinkStatus = 'active' | 'expired' | 'closed';
+export type LinkStatus = 'active' | 'expired' | 'closed' | 'revoked';
 
 export interface PublicLink {
   id: string;
@@ -138,11 +150,27 @@ export interface PublicLink {
   url: string;
   label: string;
   status: LinkStatus;
+  /** Alasan penutupan server; 'superseded' dan 'closed' dapat di-remap ke versi terbit terbaru. */
+  closed_reason?: string | null;
   expires_at: string | null;
 }
 
+export interface SurveyImage {
+  id: string;
+  survey_id?: string;
+  version_id: string;
+  owner_type: 'question' | 'section' | 'survey';
+  owner_key: string;
+  mime_type: 'image/jpeg' | 'image/png' | 'image/webp' | 'image/gif';
+  size_bytes: number;
+  width: number;
+  height: number;
+  alt_text: string | null;
+  sha256: string;
+}
+
 export type CollectionMode = 'standalone' | 'integrated';
-export type IdentitySource = 'local' | 'module_13';
+export type IdentitySource = 'local' | 'partner';
 
 export interface Answer {
   question_code: string;
@@ -160,6 +188,10 @@ export interface Response {
   survey_id: string;
   assignment_id: string | null;
   respondent_id: string;
+  respondent_email: string | null;
+  respondent_name: string | null;
+  respondent_gender: string | null;
+  respondent_age: number | null;
   collection_mode: CollectionMode;
   identity_source: IdentitySource;
   submitted_at: string;
@@ -207,6 +239,8 @@ export interface Account {
   status: AccountStatus;
   email?: string;
   organization_id?: string | null;
+  invite_onboarding_dismissed_at?: string | null;
+  password_change_required?: boolean;
 }
 
 /** Profil organisasi seperti dikembalikan GET/PUT /org/profile. */

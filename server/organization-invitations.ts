@@ -1,3 +1,6 @@
+import { get, run } from './db.ts';
+import { ApiError } from './http.ts';
+
 /**
  * Siklus hidup kode undangan organisasi: aktif, terpakai, dicabut, atau kedaluwarsa.
  * Dipakai rute organisasi (daftar/cabut) dan pendaftaran (konsumsi) agar keduanya
@@ -35,6 +38,52 @@ export function invitationStatus(
   if (row.revoked_at) return 'revoked';
   if (row.expires_at <= now) return 'expired';
   return 'active';
+}
+
+export interface ValidatedOrganizationInvitation {
+  invitation: OrganizationInvitationRow;
+  /** Konsumsi race-safe; sukses hanya bila baris masih belum terpakai/dicabut/kedaluwarsa. */
+  consume: (usedBy: string, consumedAt: string) => Promise<void>;
+}
+
+function invalidOrganizationInvitation(): ApiError {
+  return new ApiError(422, 'invalid_invite_code', 'Kode undangan organisasi tidak berlaku.');
+}
+
+/**
+ * Satu pintu validasi + konsumsi undangan organisasi untuk registrasi dan redeem onboarding.
+ * Validasi awal memberi baris yang layak; `consume` tetap menilai ulang secara atomik karena
+ * kode sekali-pakai dapat direbut dua permintaan paralel di antara kedua langkah itu.
+ */
+export async function validateOrganizationInvitationForUse(
+  code: string,
+  now: string,
+): Promise<ValidatedOrganizationInvitation> {
+  const normalized = code.trim().toUpperCase();
+  const invitation = normalized
+    ? await get<OrganizationInvitationRow>(
+        `SELECT ${ORGANIZATION_INVITATION_COLUMNS} FROM organization_invitations WHERE code = ?`,
+        normalized,
+      )
+    : undefined;
+  if (!normalized || !invitation || invitationStatus(invitation, now) !== 'active') {
+    throw invalidOrganizationInvitation();
+  }
+
+  return {
+    invitation,
+    consume: async (usedBy, consumedAt) => {
+      const consumed = await run(
+        `UPDATE organization_invitations SET used_at = ?, used_by = ?
+           WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?`,
+        consumedAt,
+        usedBy,
+        invitation.id,
+        consumedAt,
+      );
+      if (consumed === 0) throw invalidOrganizationInvitation();
+    },
+  };
 }
 
 /** ISO-8601 UTC; perbandingan string aman karena semua waktu disimpan dengan format yang sama. */

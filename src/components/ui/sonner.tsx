@@ -1,12 +1,17 @@
 "use client"
 
-import {
-  CircleCheckIcon,
-  InfoIcon,
-  Loader2Icon,
-  OctagonXIcon,
-  TriangleAlertIcon,
-} from "lucide-react"
+import { CircleCheck } from "runeicons-react/icons/CircleCheck"
+import { Info } from "runeicons-react/icons/Info"
+import { TriangleAlert } from "runeicons-react/icons/TriangleAlert"
+import { CircleX } from "runeicons-react/icons/CircleX"
+import { withIconClass } from "../rune-icon"
+import { LoaderLocal } from "../icons-local"
+
+const CircleCheckIcon = withIconClass(CircleCheck)
+const InfoIcon = withIconClass(Info)
+const TriangleAlertIcon = withIconClass(TriangleAlert)
+const OctagonXIcon = withIconClass(CircleX)
+const Loader2Icon = withIconClass(LoaderLocal)
 import { Toaster as Sonner, type ToasterProps } from "sonner"
 
 /** Aplikasi hanya punya satu tema; next-themes tidak dipasang. */

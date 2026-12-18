@@ -27,13 +27,13 @@ import { useScreenState } from '../lib/state';
 import { useToast } from '../components/Toast';
 import { ROUTES } from '../lib/routes';
 import { STATUS_LABEL } from '../lib/labels';
-import { cancelOrgWorkspaceLoad, canManageAs, duplicateVersion, loadOrgWorkspace, useStore } from '../lib/store';
+import { cancelOrgWorkspaceLoad, canDuplicateAs, canManageAs, duplicateVersion, loadOrgWorkspace, useStore } from '../lib/store';
 import { surveys, versionsFor } from '../lib/fixtures/surveys';
 import { formatWIB } from '../lib/summary';
 import type { ColumnDef } from '@tanstack/react-table';
 import type { Survey } from '../lib/types';
 
-type SurveyRow = Survey & { versions: number; manageable: boolean };
+type SurveyRow = Survey & { versions: number; manageable: boolean; duplicable: boolean };
 
 /** Inisial dua huruf untuk avatar pemilik survei. */
 function initials(name: string): string {
@@ -133,7 +133,7 @@ function surveyColumns({
               className="text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800"
               onClick={() => onEdit(row.original.title, row.original.id)}
             >
-              Buka editor
+              Buka Susun
             </BusyButton>
           )}
           <BusyButton
@@ -142,7 +142,7 @@ function surveyColumns({
           >
             Lihat hasil
           </BusyButton>
-          {row.original.manageable && (
+          {row.original.duplicable && (
             <BusyButton
               variant="ghost"
               className="text-muted-foreground hover:text-foreground"
@@ -192,6 +192,7 @@ export function OrgSurveysPage() {
       ...survey,
       versions: versionsFor(survey.id).length,
       manageable: canManageAs(session, survey),
+      duplicable: canDuplicateAs(session, survey),
     }));
 
   const columns = surveyColumns({
@@ -199,7 +200,7 @@ export function OrgSurveysPage() {
     memberNames,
     sessionAccountId: session?.id ?? null,
     onEdit: (_title, id) => {
-      router.push(link(ROUTES.creatorEdit(id)));
+      router.push(link(ROUTES.creatorSusun(id)));
     },
     onResults: (_title, id) => {
       router.push(link(ROUTES.creatorResults(id)));
@@ -209,7 +210,7 @@ export function OrgSurveysPage() {
       void duplicateVersion(id)
         .then((newId) => {
           notify('Survei disalin tanpa respons, undangan, atau izin khusus.');
-          router.push(link(ROUTES.creatorEdit(newId)));
+          router.push(link(ROUTES.creatorSusun(newId)));
         })
         .catch((error: unknown) =>
           notify(error instanceof Error ? error.message : 'Survei gagal disalin.', 'danger'),

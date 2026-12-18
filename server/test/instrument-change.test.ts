@@ -88,6 +88,8 @@ async function submit(token: string, key: string) {
   }, {});
   await call(`/public/surveys/${token}/responses`, 'POST', {
     consent_id: consent.data.consent_id,
+    respondent_name: 'Peserta Uji',
+    respondent_email: 'responden-instrumen@example.test',
     answers: [{ question_code: 'Q1', text: '0' }, { question_code: 'Q2', text: '1' }],
   }, { Cookie: consent.headers.get('set-cookie')!.split(';')[0]!, 'Idempotency-Key': key });
 }
@@ -200,8 +202,9 @@ test('Hitungan lintas versi hanya mencakup instrumen berbeda dan tidak menghitun
   f.payload.questions[0]!.label = 'Instrumen kedua';
   await f.save();
   const second = (await f.publish()).data;
-  await submit(second.publicLink.token, 'historis-2');
-  await submit(second.publicLink.token, 'historis-3');
+  assert.ok(second.version.id);
+  await submit(f.issued!.publicLink.token, 'historis-2');
+  await submit(f.issued!.publicLink.token, 'historis-3');
   const other = await fixture();
   await submit(other.issued!.publicLink.token, 'survei-lain');
   const before = await storedResponses(f.id);

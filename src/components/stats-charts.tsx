@@ -4,8 +4,6 @@ import { useEffect, useState } from 'react';
 import {
   Area,
   AreaChart,
-  Bar,
-  BarChart,
   CartesianGrid,
   XAxis,
   YAxis,
@@ -17,6 +15,7 @@ import {
   ChartTooltip,
   ChartTooltipContent,
 } from './ui/chart';
+import { Button } from './ui/button';
 import type { ChartRange } from '../lib/api';
 
 /**
@@ -141,65 +140,83 @@ function ResponsesAreaChart({
   );
 }
 
+/*
+ * Daftar peringkat, bukan grafik batang: satu kartu Ringkasan juga dipakai data preview dengan belasan
+ * survei, dan grafik sumbu-kategori mengecilkan label serta bar sampai tak terbaca. Tinggi baris tetap,
+ * angka ditulis sebagai teks, dan satu survei selalu satu baris. Daftar dipaginasi agar kartu tidak
+ * memanjang saat jumlah survei bertambah.
+ */
+const SURVEYS_PER_PAGE = 6;
+
 function ResponsesPerSurveyChart({ rows }: { rows: Array<{ name: string; responses: number }> }) {
-  const ready = useChartsReady();
-  const data = rows.map((row) => ({ name: row.name, responses: row.responses }));
-  /** Nama survei utuh selalu tersedia di tooltip dan daftar pembaca layar; sumbu hanya ringkasannya. */
-  function shortCategory(value: string) {
-    const clipped = value.length > 16 ? `${value.slice(0, 15)}…` : value;
-    return clipped.replace(/ /gu, "\u00a0");
+  const sorted = [...rows].sort((a, b) => b.responses - a.responses);
+  const [page, setPage] = useState(0);
+  const total = sorted.reduce((sum, row) => sum + row.responses, 0);
+  const max = sorted[0]?.responses ?? 0;
+  const summary = `Respons per survei: ${sorted.map((row) => `${row.name} ${row.responses}`).join(", ")}.`;
+  const pageCount = Math.max(1, Math.ceil(sorted.length / SURVEYS_PER_PAGE));
+  const safePage = Math.min(page, pageCount - 1);
+  const start = safePage * SURVEYS_PER_PAGE;
+  const visible = sorted.slice(start, start + SURVEYS_PER_PAGE);
+  const end = start + visible.length;
+
+  // Jumlah survei berubah (mis. setelah muat ulang): kembali ke halaman pertama agar tidak kosong.
+  useEffect(() => setPage(0), [sorted.length]);
+
+  if (sorted.length === 0) {
+    return <p className="text-body-sm text-muted-foreground">Belum ada survei yang menerima respons.</p>;
   }
-  const summary = `Respons per survei: ${data.map((row) => `${row.name} ${row.responses}`).join(", ")}.`;
   return (
     <>
-      <div role="img" aria-label={summary} className="flex flex-1 flex-col">
-        {ready && (
-          <ChartContainer
-            config={{
-              responses: { label: "Respons", color: "var(--color-chart-2)" },
-            }}
-            className="aspect-auto min-h-64 min-w-[20rem] flex-1"
-          >
-            <BarChart
-              data={data}
-              layout="vertical"
-              margin={{ top: 0, right: 16, left: 8, bottom: 0 }}
-              accessibilityLayer
-            >
-              <CartesianGrid horizontal={false} />
-              <XAxis
-                type="number"
-                allowDecimals={false}
-                tickLine={false}
-                axisLine={false}
-                tick={{ fill: "var(--color-muted-foreground)", fontSize: 12 }}
-              />
-              <YAxis
-                type="category"
-                dataKey="name"
-                width={112}
-                tickLine={false}
-                axisLine={false}
-                tick={{ fill: "var(--color-muted-foreground)", fontSize: 12 }}
-                tickFormatter={shortCategory}
-              />
-              <ChartTooltip content={<ChartTooltipContent />} />
-              <Bar
-                dataKey="responses"
-                fill="var(--color-responses)"
-                radius={[0, 4, 4, 0]}
-                isAnimationActive={false}
-              />
-            </BarChart>
-          </ChartContainer>
-        )}
+      <div role="img" aria-label={summary} className="grid gap-x-8 sm:grid-cols-2">
+        {visible.map((row, index) => {
+          const share = total > 0 ? Math.round((row.responses / total) * 100) : 0;
+          // Baris tanpa respons tidak boleh tampak punya porsi; sisanya relatif terhadap nilai terbesar.
+          const width =
+            row.responses > 0 && max > 0
+              ? Math.max(2, Math.round((row.responses / max) * 100))
+              : 0;
+          return (
+            <div key={`${row.name}-${start + index}`} className="grid grid-cols-[1fr_auto] content-start gap-x-4 gap-y-1.5 border-b border-border py-3">
+              <span className="min-w-0 break-words text-body-sm font-bold text-foreground">{row.name}</span>
+              <span className="whitespace-nowrap text-right text-body-sm tabular-nums text-foreground">
+                {row.responses}
+                <span className="ms-1 text-caption font-normal text-muted-foreground">· {share}%</span>
+              </span>
+              <div className="col-span-2 h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                <div className="h-full rounded-full bg-[var(--color-chart-2)]" style={{ width: `${width}%` }} />
+              </div>
+            </div>
+          );
+        })}
       </div>
-      {/* Sumbu memakai nama terpotong; nama utuh hanya ada di sini dan di tooltip. */}
-      <ul className="sr-only">
-        {data.map((row) => (
-          <li key={row.name}>{row.name}</li>
-        ))}
-      </ul>
+      {pageCount > 1 && (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
+          <p className="text-caption tabular-nums text-muted-foreground" aria-live="polite">
+            Menampilkan {start + 1}–{end} dari {sorted.length} survei
+          </p>
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setPage(safePage - 1)}
+              disabled={safePage === 0}
+            >
+              Sebelumnya
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setPage(safePage + 1)}
+              disabled={safePage >= pageCount - 1}
+            >
+              Berikutnya
+            </Button>
+          </div>
+        </div>
+      )}
     </>
   );
 }

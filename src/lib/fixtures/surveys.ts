@@ -6,7 +6,10 @@ import type {
   Assignment,
   Invitation,
   PublicLink,
+  SurveyImage,
 } from '../types';
+
+export const surveyImages: SurveyImage[] = [];
 
 /** Dua survei dengan topik berbeda memakai skema yang sama (PRD §1.1, AC01). */
 
@@ -79,6 +82,8 @@ export const versions: SurveyVersion[] = [
     published_at: '2026-11-03T03:00:00Z',
     closed_at: null,
     question_ids: ['q_ad01', 'q_ts01', 'q_k02'],
+    identity_gender_enabled: false,
+    identity_age_enabled: false,
   },
   {
     id: 'v_demo1_2',
@@ -89,6 +94,8 @@ export const versions: SurveyVersion[] = [
     published_at: null,
     closed_at: null,
     question_ids: ['q_ad01_v2', 'q_ts01_v2'],
+    identity_gender_enabled: false,
+    identity_age_enabled: false,
   },
   {
     id: 'v_demo2_1',
@@ -99,6 +106,8 @@ export const versions: SurveyVersion[] = [
     published_at: '2026-11-06T05:00:00Z',
     closed_at: null,
     question_ids: ['q_p01', 'q_p02', 'q_k01'],
+    identity_gender_enabled: false,
+    identity_age_enabled: false,
   },
   {
     id: 'v_demo4_1',
@@ -109,6 +118,8 @@ export const versions: SurveyVersion[] = [
     published_at: '2026-10-02T02:00:00Z',
     closed_at: '2026-11-01T01:00:00Z',
     question_ids: ['q_old01'],
+    identity_gender_enabled: false,
+    identity_age_enabled: false,
   },
 ];
 
@@ -186,7 +197,7 @@ export const questions: Question[] = [
     required: true,
     section: 'Bagian 1 · Penerimaan',
     label: 'Alat bantu ini membantu saya menyelesaikan tugas yang diberikan.',
-    hint: 'Versi draf baru, belum diterbitkan.',
+    hint: 'Jawab berdasarkan pengalaman Anda memakai alat bantu tersebut.',
     group_code: null,
     dimension_code: 'adopsi',
     option_ids: options.filter((o) => o.question_id === 'q_ad01_v2').map((o) => o.id),
@@ -200,7 +211,7 @@ export const questions: Question[] = [
     required: true,
     section: 'Bagian 1 · Penerimaan',
     label: 'Saya merasa terbebani ketika harus memakai beberapa fitur alat bantu tersebut.',
-    hint: 'Versi draf baru, belum diterbitkan.',
+    hint: 'Pertimbangkan seluruh fitur alat bantu, bukan hanya satu fitur.',
     group_code: null,
     dimension_code: 'beban',
     option_ids: options.filter((o) => o.question_id === 'q_ts01_v2').map((o) => o.id),
@@ -255,6 +266,7 @@ export const questions: Question[] = [
     type: 'likert',
     required: true,
     section: 'Bagian 1',
+    section_key: 'sec_bagian_1',
     label: 'Pernyataan pada versi lama yang sudah ditutup.',
     hint: null,
     group_code: null,

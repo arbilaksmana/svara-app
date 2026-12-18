@@ -1,72 +1,134 @@
 import { Router } from 'express';
 import type { Response } from 'express';
+import { auth, googleSignInEnabled } from '../auth.ts';
 import { get, nowIso, run, withTx } from '../db.ts';
-import type { AccountRow, AuthedRequest } from '../security.ts';
+import type { AuthedRequest } from '../security.ts';
 import {
   PASSWORD_MAX_LENGTH,
-  SESSION_COOKIE,
-  clearSessionCookie,
+  rateLimitRefund,
   clientIp,
-  createSession,
-  destroySession,
   hashPassword,
-  parseCookies,
   passwordPolicyError,
   rateLimit,
-  rateLimitRefund,
   requireAuth,
+  requireRole,
   secureCookie,
-  sessionCookie,
-  sha256,
   verifyPassword,
 } from '../security.ts';
 import { buildBootstrap } from '../bootstrap.ts';
 import { ApiError, audit, newId, sendError } from '../http.ts';
-import {
-  ORGANIZATION_INVITATION_COLUMNS,
-  invitationStatus,
-  type OrganizationInvitationRow,
-} from '../organization-invitations.ts';
-
-interface LoginRow extends AccountRow {
-  password_hash: string;
-}
+import { validateOrganizationInvitationForUse } from '../organization-invitations.ts';
+import { ORGANIZATION_TYPE_SET } from '../organization-types.ts';
+import { noticeVersionForNewOrganization, provisionNoticesForNewOrganization } from '../notice-provisioning.ts';
 
 export const authRouter = Router();
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const EMAIL_MAX_LENGTH = 254;
+const LOGIN_RATE_LIMITED = 'Terlalu banyak percobaan masuk. Coba lagi beberapa menit lagi.';
+const CURRENT_CONSENT_VERSION = '2026-11-19';
 
-/** Panjang dicek lebih dulu agar regex tidak pernah menelusuri string raksasa. */
 function validEmail(email: string): boolean {
   return email.length <= EMAIL_MAX_LENGTH && EMAIL_RE.test(email);
 }
 
-const LOGIN_WINDOW_MS = 15 * 60 * 1000;
-const LOGIN_RATE_LIMITED = 'Terlalu banyak percobaan masuk. Coba lagi beberapa menit lagi.';
+function headersForAuth(req: AuthedRequest): Headers {
+  const headers = new Headers();
+  headers.set('x-svara-client', 'web');
+  headers.set('x-forwarded-for', clientIp(req));
+  if (req.headers.cookie) headers.set('cookie', req.headers.cookie);
+  if (req.headers['user-agent']) headers.set('user-agent', req.headers['user-agent']);
+  const origin = req.get('origin');
+  if (origin) headers.set('origin', origin);
+  return headers;
+}
 
-/**
- * Kuota kredensial salah per 15 menit dari satu alamat klien, di samping batas 8 per alamat+email. Batas per
- * alamat+email inilah yang menahan brute-force satu akun; batas 200 per alamat hanya pengaman kasar agar banjir
- * lintas akun dari satu alamat tidak membebani hashing/audit, tanpa mengunci akun lain dari NAT/kantor.
- * Kuota dipotong sebelum verifikasi agar permintaan paralel ikut terhitung, lalu dikembalikan bila login berhasil,
- * ditolak batas per email (tanpa verifikasi), atau gagal karena galat server.
- */
-const LOGIN_FAILURES_PER_IP = 200;
+function copySetCookies(req: AuthedRequest, res: Response, headers: Headers | undefined): void {
+  if (!headers) return;
+  const withGetSetCookie = headers as Headers & { getSetCookie?: () => string[] };
+  const secure = secureCookie(req);
+  const cookies = withGetSetCookie.getSetCookie?.() ?? [];
+  for (const original of cookies) {
+    let cookie = original.replace(/;\s*Secure(?=;|$)/gi, '');
+    if (secure) cookie += '; Secure';
+    res.append('Set-Cookie', cookie);
+  }
+}
 
-async function failLogin(actor: string): Promise<void> {
+function iso(value: unknown): string | null {
+  if (value instanceof Date) return value.toISOString();
+  if (typeof value === 'string') return value;
+  return null;
+}
+
+interface BetterAuthFailure {
+  statusCode?: number;
+  status?: number;
+  code?: string;
+  message?: string;
+  body?: { code?: string; message?: string };
+}
+
+function sendBetterAuthError(res: Response, error: unknown): void {
+  const failure = error as BetterAuthFailure;
+  const status = failure.statusCode ?? failure.status ?? 500;
+  const rawCode = failure.body?.code ?? failure.code ?? 'auth_error';
+  if (rawCode === 'INVALID_EMAIL_OR_PASSWORD' || rawCode === 'FAILED_TO_CREATE_SESSION') {
+    res.status(401).json({ error: 'Email atau kata sandi tidak cocok.', code: 'invalid_credentials' });
+    return;
+  }
+  if (rawCode === 'EMAIL_NOT_VERIFIED') {
+    res.status(403).json({ error: 'Email belum diverifikasi. Buka tautan verifikasi di email Anda atau kirim ulang tautan.', code: 'email_not_verified' });
+    return;
+  }
+  if (rawCode === 'INVALID_PASSWORD') {
+    res.status(403).json({ error: 'Kata sandi saat ini tidak cocok.', code: 'invalid_current_password' });
+    return;
+  }
+  if (rawCode === 'PASSWORD_TOO_SHORT' || rawCode === 'PASSWORD_TOO_LONG') {
+    res.status(422).json({ error: 'Kata sandi harus 12-256 karakter.', code: 'weak_password' });
+    return;
+  }
+  if (rawCode === 'INVALID_EMAIL') {
+    res.status(422).json({ error: 'Email atau kata sandi tidak valid.', code: 'validation_error' });
+    return;
+  }
+  if (rawCode === 'rate_limited' || status === 429) {
+    const message = failure.message && failure.message !== 'Too many requests. Please try again later.'
+      ? failure.message
+      : LOGIN_RATE_LIMITED;
+    res.status(429).json({ error: message, code: 'rate_limited' });
+    return;
+  }
+  if (status >= 400 && status < 500) {
+    res.status(status).json({
+      error: failure.body?.message ?? failure.message ?? 'Permintaan autentikasi ditolak.',
+      code: rawCode.toString().toLowerCase(),
+      ...(error instanceof ApiError ? { details: error.details } : {}),
+    });
+    return;
+  }
+  sendError(res, error);
+}
+
+async function auditAuth(actor: string, action: string, outcome: 'berhasil' | 'gagal', accountId: string | null, metadata: unknown = null): Promise<void> {
   await run(
     'INSERT INTO audit_logs (id, actor, action, object, outcome, at, metadata, account_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
     newId('log'),
     actor,
-    'Masuk',
+    action,
     'akun',
-    'gagal',
+    outcome,
     nowIso(),
-    null,
-    null,
+    metadata ? JSON.stringify(metadata) : null,
+    accountId,
   );
 }
+
+authRouter.get('/auth/config', (_req: AuthedRequest, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ data: { googleSignInEnabled: googleSignInEnabled() } });
+});
 
 authRouter.get('/bootstrap', async (req: AuthedRequest, res: Response) => {
   try {
@@ -83,72 +145,57 @@ authRouter.get('/auth/me', requireAuth, (req: AuthedRequest, res: Response) => {
 });
 
 authRouter.post('/auth/login', async (req: AuthedRequest, res: Response) => {
+  const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
   try {
-    const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
-    if (!email || !password) {
-      throw new ApiError(422, 'validation_error', 'Email dan kata sandi wajib diisi.');
-    }
-    // Di luar batas registrasi tidak mungkin cocok dengan akun mana pun. Ditolak sebelum
-    // limiter, query akun, hashing, dan audit, sehingga kunci limiter dan actor audit terbatas.
+    if (!email || !password) throw new ApiError(422, 'validation_error', 'Email dan kata sandi wajib diisi.');
     if (!validEmail(email) || password.length > PASSWORD_MAX_LENGTH) {
       throw new ApiError(422, 'validation_error', 'Email atau kata sandi tidak valid.');
     }
-    const ip = clientIp(req);
-    // Kunci per alamat dicek lebih dulu: alamat yang kuotanya habis tidak lagi membuat kunci per email baru.
-    const ipKey = `login-ip:${ip}`;
-    if (!rateLimit({ key: ipKey, limit: LOGIN_FAILURES_PER_IP, windowMs: LOGIN_WINDOW_MS })) {
+    const broadKey = `login-ip:${clientIp(req)}`;
+    if (!rateLimit({ key: broadKey, limit: 200, windowMs: 15 * 60 * 1000 })) {
       throw new ApiError(429, 'rate_limited', LOGIN_RATE_LIMITED);
     }
-    // null = kredensial salah; hanya hasil ini yang tetap memakai kuota per alamat.
-    let row: LoginRow | null | undefined;
-    try {
-      if (!rateLimit({ key: `login:${ip}:${email}`, limit: 8, windowMs: LOGIN_WINDOW_MS })) {
-        throw new ApiError(429, 'rate_limited', LOGIN_RATE_LIMITED);
+    const result = await (async () => {
+      try {
+        return await auth.api.signInEmail({
+          body: { email, password },
+          headers: headersForAuth(req),
+          returnHeaders: true,
+        });
+      } catch (error) {
+        const failure = error as BetterAuthFailure;
+        const rawCode = failure.body?.code ?? failure.code;
+        if (!['INVALID_EMAIL_OR_PASSWORD', 'FAILED_TO_CREATE_SESSION', 'EMAIL_NOT_VERIFIED'].includes(rawCode ?? '')) {
+          rateLimitRefund(broadKey);
+        }
+        throw error;
       }
-      const account = await get<LoginRow>('SELECT * FROM accounts WHERE email = ?', email);
-      row = account && (await verifyPassword(password, account.password_hash)) && account.status === 'active' ? account : null;
-    } finally {
-      if (row !== null) rateLimitRefund(ipKey);
-    }
-    if (!row) {
-      await failLogin(email);
-      throw new ApiError(401, 'invalid_credentials', 'Email atau kata sandi tidak cocok.');
-    }
-    const session = await createSession(row.id);
-    res.setHeader('Set-Cookie', sessionCookie(session.token, secureCookie(req)));
+    })();
+    rateLimitRefund(broadKey);
+    copySetCookies(req, res, result.headers);
+    const user = result.response.user;
+    const session = await get<{ expires_at: Date | string }>('SELECT expires_at FROM session WHERE token = ?', result.response.token);
     res.setHeader('Cache-Control', 'no-store');
-    await run(
-      'INSERT INTO audit_logs (id, actor, action, object, outcome, at, metadata, account_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-      newId('log'),
-      row.id,
-      'Masuk',
-      'akun',
-      'berhasil',
-      nowIso(),
-      null,
-      row.id,
-    );
     res.json({
       data: {
-        account: { id: row.id, email: row.email, display_name: row.display_name, role: row.role, status: row.status },
-        expiresAt: session.expiresAt,
+        account: {
+          id: user.id,
+          email: user.email,
+          display_name: user.name,
+          role: (user as typeof user & { role?: string }).role,
+          status: (user as typeof user & { status?: string }).status,
+          organization_id: (user as typeof user & { organization_id?: string | null }).organization_id ?? null,
+          invite_onboarding_dismissed_at: (user as typeof user & { invite_onboarding_dismissed_at?: string | null }).invite_onboarding_dismissed_at ?? null,
+          password_change_required: (user as typeof user & { password_change_required?: boolean }).password_change_required === true,
+        },
+        expiresAt: iso(session?.expires_at),
       },
     });
   } catch (error) {
-    sendError(res, error);
+    sendBetterAuthError(res, error);
   }
 });
-
-/** Bump ketika isi halaman kebijakan privasi atau ketentuan layanan berubah. */
-const CURRENT_CONSENT_VERSION = '2026-11-19';
-
-/**
- * Batas produksi 5 per alamat per 15 menit. Suite uji melakukan lebih dari lima
- * pendaftaran sah dari satu alamat, jadi batasnya dinaikkan hanya saat NODE_ENV=test;
- * pembatas tetap berjalan di uji, hanya ambangnya berbeda.
- */
-const REGISTER_RATE_LIMIT = process.env.NODE_ENV === 'test' ? 50 : 5;
 
 authRouter.post('/auth/register', async (req: AuthedRequest, res: Response) => {
   try {
@@ -156,175 +203,370 @@ authRouter.post('/auth/register', async (req: AuthedRequest, res: Response) => {
     const email = typeof req.body?.email === 'string' ? req.body.email.trim().toLowerCase() : '';
     const password = typeof req.body?.password === 'string' ? req.body.password : '';
     const acceptTerms = req.body?.acceptTerms === true;
-
-    if (displayName.length < 2 || displayName.length > 120) {
-      throw new ApiError(422, 'validation_error', 'Nama harus 2-120 karakter.');
-    }
-    if (!validEmail(email)) {
-      throw new ApiError(422, 'validation_error', 'Alamat email tidak valid.');
-    }
-    if (!acceptTerms) {
-      throw new ApiError(422, 'terms_required', 'Persetujuan kebijakan privasi dan ketentuan layanan wajib dicentang.');
-    }
+    if (displayName.length < 2 || displayName.length > 120) throw new ApiError(422, 'validation_error', 'Nama harus 2-120 karakter.');
+    if (!validEmail(email)) throw new ApiError(422, 'validation_error', 'Alamat email tidak valid.');
+    if (!acceptTerms) throw new ApiError(422, 'terms_required', 'Persetujuan kebijakan privasi dan ketentuan layanan wajib dicentang.');
     const passwordError = passwordPolicyError(password);
-    if (passwordError) {
-      throw new ApiError(422, 'weak_password', passwordError);
-    }
-    if (!rateLimit({ key: `register:${clientIp(req)}`, limit: REGISTER_RATE_LIMIT, windowMs: 15 * 60 * 1000 })) {
+    if (passwordError) throw new ApiError(422, 'weak_password', passwordError);
+    if (!rateLimit({ key: `register:${clientIp(req)}`, limit: process.env.NODE_ENV === 'test' ? 50 : 5, windowMs: 15 * 60 * 1000 })) {
       throw new ApiError(429, 'rate_limited', 'Terlalu banyak pendaftaran dari alamat ini. Coba lagi beberapa menit lagi.');
     }
 
-    const existing = await get<{ id: string }>('SELECT id FROM accounts WHERE email = ?', email);
-    if (existing) {
-      throw new ApiError(409, 'email_taken', 'Email sudah terdaftar. Masuk atau gunakan email lain.');
-    }
-
-    // Undangan organisasi opsional: kode menentukan organisasi akun, bukan body lain.
-    // Kode dicari tanpa filter agar alasan penolakan tidak membocorkan statusnya; semua
-    // keadaan selain aktif menghasilkan pesan yang sama dengan kode asing.
     const inviteCode = typeof req.body?.invite_code === 'string' ? req.body.invite_code.trim().toUpperCase() : '';
-    const invitation = inviteCode
-      ? await get<OrganizationInvitationRow>(
-          `SELECT ${ORGANIZATION_INVITATION_COLUMNS} FROM organization_invitations WHERE code = ?`,
-          inviteCode,
-        )
-      : undefined;
-    if (inviteCode && (!invitation || invitationStatus(invitation, nowIso()) !== 'active')) {
-      throw new ApiError(422, 'invalid_invite_code', 'Kode undangan organisasi tidak berlaku.');
-    }
+    const preparedInvitation = inviteCode ? await validateOrganizationInvitationForUse(inviteCode, nowIso()) : null;
+    const invitationOrganizationId = preparedInvitation?.invitation.organization_id ?? null;
 
-    // Hash di luar transaksi agar koneksi pool tidak tertahan selama scrypt berjalan.
-    const passwordHash = await hashPassword(password);
-    const accountId = newId('u');
     const acceptedAt = nowIso();
-    try {
-      await withTx(async () => {
-        await run(
-          'INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, consent_version, consent_accepted_at, organization_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          accountId,
-          email,
-          displayName,
-          'creator',
-          'active',
-          passwordHash,
-          acceptedAt,
-          CURRENT_CONSENT_VERSION,
-          acceptedAt,
-          invitation?.organization_id ?? null,
-        );
-        if (invitation) {
-          // Kode sekali pakai: pemakaian dicatat pada baris undangan. Guard di WHERE
-          // menutup balapan dengan pencabutan atau kode yang kedaluwarsa saat transaksi berjalan.
-          const consumed = await run(
-            `UPDATE organization_invitations SET used_at = ?, used_by = ?
-              WHERE id = ? AND used_at IS NULL AND revoked_at IS NULL AND expires_at > ?`,
-            acceptedAt,
-            accountId,
-            invitation.id,
-            acceptedAt,
-          );
-          if (consumed === 0) {
-            throw new ApiError(422, 'invalid_invite_code', 'Kode undangan organisasi tidak berlaku.');
-          }
-        }
-        await run(
-          'INSERT INTO audit_logs (id, actor, action, object, outcome, at, metadata, account_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-          newId('log'),
-          accountId,
-          'Registrasi',
-          'akun',
-          'berhasil',
-          acceptedAt,
-          JSON.stringify({ consentVersion: CURRENT_CONSENT_VERSION, acceptedAt }),
-          accountId,
-        );
+    const existingAccount = await get<{ id: string }>('SELECT id FROM accounts WHERE lower(email) = lower(?)', email);
+    if (existingAccount) {
+      // Better Auth sengaja mengembalikan user sintetis untuk email yang sudah ada. Jalur kompatibilitas
+      // merespons dengan bentuk yang sama tanpa memakai id sintetis itu untuk audit/undangan/database.
+      await hashPassword(password);
+      res.setHeader('Cache-Control', 'no-store');
+      res.status(201).json({
+        data: {
+          account: {
+            id: newId('u'),
+            email,
+            display_name: displayName,
+            role: 'creator',
+            status: 'active',
+            organization_id: invitationOrganizationId,
+            invite_onboarding_dismissed_at: null,
+            password_change_required: false,
+          },
+          verificationRequired: true,
+        },
       });
-    } catch (error) {
-      const code = error && typeof error === 'object' && 'code' in error ? error.code : undefined;
-      if (code === '23505') {
-        throw new ApiError(409, 'email_taken', 'Email sudah terdaftar. Masuk atau gunakan email lain.');
-      }
-      throw error;
+      return;
+    }
+    const result = await auth.api.signUpEmail({
+      body: {
+        name: displayName,
+        email,
+        password,
+        consent_version: CURRENT_CONSENT_VERSION,
+        consent_accepted_at: acceptedAt,
+      },
+      headers: headersForAuth(req),
+      returnHeaders: true,
+    });
+    const user = result.response.user;
+
+    if (preparedInvitation) {
+      await withTx(async () => {
+        await run('UPDATE accounts SET organization_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?', preparedInvitation.invitation.organization_id, user.id);
+        await preparedInvitation.consume(user.id, acceptedAt);
+      });
     }
 
-    const session = await createSession(accountId);
-    res.setHeader('Set-Cookie', sessionCookie(session.token, secureCookie(req)));
+    if (preparedInvitation) {
+      // Registrasi yang sekaligus mengonsumsi undangan adalah peristiwa keanggotaan organisasi.
+      // Scope memakai keanggotaan pasca-transaksi (tanpa mengubah sesi request) agar muncul di log org.
+      await audit({
+        account: {
+          id: user.id,
+          email: user.email,
+          display_name: user.name,
+          role: 'creator',
+          status: 'active',
+          organization_id: preparedInvitation.invitation.organization_id,
+        },
+      }, 'Registrasi', 'akun', 'berhasil', {
+        consentVersion: CURRENT_CONSENT_VERSION,
+        acceptedAt,
+        organizationId: preparedInvitation.invitation.organization_id,
+        invitationId: preparedInvitation.invitation.id,
+      });
+    } else {
+      await auditAuth(user.id, 'Registrasi', 'berhasil', user.id, { consentVersion: CURRENT_CONSENT_VERSION, acceptedAt });
+    }
     res.setHeader('Cache-Control', 'no-store');
     res.status(201).json({
       data: {
-        account: { id: accountId, email, display_name: displayName, role: 'creator', status: 'active' },
-        expiresAt: session.expiresAt,
+        account: {
+          id: user.id,
+          email: user.email,
+          display_name: user.name,
+          role: 'creator',
+          status: 'active',
+          organization_id: invitationOrganizationId,
+          invite_onboarding_dismissed_at: null,
+          password_change_required: false,
+        },
+        verificationRequired: true,
       },
     });
   } catch (error) {
-    sendError(res, error);
+    sendBetterAuthError(res, error);
   }
 });
 
 authRouter.post('/auth/logout', async (req: AuthedRequest, res: Response) => {
   try {
-    const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
-    if (token) await destroySession(token);
-    if (req.account) {
-      await run(
-        'INSERT INTO audit_logs (id, actor, action, object, outcome, at, metadata, account_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
-        newId('log'),
-        req.account.id,
-        'Keluar',
-        'akun',
-        'berhasil',
-        nowIso(),
-        null,
-        req.account.id,
-      );
-    }
-    res.setHeader('Set-Cookie', clearSessionCookie());
-    res.json({ data: { ok: true } });
+    const result = await auth.api.signOut({
+      headers: headersForAuth(req),
+      returnHeaders: true,
+    });
+    copySetCookies(req, res, result.headers);
+    res.json({ data: { ok: true, success: result.response.success } });
   } catch (error) {
-    sendError(res, error);
+    sendBetterAuthError(res, error);
   }
 });
 
-/**
- * Ganti sandi mandiri: wajib sandi lama benar (menutup penyalahgunaan sesi yang tertinggal
- * di perangkat umum) dan sesi lain dicabut — sesi yang dipakai saat ini tetap hidup agar
- * pengguna tidak terlempar keluar tepat setelah memperbarui sandinya.
- */
 authRouter.post('/auth/change-password', requireAuth, async (req: AuthedRequest, res: Response) => {
   try {
-    const accountId = req.account!.id;
-    // Verifikasi sandi lama adalah oracle brute-force bila tidak dibatasi; kunci per akun+alamat.
-    if (!rateLimit({ key: `change-password:${clientIp(req)}:${accountId}`, limit: 8, windowMs: 15 * 60 * 1000 })) {
-      throw new ApiError(429, 'rate_limited', 'Terlalu banyak percobaan. Coba lagi nanti.');
-    }
     const currentPassword = typeof req.body?.current_password === 'string' ? req.body.current_password : '';
     const newPassword = typeof req.body?.new_password === 'string' ? req.body.new_password : '';
     if (!currentPassword) throw new ApiError(422, 'validation_error', 'Kata sandi saat ini wajib diisi.');
-    if (!newPassword || newPassword.length > PASSWORD_MAX_LENGTH) {
-      throw new ApiError(422, 'validation_error', 'Kata sandi baru wajib diisi.');
-    }
-    // Kebijakan kekuatan sandi dicek sebelum verifikasi sandi lama agar percobaan sandi lemah
-    // tidak pernah menjadi oracle benar/salahnya sandi saat ini.
+    if (!newPassword || newPassword.length > PASSWORD_MAX_LENGTH) throw new ApiError(422, 'validation_error', 'Kata sandi baru wajib diisi.');
     const passwordError = passwordPolicyError(newPassword);
     if (passwordError) throw new ApiError(422, 'weak_password', passwordError);
-    const account = await get<{ password_hash: string }>('SELECT password_hash FROM accounts WHERE id = ?', accountId);
-    if (!account || !(await verifyPassword(currentPassword, account.password_hash))) {
+    const account = req.account;
+    if (!account) throw new ApiError(401, 'unauthenticated', 'Sesi tidak ditemukan.');
+    // Batas per akun+IP diverifikasi sebelum scrypt agar brute-force sandi lama tidak menjadi oracle waktu.
+    if (!rateLimit({ key: `change:${clientIp(req)}:${account.id}`, limit: 8, windowMs: 15 * 60 * 1000 })) {
+      throw new ApiError(429, 'rate_limited', 'Terlalu banyak percobaan ganti kata sandi. Coba lagi beberapa menit lagi.');
+    }
+    const credential = await get<{ password: string }>(
+      "SELECT password FROM account WHERE provider_id = 'credential' AND user_id = ?",
+      account.id,
+    );
+    if (!credential || !(await verifyPassword(currentPassword, credential.password))) {
       throw new ApiError(403, 'invalid_current_password', 'Kata sandi saat ini tidak cocok.');
     }
     const newHash = await hashPassword(newPassword);
-    const token = parseCookies(req.headers.cookie)[SESSION_COOKIE];
+    // Hash, pencabutan sesi lain, dan audit harus satu transaksi. Ini adalah alasan endpoint kompatibilitas
+    // menulis langsung ke skema Better Auth, bukan memanggil auth.api.changePassword yang menjalankan
+    // transaksi internal terpisah dari audit Svara.
     await withTx(async () => {
-      await run('UPDATE accounts SET password_hash = ? WHERE id = ?', newHash, accountId);
-      if (token) {
-        await run('DELETE FROM sessions WHERE account_id = ? AND token_hash != ?', accountId, sha256(token));
+      const changed = await run(
+        "UPDATE account SET password = ?, updated_at = CURRENT_TIMESTAMP WHERE provider_id = 'credential' AND user_id = ?",
+        newHash,
+        account.id,
+      );
+      if (changed !== 1) throw new ApiError(409, 'credential_conflict', 'Kredensial akun berubah bersamaan. Muat ulang lalu coba lagi.');
+      await run('UPDATE accounts SET password_change_required = false, updated_at = CURRENT_TIMESTAMP WHERE id = ?', account.id);
+      if (req.authSessionToken) {
+        await run('DELETE FROM session WHERE user_id = ? AND token <> ?', account.id, req.authSessionToken);
       } else {
-        await run('DELETE FROM sessions WHERE account_id = ?', accountId);
+        await run('DELETE FROM session WHERE user_id = ?', account.id);
       }
-      await audit(req, 'Ganti kata sandi', 'akun', 'berhasil');
+      await auditAuth(account.id, 'Ganti kata sandi', 'berhasil', account.id);
     });
     res.setHeader('Cache-Control', 'no-store');
     res.json({ data: { ok: true } });
   } catch (error) {
-    sendError(res, error);
+    sendBetterAuthError(res, error);
+  }
+});
+
+/**
+ * Registrasi admin organisasi mandiri: creator tanpa organisasi membuat organisasi baru dan
+ * menjadi org_admin dalam satu transaksi. Default profil mengikuti POST /admin/organizations;
+ * notice platform juga disalin dalam transaksi agar organisasi tidak pernah lahir tanpa notice.
+ */
+authRouter.post('/auth/organization/create', requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const account = req.account;
+    if (!account) throw new ApiError(401, 'unauthenticated', 'Sesi tidak ditemukan.');
+    if (!rateLimit({
+      key: `org-create:${clientIp(req)}:${account.id}`,
+      limit: 5,
+      windowMs: 60 * 60 * 1000,
+    })) {
+      throw new ApiError(429, 'rate_limited', 'Terlalu banyak percobaan membuat organisasi. Coba lagi beberapa menit lagi.');
+    }
+    // Konflik keanggotaan didahulukan: org_admin yang sudah berorganisasi mendapat 409,
+    // sedangkan non-creator yang memang belum berorganisasi tetap 403.
+    if (account.organization_id) {
+      throw new ApiError(409, 'already_in_organization', 'Akun ini sudah tergabung dalam organisasi.');
+    }
+    if (account.role !== 'creator') {
+      throw new ApiError(403, 'forbidden_role', 'Peran akun ini tidak memiliki akses ke tindakan tersebut.');
+    }
+
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const organizationType = typeof body.type === 'string' ? body.type.trim() : '';
+    const fields: Partial<Record<'name' | 'type', string>> = {};
+    if (!name) fields.name = 'Nama organisasi wajib diisi.';
+    else if (name.length > 200) fields.name = 'Nama organisasi maksimal 200 karakter.';
+    if (!organizationType) fields.type = 'Tipe organisasi wajib dipilih.';
+    else if (!ORGANIZATION_TYPE_SET.has(organizationType)) fields.type = 'Tipe organisasi tidak valid.';
+    if (fields.name || fields.type) {
+      throw new ApiError(422, 'validation_error', fields.name ?? fields.type ?? 'Isian organisasi tidak valid.', { fields });
+    }
+
+    // Sama dengan pembuatan oleh super admin: tanpa notice_profile_name, versi awal mengikuti
+    // notice platform yang berlaku. Penyalinan notice tetap di dalam transaksi pembuatan.
+    const noticeVersion = await noticeVersionForNewOrganization(null);
+    const organizationId = newId('org');
+    const createdAt = nowIso();
+    await withTx(async () => {
+      await run(
+        `INSERT INTO organizations (id, name, organization_type, policy_url, terms_url, retention_days,
+                                    data_request_contact, cross_border_transfer, notice_version, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        organizationId,
+        name,
+        organizationType,
+        '/privacy',
+        '/terms',
+        null,
+        null,
+        null,
+        noticeVersion,
+        createdAt,
+      );
+      const attached = await run(
+        "UPDATE accounts SET role = 'org_admin', organization_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND role = 'creator' AND organization_id IS NULL",
+        organizationId,
+        account.id,
+      );
+      if (attached === 0) {
+        throw new ApiError(409, 'already_in_organization', 'Akun ini sudah tergabung dalam organisasi.');
+      }
+      const notices = await provisionNoticesForNewOrganization(organizationId, noticeVersion, null);
+      // Audit memakai keanggotaan pasca-transaksi agar peristiwa ini masuk log organisasi baru;
+      // sesi request asli tidak diubah.
+      await audit({ account: { ...account, role: 'org_admin', organization_id: organizationId } }, 'Buat organisasi mandiri', organizationId, 'berhasil', {
+        organization_id: organizationId,
+        organization_type: organizationType,
+        notice_version: noticeVersion,
+        notice_source: notices.source,
+        notice_count: notices.organization_notices,
+        self_service: true,
+      });
+    });
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(201).json({
+      data: {
+        account: {
+          id: account.id,
+          email: account.email,
+          display_name: account.display_name,
+          role: 'org_admin',
+          status: account.status,
+          organization_id: organizationId,
+          invite_onboarding_dismissed_at: account.invite_onboarding_dismissed_at ?? null,
+          password_change_required: account.password_change_required === true,
+        },
+      },
+    });
+  } catch (error) {
+    sendBetterAuthError(res, error);
+  }
+});
+
+authRouter.post('/auth/organization-invite/redeem', requireAuth, requireRole(['creator']), async (req: AuthedRequest, res: Response) => {
+  try {
+    const account = req.account;
+    if (!account) throw new ApiError(401, 'unauthenticated', 'Sesi tidak ditemukan.');
+    if (!rateLimit({
+      key: `org-invite-redeem:${clientIp(req)}:${account.id}`,
+      limit: process.env.NODE_ENV === 'test' ? 20 : 10,
+      windowMs: 15 * 60 * 1000,
+    })) {
+      throw new ApiError(429, 'rate_limited', 'Terlalu banyak percobaan kode undangan. Coba lagi beberapa menit lagi.');
+    }
+    if (account.organization_id) {
+      throw new ApiError(409, 'already_in_organization', 'Akun ini sudah tergabung dalam organisasi.');
+    }
+
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim().toUpperCase() : '';
+    const redeemedAt = nowIso();
+    const preparedInvitation = await validateOrganizationInvitationForUse(code, redeemedAt).catch(async (error: unknown) => {
+      if (error instanceof ApiError && error.code === 'invalid_invite_code') {
+        await auditAuth(account.id, 'Gabung organisasi via undangan', 'gagal', account.id, { reason: 'invalid_invite_code' });
+      }
+      throw error;
+    });
+    const invitation = preparedInvitation.invitation;
+
+    await withTx(async () => {
+      const attached = await run(
+        'UPDATE accounts SET organization_id = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND organization_id IS NULL',
+        invitation.organization_id,
+        account.id,
+      );
+      if (attached === 0) {
+        throw new ApiError(409, 'already_in_organization', 'Akun ini sudah tergabung dalam organisasi.');
+      }
+      await preparedInvitation.consume(account.id, redeemedAt);
+      // Keberhasilan redeem adalah peristiwa keanggotaan organisasi tujuan. Audit memakai
+      // keanggotaan pasca-transaksi agar barisnya terbaca oleh log audit organisasi.
+      await audit({ account: { ...account, organization_id: invitation.organization_id } }, 'Gabung organisasi via undangan', 'akun', 'berhasil', {
+        organizationId: invitation.organization_id,
+        invitationId: invitation.id,
+      });
+    }).catch(async (error: unknown) => {
+      // Validasi awal sudah lolos tetapi kode terrebut/dicabut/kedaluwarsa di jendela race:
+      // kegagalan ini tetap wajib teraudit meski pesannya sama 422 invalid_invite_code.
+      if (error instanceof ApiError && error.code === 'invalid_invite_code') {
+        await auditAuth(account.id, 'Gabung organisasi via undangan', 'gagal', account.id, { reason: 'invalid_invite_code' });
+      }
+      throw error;
+    });
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      data: {
+        account: {
+          id: account.id,
+          email: account.email,
+          display_name: account.display_name,
+          role: account.role,
+          status: account.status,
+          organization_id: invitation.organization_id,
+          invite_onboarding_dismissed_at: account.invite_onboarding_dismissed_at ?? null,
+          password_change_required: account.password_change_required === true,
+        },
+      },
+    });
+  } catch (error) {
+    sendBetterAuthError(res, error);
+  }
+});
+
+authRouter.post('/auth/organization-invite/dismiss', requireAuth, async (req: AuthedRequest, res: Response) => {
+  try {
+    const account = req.account;
+    if (!account) throw new ApiError(401, 'unauthenticated', 'Sesi tidak ditemukan.');
+    const now = nowIso();
+    if (!account.invite_onboarding_dismissed_at) {
+      // Klaim dismiss pertama secara atomik. Request paralel yang menunggu kunci baris menilai ulang
+      // predikat IS NULL sesudah kunci terlepas, sehingga hanya rowCount=1 yang boleh menulis audit.
+      const claimed = await run(
+        'UPDATE accounts SET invite_onboarding_dismissed_at = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ? AND invite_onboarding_dismissed_at IS NULL',
+        now,
+        account.id,
+      );
+      if (claimed === 1) {
+        await auditAuth(account.id, 'Lewati onboarding organisasi', 'berhasil', account.id, {});
+      }
+    }
+    const row = await get<{ invite_onboarding_dismissed_at: string | null }>(
+      'SELECT invite_onboarding_dismissed_at FROM accounts WHERE id = ?',
+      account.id,
+    );
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({
+      data: {
+        account: {
+          id: account.id,
+          email: account.email,
+          display_name: account.display_name,
+          role: account.role,
+          status: account.status,
+          organization_id: account.organization_id,
+          invite_onboarding_dismissed_at: row?.invite_onboarding_dismissed_at ?? now,
+        },
+      },
+    });
+  } catch (error) {
+    sendBetterAuthError(res, error);
   }
 });

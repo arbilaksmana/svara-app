@@ -23,6 +23,11 @@ const MIGRATION_028 = '028_data_request_org_link.sql';
 const MIGRATION_029 = '029_data_request_tracking.sql';
 const MIGRATION_030 = '030_integration_token_consumer.sql';
 const MIGRATION_031 = '031_integration_token_revocation.sql';
+const MIGRATION_032 = '032_public_link_token_ciphertext.sql';
+const MIGRATION_033 = '033_single_public_link_per_survey.sql';
+const MIGRATION_034 = '034_consent_required_context.sql';
+const MIGRATION_037 = '037_email_outbox.sql';
+const MIGRATION_038 = '038_survey_rich_text_images.sql';
 
 let server: Server;
 let origin: string;
@@ -337,7 +342,8 @@ async function historical() {
               respondent_session_hash, response_id
          FROM consent_records ORDER BY id`,
     ),
-    respondents: await sql('SELECT * FROM respondents ORDER BY id'),
+    // 044 menambah email responden; yang harus utuh adalah kolom historis sebelum kolom itu ada.
+    respondents: await sql('SELECT id, source, external_ref, created_at FROM respondents ORDER BY id'),
     attempts: await sql('SELECT * FROM submission_attempts ORDER BY id'),
     assignments: await sql('SELECT * FROM assignments ORDER BY id'),
     // SEC-10: kolom `token` mentah dihapus 022; sisanya harus utuh.
@@ -345,7 +351,8 @@ async function historical() {
       `SELECT id, assignment_id, survey_id, version_id, code, status, expires_at, used_at, revoked_at, created_at
          FROM invitations ORDER BY id`,
     ),
-    questions: await sql('SELECT * FROM questions ORDER BY id'),
+    // 038 menambah identitas stabil bagian; yang dibandingkan tetap kolom historis pada 018.
+    questions: await sql('SELECT id, version_id, code, ord, type, required, section, label, hint, group_code, dimension_code, direction FROM questions ORDER BY id'),
     options: await sql('SELECT * FROM question_options ORDER BY id'),
     // 024 menambah `consent_required` (default 'tidak'); yang dibandingkan adalah kolom yang sudah ada di 018.
     surveys: await sql(
@@ -373,7 +380,7 @@ interface LifecycleLink extends Record<string, unknown> {
  */
 async function lifecycle(): Promise<{ versions: Array<Record<string, unknown>>; links: LifecycleLink[] }> {
   return {
-    versions: await sql('SELECT * FROM survey_versions ORDER BY id'),
+    versions: await sql('SELECT id, survey_id, number, status, notice_version, published_at, closed_at FROM survey_versions ORDER BY id'),
     links: await sql<LifecycleLink>(
       `SELECT id, survey_id, version_id, label, status, expires_at, created_at, closed_reason
          FROM public_links ORDER BY id`,
@@ -438,6 +445,8 @@ test('upgrade main → 019: tautan v1 survei yang terbit dua kali menyajikan v2 
 
   const submitted = await request(`/public/surveys/${TOKENS.layananV1}/responses`, 'POST', {
     consent_id: consentId,
+    respondent_name: 'Peserta Uji',
+    respondent_email: 'responden-upgrade@example.test',
     answers: [{ question_code: 'Q1', text: '2' }, { question_code: 'Q2', text: 'Ruang tunggu lebih tenang' }],
   }, { Cookie: session, 'Idempotency-Key': 'upgrade-019-layanan-v1' });
   assert.equal(submitted.status, 201, `kiriman lewat tautan v1: ${JSON.stringify(submitted.json)}`);
@@ -462,7 +471,7 @@ test('upgrade main → 019: tautan v1 survei yang terbit dua kali menyajikan v2 
 test('019 mengikuti aturan publish untuk survei lain: tiga versi terbit, tautan kedaluwarsa, survei ditutup main, survei tunggal', async () => {
   assert.deepEqual(await versionStatuses(MANDIRI), ['v1:closed', 'v2:closed', 'v3:published', 'v4:draft']);
   // Publish tidak menyentuh tautan yang sudah lewat expires_at; responden tetap melihat 'expired'.
-  assert.deepEqual(await linkState(MANDIRI, 1), { status: 'active', closed_reason: null });
+  assert.deepEqual(await linkState(MANDIRI, 1), { status: 'closed', closed_reason: 'superseded' }, 'migrasi satu tautan mematikan baris aktif lama sebagai alias superseded');
   assert.equal((await intro(TOKENS.mandiriV1)).state, 'expired');
   assert.deepEqual(await linkState(MANDIRI, 2), { status: 'closed', closed_reason: 'superseded' });
   const mandiriV2 = await intro(TOKENS.mandiriV2);
@@ -538,8 +547,24 @@ test('B1: 019 tidak gagal karena expires_at tak terurai pada tautan aktif', asyn
       MIGRATION_029,
       MIGRATION_030,
       MIGRATION_031,
+      MIGRATION_032,
+      MIGRATION_033,
+      MIGRATION_034,
+      '035_invitation_token_ciphertext.sql',
+      MIGRATION_037,
+      MIGRATION_038,
+      '040_better_auth.sql',
+      '041_auth_email_redaction.sql',
+      '042_retention_file_deletions.sql',
+      '043_invite_onboarding_dismissed.sql',
+      '044_product_revisions.sql',
+      '045_password_change_required.sql',
+      '046_email_outbox_data_request_outcome.sql',
+      '047_respondent_identity.sql',
+      '048_platform_notice_content.sql',
+      '049_identity_schema.sql',
     ],
-    'migrasi 019-031 tetap berjalan',
+    'migrasi 019 sampai terbaru tetap berjalan',
   );
   assert.deepEqual(await linkState(TUNGGAL, 1), { status: 'active', closed_reason: null }, 'tautan survei tunggal tidak tersentuh');
   // Tanggal tak terurai diperlakukan seperti resolver publik: belum kedaluwarsa, jadi ikut ditutup sebagai superseded.

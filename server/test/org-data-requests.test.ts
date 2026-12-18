@@ -133,6 +133,38 @@ test('status handled wajib mencatat kanal balasan; dengan kanal, jejak balasan t
   assert.equal(row?.response_channel, 'email');
 });
 
+test('penolakan lewat org_admin juga mengantrekan email pemberitahuan ke pemohon', async () => {
+  const cookie = await login('orgadmin@svara.local');
+  const recipient = `org-ditolak-${Date.now()}@contoh.id`;
+  const submitted = await submitRequest({ type: 'deletion', contact: recipient, organization_id: 'org_smk' });
+  assert.equal(submitted.status, 201);
+  const patched = await patchRequest(cookie, submitted.id!, { status: 'rejected', outcome_note: 'Data masih dalam masa retensi.' });
+  assert.equal(patched.status, 200, await patched.clone().text());
+  const row = ((await patched.json()) as { data: { status: string; rejection_notified?: boolean } }).data;
+  assert.equal(row.status, 'rejected');
+  assert.equal(row.rejection_notified, true, 'kontak email harus diberi tahu');
+  const outbox = await all<{ kind: string; recipient_email: string; text_body: string }>(
+    'SELECT kind, recipient_email, text_body FROM email_outbox WHERE kind = ? AND recipient_email = ?',
+    'data_request_rejected',
+    recipient,
+  );
+  assert.equal(outbox.length, 1, 'org_admin menolak = satu email pemberitahuan');
+  assert.match(outbox[0]!.text_body, /Data masih dalam masa retensi/);
+
+  // Kontak non-email: status tetap ditolak, pemberitahuan dicatat gagal di audit.
+  const byPhone = await submitRequest({ type: 'access', contact: `0812-${Date.now() % 10000}`, organization_id: 'org_smk' });
+  assert.equal(byPhone.status, 201);
+  const phonePatch = await patchRequest(cookie, byPhone.id!, { status: 'rejected', outcome_note: 'Tidak dapat diverifikasi.' });
+  assert.equal(phonePatch.status, 200, await phonePatch.clone().text());
+  assert.equal(((await phonePatch.json()) as { data: { rejection_notified?: boolean } }).data.rejection_notified, false);
+  const audits = await all<{ metadata: string | null }>(
+    "SELECT metadata FROM audit_logs WHERE action = 'Pemberitahuan permintaan data tidak terkirim' AND object = ?",
+    byPhone.id!,
+  );
+  assert.equal(audits.length, 1);
+  assert.match(audits[0]!.metadata ?? '', /contact_not_email/);
+});
+
 test('hitungan pending terlingkup organisasi dan bergerak mengikuti tindak lanjut', async () => {
   const cookie = await login('orgadmin@svara.local');
   const counts = async () => {

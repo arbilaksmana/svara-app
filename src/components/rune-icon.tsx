@@ -18,7 +18,7 @@ export function withIconClass(Icon: ComponentType<IconProps>) {
     return (
       <span
         aria-hidden={ariaHidden ?? true}
-        className={`inline-flex shrink-0 [&>svg]:h-full [&>svg]:w-full${className ? ` ${className}` : ''}`}
+        className={`inline-flex shrink-0 [&>svg]:h-full [&>svg]:w-full ${className ? `${className}` : ''}`}
       >
         <Icon size={24} />
       </span>

@@ -62,6 +62,10 @@ test('homeForRole: org_admin mendarat di /admin/org, admin di /admin, sisanya /c
   assert.equal(homeForRole('creator'), ROUTES.creator);
 });
 
+test('homeForRole: peran server super_admin mendarat di /admin, bukan /creator', () => {
+  assert.equal(homeForRole('super_admin'), ROUTES.admin);
+});
+
 test('chrome organisasi: entri organisasi, bukti pendukung, dan daftar survei tersedia', async () => {
   await orgAdminSession();
   const html = render(ROUTES.adminOrg, 'admin');

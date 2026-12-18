@@ -191,7 +191,7 @@ test('NEW-UX-A/D: bootstrap berhasil hanya merender baris server dan aktor audit
 
   const known = cells(row(audit, 'Masuk akun'))[1]!;
   assert.match(text(known), /Lestari Wulandari/, 'Aktor yang dikenal tampil sebagai nama akun, bukan ID mentah');
-  assert.ok(text(known).includes(ADMIN.id), 'ID akun tetap tersedia sebagai keterangan');
+  assert.ok(text(known).includes(ADMIN.email), 'Surel akun tersedia sebagai keterangan, bukan ID');
   assert.match(text(cells(row(audit, 'Ubah profil organisasi'))[1]!), /Yoga Prasetyo/);
 
   const removed = cells(row(audit, 'Ekspor CSV'))[1]!;
@@ -218,14 +218,14 @@ test('NEW-UX-A/D: bootstrap berhasil hanya merender baris server dan aktor audit
 
   const integration = render(AdminIntegrationPage, '/admin/integration');
   assertNoFixture(integration, '/admin/integration');
-  assert.match(row(integration, 'ev_8b75f080e96e18ec'), /<button\b[^>]*>Ulangi<\/button>/);
+  assert.match(row(integration, 'Pengiriman respons survei'), /<button\b[^>]*>Ulangi<\/button>/);
   // Tabel desktop dan daftar mobile sama-sama dirender (disembunyikan via CSS), jadi tiap event muncul dua kali.
   const ulangi = [...main(integration).matchAll(/<button\b[^>]*>Ulangi<\/button>/g)].length;
   assert.equal(ulangi / EVENTS.length, 2, 'Hanya event server yang dirender');
   // Regresi audit: retry event non-survey.submitted selalu ditolak backend, jadi tombolnya nonaktif.
-  const deliveryReplay = /<button\b([^>]*)>Ulangi<\/button>/.exec(row(integration, 'ev_8b75f080e96e18ec'))?.[1] ?? '';
+  const deliveryReplay = /<button\b([^>]*)>Ulangi<\/button>/.exec(row(integration, 'Pengiriman respons survei'))?.[1] ?? '';
   assert.doesNotMatch(deliveryReplay, /\sdisabled=""/, 'event survey.submitted tetap dapat diulang');
-  const readReplay = /<button\b([^>]*)>Ulangi<\/button>/.exec(row(integration, 'ev_1c2d3e4f5a6b7c8d'))?.[1] ?? '';
+  const readReplay = /<button\b([^>]*)>Ulangi<\/button>/.exec(row(integration, 'Pembacaan data survei'))?.[1] ?? '';
   assert.match(readReplay, /\sdisabled=""/, 'event survey-data.read tidak menawarkan retry yang pasti gagal');
 
   // Struktur baru: ringkasan cakupan + section akun pengelola/personal ter-render dari data server.
@@ -267,7 +267,7 @@ test('NEW-UX-D: kolom aktor log organisasi menampilkan nama anggota, ID untuk ak
   const html = render(AdminOrgPage, '/admin/org');
   const member = cells(row(html, 'Ubah profil organisasi'))[1]!;
   assert.match(text(member), /^Yoga Prasetyo/, 'Aktor anggota organisasi tampil sebagai nama');
-  assert.ok(text(member).includes(ORG_ADMIN.id), 'ID akun tetap tersedia sebagai keterangan');
+  assert.ok(text(member).includes('yoga.prasetyo@smpn4.example'), 'Surel anggota tersedia sebagai keterangan, bukan ID');
   const outsider = cells(row(html, 'Ubah akun'))[1]!;
   assert.equal(text(outsider), ADMIN.id, 'Aktor di luar daftar anggota tampil sebagai ID');
   assert.match(outsider, /font-mono/);

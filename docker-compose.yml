@@ -43,6 +43,16 @@ services:
       DATABASE_URL: postgres://${POSTGRES_USER:-svara}:${POSTGRES_PASSWORD:-svara_dev_password}@db:5432/${POSTGRES_DB:-svara}
       PG_POOL_MAX: ${PG_POOL_MAX:-10}
       APP_ORIGIN: ${APP_ORIGIN:-http://127.0.0.1:3000,http://localhost:3000}
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:-}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      EMAIL_DAILY_LIMIT: ${EMAIL_DAILY_LIMIT:-100}
       COOKIE_SECURE: ${COOKIE_SECURE:-}
       ENABLE_HSTS: ${ENABLE_HSTS:-}
       SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-8}
@@ -51,10 +61,20 @@ services:
       BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
       GUARDIAN_EVIDENCE_DIR: /app/var/guardian-evidence
       ORG_PRIVACY_DIR: /app/var/org-privacy
+      EXPORT_FILES_DIR: /app/var/export-files
+      # Driver penyimpanan berkas: local (default, volume di bawah) atau s3 (bucket privat S3-compatible).
+      STORAGE_DRIVER: ${STORAGE_DRIVER:-local}
+      S3_ENDPOINT: ${S3_ENDPOINT:-}
+      S3_REGION: ${S3_REGION:-}
+      S3_BUCKET: ${S3_BUCKET:-}
+      S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:-}
+      S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:-}
+      S3_FORCE_PATH_STYLE: ${S3_FORCE_PATH_STYLE:-}
     # Bukti wali harus bertahan saat image dibangun ulang; tanpa volume, berkas hilang bersama container.
     volumes:
       - svara_guardian_evidence:/app/var/guardian-evidence
       - svara_org_privacy:/app/var/org-privacy
+      - svara_export_files:/app/var/export-files
     healthcheck:
       test:
         [
@@ -109,3 +129,4 @@ volumes:
   svara_pgdata:
   svara_guardian_evidence:
   svara_org_privacy:
+  svara_export_files:

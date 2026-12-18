@@ -8,9 +8,9 @@ import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks
 import { Shell } from '../../src/components/Shell.tsx';
 import { TextArea } from '../../src/components/ui.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
-import { PreviewPage } from '../../src/screens/CreatorCore.tsx';
+import { SusunPage } from '../../src/screens/CreatorSusun.tsx';
 import { HomePage } from '../../src/screens/Landing.tsx';
-import { LoginPage, PrivacyPage } from '../../src/screens/Public.tsx';
+import { LoginPage, PrivacyPage, TermsPage } from '../../src/screens/Public.tsx';
 import { RegisterPage } from '../../src/screens/Register.tsx';
 import { refreshBootstrap } from '../../src/lib/store.ts';
 import { ROUTES } from '../../src/lib/routes.ts';
@@ -23,11 +23,11 @@ const router = {
   prefetch: unexpectedNavigation, bfcacheId: 'test',
 };
 
-function render(node: ReactNode, pathname = '/'): string {
+function render(node: ReactNode, pathname = '/', search = ''): string {
   return renderToStaticMarkup(
     createElement(AppRouterContext.Provider, { value: router },
       createElement(PathnameContext.Provider, { value: pathname },
-        createElement(SearchParamsContext.Provider, { value: new URLSearchParams() },
+        createElement(SearchParamsContext.Provider, { value: new URLSearchParams(search) },
           createElement(ToastProvider, null, node)))),
   );
 }
@@ -124,7 +124,7 @@ test('UIX-11: halaman daftar memiliki tepat satu h1', () => {
 });
 
 test('UIX-22: halaman survei tidak ditemukan memiliki tepat satu h1', () => {
-  const html = render(createElement(PreviewPage, { id: 's_tidak_ada' }), '/creator/surveys/s_tidak_ada/preview');
+  const html = render(createElement(SusunPage, { id: 's_tidak_ada' }), '/creator/surveys/s_tidak_ada/susun');
   assert.match(html, /Survei tidak ditemukan/);
   assert.equal(count(html, /<h1\b/g), 1, 'Shell dan MissingSurvey tidak boleh sama-sama merender h1');
 });
@@ -209,7 +209,7 @@ test('UIX-14: semua select, textarea, dan input di src memakai token batas denga
     ['components/ui/input.tsx', 1],
     ['components/ui/textarea.tsx', 1],
     ['components/ui/native-select.tsx', 1],
-    ['screens/CreatorCore.tsx', 3],
+    ['screens/CreatorCore.tsx', 2],
     ['screens/CreatorData.tsx', 1],
   ] as const;
   for (const [file, minimum] of minimums) {
@@ -224,10 +224,11 @@ test('UIX-14: semua select, textarea, dan input di src memakai token batas denga
   assert.ok(inputRatio >= 3, `Batas input di atas canvas hanya ${inputRatio.toFixed(2)}:1 (butuh ≥ 3:1)`);
 });
 
-test('UIX-15: anotasi langkah di landing memakai token teks dengan kontras ≥ 4,5:1', () => {
+test('UIX-15: label langkah alur kerja di landing memakai token teks dengan kontras ≥ 4,5:1', () => {
   const html = render(createElement(HomePage));
-  const annotations = [...html.matchAll(/<span\b[^>]*>(?:LANGKAH (?:<!-- -->)?\d|0\d)<\/span>/g)].map(([span]) => span);
-  assert.equal(annotations.length, 8, 'Landing harus memuat nomor kemampuan 01–04 dan LANGKAH 1–4');
+  // Format label mengikuti keputusan owner: "1. Susun" (anotasi "LANGKAH n" sudah dihapus).
+  const annotations = [...html.matchAll(/<span\b[^>]*>\d\. [^<]+<\/span>/g)].map(([span]) => span);
+  assert.equal(annotations.length, 4, 'Landing harus memuat label langkah 1–4 berformat "1. Susun"');
   for (const span of annotations) {
     const text = colorToken(span, 'text');
     assert.ok(text, `Anotasi harus memakai token warna teks: ${span}`);
@@ -248,10 +249,18 @@ test('UIX-16: judul halaman di shell boleh patah baris agar tidak terpotong pada
 test('UIX-16: heading landing dan halaman masuk boleh patah baris pada teks 200%', () => {
   const headings = [render(createElement(HomePage)), render(createElement(LoginPage), '/auth/login')]
     .flatMap((html) => [...html.matchAll(/<h[12]\b[^>]*>/g)].map(([tag]) => tag));
-  assert.equal(headings.length, 8, 'Landing (h1 + 6 h2) dan halaman masuk (h1) harus diperiksa');
+  assert.equal(headings.length, 7, 'Landing (h1 + 5 h2) dan halaman masuk (h1) harus diperiksa');
   for (const tag of headings) {
     assert.ok(classes(tag).some((name) => WRAPS.test(name)), `Heading harus memakai overflow-wrap: ${tag}`);
   }
+});
+
+test('LEGAL-CHROME: tamu membuka halaman legal dengan navbar publik', () => {
+  const html = render(createElement(PrivacyPage), '/privacy');
+  assert.match(html, /aria-label="Navigasi utama"/, 'Tamu memakai navbar publik');
+  assert.doesNotMatch(html, /aria-label="Navigasi admin"/);
+  assert.doesNotMatch(html, /aria-label="Navigasi organisasi"/);
+  assert.match(html, /id="kanal-permintaan-data"/, 'Tamu tetap mendapat kanal permintaan data');
 });
 
 test('UIX-25: item navigasi Ringkasan aktif memakai aria-current dan penanda selain warna', async (t) => {
@@ -310,4 +319,51 @@ test('UIX-25: item navigasi Ringkasan aktif memakai aria-current dan penanda sel
     assert.equal(orgCurrent.length, 1, `${pathname} harus menandai tepat satu item aktif`);
     assert.match(orgCurrent[0]!, new RegExp(`>${label}</a>$`));
   }
+});
+
+test('LEGAL-CHROME: halaman legal mengikuti chrome ruang kerja saat pengguna sudah masuk', async (t) => {
+  await signInAs('super_admin', t.mock);
+  const admin = render(createElement(PrivacyPage), '/privacy');
+  assert.match(admin, /aria-label="Navigasi admin"/, 'Super admin harus tetap di sidebar admin');
+  assert.doesNotMatch(admin, /aria-label="Navigasi utama"/, 'Halaman legal tidak boleh kembali ke navbar landing');
+  const adminNav = /<nav\b[^>]*aria-label="Navigasi admin"[^>]*>[\s\S]*?<\/nav>/.exec(admin)?.[0] ?? '';
+  const active = [...adminNav.matchAll(/<a\b[^>]*>[\s\S]*?<\/a>/g)].map(([a]) => a)
+    .filter((a) => /\baria-current="page"/.test(a));
+  assert.equal(active.length, 1, 'Sidebar admin harus menandai tepat satu item aktif');
+  assert.match(active[0]!, />Kebijakan privasi<\/a>$/);
+  assert.doesNotMatch(admin, /id="kanal-permintaan-data"/, 'Pengguna yang sudah masuk tidak melihat kartu permintaan data');
+
+  await signInAs('org_admin', t.mock);
+  const org = render(createElement(TermsPage), '/terms');
+  assert.match(org, /aria-label="Navigasi organisasi"/, 'Admin organisasi harus tetap di sidebar organisasi');
+  assert.doesNotMatch(org, /aria-label="Navigasi utama"/, 'Halaman legal tidak boleh kembali ke navbar landing');
+  assert.doesNotMatch(org, /id="kanal-permintaan-data"/, 'Halaman ketentuan untuk pengguna masuk tanpa kartu permintaan data');
+});
+
+test('AUDIT-04/09: judul alert tidak dipotong dan tombol tutup memakai bahasa Indonesia', () => {
+  const alertSource = readFileSync(new URL('../../src/components/ui/alert.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(alertSource, /line-clamp-1/, 'judul alert panjang harus dapat dibaca penuh');
+  for (const name of ['dialog.tsx', 'sheet.tsx']) {
+    const source = readFileSync(new URL(`../../src/components/ui/${name}`, import.meta.url), 'utf8');
+    assert.match(source, /sr-only">Tutup</);
+    assert.doesNotMatch(source, /sr-only">Close</);
+  }
+});
+
+
+test('AUTH-UX-01: halaman masuk menampilkan sukses verifikasi dan galat token dengan aksi kirim ulang', () => {
+  const success = render(createElement(LoginPage), '/auth/login', 'verified=1');
+  assert.match(success, /role="status"[^>]*>Email terverifikasi\. Silakan masuk\.</u);
+  const invalid = render(createElement(LoginPage), '/auth/login', 'verified=1&error=INVALID_TOKEN');
+  assert.match(invalid, /Tautan verifikasi tidak berlaku/);
+  assert.match(invalid, /kedaluwarsa atau tidak valid/);
+  assert.match(invalid, /Kirim ulang verifikasi email/);
+  assert.match(invalid, /href="\/auth\/resend-verification"/);
+});
+
+test('AUTH-GOOGLE-01: SSR login/daftar menyembunyikan tombol Google sampai status server menyatakan aktif', () => {
+  const login = render(createElement(LoginPage), '/auth/login');
+  const register = render(createElement(RegisterPage), '/auth/register');
+  assert.doesNotMatch(login, /Masuk dengan Google/);
+  assert.doesNotMatch(register, /Daftar dengan Google/);
 });

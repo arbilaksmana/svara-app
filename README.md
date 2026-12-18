@@ -132,6 +132,7 @@ scripts/         Smoke test web
 - Login menolak email yang formatnya tidak valid atau lebih dari 254 karakter dan kata sandi lebih dari 256 karakter dengan `422 validation_error` generik, sebelum rate limit, query akun, hashing, dan audit. Audit login gagal hanya menyimpan email ternormalisasi yang lolos batas itu.
 - Login dibatasi dua lapis per 15 menit: 8 percobaan per alamat klien + email, dan pengaman kasar 200 kredensial salah per alamat klien. Batas 8 per alamat + email inilah yang menahan brute-force satu akun, sehingga akun lain dari alamat yang sama (NAT/kantor, atau rewrite Next tanpa ingress) tetap bisa masuk; batas 200 hanya menahan banjir lintas akun dari satu alamat. Kedua kuota dipotong sebelum verifikasi (permintaan paralel ikut terhitung) lalu dikembalikan bila login berhasil, ditolak batas per email, atau gagal karena galat server. Setelah kuota habis, login dari alamat itu atau untuk akun itu, termasuk dengan sandi benar, mendapat `429 rate_limited` dengan pesan yang sama seperti batas per email, tanpa query akun, hashing, maupun audit (lihat [Header proxy dan `TRUST_PROXY`](#header-proxy-dan-trust_proxy)).
 - Body JSON lebih dari 512 KB ditolak `413 payload_too_large` dan JSON rusak `400 invalid_json` sebelum route berjalan; galat body 4xx lain dari body-parser memakai status aslinya dengan `invalid_body`. Log hanya mencatat satu baris peringatan berisi status dan jenis galat, tanpa stack dan tanpa path. Satu-satunya pengecualian adalah `POST /public/surveys/:token/consent` yang memakai batas 8 MB agar base64 bukti wali maksimal 5 MB dapat diterima; route lain tetap 512 KB.
+- Berkas gambar instrumen dialirkan dari object storage tanpa menampung seluruh isi di memori API. Unduhan dibatasi 300 kali per 10 menit: endpoint publik dihitung per alamat klien + token tautan, sedangkan endpoint pengelola dihitung per akun; batas ini menyisakan formulir dengan banyak gambar, dan permintaan berikutnya mendapat `429 rate_limited` dengan pesan standar.
 - Persetujuan wajib tercatat di server sebelum metadata formulir atau pengiriman diproses. `notice_version` diambil dari sumber kebijakan survei: `organizations` untuk survei berlingkup organisasi, `platform_profile` untuk survei individual.
 - Persetujuan responden hanya berlaku pada versi, tautan atau undangan, dan sesi browser saat persetujuan dicatat. Klien API perlu meneruskan cookie HttpOnly `svara_respondent` dari penerbitan persetujuan ke permintaan formulir dan kiriman.
 - Persetujuan mengizinkan satu respons final dalam 24 jam. Retry identik dari sesi yang sama tetap mengembalikan bukti yang sama. Jika persetujuan lama belum dipakai saat migrasi `012`, responden harus mencatat persetujuan baru; migrasi tidak mengubah bukti kiriman lama.
@@ -147,7 +148,7 @@ scripts/         Smoke test web
 - Pemulihan bukti memerlukan kunci idempotensi dan sesi responden yang mengonsumsi persetujuan. Setelah memuat ulang halaman tinjau, sesi itu dapat mengirim ulang jawaban identik dengan kunci yang sama tanpa membuat respons baru; formulir pengisian tetap terkunci.
 - Rate limit login dan pengiriman, audit log append-only, CSP nonce tanpa `unsafe-inline` pada `script-src`, serta `X-Frame-Options`, `Referrer-Policy`, dan `Permissions-Policy`.
 - Hapus pertanyaan, tutup versi, arsipkan survei, dan cabut undangan meminta konfirmasi eksplisit.
-- **Token tautan dan undangan hanya disimpan sebagai hash** (SEC-09/SEC-10/BR-10, migrasi `022_drop_plaintext_link_tokens.sql`). `public_links.token_hash` dan `invitations.token_hash` adalah satu-satunya pembanding; path `/s/:token` hanya menerima bentuk yang pernah diterbitkan (tautan `pl_` + 16 karakter base64url, undangan 24 karakter) atau ID undangan `inv_…` hasil penukaran kode, dan bentuk lain ditolak `404` tanpa query. Token keluar sekali pada respons penerbitan: `POST /surveys/:id/invitations` dan `POST /surveys/:id/publish` (tautan umum baru). Tautan umum dapat dicetak ulang lewat `POST /surveys/:id/public-link/token`, yang menerbitkan token baru dan mematikan yang lama. Bootstrap tidak lagi memuat token undangan/tautan umum, dan `POST /public/invitations/resolve` mengembalikan `url` formulir berisi ID undangan, bukan token mentah. Kode undangan 32 bit (`UND-` + 8 heksadesimal) agar tidak dapat ditebak dalam hitungan jam; batas percobaan resolver tetap 20 per 10 menit per alamat, dan pertukaran kode yang berhasil diaudit.
+- **Token tautan dan undangan hanya disimpan sebagai hash** (SEC-09/SEC-10/BR-10, migrasi `022_drop_plaintext_link_tokens.sql`). `public_links.token_hash` dan `invitations.token_hash` adalah satu-satunya pembanding; path `/s/:token` hanya menerima bentuk kredensial yang pernah diterbitkan (tautan `pl_` + 16 karakter base64url, undangan 24 karakter), dan bentuk lain ditolak `404` tanpa query. ID undangan `inv_…` hanya referensi internal untuk UI pengelola, audit, dan API integrasi; membuka `/s/inv_…` mendapat respons `404 token_not_found` yang sama dengan token tak dikenal, tanpa membedakan ID yang ada. Token keluar sekali pada respons penerbitan: `POST /surveys/:id/invitations` dan `POST /surveys/:id/publish` (tautan umum baru). Tautan umum dapat dicetak ulang lewat `POST /surveys/:id/public-link/token`, yang menerbitkan token baru dan mematikan yang lama. Bootstrap tidak lagi memuat token undangan/tautan umum. `POST /public/invitations/resolve` menukar kode menjadi `url` formulir bertoken panjang dari ciphertext tersimpan; undangan lama tanpa ciphertext tidak dijatuhkan ke jalur ID dan harus diterbitkan ulang. Kode undangan 32 bit (`UND-` + 8 heksadesimal) agar tidak dapat ditebak dalam hitungan jam; batas percobaan resolver tetap 20 per 10 menit per alamat, dan pertukaran kode yang berhasil diaudit tanpa menyalin token.
 - `GET /public/policy` membaca kontak dan halaman kebijakan dari `organizations` dan `platform_profile` (`data.sources`), bukan tabel `profiles`/`notices` legacy; `synthetic_placeholder` hanya `true` bila tidak satu pun organisasi mengisi `data_request_contact` (BF-10).
 
 ## Organisasi dan lingkup
@@ -203,13 +204,13 @@ Kebutuhan bukti persetujuan milik survei (`surveys.consent_required`): `tidak` (
 
 Survei `wajib_upload` meminta responden mengunggah berkas bukti pada pengantar. `POST /public/surveys/:token/consent` menerima `guardian_evidence_file` (base64) hanya untuk survei itu, dengan batas 5 MB dan jenis JPG, PNG, WebP, atau PDF; survei `tidak` menolak berkas dengan `422 invalid_evidence`, dan survei `wajib_upload` tanpa bukti ditolak `422 guardian_evidence_required` ("Untuk survei ini, persetujuan perlu disertai bukti pendukung."). Panjang base64 diperiksa sebelum dekode dan isi berkas dicocokkan dengan penanda berkasnya, bukan hanya nama atau MIME kiriman. Validasi gagal menghasilkan `422 invalid_evidence` tanpa satu berkas pun ditulis.
 
-PDF kebijakan privasi organisasi disimpan berversi di `ORG_PRIVACY_DIR` (default `./var/org-privacy`, volume Compose `svara_org_privacy`) dengan nama `<document_id>.pdf`; hash SHA-256, versi, ukuran, waktu, aktor, dan status berkas diverifikasi server. Berkas lama tidak ditimpa.
+PDF kebijakan privasi organisasi disimpan berversi lewat adapter penyimpanan — driver `local` menulis ke `ORG_PRIVACY_DIR` (default `./var/org-privacy`, volume Compose `svara_org_privacy`) dengan nama `<org_id>/<document_id>.pdf`, driver `s3` menulis key yang sama di bucket privat; hash SHA-256, versi, ukuran, waktu, aktor, dan status berkas diverifikasi server. Versi lama tidak pernah ditimpa (create-only di kedua driver).
 
-Berkas disimpan di direktori `GUARDIAN_EVIDENCE_DIR` (default `./var/guardian-evidence`, diabaikan git dan Docker build) dengan nama acak `<consent_id>.bin` dan mode `0600`; nama asli hanya dicatat di `consent_records.guardian_evidence_file`. Di Docker Compose, direktori itu adalah volume bernama `svara_guardian_evidence`, sehingga berkas bertahan saat image API dibangun ulang; pada deployment lain, pasang direktori itu sebagai volume persisten. Tidak ada URL publik untuk berkas: unduhan memakai `GET /org/guardian-evidence/:consentId/file`, yang memeriksa sesi `org_admin` dan organisasi pemilik survei (organisasi lain menerima `404`).
+Berkas disimpan lewat adapter penyimpanan — driver `local` menulis ke `GUARDIAN_EVIDENCE_DIR` (default `./var/guardian-evidence`, diabaikan git dan Docker build) dengan nama acak `<consent_id>.bin` dan mode `0600`, driver `s3` menulis key `guardian-evidence/<consent_id>.bin` di bucket privat; nama asli hanya dicatat di `consent_records.guardian_evidence_file`. Di Docker Compose, direktori itu adalah volume bernama `svara_guardian_evidence`, sehingga berkas bertahan saat image API dibangun ulang; pada deployment driver `local` lain, pasang direktori itu sebagai volume persisten. Tidak ada URL publik untuk berkas: unduhan memakai `GET /org/guardian-evidence/:consentId/file`, yang memeriksa sesi `org_admin` dan organisasi pemilik survei (organisasi lain menerima `404`).
 
 Status per catatan persetujuan: `self_attested` saat dicatat, lalu `verified` atau `rejected` setelah `org_admin` meninjau. Antrean ada di `/admin/org/evidence` (`GET /org/guardian-evidence?status=self_attested|verified|rejected|all`) dan keputusan dikirim lewat `PATCH /org/guardian-evidence/:consentId` dengan `{ "decision": "verified" | "rejected", "note": "..." }`. Setiap keputusan menulis `audit_logs` dengan aksi `Verifikasi bukti wali` dan outcome `berhasil` atau `ditolak`. Teks bebas `guardian_evidence_ref` tetap tersimpan sebagai catatan pendamping dan di UI disebut **Catatan tambahan (opsional)**; kolom itu tidak lagi menjadi bukti utama.
 
-Batas yang belum tertutup: tabel `responses` tidak merujuk `consent_records`, sehingga status `rejected` **tidak** memblokir pengisian formulir maupun respons yang sudah disetujui. Pemblokiran memerlukan tautan eksplisit antara respons dan catatan persetujuan, dan itu keputusan produk tersendiri. Retensi dan penghapusan berkas bukti juga belum termasuk; berkas harus dikelola manual sampai kebijakan retensi ditetapkan.
+Batas yang belum tertutup: tabel `responses` tidak merujuk `consent_records`, sehingga status `rejected` **tidak** memblokir pengisian formulir maupun respons yang sudah disetujui. Pemblokiran memerlukan tautan eksplisit antara respons dan catatan persetujuan, dan itu keputusan produk tersendiri.
 
 ### Sumber kebijakan dan notice
 
@@ -296,7 +297,7 @@ Di `/admin/accounts`, kartu "Organisasi" menampilkan organisasi beserta jumlah a
 
 `notice_version` dan `updated_at` tidak dapat diubah dari sini: `notice_version` naik saat teks kebijakan berubah, `updated_at` diisi server. Profil ini tidak memiliki `respondent_age_category` maupun `consent_mode`; kebutuhan bukti persetujuan didefinisikan per survei (`surveys.consent_required`). Perubahan di sini tidak menyentuh baris `organizations`; `GET /org/profile` untuk akun berorganisasi tetap membaca organisasinya.
 
-Menyimpan masa retensi hanya menulis satu baris `platform_profile.retention_days`. `purgeExpiredResponses` di `server/retention.ts` belum punya entry CLI maupun jadwal (OPS-03), jadi tidak ada penghapusan respons/persetujuan yang berjalan otomatis; penghapusan baru terjadi bila fungsi itu dijalankan.
+Menyimpan masa retensi menulis `platform_profile.retention_days` atau `organizations.retention_days`. `purgeExpiredResponses` di `server/retention.ts` dijalankan oleh `pnpm retention:all` dan scheduler produksi `server/scripts/retention-scheduler.ts`; nilai NULL/0 berarti tidak ada penghapusan otomatis. Saat berjalan, retensi juga menghapus objek bukti persetujuan lewat adapter `server/storage.ts` untuk consent yang kedaluwarsa atau terkait respons yang terhapus. Kegagalan object storage tidak membatalkan penghapusan baris: key masuk `retention_file_deletions`, hanya kode galat aman yang disimpan, dan penghapusan dicoba lagi pada run berikutnya. Audit `Retensi data` mencatat `filesTotal`, `filesDeleted`, dan `filesFailed` tanpa key atau ID consent.
 
 ### Belum tersedia
 
@@ -319,6 +320,10 @@ Semua konfigurasi dibaca dari environment. Contoh ada di `.env.example`; jangan 
 | `PG_CONNECTION_TIMEOUT_MS` | `5000` | Batas waktu membuka koneksi |
 | `TEST_DATABASE_URL` | kosong | Basis data uji terpisah untuk `pnpm test` dan demo |
 | `APP_ORIGIN` | `http://127.0.0.1:3000,http://localhost:3000` di luar production; kosong di production | Origin yang diizinkan untuk mutasi; pisahkan beberapa origin dengan koma. Wajib diisi di production karena rewrite mengganti Host |
+| `BETTER_AUTH_SECRET` | wajib di production | Rahasia penandatanganan cookie/token Better Auth, minimal 32 byte acak dari secret manager. Nilai contoh atau kosong menolak start produksi; jangan commit |
+| `BETTER_AUTH_URL` | origin pertama `APP_ORIGIN` | Origin publik tempat `/api/auth/*` dapat diakses browser. Pada deployment satu-origin/ingress biasanya sama dengan origin web; isi origin API publik hanya bila API dipisah subdomain. Dipakai untuk callback OAuth dan tautan email |
+| `GOOGLE_CLIENT_ID` | opsional di production | Client ID aplikasi Web Google Cloud untuk tombol **Masuk/Daftar dengan Google**. Isi sepasang dengan `GOOGLE_CLIENT_SECRET`; kosongkan keduanya untuk menonaktifkan Google |
+| `GOOGLE_CLIENT_SECRET` | opsional di production | Client secret Google Cloud, wajib sepasang dengan `GOOGLE_CLIENT_ID`. Jangan commit atau tampilkan di log |
 | `TRUST_PROXY` | kosong (mati) | Jaringan proxy yang header `X-Forwarded-For`/`X-Forwarded-Proto`-nya dipercaya untuk `req.ip` (identitas klien limiter) dan `req.secure`. Kosong/`0` = mati: header diabaikan dan limiter menghitung per alamat koneksi. Nilai yang diterima: `loopback`, `linklocal`, `uniquelocal`, atau gabungan koma (`loopback, uniquelocal`). Jumlah hop (`1`, `2`), `true`/`*`, rentang IP, dan nilai lain tidak diterima: API mencetak peringatan saat start dan mematikan trust proxy (header diabaikan), karena jumlah hop mempercayai koneksi dari alamat mana pun. Isi hanya bila ingress tepercaya di depan API menambahkan atau menimpa `X-Forwarded-For` dan `X-Forwarded-Proto`. Rewrite Next dan jalur compose web→api tidak melakukannya; tanpa ingress seperti itu, biarkan kosong dan pakai `COOKIE_SECURE=1` untuk HTTPS. Lihat [Header proxy dan `TRUST_PROXY`](#header-proxy-dan-trust_proxy) |
 | `COOKIE_SECURE` | kosong | `1` = cookie sesi `svara_session` dan cookie responden `svara_respondent` selalu memakai `Secure`. Kosong = `Secure` dipakai bila `req.secure` benar (TLS langsung ke API, atau `X-Forwarded-Proto: https` dari ingress di jaringan `TRUST_PROXY`) **atau** `NODE_ENV=production` dengan seluruh `APP_ORIGIN` `https://`; jadi produksi HTTPS tidak perlu mengisi variabel ini. `0` mematikan paksaan default produksi tersebut, tetapi `req.secure` tetap memberi `Secure`. Jangan mengisi `TRUST_PROXY` hanya demi `X-Forwarded-Proto` bila tidak ada ingress yang menambahkan atau menimpa header proxy, karena klien lalu bisa memalsukan `X-Forwarded-For` untuk limiter. Header `X-Forwarded-Proto` dari klien tanpa `TRUST_PROXY` diabaikan |
 | `ENABLE_HSTS` | kosong | `Strict-Transport-Security: max-age=15552000; includeSubDomains` dikirim hanya untuk permintaan HTTPS. Kosong = aktif bila `NODE_ENV=production` dan seluruh `APP_ORIGIN` `https://`; `1` memaksa, `0` mematikan. API dan proxy Next memakai aturan yang sama |
@@ -327,8 +332,23 @@ Semua konfigurasi dibaca dari environment. Contoh ada di `.env.example`; jangan 
 | `INTEGRATION_TOKEN` | diabaikan | Variabel warisan pra-SEC-12; tidak lagi memberi akses dan tidak lagi disalin ke `integration_token_scopes` saat startup. Kredensial baru diterbitkan per konsumen dengan `pnpm integration:issue` (lihat [Token integrasi per konsumen](#token-integrasi-per-konsumen)). Baris hash lama yang sudah ada di tabel tetap berlaku sampai kedaluwarsa/dihapus |
 | `INTEGRATION_ORGANIZATION_ID` | diabaikan | Variabel warisan cakupan `INTEGRATION_TOKEN`; cakupan token baru dipilih saat penerbitan dengan `--organization` atau `--survey` |
 | `INTEGRATION_TOKEN_EXPIRES_AT` | diabaikan | Variabel warisan kedaluwarsa `INTEGRATION_TOKEN`; kedaluwarsa token baru dipilih saat penerbitan dengan `--expires` |
-| `ORG_PRIVACY_DIR` | `./var/org-privacy` | Direktori PDF kebijakan privasi organisasi berversi. Gunakan volume persisten; unduhan publik/admin membaca metadata aktif dan memverifikasi hash |
-| `GUARDIAN_EVIDENCE_DIR` | `./var/guardian-evidence` | Direktori penyimpanan berkas bukti wali. Gunakan volume persisten di deployment; berkas tidak disimpan di basis data dan tidak disajikan lewat URL publik |
+| `SMTP_HOST` | kosong | Host SMTP produksi. Untuk Resend gunakan `smtp.resend.com` |
+| `SMTP_PORT` | `587` | Port SMTP. Resend mendukung `465` (TLS langsung) dan `587` (STARTTLS; aplikasi mewajibkan TLS) |
+| `SMTP_USER` | kosong | User SMTP. Untuk Resend biasanya `resend` |
+| `SMTP_PASS` | kosong | Kata sandi/API key SMTP. Jangan commit nilainya |
+| `SMTP_FROM` | kosong | Alamat pengirim terverifikasi, mis. `Svara <survei@domain.example>` |
+| `EMAIL_DAILY_LIMIT` | `100` | Batas percobaan kirim email per hari UTC. Kelebihan antrean ditunda ke hari UTC berikutnya |
+| `STORAGE_DRIVER` | `local` | Driver penyimpanan berkas (bukti wali + PDF kebijakan privasi): `local` = disk (dev/tes), `s3` = object storage S3-compatible (Cloudflare R2/AWS S3/MinIO). Produksi dengan `s3` tetapi konfigurasi tidak lengkap menolak start dengan pesan jelas tanpa mencetak rahasia. Lihat [Object storage produksi](#object-storage-produksi) |
+| `S3_ENDPOINT` | kosong | Endpoint S3-compatible, mis. `https://<ACCOUNT_ID>.r2.cloudflarestorage.com` (R2) atau `https://s3.<region>.amazonaws.com` (AWS). Wajib untuk driver `s3`; tidak boleh memuat kredensial |
+| `S3_REGION` | kosong | Region signing (`auto` untuk R2, region endpoint untuk AWS, region server untuk MinIO). Wajib untuk driver `s3` |
+| `S3_BUCKET` | kosong | Nama bucket **privat**. Wajib untuk driver `s3`. Tidak ada URL publik/presigned: berkas selalu dialirkan lewat API dengan otorisasi yang ada |
+| `S3_ACCESS_KEY_ID` | kosong | Access key S3. Wajib untuk driver `s3`; tidak pernah dilog |
+| `S3_SECRET_ACCESS_KEY` | kosong | Secret key S3. Wajib untuk driver `s3`; tidak pernah dilog |
+| `S3_FORCE_PATH_STYLE` | `false` | `1`/`true` memaksa path-style (`endpoint/bucket/key`), wajib untuk kebanyakan MinIO; R2 dan AWS S3 memakai virtual-hosted style (`false`) |
+| `ORG_PRIVACY_DIR` | `./var/org-privacy` | Direktori PDF kebijakan privasi organisasi berversi untuk driver `local`. Gunakan volume persisten; unduhan publik/admin membaca metadata aktif dan memverifikasi hash. Pada driver `s3` hanya dibaca `pnpm storage:migrate` sebagai sumber |
+| `GUARDIAN_EVIDENCE_DIR` | `./var/guardian-evidence` | Direktori penyimpanan berkas bukti wali untuk driver `local`. Gunakan volume persisten di deployment; berkas tidak disimpan di basis data dan tidak disajikan lewat URL publik. Pada driver `s3` hanya dibaca `pnpm storage:migrate` sebagai sumber |
+| `EXPORT_FILES_DIR` | `./var/export-files` | Direktori artifact CSV ekspor bertoken untuk driver `local`. Gunakan volume persisten; berkas bersifat privat dan hanya disajikan lewat `GET /api/v1/export-artifacts/:id/download?token=…` dengan hash token, masa kedaluwarsa, `Content-Disposition: attachment`, dan `Cache-Control: no-store`. Tidak ada URL publik/presigned |
+| `PUBLIC_LINK_TOKEN_KEY` | kosong | Kunci AES-256 (32 byte, base64; buat dengan `openssl rand -base64 32`) untuk menyimpan token tautan umum terenkripsi agar pengelola survei dapat menampilkan tautannya lagi. Kosong di produksi = tautan umum hanya tampil sekali saat diterbitkan. Mengganti kunci membuat tautan lama tidak dapat ditampilkan lagi (tetap berfungsi) |
 | `DATA_REQUEST_RETENTION_DAYS` | `365` | Masa simpan permintaan data dalam hari (bilangan bulat >= 1) untuk `pnpm retention:data-requests`; nilai tidak valid menghentikan skrip dengan exit code 1 |
 | `EXPORT_BATCH_SIZE` | `500` | Jumlah respons per batch saat ekspor CSV di-stream; hanya dapat menurunkan dari 500 dan dipakai test untuk memaksa banyak batch. Biarkan kosong di deployment |
 | `SEED_DEMO` | `0` | Harus `1` untuk memuat data demo; ditolak saat `NODE_ENV=production` |
@@ -348,6 +368,41 @@ pnpm integration:issue -- --consumer modul-13-becraft --survey s_demo1
 `--consumer` wajib (1-120 karakter), dan tepat satu dari `--organization` atau `--survey` wajib dipilih. `--expires` opsional: tanggal `YYYY-MM-DD` berarti akhir hari UTC, sedangkan tanggal-waktu harus memakai zona waktu; bila diisi, nilainya harus di masa depan. Script memeriksa organisasi/survei yang dirujuk, membuat token acak kriptografis, dan hanya menyimpan SHA-256 token beserta cakupan, kedaluwarsa, dan consumer. Token mentah dicetak sekali — salin langsung ke secret manager konsumen; tidak ada cara membaca atau memutar ulang nilainya kemudian.
 
 Token tak dikenal/absen ditolak `401`, token kedaluwarsa atau bercakupan tidak sah ditolak `403`, dan survei di luar cakupan tetap disamarkan sebagai `404` seperti survei yang tidak ada. Penolakan dan keberhasilan dicatat ke audit dengan nama consumer sebagai actor tanpa token maupun hash. Kedua endpoint baca integrasi dibatasi 120 permintaan per 10 menit per token. Kontrak persis keempat endpoint, termasuk format `survey-data` schema_version 2 long per pertanyaan dan penyertaan teks bebas, ada di [docs/integration-api.md](docs/integration-api.md).
+
+### Object storage produksi
+
+Berkas bukti wali dan PDF kebijakan privasi organisasi disimpan lewat adapter penyimpanan (`server/storage.ts`) dengan dua driver. Driver `local` (default) menulis ke `GUARDIAN_EVIDENCE_DIR`/`ORG_PRIVACY_DIR` dengan izin `0700`/`0600` seperti sebelumnya dan cocok untuk dev serta tes. Driver `s3` menulis ke bucket S3-compatible mana pun — Cloudflare R2, AWS S3, atau MinIO — lewat endpoint kustom, region, dan path-style opsional. Antarmuka adapter `put`/`get` (stream)/`delete`/`exists`; unggahan PDF privasi tetap create-only (`If-None-Match: *`, setara flag `wx` di disk) sehingga versi dokumen tidak pernah tertimpa.
+
+**Bucket wajib privat.** API tidak pernah menerbitkan URL publik maupun presigned ke responden: setiap berkas dialirkan lewat route yang sudah ada dengan otorisasi yang sama (unduhan bukti wali memakai sesi `org_admin` organisasi pemilik; PDF privasi lewat metadata + verifikasi hash). Kredensial hanya dibaca dari `S3_ACCESS_KEY_ID`/`S3_SECRET_ACCESS_KEY` dan tidak pernah dilog; pesan kesalahan konfigurasi hanya menyebut nama variabel yang kurang.
+
+Contoh konfigurasi produksi:
+
+```bash
+# Cloudflare R2
+STORAGE_DRIVER=s3
+S3_ENDPOINT=https://<ACCOUNT_ID>.r2.cloudflarestorage.com
+S3_REGION=auto
+S3_BUCKET=svara-private
+S3_FORCE_PATH_STYLE=false
+
+# AWS S3
+S3_ENDPOINT=https://s3.ap-southeast-1.amazonaws.com
+S3_REGION=ap-southeast-1
+S3_FORCE_PATH_STYLE=false
+
+# MinIO (self-hosted; path-style wajib untuk kebanyakan deployment)
+S3_ENDPOINT=https://minio.internal.example.com:9000
+S3_REGION=us-east-1
+S3_FORCE_PATH_STYLE=true
+```
+
+Start gagal cepat bila `STORAGE_DRIVER=s3` tanpa salah satu variabel wajib — API tidak pernah berjalan setengah terkonfigurasi. Untuk instalasi yang sudah memiliki berkas di disk, salin sekali ke bucket dengan:
+
+```bash
+STORAGE_DRIVER=s3 S3_ENDPOINT=... S3_REGION=... S3_BUCKET=...   S3_ACCESS_KEY_ID=... S3_SECRET_ACCESS_KEY=... pnpm storage:migrate
+```
+
+Skrip membaca `GUARDIAN_EVIDENCE_DIR` dan `ORG_PRIVACY_DIR`, menyalin ke key yang sama dengan yang dipakai runtime (`guardian-evidence/<consent_id>.bin`, `org-privacy/<org_id>/<document_id>.pdf`), melaporkan `copied`/`skipped`/`failed`/`bytes`, dan keluar nonzero bila ada kegagalan. Key deterministik dan objek yang sudah ada tidak ditimpa, jadi skrip idempoten dan aman dijalankan ulang; **sumber lokal tidak pernah dihapus** — bersihkan manual setelah verifikasi. Volume Compose `svara_guardian_evidence`/`svara_org_privacy` tetap relevan untuk deployment driver `local`. Image API tidak memuat pnpm; di deployment container jalankan skrip yang sama dengan `docker run --rm --env-file <env> -v <volume-lokal>:/app/var svara-api tsx server/scripts/storage-migrate.ts`.
 
 ### Bootstrap admin
 
@@ -385,7 +440,7 @@ Registrasi publik belum memverifikasi email dan tidak membuat grant baca jawaban
 - `pnpm test` memakai basis data uji terpisah (`TEST_DATABASE_URL`), me-reset schema, lalu menjalankan migrasi.
 - Migrasi yang mengubah checksum yang sudah tercatat ditolak; buat file migrasi baru, jangan edit yang sudah dirilis.
 - Bila isi migrasi yang sudah dirilis terpaksa berubah dan DB lama sudah menerapkannya, jalur pemulihannya eksplisit: `pnpm db:repair-checksum --version <nama-file.sql> --accept <checksum-tersimpan>`. Perintah itu mencetak diff isi lama vs baru, menulis baris audit, lalu memperbarui checksum tersimpan. Hanya versi yang terdaftar di `server/migration-repair.ts` yang diterima (saat ini `019`, pengaman cast `expires_at`); start aplikasi tidak pernah menulis ulang checksum otomatis, dan migrasi lain yang isinya berubah tetap menolak start.
-- `pnpm retention:data-requests` menganonimkan permintaan data yang lebih tua dari `DATA_REQUEST_RETENTION_DAYS` (default 365 hari): `contact` diganti `anon:<hash>`, `note` dan `outcome_note` dikosongkan, `response_channel` teks bebas diganti `dianonimkan` (kode kanal dari UI admin seperti `email` atau `phone` dipertahankan), dan `anonymized_at` serta `updated_at` diisi waktu job berjalan; `id`, `type`, `status`, `created_at`, `handled_by`, `responded_at`, dan `responded_by` dipertahankan sebagai jejak balasan. Baris yang ditandai versi job sebelumnya tetapi masih memuat `outcome_note` atau kanal teks bebas ikut dilengkapi. Baris yang sudah lengkap dianonimkan tidak disentuh lagi, jadi skrip aman dijalankan berulang. Skrip belum dijadwalkan otomatis; jalankan dari penjadwal deployment.
+- `pnpm retention:data-requests` menganonimkan permintaan data yang lebih tua dari `DATA_REQUEST_RETENTION_DAYS` (default 365 hari): `contact` diganti `anon:<hash>`, `note` dan `outcome_note` dikosongkan, `response_channel` teks bebas diganti `dianonimkan` (kode kanal dari UI admin seperti `email` atau `phone` dipertahankan), dan `anonymized_at` serta `updated_at` diisi waktu job berjalan; `id`, `type`, `status`, `created_at`, `handled_by`, `responded_at`, dan `responded_by` dipertahankan sebagai jejak balasan. Baris yang ditandai versi job sebelumnya tetapi masih memuat `outcome_note` atau kanal teks bebas ikut dilengkapi. Baris yang sudah lengkap dianonimkan tidak disentuh lagi, jadi skrip aman dijalankan berulang. Di deployment produksi skrip ini berjalan lewat service `retention` Docker Compose; lihat `docs/deploy.md`.
 - Masa berlaku kode undangan organisasi (`organization_invitations.expires_at`) wajib terisi sejak `009_organization_invitation_expiry_backfill.sql`. Migrasi itu mengisi baris lama dengan `created_at + 14 hari` (ISO-8601 UTC) lalu memasang `NOT NULL`; tidak ada lagi kode tanpa batas.
 - Data SQLite lama tidak diimpor otomatis. Ekspor/impor data nyata harus jadi prosedur terpisah dengan verifikasi.
 
@@ -427,6 +482,29 @@ TEST_DATABASE_URL='postgres://svara:svara_dev_password@127.0.0.1:5432/svara_test
 `pnpm test` menjalankan `typecheck`, uji migrasi, suite HTTP, dan gate seed/policy. CI (`.github/workflows/ci.yml`) menjalankan migrasi, lint, `pnpm test`, `pnpm build`, lalu build image Docker dan smoke test terhadap API produksi.
 
 Jika Docker Desktop tidak berjalan, semua login mengembalikan `500` karena API kehilangan koneksi PostgreSQL; itu kegagalan lingkungan, bukan bug UI.
+
+
+## Email transaksional
+
+API mengirim email lewat antrean persisten `email_outbox` dan kuota `email_daily_usage`. Worker berjalan di proses API, mengklaim baris dalam transaksi, mencoba ulang dengan backoff hingga lima kali, dan mengambil kembali klaim kedaluwarsa setelah restart. Kuota dihitung per percobaan pada hari UTC; saat `EMAIL_DAILY_LIMIT` tercapai, antrean dijadwalkan ulang ke 00:00 UTC berikutnya. Tanpa konfigurasi SMTP di luar production driver log/no-op dipakai dan email tidak dikirim; di production konfigurasi yang belum lengkap membuat worker menahan antrean. Log tidak memuat isi email, token, atau kredensial SMTP.
+
+Email dipakai untuk notifikasi respons baru ke pemilik survei (bawaan aktif, dapat dimatikan per survei di Pengaturan, tanpa isi jawaban teks bebas), undangan khusus bila creator mengisi email penerima, verifikasi pendaftaran akun, dan atur ulang sandi. Tautan undangan email memakai token undangan asli; body antrean hanya memuat placeholder dan worker membuka `token_ciphertext` tepat sebelum pengiriman, sehingga token mentah tidak disimpan di antrean. Karena itu email undangan memerlukan `PUBLIC_LINK_TOKEN_KEY` di produksi. Token verifikasi dan reset Better Auth hanya ada di `email_outbox` internal sampai antrean terkirim; tabel itu wajib dilindungi seperti basis data aplikasi dan worker tidak mencatat isi email/token ke log. Origin valid pertama dari `APP_ORIGIN` dipakai untuk tautan absolut.
+
+## Autentikasi Better Auth
+
+Sejak migrasi `040_better_auth.sql`, Better Auth memegang akun kredensial, sesi cookie, atur ulang sandi, verifikasi email, dan OAuth Google. Svara tetap memegang peran `super_admin`/`org_admin`/`creator`, organisasi, grant per survei, status akun, cakupan organisasi, CSRF `x-svara-client`, rate limit, dan audit sebagai kolom tambahan serta guard aplikasi; plugin organisasi Better Auth tidak dipakai. Endpoint kompatibilitas `/api/v1/auth/*` tetap ada untuk UI/API lama, sedangkan endpoint native `/api/auth/*` melewati hook dan middleware yang sama untuk consent, kebijakan sandi, suspended, CSRF, limiter, cookie, dan audit.
+
+Pendaftaran email+sandi membuat creator personal dengan `email_verified=false`; sesi pertama baru diberikan setelah tautan verifikasi dibuka. Tautan verifikasi/reset berkedaluwarsa dan satu kali pakai; pengguna dapat meminta kirim ulang. Akun lama ditandai terverifikasi saat migrasi. Hash sandi warisan `scrypt$<salt>$<hash>` tetap diverifikasi lewat verify kustom Svara, sedangkan hash baru memakai format scrypt Svara yang sama agar konsisten dan portable. Login Google memakai akun Google yang emailnya terverifikasi; email yang sama dengan akun lama ditautkan ke akun itu tanpa membuat duplikat atau menimpa profil Svara. Akun suspended tidak dapat membuat atau memakai sesi.
+
+Migrasi `040` bersifat satu arah dalam deployment normal: tabel sesi lama `sessions` dihapus, jadi seluruh sesi yang ada hangus sekali dan pengguna harus masuk ulang. Jalankan `pnpm db:migrate` saat API lama berhenti atau selama jendela deploy, lalu start API baru. Migrasi akun idempoten; akun yang sudah bermigrasi tidak diproses ulang.
+
+### Setup Google Cloud OAuth
+
+1. Di Google Cloud Console, buat/pilih project, aktifkan OAuth consent screen eksternal/internal sesuai organisasi, lalu isi nama aplikasi, email dukungan, dan domain produksi.
+2. Buat credential **OAuth client ID** tipe **Web application**.
+3. Tambahkan authorized redirect URI `<BETTER_AUTH_URL>/api/auth/callback/google`, misalnya `https://survei.example.com/api/auth/callback/google` untuk ingress satu-origin. Tambahkan URI lingkungan staging/lokal hanya bila dipakai.
+4. Salin client ID/secret ke `GOOGLE_CLIENT_ID` dan `GOOGLE_CLIENT_SECRET` di secret manager. Scope default Better Auth adalah `openid email profile`; tidak perlu scope tambahan. Kedua variabel opsional tetapi harus sepasang: kosongkan keduanya untuk menonaktifkan login Google; mengisi hanya satu sisi menggagalkan start.
+5. Restart API. Login Google tidak memerlukan verifikasi email Svara kedua karena klaim `email_verified` Google divalidasi; akun dengan email yang tidak terverifikasi Google ditolak.
 
 ## Deployment
 
@@ -569,7 +647,7 @@ Angka dan keterbatasan tiap skrip ada di `docs/test-evidence/`.
 - Rate limit disimpan di proses; deployment multi-instance memerlukan penyimpanan bersama. Entri kedaluwarsa disapu bertahap paling sering sekali per menit: tiap panggilan memeriksa paling banyak 64 entri untuk sapuan dan 64 entri untuk mencari ruang, jadi biaya per permintaan tidak bergantung pada jumlah kunci. Tiap jenis kunci (awalan seperti `login`, `login-ip`, `consent`, `submit`) menyimpan paling banyak 50.000 kunci aktif, dan kunci lebih dari 128 karakter disimpan sebagai hash. Bila satu jenis penuh, kunci baru menggantikan entri kedaluwarsa atau entri tertua yang belum mencapai batasnya di antara 64 entri tertua; bucket yang sudah menolak tidak pernah dilepas, dan bila 64 entri itu semuanya menolak, kunci baru jenis itu ikut ditolak `429` sampai ada yang kedaluwarsa.
 - Backup demo: tidak ada enkripsi, off-site, atau uji RPO/RTO. Mekanisme dump/restore yang dijalankan skrip adalah `pg_dump`/`pg_restore` (prosedur AC15); catatan `VACUUM INTO` ada di bagian "Catatan backup demo (VACUUM INTO)".
 - Bukti wali tidak dapat memblokir respons yang sudah disetujui: `responses` tidak merujuk `consent_records`. Status `rejected` hanya tercatat dan diaudit.
-- Retensi dan penghapusan berkas bukti wali belum diotomatiskan; operator harus membersihkan `GUARDIAN_EVIDENCE_DIR` sesuai kebijakan pengendali. Volume `svara_guardian_evidence` ikut tertinggal dan harus dibersihkan manual begitu kebijakan ditetapkan.
+- Retensi dijadwalkan oleh service `retention` pada deployment produksi dan juga dapat dijalankan manual dengan `pnpm retention:all`. Ketika `purgeExpiredResponses` dijalankan, berkas bukti wali yang masuk masa hapus dibersihkan lewat adapter penyimpanan; volume `svara_guardian_evidence` tetap perlu dipantau kapasitasnya seperti volume produksi lain.
 
 ## Lisensi
 

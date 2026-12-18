@@ -15,9 +15,10 @@ import * as respondent from '../../src/screens/Respondent.tsx';
 import * as store from '../../src/lib/store.ts';
 import type { BootstrapData, PublicContextData } from '../../src/lib/api.ts';
 import { app } from '../app.ts';
-import { all, closePool, run } from '../db.ts';
+import { all, closePool, get, run } from '../db.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
 import { hashPassword } from '../security.ts';
+import { insertCredentialAccount } from '../account-store.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
@@ -170,10 +171,10 @@ test('UIX-08: kanal kontak pengantar = data_request_contact organisasi, bukan sa
 
     const ctx = (await request('/public/surveys/pl_demoTautanUmum1A')).json.data as PublicContextData;
     const html = render(
-      createElement(respondent.IntroView, { token: 'pl_demoTautanUmum1A', ctx, attempt: 'none', onChoose: () => {}, reload: () => {} }),
+      createElement(respondent.IntroView, { token: 'pl_demoTautanUmum1A', ctx, attempt: 'none', onChoose: () => { }, reload: () => { } }),
       '/s/pl_demoTautanUmum1A',
     );
-    const contactRow = /<dt[^>]*>Kontak<\/dt>[\s\S]*?<\/dd>/.exec(html)?.[0];
+    const contactRow = /<dt[^>]*>Hak dan kontak Anda<\/dt>[\s\S]*?<\/dd>/.exec(html)?.[0];
     assert.ok(contactRow, 'baris Kontak pada pemberitahuan harus dirender');
     assert.match(contactRow, /href="mailto:dpo@smk-nusantara\.test"/, 'kontak organisasi dirender sebagai mailto');
     assert.doesNotMatch(contactRow, /privasi@organisasi\.contoh/, 'alamat salinan notice tidak boleh dipakai');
@@ -222,17 +223,16 @@ async function seedGovernanceOrg(): Promise<void> {
     [GOV_ADMIN, 'orgadmin@tata-kelola.test', 'org_admin'],
     [GOV_CREATOR, 'kreator@tata-kelola.test', 'creator'],
   ] as const) {
-    await run(
-      `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id)
-       VALUES (?, ?, ?, ?, 'active', ?, '2026-11-20T00:00:00.000Z', ?)
-       ON CONFLICT (id) DO NOTHING`,
-      id,
-      email,
-      'Pengelola Tata Kelola',
-      role,
-      hash,
-      GOV_ORG,
-    );
+    if (!(await get<{ id: string }>('SELECT id FROM accounts WHERE id = ?', id))) {
+      await insertCredentialAccount({
+        id,
+        email,
+        displayName: 'Pengelola Tata Kelola',
+        role,
+        organizationId: GOV_ORG,
+        passwordHash: hash,
+      });
+    }
   }
   const published = 'v_gov_published';
   const drafts = [

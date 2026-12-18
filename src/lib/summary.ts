@@ -140,6 +140,11 @@ export function formatInvitationExpiry(iso: string): string {
   return formatWIB(iso);
 }
 
+/** true bila server menormalkan batas waktu sebagai akhir hari UTC (pilihan tanggal saja). */
+export function invitationExpiryIsEndOfDay(iso: string): boolean {
+  return END_OF_DAY_UTC.test(iso);
+}
+
 /** Ukuran berkas untuk unggahan bukti pendukung; server menolak di atas 5 MB. */
 export function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;

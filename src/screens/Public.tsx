@@ -13,8 +13,8 @@ import {
   ContactChannel,
   EmptyState,
   Field,
+  PasswordInput,
   PlainLink,
-  SectionTitle,
   TextArea,
   TextInput,
 } from '../components/ui';
@@ -22,7 +22,7 @@ import { NativeSelect } from '../components/ui/native-select';
 import { StateView, SuccessBanner, ValidationSummary } from '../components/StateView';
 import { useScreenState } from '../lib/state';
 import { useToast } from '../components/Toast';
-import { signIn, useStore } from '../lib/store';
+import { signIn } from '../lib/store';
 import {
   ApiError,
   getPublicOrganizations,
@@ -34,16 +34,21 @@ import {
   type DataRequestSubmission,
   type DataRequestTracking,
   type PublicOrganization,
+  beginGoogleSignIn,
 } from '../lib/api';
-import { ROUTES, homeForRole } from '../lib/routes';
+import { ROUTES, postLoginDestination } from '../lib/routes';
+import { requestPasswordReset } from '../lib/api';
+import { passwordResetAttemptCopy, readPasswordResetAttempts, recordPasswordResetAttempt } from '../lib/password-reset-attempts';
 import type { PublicOrgPrivacy } from '../lib/types';
 import { DATA_REQUEST_TYPE_LABEL } from '../lib/labels';
+import { GoogleLogo } from '../components/icons-local';
 
 /* ---------------- Login ---------------- */
 
 export function LoginPage() {
   const { state } = useScreenState('login');
   const router = useRouter();
+  const searchParams = useSearchParams();
   const notify = useToast();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -51,111 +56,328 @@ export function LoginPage() {
   const [busy, setBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
+  const googleSignInEnabled = useGoogleSignInEnabled();
+  const verificationError = searchParams.get('error');
+  const emailVerified = searchParams.get('verified') === '1' && !verificationError;
+  const accountDeleted = searchParams.get('akun') === 'dihapus';
+  // Teruskan email yang sudah diketik ke formulir daftar agar pengguna tidak mengetik ulang.
+  const registerHref = email.trim()
+    ? `${ROUTES.register}?email=${encodeURIComponent(email.trim().toLowerCase())}`
+    : ROUTES.register;
+  const [mode, setMode] = useState<'login' | 'forgot'>(() => (searchParams.get('forgot') === '1' ? 'forgot' : 'login'));
+  const [forgotBusy, setForgotBusy] = useState(false);
+  const [forgotSent, setForgotSent] = useState(false);
+  const [forgotCooldown, setForgotCooldown] = useState(0);
+  const [forgotAttempts, setForgotAttempts] = useState(0);
+  const [forgotError, setForgotError] = useState<string | null>(null);
+  const [forgotEmailError, setForgotEmailError] = useState<string | null>(null);
   const formInvalid = !email || !password;
+
+  useEffect(() => {
+    if (forgotCooldown <= 0) return;
+    const timer = window.setTimeout(() => {
+      setForgotCooldown((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearTimeout(timer);
+  }, [forgotCooldown]);
+
+  // Hitungan disimpan per perangkat agar reload tidak mengosongkan indikasi percobaan yang sudah terkirim.
+  useEffect(() => {
+    if (mode !== 'forgot') return;
+    const syncAttempts = () => setForgotAttempts(readPasswordResetAttempts().length);
+    syncAttempts();
+    const timer = window.setInterval(syncAttempts, 1000);
+    return () => window.clearInterval(timer);
+  }, [mode]);
 
   return (
     <Shell kind="public" title="Masuk ke workspace" chromeless>
-      <div className="grid flex-1 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)]">
-        <div className="relative z-10 flex min-w-0 flex-col bg-n0 lg:rounded-tr-lg lg:rounded-br-lg">
-          <div className="flex flex-1 flex-col justify-center px-5 pb-12 pt-6 sm:px-8 lg:px-14">
-            <div className="mx-auto flex w-full max-w-[360px] flex-col gap-7">
-              <div className="flex justify-center">
-                <Link href={ROUTES.home} className="inline-flex min-h-[44px] items-center gap-2.5 text-h3 font-bold text-ink">
-                  <BrandMark className="size-8" />
-                  <span>Svara</span>
-                </Link>
-              </div>
+      <div className="grid flex-1 lg:h-dvh lg:flex-none lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] lg:overflow-hidden">
+        <div className="relative z-10 flex min-w-0 flex-col bg-n0 lg:overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          <div className="relative flex flex-1 flex-col px-5 pb-6 pt-5 lg:pb-3 lg:pt-3 sm:px-8 lg:px-14">
+            <Link href={ROUTES.home} className="absolute left-5 top-5 inline-flex min-h-[44px] items-center gap-2 text-body font-bold text-ink sm:left-8 lg:left-14">
+              <BrandMark className="size-6" />
+              <span>Svara</span>
+            </Link>
+            <div className="mx-auto my-auto flex w-full max-w-[360px] flex-col gap-4">
               <StateView
-        routeId="login"
-        state={state}
-        permissionDetail="Akun ini tidak memiliki peran pengelola."
-        emptyAction={<ActionLink to={ROUTES.home}>Kembali ke beranda</ActionLink>}
-        conflictTo={ROUTES.creator}
-      >
-              <div className="flex flex-col gap-5">
-            <h1 className="text-center text-h2 font-bold text-ink wrap-break-word">Masuk ke workspace</h1>
-            {state === 'success' && <SuccessBanner title="Berhasil masuk">Sesi Anda aktif pada peramban ini.</SuccessBanner>}
-            {state === 'validation' && <ValidationSummary items={['Email wajib diisi.', 'Kata sandi wajib diisi.']} />}
-            {state === 'expired' && <Banner tone="warning" title="Sesi berakhir">Silakan masuk kembali untuk melanjutkan.</Banner>}
-            {state === 'revoked' && <Banner tone="danger" title="Sesi tidak berlaku">Sesi ini sudah dicabut atau tidak lagi berlaku. Silakan masuk kembali.</Banner>}
-            {state === 'error' && <Banner tone="danger" title="Tidak dapat masuk">Periksa kembali alamat email dan kata sandi Anda.</Banner>}
-            {state === 'loading' && <Banner tone="neutral" title="Memeriksa kredensial">Tombol masuk dinonaktifkan sementara.</Banner>}
-            {state === 'permission-denied' && <Banner tone="danger" title="Peran tidak memadai">Akses workspace memerlukan peran pengelola.</Banner>}
+                routeId="login"
+                state={state}
+                permissionDetail="Akun ini tidak memiliki peran pengelola."
+                emptyAction={<ActionLink to={ROUTES.home}>Kembali ke beranda</ActionLink>}
+                conflictTo={ROUTES.creator}
+              >
+                <div className="flex flex-col gap-5">
+                  {mode === 'forgot' ? (
+                    <>
+                      <div className="flex flex-col gap-2 text-center">
+                        <h1 className="text-h2 font-bold text-ink wrap-break-word">Lupa kata sandi</h1>
+                        <p className="text-body-sm text-ink-muted">
+                          Masukkan email akun Anda. Bila terdaftar, tautan atur ulang akan dikirim.
+                        </p>
+                      </div>
 
-            {authError && <Banner tone="danger" title="Tidak dapat masuk">{authError}</Banner>}
-            <form
-              className="flex flex-col gap-4"
-              noValidate
-              onSubmit={(e) => {
-                e.preventDefault();
-                setSubmitted(true);
-                setAuthError(null);
-                if (formInvalid) return;
-                setBusy(true);
-                void signIn(email, password)
-                  .then((session) => {
-                    notify('Berhasil masuk. Selamat datang kembali.');
-                    router.push(homeForRole(session.role));
-                  })
-                  .catch((error: unknown) => {
-                    setAuthError(
-                      error instanceof ApiError
-                        ? error.message
-                        : 'Koneksi ke server gagal. Periksa kembali alamat email dan kata sandi Anda.',
-                    );
-                  })
-                  .finally(() => setBusy(false));
-              }}
-            >
-              <Field id="login-email" label="Email" required>
-                {(aria) => (
-                  <TextInput
-                    {...aria}
-                    type="email"
-                    autoComplete="username"
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="nama@organisasi.id"
-                    aria-invalid={submitted && !email}
-                    aria-describedby={submitted && !email ? 'login-email-error' : aria['aria-describedby']}
-                  />
-                )}
-              </Field>
-              {submitted && !email && (
-                <p id="login-email-error" role="alert" className="text-caption font-bold text-danger">Email wajib diisi.</p>
-              )}
-              <Field id="login-password" label="Kata sandi" required>
-                {(aria) => (
-                  <TextInput
-                    {...aria}
-                    type="password"
-                    autoComplete="current-password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
-                    aria-invalid={submitted && !password}
-                    aria-describedby={submitted && !password ? 'login-password-error' : aria['aria-describedby']}
-                  />
-                )}
-              </Field>
-              {submitted && !password && (
-                <p id="login-password-error" role="alert" className="text-caption font-bold text-danger">Kata sandi wajib diisi.</p>
-              )}
+                      {forgotSent && (
+                        <Banner tone="success" title="Permintaan diterima">
+                          Bila email terdaftar, tautan atur ulang sudah dikirim. Tautan memiliki batas waktu.
+                        </Banner>
+                      )}
 
-              <Button type="submit" block disabled={busy || state === 'loading'} loading={busy || state === 'loading'}>Masuk</Button>
-            </form>
+                      {forgotError && (
+                        <Banner tone="danger" title="Tidak dapat mengirim tautan">
+                          {forgotError}
+                        </Banner>
+                      )}
 
-            <p className="text-center text-body-sm text-ink-muted">
-              Belum punya akun? <PlainLink to={ROUTES.register} className="min-h-[44px]">Daftar</PlainLink>
-            </p>
+                      <form
+                        className="flex flex-col gap-3"
+                        noValidate
+                        onSubmit={(event) => {
+                          event.preventDefault();
+                          setForgotError(null);
+                          setForgotEmailError(null);
+                          const normalized = email.trim().toLowerCase();
+                          if (!normalized) {
+                            setForgotEmailError('Email wajib diisi.');
+                            window.setTimeout(() => document.getElementById('forgot-email')?.focus(), 0);
+                            return;
+                          }
+                          if (forgotCooldown > 0) return;
+                          setForgotBusy(true);
+                          void requestPasswordReset(normalized)
+                            .then(() => {
+                              setForgotAttempts(recordPasswordResetAttempt().length);
+                              setForgotSent(true);
+                              setForgotCooldown(60);
+                            })
+                            .catch((cause: unknown) => {
+                              // 4xx/5xx berarti permintaan mencapai server dan mengonsumsi kuota; kegagalan jaringan lokal tidak.
+                              if (cause instanceof ApiError && cause.status !== 0) {
+                                setForgotAttempts(recordPasswordResetAttempt().length);
+                              }
+                              setForgotError(
+                                cause instanceof ApiError
+                                  ? cause.message
+                                  : 'Koneksi ke server gagal. Coba lagi beberapa saat lagi.',
+                              );
+                            })
+                            .finally(() => setForgotBusy(false));
+                        }}
+                      >
+                        <Field id="forgot-email" label="Email" required error={forgotEmailError ?? undefined}>
+                          {(aria) => (
+                            <TextInput
+                              {...aria}
+                              type="email"
+                              autoComplete="email"
+                              value={email}
+                              onChange={(e) => {
+                                setEmail(e.target.value);
+                                if (forgotEmailError) setForgotEmailError(null);
+                              }}
+                              placeholder="nama@organisasi.id"
+                            />
+                          )}
+                        </Field>
+                        <Button
+                          type="submit"
+                          block
+                          weight="medium"
+                          disabled={forgotBusy || forgotCooldown > 0}
+                          loading={forgotBusy}
+                        >
+                          Kirim tautan atur ulang
+                        </Button>
+                        {(forgotCooldown > 0 || forgotAttempts > 0) && (
+                          <p role="status" aria-live="polite" className="text-center text-caption text-ink-muted">
+                            {passwordResetAttemptCopy(forgotAttempts, forgotCooldown)}
+                          </p>
+                        )}
+                      </form>
 
-              </div>
-            </StateView>
+                      <p className="text-center text-body-sm text-ink-muted">
+                        <button
+                          type="button"
+                          className="inline-flex min-h-[44px] cursor-pointer items-center justify-center rounded-sm px-2 font-normal text-ink underline decoration-1 underline-offset-4 focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring,var(--color-action))]"
+                          onClick={() => {
+                            setMode('login');
+                            setForgotError(null);
+                            setForgotEmailError(null);
+                            setForgotSent(false);
+                            window.setTimeout(() => document.getElementById('login-email')?.focus(), 0);
+                          }}
+                        >
+                          Kembali ke masuk
+                        </button>
+                      </p>
+                    </>
+                  ) : (
+                    <>
+                      <div className="flex flex-col gap-2 text-center">
+                        <h1 className="text-h2 font-bold text-ink wrap-break-word">Masuk ke workspace</h1>
+                        <p className="text-body-sm text-ink-muted">Masukkan email Anda untuk masuk ke akun Anda</p>
+                      </div>
+                      {state === 'success' && <SuccessBanner title="Berhasil masuk">Sesi Anda aktif pada peramban ini.</SuccessBanner>}
+                      {accountDeleted && (
+                        <Banner tone="success" title="Akun dihapus">
+                          Akun dan data yang tercantum pada konfirmasi sudah dihapus. Anda dapat membuat akun baru dengan email lain atau menghubungi pengelola bila perlu.
+                        </Banner>
+                      )}
+                      {emailVerified && (
+                        <p role="status" className="rounded-md border border-success-soft bg-success-soft p-4 text-body-sm font-bold text-success">
+                          Email terverifikasi. Silakan masuk.
+                        </p>
+                      )}
+                      {verificationError && (
+                        <div role="alert" className="rounded-md border border-danger-soft bg-danger-soft p-4">
+                          <p className="text-body font-bold text-ink">Tautan verifikasi tidak berlaku</p>
+                          <p className="mt-1 text-body-sm text-ink">Tautan verifikasi kedaluwarsa atau tidak valid. Kirim ulang verifikasi email untuk mendapatkan tautan baru.</p>
+                          <PlainLink to={ROUTES.resendVerification} className="mt-2 inline-flex min-h-[44px]">Kirim ulang verifikasi email</PlainLink>
+                        </div>
+                      )}
+                      {state === 'validation' && <ValidationSummary items={['Email wajib diisi.', 'Kata sandi wajib diisi.']} />}
+                      {state === 'expired' && <Banner tone="warning" title="Sesi berakhir">Silakan masuk kembali untuk melanjutkan.</Banner>}
+                      {state === 'revoked' && <Banner tone="danger" title="Sesi tidak berlaku">Sesi ini sudah dicabut atau tidak lagi berlaku. Silakan masuk kembali.</Banner>}
+                      {state === 'error' && <Banner tone="danger" title="Tidak dapat masuk">Periksa kembali alamat email dan kata sandi Anda.</Banner>}
+                      {state === 'loading' && <Banner tone="neutral" title="Memeriksa kredensial">Tombol masuk dinonaktifkan sementara.</Banner>}
+                      {state === 'permission-denied' && <Banner tone="danger" title="Peran tidak memadai">Akses workspace memerlukan peran pengelola.</Banner>}
+
+                      {authError && (
+                        <Banner tone="danger" title="Tidak dapat masuk">
+                          {authError}
+                          {authError.includes('belum diverifikasi') && (
+                            <>
+                              {' '}
+                              <PlainLink to={ROUTES.resendVerification} className="text-ink hover:text-ink">Kirim ulang tautan verifikasi</PlainLink>
+                            </>
+                          )}
+                          <span className="mt-2 block">
+                            Periksa kembali email dan kata sandi Anda. Anda juga dapat{' '}
+                            <button
+                              type="button"
+                              className="inline-flex min-h-[44px] cursor-pointer items-center rounded-sm px-1 font-bold text-ink underline decoration-1 underline-offset-4 focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring,var(--color-action))]"
+                              onClick={() => {
+                                setMode('forgot');
+                                setAuthError(null);
+                                setForgotError(null);
+                                setForgotEmailError(null);
+                                setForgotSent(false);
+                                window.setTimeout(() => document.getElementById('forgot-email')?.focus(), 0);
+                              }}
+                            >
+                              atur ulang kata sandi
+                            </button>{' '}
+                            atau <PlainLink to={registerHref} className="inline-flex min-h-[44px] px-1 font-bold text-ink hover:text-ink">buat akun</PlainLink>.
+                          </span>
+                        </Banner>
+                      )}
+                      <form
+                        className="flex flex-col gap-3"
+                        noValidate
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          setSubmitted(true);
+                          setAuthError(null);
+                          if (formInvalid) return;
+                          setBusy(true);
+                          void signIn(email, password)
+                            .then((session) => {
+                              notify('Berhasil masuk. Selamat datang kembali.');
+                              router.push(postLoginDestination(session, searchParams.get('next')));
+                            })
+                            .catch((error: unknown) => {
+                              setAuthError(
+                                error instanceof ApiError
+                                  ? error.message
+                                  : 'Koneksi ke server gagal. Periksa kembali alamat email dan kata sandi Anda.',
+                              );
+                            })
+                            .finally(() => setBusy(false));
+                        }}
+                      >
+                        <Field id="login-email" label="Email" required>
+                          {(aria) => (
+                            <TextInput
+                              {...aria}
+                              type="email"
+                              autoComplete="username"
+                              value={email}
+                              onChange={(e) => setEmail(e.target.value)}
+                              placeholder="nama@organisasi.id"
+                              aria-invalid={submitted && !email}
+                              aria-describedby={submitted && !email ? 'login-email-error' : aria['aria-describedby']}
+                            />
+                          )}
+                        </Field>
+                        {submitted && !email && (
+                          <p id="login-email-error" role="alert" className="text-caption font-bold text-danger">Email wajib diisi.</p>
+                        )}
+                        <Field
+                          id="login-password"
+                          label="Kata sandi"
+                          required
+                          labelExtra={
+                            <button
+                              type="button"
+                              className="inline-flex min-h-[44px] cursor-pointer items-center rounded-sm text-caption font-bold text-ink underline-offset-4 hover:underline focus-visible:outline-3 focus-visible:outline-solid focus-visible:outline-offset-2 focus-visible:outline-[var(--focus-ring,var(--color-action))]"
+                              onClick={() => {
+                                setMode('forgot');
+                                setAuthError(null);
+                                setForgotError(null);
+                                setForgotEmailError(null);
+                                setForgotSent(false);
+                                window.setTimeout(() => document.getElementById('forgot-email')?.focus(), 0);
+                              }}
+                            >
+                              Lupa kata sandi?
+                            </button>
+                          }
+                        >
+                          {(aria) => (
+                            <PasswordInput
+                              {...aria}
+                              autoComplete="current-password"
+                              value={password}
+                              onChange={(e) => setPassword(e.target.value)}
+                              placeholder="••••••••"
+                              aria-invalid={submitted && !password}
+                              aria-describedby={submitted && !password ? 'login-password-error' : aria['aria-describedby']}
+                            />
+                          )}
+                        </Field>
+                        {submitted && !password && (
+                          <p id="login-password-error" role="alert" className="text-caption font-bold text-danger">Kata sandi wajib diisi.</p>
+                        )}
+
+                        <Button type="submit" block weight="medium" disabled={busy || state === 'loading'} loading={busy || state === 'loading'}>Masuk</Button>
+                        {googleSignInEnabled && (
+                          <>
+                            <div className="flex items-center gap-3" aria-hidden="true">
+                              <span className="h-px flex-1 bg-n200" />
+                              <span className="text-caption text-ink-muted">Atau lanjutkan dengan</span>
+                              <span className="h-px flex-1 bg-n200" />
+                            </div>
+                            <Button type="button" variant="secondary" block weight="medium" className="text-ink" disabled={busy || state === 'loading'} onClick={() => void beginGoogleSignIn()}>
+                              <GoogleLogo size={18} />
+                              Masuk dengan Google
+                            </Button>
+                          </>
+                        )}
+                      </form>
+
+                      <p className="text-center text-body-sm text-ink-muted">
+                        Belum punya akun? <PlainLink to={registerHref} className="min-h-[44px] font-normal text-ink hover:text-ink">Daftar</PlainLink>
+                      </p>
+                    </>
+                  )}
+
+                </div>
+              </StateView>
             </div>
           </div>
         </div>
 
-        <div aria-hidden="true" className="relative hidden lg:-ml-4 lg:block">
+        <div aria-hidden="true" className="relative hidden lg:block">
           {/* Foto: Declan Sun / Unsplash (lisensi Unsplash). */}
           <img
             src="/login-sky.jpg"
@@ -163,7 +385,7 @@ export function LoginPage() {
             width={1600}
             height={1200}
             decoding="async"
-            className="absolute inset-0 h-full w-full object-cover"
+            className="absolute inset-3 h-[calc(100%-1.5rem)] w-[calc(100%-1.5rem)] rounded-2xl object-cover"
           />
         </div>
       </div>
@@ -196,9 +418,9 @@ export function NotFoundPage() {
 /* ---------------- Kebijakan ---------------- */
 
 const PRIVACY_SECTIONS = [
-  { title: 'Identitas dan kontak', body: 'Pengendali data adalah organisasi yang menerbitkan survei. Kanal permintaan datanya ditampilkan pada kartu kanal di halaman ini; pemberitahuan tiap survei mencatat kanal organisasi yang sama.' },
+  { title: 'Identitas dan kontak', body: 'Pengendali data adalah organisasi yang menerbitkan survei. Kanal permintaan datanya tercatat pada pemberitahuan tiap survei dan dapat dibuka dari tautan survei.' },
   { title: 'Tujuan dan dasar pemrosesan', body: 'Mengumpulkan tanggapan survei untuk diringkas per versi. Dasar pemrosesan, termasuk persetujuan disertai bukti pendukung bila diwajibkan survei, ditetapkan pengendali sebelum data nyata.' },
-  { title: 'Kategori data', body: 'Jawaban skala, isian teks singkat, kode acak peserta, waktu pengiriman, dan catatan persetujuan. Tidak meminta nama, tanggal lahir, atau nomor identitas secara default.' },
+  { title: 'Kategori data', body: 'Nama dan alamat email responden, jawaban survei, kode acak peserta, waktu pengiriman, dan catatan persetujuan. Jenis kelamin dan usia ikut dikumpulkan hanya bila pembuat survei mengaktifkannya.' },
   { title: 'Penerima', body: 'Pembuat survei, petugas berizin, dan sistem mitra yang terhubung sesuai cakupan dan izin terpisah.' },
   { title: 'Retensi', body: 'Masa simpan mengikuti kebijakan retensi pengendali dan ditampilkan pada pemberitahuan tiap survei.' },
   { title: 'Hak subjek dan prosedur permintaan', body: 'Akses, koreksi, penarikan persetujuan, dan penghapusan melalui kanal resmi pengendali dengan verifikasi pemohon. Tindak lanjut dicatat tanpa memuat jawaban atau token.' },
@@ -325,7 +547,7 @@ function DataRequestForm({ fixedOrgId, fixedOrgName }: { fixedOrgId?: string | n
 
   return (
     <form
-      className="mt-4 flex flex-col gap-3 border-t border-n200 pt-4"
+      className="mt-5 flex flex-col gap-4 border-t border-n200 pt-5"
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
@@ -422,7 +644,7 @@ function DataRequestTracker() {
 
   return (
     <form
-      className="mt-4 flex flex-col gap-3 border-t border-n200 pt-4"
+      className="mt-5 flex flex-col gap-4 border-t border-n200 pt-5"
       noValidate
       onSubmit={(event) => {
         event.preventDefault();
@@ -470,11 +692,94 @@ function DataRequestTracker() {
   );
 }
 
+type LegalSectionText = { title: string; body: string };
+type LegalTocEntry = { id: string; label: string };
+
+/** Anchor stabil untuk section legal; judul tetap menjadi sumber tunggal agar teks hukum tidak digandakan. */
+export function legalAnchorId(which: 'privacy' | 'terms', title: string): string {
+  const slug = title
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return `${which}-${slug || 'bagian'}`;
+}
+
+/** Presentasi daftar isi dipisah agar status aria-current dapat diuji secara deterministik. */
+export function LegalTocNav({
+  entries,
+  activeId,
+  ariaLabel,
+}: {
+  entries: LegalTocEntry[];
+  activeId: string | null;
+  ariaLabel: string;
+}) {
+  return (
+    <nav
+      aria-label={ariaLabel}
+      className="hidden @4xl/legal:block @4xl/legal:sticky @4xl/legal:top-28 @4xl/legal:self-start"
+    >
+      <p className="font-mono text-caption font-semibold tracking-mono text-ink-muted">ISI DOKUMEN</p>
+      <ul className="mt-3 grid gap-0.5 border-s border-n200">
+        {entries.map((entry) => (
+          <li key={entry.id}>
+            <a
+              href={`#${entry.id}`}
+              aria-current={activeId === entry.id ? 'location' : undefined}
+              className={
+                '-ms-px flex min-h-10 items-center border-s-2 py-1 ps-4 text-body-sm no-underline transition-colors duration-150 ' +
+                (activeId === entry.id ? 'border-action font-semibold text-ink' : 'border-transparent text-ink-muted hover:text-ink')
+              }
+            >
+              {entry.label}
+            </a>
+          </li>
+        ))}
+      </ul>
+    </nav>
+  );
+}
+
+/* Scroll-spy mengikuti pola IntegrationDocs: section terakhir yang melintasi 30% viewport menjadi lokasi aktif. */
+function LegalToc({ entries, ariaLabel }: { entries: LegalTocEntry[]; ariaLabel: string }) {
+  const [active, setActive] = useState<string | null>(null);
+  useEffect(() => {
+    const ids = new Set(entries.map((entry) => entry.id));
+    const update = () => {
+      const line = window.innerHeight * 0.3;
+      let found: string | null = null;
+      document.querySelectorAll<HTMLElement>('[data-legal-section]').forEach((element) => {
+        const id = element.dataset.legalSection ?? null;
+        if (id && ids.has(id) && element.getBoundingClientRect().top <= line) found = id;
+      });
+      setActive(found);
+    };
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    return () => {
+      window.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [entries]);
+  return <LegalTocNav entries={entries} activeId={active} ariaLabel={ariaLabel} />;
+}
+
+function LegalDocumentSection({ which, section }: { which: 'privacy' | 'terms'; section: LegalSectionText }) {
+  const id = legalAnchorId(which, section.title);
+  return (
+    <section data-legal-section={id} aria-labelledby={id} className="border-t border-n200 pt-10">
+      <h2 id={id} className="scroll-mt-28 wrap-break-word text-h2 font-semibold tracking-tight text-ink">{section.title}</h2>
+      <p className="mt-4 max-w-[68ch] text-pretty text-body text-ink-muted">{section.body}</p>
+    </section>
+  );
+}
+
 function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; initialOrgPrivacy?: PublicOrgPrivacy }) {
   const routeId = which;
   const { state } = useScreenState(routeId);
-  const { session } = useStore();
-  const isCreator = session?.role === 'creator';
   const isPrivacy = which === 'privacy';
   const title = isPrivacy ? 'Kebijakan privasi' : 'Ketentuan layanan';
   const sections = isPrivacy ? PRIVACY_SECTIONS : TERMS_SECTIONS;
@@ -488,7 +793,9 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
   const [orgPrivacy, setOrgPrivacy] = useState<PublicOrgPrivacy | null>(initialForQuery);
   const [orgPrivacyResolved, setOrgPrivacyResolved] = useState(!orgId || initialForQuery !== null);
   useEffect(() => {
-    if (!isPrivacy) return;
+    // Kartu permintaan data hanya untuk tamu; pengguna masuk tanpa konteks organisasi tidak perlu
+    // memuat kanal kontak yang tidak akan ditampilkan.
+    if (!isPrivacy || (session && !orgId)) return;
     let cancelled = false;
     if (orgId && initialOrgPrivacy?.organization_id === orgId) {
       setOrgPrivacy(initialOrgPrivacy);
@@ -501,15 +808,15 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
     setOrgPrivacyResolved(!orgId);
     const load = orgId
       ? getPublicOrgPrivacy(orgId).then((privacy) => {
-          if (!cancelled) {
-            setOrgPrivacy(privacy);
-            setOrgPrivacyResolved(true);
-            setContact(privacy.data_request_contact);
-          }
-        })
+        if (!cancelled) {
+          setOrgPrivacy(privacy);
+          setOrgPrivacyResolved(true);
+          setContact(privacy.data_request_contact);
+        }
+      })
       : getPublicPolicy().then((policy) => {
-          if (!cancelled) setContact(policy.data_request_contact);
-        });
+        if (!cancelled) setContact(policy.data_request_contact);
+      });
     void load.catch(() => {
       if (!cancelled) {
         setOrgPrivacy(null);
@@ -520,79 +827,82 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
     return () => {
       cancelled = true;
     };
-  }, [isPrivacy, orgId, initialOrgPrivacy]);
+  }, [isPrivacy, orgId, initialOrgPrivacy, session]);
   const orgPrivacyActive = orgPrivacy?.type === 'text' || orgPrivacy?.type === 'file';
   const orgContextPending = Boolean(orgId && !orgPrivacyResolved);
   const fixedOrgId = orgId && orgPrivacyActive && orgPrivacyResolved ? orgId : null;
+  const tocEntries: LegalTocEntry[] = orgPrivacyActive
+    ? [{ id: 'legal-org-document', label: 'Dokumen organisasi' }]
+    : sections.map((section) => ({ id: legalAnchorId(which, section.title), label: section.title }));
 
   return (
-    <Shell kind={isCreator ? 'creator' : 'public'} title={title} subtitle={subtitle} chromeless={!isCreator}>
-      <div className={isCreator ? undefined : "mx-auto w-full max-w-[1200px] px-4 py-6 lg:px-6 lg:py-8"}>
-        {!isCreator && (
-          <div className="mb-6 flex flex-col gap-2">
-            <h1 className="text-h1 font-bold text-ink wrap-break-word">{title}</h1>
-            <p className="max-w-[70ch] text-body text-ink-muted">{subtitle}</p>
+    <Shell kind="public" title={title} subtitle="Kebijakan dan ketentuan berlaku untuk seluruh survei pada workspace ini.">
+      <StateView routeId={routeId} state={state}>
+        <div className="grid gap-6 lg:grid-cols-[1fr_260px]">
+          <div className="flex flex-col gap-6">
+            {orgPrivacy?.type === 'text' ? (
+              <section aria-labelledby="legal-org-document">
+                <h2 id="legal-org-document" className="text-h3 font-bold text-ink">Kebijakan privasi {orgPrivacy.organization_name}</h2>
+                <p className="mt-1 text-caption text-ink-muted">Versi {orgPrivacy.version} · diperbarui {orgPrivacy.updated_at ? new Date(orgPrivacy.updated_at).toLocaleString('id-ID') : '—'}</p>
+                <p className="mt-3 max-w-[70ch] whitespace-pre-wrap text-body text-ink-muted">{orgPrivacy.text}</p>
+              </section>
+            ) : orgPrivacy?.type === 'file' ? (
+              <section aria-labelledby="legal-org-document">
+                <h2 id="legal-org-document" className="text-h3 font-bold text-ink">Kebijakan privasi {orgPrivacy.organization_name}</h2>
+                <p className="mt-2 max-w-[70ch] text-body text-ink-muted">
+                  Organisasi ini menerbitkan kebijakan privasi sebagai PDF versi {orgPrivacy.version}. Dokumen dibuka di tab baru karena kebijakan keamanan situs tidak mengizinkan penyematan bingkai.
+                </p>
+                <a className="mt-3 inline-flex min-h-[44px] items-center font-medium text-primary underline underline-offset-4" href={publicOrgPrivacyFileUrl(orgPrivacy.organization_id)} target="_blank" rel="noreferrer">
+                  Buka PDF kebijakan privasi
+                </a>
+                {orgPrivacy.file_available === false && <p className="mt-2 text-body-sm text-danger">Berkas tidak ditemukan di penyimpanan; hubungi kanal kontak organisasi.</p>}
+              </section>
+            ) : (
+              sections.map((section) => (
+                <section key={section.title} aria-labelledby={`legal-${section.title.replace(/\s/g, '-')}`}>
+                  <h2 id={`legal-${section.title.replace(/\s/g, '-')}`} className="text-h3 font-bold text-ink">{section.title}</h2>
+                  <p className="mt-2 max-w-[70ch] text-body text-ink-muted">{section.body}</p>
+                </section>
+              ))
+            )}
+            <PolicyLinks className="border-t border-n200 pt-4" />
           </div>
-        )}
-        <StateView routeId={routeId} state={state}>
-          <div className="grid gap-6 lg:grid-cols-[1fr_260px]">
-            <div className="flex flex-col gap-6">
-              {orgPrivacy?.type === 'text' ? (
-                <section aria-labelledby="legal-org-document">
-                  <h2 id="legal-org-document" className="text-h3 font-bold text-ink">Kebijakan privasi {orgPrivacy.organization_name}</h2>
-                  <p className="mt-1 text-caption text-ink-muted">Versi {orgPrivacy.version} · diperbarui {orgPrivacy.updated_at ? new Date(orgPrivacy.updated_at).toLocaleString('id-ID') : '—'}</p>
-                  <p className="mt-3 max-w-[70ch] whitespace-pre-wrap text-body text-ink-muted">{orgPrivacy.text}</p>
-                </section>
-              ) : orgPrivacy?.type === 'file' ? (
-                <section aria-labelledby="legal-org-document">
-                  <h2 id="legal-org-document" className="text-h3 font-bold text-ink">Kebijakan privasi {orgPrivacy.organization_name}</h2>
-                  <p className="mt-2 max-w-[70ch] text-body text-ink-muted">
-                    Organisasi ini menerbitkan kebijakan privasi sebagai PDF versi {orgPrivacy.version}. Dokumen dibuka di tab baru karena kebijakan keamanan situs tidak mengizinkan penyematan bingkai.
-                  </p>
-                  <a className="mt-3 inline-flex min-h-[44px] items-center font-medium text-primary underline underline-offset-4" href={publicOrgPrivacyFileUrl(orgPrivacy.organization_id)} target="_blank" rel="noreferrer">
-                    Buka PDF kebijakan privasi
-                  </a>
-                  {orgPrivacy.file_available === false && <p className="mt-2 text-body-sm text-danger">Berkas tidak ditemukan di penyimpanan; hubungi kanal kontak organisasi.</p>}
-                </section>
-              ) : (
-                sections.map((section) => (
-                  <section key={section.title} aria-labelledby={`legal-${section.title.replace(/\s/g, '-')}`}>
-                    <h2 id={`legal-${section.title.replace(/\s/g, '-')}`} className="text-h3 font-bold text-ink">{section.title}</h2>
-                    <p className="mt-2 max-w-[70ch] text-body text-ink-muted">{section.body}</p>
-                  </section>
-                ))
-              )}
+          <Card className="h-fit">
+            <SectionTitle>Kanal permintaan data</SectionTitle>
+            <p className="mt-2 text-body-sm text-ink-muted">
+              Akses, koreksi, penarikan persetujuan, dan penghapusan melalui kanal pengendali berikut. Verifikasi pemohon dicatat; log tidak memuat jawaban atau token.
+            </p>
+            <p className="mt-2 text-body-sm font-bold text-ink">
+              <ContactChannel
+                contact={contact ?? null}
+                empty={contact === undefined ? 'Memuat kanal kontak…' : 'Kanal kontak pengendali belum ditetapkan.'}
+              />
+            </p>
+            <p className="mt-1 text-caption text-ink-muted">
+              Kanal organisasi yang menerbitkan survei Anda tercatat pada pemberitahuan sebelum item pertama dan dapat dibuka dari tautan survei.
+            </p>
+            <div className="mt-3 flex flex-col gap-2">
+              <PlainLink to={isPrivacy ? ROUTES.terms : ROUTES.privacy}>
+                {isPrivacy ? 'Ketentuan layanan' : 'Kebijakan privasi'}
+              </PlainLink>
+              <PlainLink to={ROUTES.home}>Beranda</PlainLink>
             </div>
-            <Card className="h-fit">
-              <SectionTitle>Kanal permintaan data</SectionTitle>
-              <p className="mt-2 text-body-sm text-ink-muted">
-                Akses, koreksi, penarikan persetujuan, dan penghapusan melalui kanal pengendali berikut. Verifikasi pemohon dicatat; log tidak memuat jawaban atau token.
-              </p>
-              <p className="mt-2 text-body-sm font-bold text-ink">
-                <ContactChannel
-                  contact={contact ?? null}
-                  empty={contact === undefined ? 'Memuat kanal kontak…' : 'Kanal kontak pengendali belum ditetapkan.'}
-                />
-              </p>
-              <p className="mt-1 text-caption text-ink-muted">
-                Kanal organisasi yang menerbitkan survei Anda tercatat pada pemberitahuan sebelum item pertama dan dapat dibuka dari tautan survei.
-              </p>
-              {isPrivacy && (
-                <>
-                  {orgContextPending ? (
-                    <p className="text-body-sm text-ink-muted" role="status" aria-live="polite">
-                      Memeriksa konteks organisasi…
-                    </p>
-                  ) : (
-                    <DataRequestForm fixedOrgId={fixedOrgId} fixedOrgName={fixedOrgId ? orgPrivacy?.organization_name : undefined} />
-                  )}
-                  <DataRequestTracker />
-                </>
-              )}
-            </Card>
-          </div>
-        </StateView>
-      </div>
+            {isPrivacy && (
+              <>
+                {orgContextPending ? (
+                  <p className="text-body-sm text-ink-muted" role="status" aria-live="polite">
+                    Memeriksa konteks organisasi…
+                  </p>
+                ) : (
+                  <DataRequestForm fixedOrgId={fixedOrgId} fixedOrgName={fixedOrgId ? orgPrivacy?.organization_name : undefined} />
+                )}
+                <DataRequestTracker />
+              </>
+            )}
+          </Card>
+        </div>
+      </StateView>
+
     </Shell>
   );
 }

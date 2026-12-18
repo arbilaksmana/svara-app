@@ -129,9 +129,9 @@ test('remove member mencabut keanggotaan dan akses survei organisasi tanpa menon
   const creatorSurveys = await api('/surveys', { cookie: creator });
   assert.equal(creatorSurveys.status, 200, 'akun yang dikeluarkan tetap aktif dan sesinya tetap sah');
   const visible = (creatorSurveys.json as { data: Array<{ id: string }> }).data.map((survey) => survey.id);
-  // Semantik main: daftar creator memuat survei milik sendiri (owner_id) + grant aktif;
-  // s_demo1 tetap milik u_creator_a sehingga masih tampil, tetapi hak kelolanya hilang.
-  assert.ok(visible.includes('s_demo1'), 'survei organisasi yang ia buat tetap tercatat miliknya');
+  // BR-11: owner_id saja tidak lagi cukup untuk survei organisasi setelah keanggotaan dicabut;
+  // survei individual tetap terlihat, sedangkan survei organisasi hanya bisa tampil lewat grant aktif.
+  assert.equal(visible.includes('s_demo1'), false, 'survei organisasi lama tidak tampil hanya karena owner_id');
   assert.ok(visible.includes(individualId), 'survei individual tetap terlihat oleh pemiliknya setelah keluar organisasi');
 
   const individualDetail = await api(`/surveys/${individualId}`, { cookie: creator });

@@ -4,6 +4,7 @@ import { once } from 'node:events';
 import type { Server } from 'node:http';
 import { after, before, mock, test } from 'node:test';
 import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
+import { decryptLinkToken, encryptLinkToken } from '../link-token-crypto.ts';
 import type { QuestionPayload, SurveyPayload } from '../../src/lib/api.ts';
 
 process.env.NODE_ENV = 'test';
@@ -13,7 +14,7 @@ process.env.SEED_PASSWORD = 'SvaraDemo123!';
 const { app } = await import('../app.ts');
 const { all, get, run } = await import('../db.ts');
 const { seedDemoIfEmpty } = await import('../seed-data.ts');
-const { rateLimit, rateLimitBucketCount, trustProxySetting } = await import('../security.ts');
+const { hashPassword, rateLimit, rateLimitBucketCount, resetRateLimits, trustProxySetting } = await import('../security.ts');
 const { anonymizeExpiredDataRequests } = await import('../data-request-retention.ts');
 
 const DEMO_PASSWORD = 'SvaraDemo123!';
@@ -139,6 +140,8 @@ async function respond(token: string, key: string, answers: [string, string]): P
   const sent = await request(`/public/surveys/${token}/responses`, {
     body: {
       consent_id: (consent.json.data as { consent_id: string }).consent_id,
+      respondent_name: 'Peserta Uji',
+      respondent_email: 'responden-kecil@example.test',
       answers: [{ question_code: 'LY01', text: answers[0] }, { question_code: 'LY02', text: answers[1] }],
     },
     headers: { Cookie: consent.headers.get('set-cookie')!.split(';')[0]!, 'Idempotency-Key': key },
@@ -305,41 +308,41 @@ test('NR-07: survei tertutup tanpa ?version memakai versi terakhir yang pernah t
   await respond(survey.first.publicLink.token, 'nr07-perpus-v1-0001', ['4', '5']);
   const second = await survey.revise('Jam buka perpustakaan sesuai jadwal belajar.');
   assert.equal(second.version.number, 2);
-  await respond(second.publicLink.token, 'nr07-perpus-v2-0001', ['3', '4']);
-  await respond(second.publicLink.token, 'nr07-perpus-v2-0002', ['5', '5']);
+  await respond(survey.first.publicLink.token, 'nr07-perpus-v2-0001', ['3', '4']);
+  await respond(survey.first.publicLink.token, 'nr07-perpus-v2-0002', ['5', '5']);
   await data(creatorA, `/surveys/${survey.id}/close`, 'POST');
 
   const summary = await request(`/surveys/${survey.id}/summary`, { cookie: creatorA });
   assert.equal(summary.status, 200, summary.text);
-  // SEC-16: versi default tetap dibuktikan lewat versi dan jumlah yang ditahan; total tidak diungkap
-  // karena hanya dua respons (di bawah ambang k-anonim).
-  const summaryData = summary.json.data as { version_id: string; number: number; total: number | null; fewer_than: number | null };
-  assert.deepEqual(
-    [summaryData.version_id, summaryData.number, summaryData.total, summaryData.fewer_than],
-    [second.version.id, 2, null, 5],
-  );
+  // Keputusan owner 2026-12-06: tanpa ambang — dua respons menampilkan total 2 dan fewer_than null.
+  const summaryData = summary.json.data as { scope: string; total: number | null; fewer_than: number | null; versions: Array<{ number: number; total: number }> };
+  assert.equal(summaryData.scope, 'all', 'tanpa parameter versi, ringkasan memakai gabungan semua versi');
+  assert.equal(summaryData.total, 3);
+  assert.deepEqual(summaryData.versions.map((row) => [row.number, row.total]), [[1, 1], [2, 2]]);
 
   const responses = await request(`/surveys/${survey.id}/responses`, { cookie: creatorA });
   assert.equal(responses.status, 200, responses.text);
   const rows = responses.json.data as Array<{ version_id: string }>;
-  assert.deepEqual(rows.map((row) => row.version_id), [second.version.id, second.version.id]);
+  assert.equal(rows.filter((row) => row.version_id === survey.first.version.id).length, 1, 'satu respons v1 ikut dalam gabungan');
+  assert.equal(rows.filter((row) => row.version_id === second.version.id).length, 2, 'dua respons v2 ikut dalam gabungan');
 
   const csv = await fetch(`${base}/surveys/${survey.id}/export?format=csv&recipient=Uji%20NR-07&purpose=Uji%20ekspor`, { headers: { Cookie: creatorA } });
   const csvText = await csv.text();
   assert.equal(csv.status, 200, csvText.slice(0, 300));
-  assert.match(csv.headers.get('content-disposition') ?? '', new RegExp(`hasil-${survey.id}-v2\\.csv`));
-  assert.equal(csvText.trim().split('\r\n').length, 3, 'header + 2 respons v2');
+  assert.match(csv.headers.get('content-disposition') ?? '', new RegExp(`hasil-${survey.id}-semua-versi\\.csv`));
+  assert.equal(csvText.trim().split('\r\n').length, 4, 'header + 3 respons gabungan');
   const codebook = await fetch(`${base}/surveys/${survey.id}/export?format=codebook`, { headers: { Cookie: creatorA } });
   assert.equal(codebook.status, 200);
-  assert.match(codebook.headers.get('content-disposition') ?? '', new RegExp(`kodebook-${survey.id}-v2\\.csv`));
+  assert.match(codebook.headers.get('content-disposition') ?? '', new RegExp(`kodebook-${survey.id}-semua-versi\\.csv`));
   await codebook.arrayBuffer();
 
   const v1 = await request(`/surveys/${survey.id}/summary?version=${survey.first.version.id}`, { cookie: creatorA });
   assert.equal(v1.status, 200, v1.text);
+  // Keputusan owner 2026-12-06: tanpa ambang — satu respons v1 menampilkan total 1.
   assert.deepEqual(
     [(v1.json.data as { number: number }).number, (v1.json.data as { total: number | null }).total],
-    [1, null],
-    'versi 1 di bawah ambang: total ditahan',
+    [1, 1],
+    'versi 1 menampilkan total sebenarnya',
   );
 
   // Izin tidak berubah: akun organisasi lain tetap ditolak di ketiga endpoint.
@@ -367,10 +370,12 @@ test('NR-07: survei diarsipkan memakai versi terbit terakhir, bukan draf yang ik
   ]);
   const summary = await request(`/surveys/${survey.id}/summary`, { cookie: creatorA });
   assert.equal(summary.status, 200, summary.text);
-  // SEC-16: versi default (bukan draf yang ikut ditutup) dibuktikan; total ditahan karena di bawah ambang.
+  // Keputusan owner 2026-12-06: versi default tetap dibuktikan lewat nomor; total kini selalu angka.
+  const archivedSummary = summary.json.data as { scope: string; total: number | null; versions: Array<{ number: number }> };
+  assert.equal(archivedSummary.scope, 'all');
   assert.deepEqual(
-    [(summary.json.data as { number: number }).number, (summary.json.data as { total: number | null }).total],
-    [1, null],
+    [archivedSummary.versions.map((row) => row.number), typeof archivedSummary.total],
+    [[1], 'number'],
   );
 
   const draft = await data<{ survey: { id: string } }>(creatorA, '/surveys', 'POST', { title: 'Draf angket ekstrakurikuler', owner_scope: 'organization' });
@@ -523,6 +528,7 @@ test('NEW-PO-01: kunci panjang dengan awalan sama tetap bucket terpisah', () => 
 
 test('Upgrade main → kini: survei yang ditutup/diarsipkan main dan permintaan data main mengikuti versi default dan retensi baru', async () => {
   const { migrate, resetSchema } = await import('../migrate.ts');
+  resetRateLimits();
   await resetSchema();
   await migrate({ to: '009' });
   // Bentuk data yang ditulis kode main; nama dan teks sengaja tidak sama dengan seed demo.
@@ -534,10 +540,12 @@ test('Upgrade main → kini: survei yang ditutup/diarsipkan main dan permintaan 
              '2026-08-01T01:00:00.000Z')`,
     org,
   );
+  const legacyPassword = 'SandiMain123!';
   await run(
     `INSERT INTO accounts (id, email, display_name, role, status, password_hash, created_at, organization_id)
-     VALUES ('u_wakasek', 'wakasek@lembahhijau.example.org', 'Wakasek Kurikulum', 'creator', 'active', 'scrypt$x$y',
+     VALUES ('u_wakasek', 'wakasek@lembahhijau.example.org', 'Wakasek Kurikulum', 'creator', 'active', ?,
              '2026-08-02T01:00:00.000Z', ?)`,
+    await hashPassword(legacyPassword),
     org,
   );
   await run(
@@ -616,14 +624,21 @@ test('Upgrade main → kini: survei yang ditutup/diarsipkan main dan permintaan 
   );
   await migrate();
 
-  const cookie = `svara_session=${token}`;
+  const legacyCookie = `svara_session=${token}`;
+  const rejectedLegacySession = await request(`/surveys/${surveys[0]!.id}/summary`, { cookie: legacyCookie });
+  assert.equal(rejectedLegacySession.status, 401, 'sesi legacy hangus saat migrasi 040');
+  const upgradedLogin = await login('wakasek@lembahhijau.example.org', legacyPassword);
+  assert.equal(upgradedLogin.status, 200, `login sandi lama setelah migrasi: ${upgradedLogin.text}`);
+  const cookie = upgradedLogin.headers.get('set-cookie')!.split(';')[0]!;
   for (const [survey, versionNumber] of [[surveys[0]!, 1], [surveys[1]!, 1]] as const) {
     const summary = await request(`/surveys/${survey.id}/summary`, { cookie });
     assert.equal(summary.status, 200, `${survey.title}: ${summary.text}`);
-    // SEC-16: versi default dibuktikan dengan nomor versi; satu respons berada di bawah ambang k-anonim.
+    // Keputusan owner 2026-12-06: tanpa ambang — satu respons menampilkan total 1.
+    const upgradedSummary = summary.json.data as { scope: string; total: number | null; versions: Array<{ number: number }> };
+    assert.equal(upgradedSummary.scope, 'all');
     assert.deepEqual(
-      [(summary.json.data as { number: number }).number, (summary.json.data as { total: number | null }).total],
-      [versionNumber, null],
+      [upgradedSummary.versions.map((row) => row.number), upgradedSummary.total],
+      [[versionNumber], 1],
       survey.title,
     );
     const responses = await request(`/surveys/${survey.id}/responses`, { cookie });
@@ -632,7 +647,7 @@ test('Upgrade main → kini: survei yang ditutup/diarsipkan main dan permintaan 
     // BF-07: ekspor individual wajib menyebut penerima dan tujuan.
     const csv = await fetch(`${base}/surveys/${survey.id}/export?format=csv&recipient=Uji%20NR-07&purpose=Uji%20retensi`, { headers: { Cookie: cookie } });
     assert.equal(csv.status, 200, await csv.clone().text());
-    assert.match(csv.headers.get('content-disposition') ?? '', new RegExp(`hasil-${survey.id}-v1\\.csv`));
+    assert.match(csv.headers.get('content-disposition') ?? '', new RegExp(`hasil-${survey.id}-semua-versi\\.csv`));
     await csv.arrayBuffer();
   }
 
@@ -646,4 +661,38 @@ test('Upgrade main → kini: survei yang ditutup/diarsipkan main dan permintaan 
   assert.deepEqual([expired!.status, expired!.handled_by, expired!.created_at], ['handled', 'u_wakasek', old]);
   assert.deepEqual([fresh!.contact, fresh!.anonymized_at], ['guru.tamu@example.org', null]);
   assert.equal((await anonymizeExpiredDataRequests()).anonymized, 0, 'idempoten pada data hasil upgrade');
+});
+
+test('LINK-ENC-01: token tautan umum terenkripsi bisa dibuka, ciphertext acak, dan rusak ditolak', () => {
+  const token = 'pl_contohTokenUji01';
+  const first = encryptLinkToken(token);
+  const second = encryptLinkToken(token);
+  assert.ok(first && second);
+  assert.notEqual(first, second, 'IV acak: ciphertext berbeda tiap enkripsi');
+  assert.equal(first.includes(token), false, 'ciphertext tidak memuat token mentah');
+  assert.equal(decryptLinkToken(first), token);
+  const parts = first.split(':');
+  parts[3] = parts[3]!.slice(0, -2) + (parts[3]!.endsWith('A') ? 'BB' : 'AA');
+  assert.equal(decryptLinkToken(parts.join(':')), null, 'ciphertext yang diubah ditolak oleh tag GCM');
+  assert.equal(decryptLinkToken(null), null);
+  assert.equal(decryptLinkToken('bukan-format'), null);
+});
+
+test('LINK-ENC-02: produksi tanpa PUBLIC_LINK_TOKEN_KEY tidak menulis ciphertext', () => {
+  const env = { NODE_ENV: process.env.NODE_ENV, KEY: process.env.PUBLIC_LINK_TOKEN_KEY };
+  const warn = mock.method(console, 'warn', () => {});
+  try {
+    process.env.NODE_ENV = 'production';
+    delete process.env.PUBLIC_LINK_TOKEN_KEY;
+    assert.equal(encryptLinkToken('pl_tanpaKunci'), null);
+    process.env.PUBLIC_LINK_TOKEN_KEY = Buffer.alloc(32, 7).toString('base64');
+    const sealed = encryptLinkToken('pl_denganKunci');
+    assert.equal(decryptLinkToken(sealed), 'pl_denganKunci');
+    process.env.PUBLIC_LINK_TOKEN_KEY = 'pendek';
+    assert.throws(() => encryptLinkToken('pl_kunciSalah'), /32 byte/);
+  } finally {
+    warn.mock.restore();
+    process.env.NODE_ENV = env.NODE_ENV;
+    if (env.KEY === undefined) delete process.env.PUBLIC_LINK_TOKEN_KEY; else process.env.PUBLIC_LINK_TOKEN_KEY = env.KEY;
+  }
 });

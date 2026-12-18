@@ -13,6 +13,7 @@ import { signOut, useStore } from '../lib/store';
 import { activeNavTo, navPath, type NavEntry } from '../lib/nav';
 import { AdminShell, CreatorShell, OrgAdminShell } from './AdminSidebar';
 import { ChangePasswordDialog } from './ChangePasswordDialog';
+import { DeleteAccountDialog } from './DeleteAccountDialog';
 
 type ShellKind = 'public' | 'creator' | 'admin' | 'respondent';
 export type { NavEntry };
@@ -24,6 +25,7 @@ const ADMIN_CHROME_PATHS = new Set<string>([
   ROUTES.adminAudit,
   ROUTES.adminIntegration,
   ROUTES.adminRequests,
+  ROUTES.adminOrgMembers,
 ]);
 
 /** Halaman ruang organisasi yang memakai chrome dasbor yang sama, dengan menu org_admin. */
@@ -35,6 +37,9 @@ const ORG_CHROME_PATHS = new Set<string>([
   ROUTES.adminOrgDataRequests,
   ROUTES.creatorOrg,
 ]);
+
+/** Dokumen legal memakai chrome ruang kerja hanya bila sesinya sudah diketahui; tamu tetap publik. */
+const LEGAL_CHROME_PATHS = new Set<string>([ROUTES.privacy, ROUTES.terms]);
 
 /* Tamu memakai tautan bagian landing; anchor absolut agar tetap benar dari halaman lain. */
 const GUEST_NAV: NavEntry[] = [
@@ -82,7 +87,7 @@ const DESKTOP_NAV = {
   long: { fit: 'min-[60rem]:w-fit', gap: 'min-[60rem]:gap-5', row: 'min-[60rem]:w-auto min-[60rem]:justify-start', block: 'min-[60rem]:block', flex: 'min-[60rem]:flex', inlineFlex: 'min-[60rem]:inline-flex', hidden: 'min-[60rem]:hidden' },
 };
 
-function Wordmark({ to }: { to: string | null }) {
+function Wordmark({ to }: { to: string }) {
   const guard = useNavigationGuard();
   const brand = (
     <>
@@ -90,10 +95,6 @@ function Wordmark({ to }: { to: string | null }) {
       <span className="hidden sm:inline">Svara</span>
     </>
   );
-  // Alur responden tanpa tautan keluar: merek tampil sebagai penanda, bukan jalan pintas ke landing.
-  if (to === null) {
-    return <span className={`inline-flex min-h-[44px] shrink-0 items-center gap-2 px-2 text-body font-semibold text-n0 ${INNER}`}>{brand}</span>;
-  }
   return (
     <Link
       href={to}
@@ -112,7 +113,7 @@ function NavItem({ to, label, active }: NavEntry & { active: boolean }) {
     <Link
       href={to}
       onClick={(event) => { if (!allowNavigation(event, guard)) event.preventDefault(); }}
-      aria-current={active ? 'page' : undefined}
+      aria-current={active ? (to.includes('#') ? 'location' : 'page') : undefined}
       className={`inline-flex min-h-[44px] shrink-0 items-center rounded-full px-2.5 text-body-sm font-normal ${PRESS_LINK} ${
         active ? 'text-n0 underline decoration-2 underline-offset-4' : 'text-n400 no-underline hover:text-n0'
       }`}
@@ -122,7 +123,82 @@ function NavItem({ to, label, active }: NavEntry & { active: boolean }) {
   );
 }
 
-function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, homeTo, workspaceAccount = false }: { nav: NavEntry[]; activePath: string; guestOnly?: boolean; guestActions?: boolean; homeTo: string | null; workspaceAccount?: boolean }) {
+const RESPONDENT_STEPS = [
+  { label: 'Pengantar', to: ROUTES.respondentIntro },
+  { label: 'Formulir', to: ROUTES.respondentForm },
+  { label: 'Tinjau', to: ROUTES.respondentReview },
+  { label: 'Bukti', to: ROUTES.respondentReceipt },
+];
+
+function RespondentHeader({ pathname, hideProgress = false }: { pathname: string; hideProgress?: boolean }) {
+  const path = navPath(pathname);
+  const token = path.split('/')[2];
+  const activeIndex = token ? RESPONDENT_STEPS.findIndex(({ to }) => to(token) === path) : -1;
+
+  return (
+    <header className="sticky top-0 z-[var(--z-nav)] border-b border-n200 bg-canvas px-4 lg:px-6">
+      <div className="mx-auto flex min-h-14 w-full max-w-[720px] items-center justify-between gap-3 py-2">
+        <span className="inline-flex shrink-0 items-center gap-2 text-body font-semibold text-ink">
+          <BrandMark />
+          Svara
+        </span>
+        {activeIndex >= 0 && !hideProgress && (
+          <ol aria-label="Progres pengisian" className="flex items-center text-body-sm">
+            {RESPONDENT_STEPS.map(({ label }, index) => {
+              const isActive = index === activeIndex;
+              const isDone = index < activeIndex;
+              const isReached = isActive || isDone;
+              return (
+                <li
+                  key={label}
+                  aria-current={isActive ? 'step' : undefined}
+                  className={isActive
+                    ? 'flex items-center font-medium text-action'
+                    : isDone
+                      ? 'hidden items-center font-medium text-action sm:flex'
+                      : 'hidden items-center text-ink-muted sm:flex'}
+                >
+                  {index > 0 && (
+                    <span
+                      aria-hidden="true"
+                      className={`mx-2.5 hidden h-0.5 w-6 rounded-full sm:block ${isReached ? 'bg-action' : 'bg-n200'}`}
+                    />
+                  )}
+                  <span className="flex items-center gap-2">
+                    <span
+                      aria-hidden="true"
+                      className={isActive
+                        ? 'hidden size-6 place-items-center rounded-full bg-action text-caption font-semibold text-n0 sm:grid'
+                        : isDone
+                          ? 'grid size-6 place-items-center rounded-full bg-action text-caption font-semibold text-n0'
+                          : 'grid size-6 place-items-center rounded-full bg-n100 text-caption font-semibold text-n600'}
+                    >
+                      {isDone ? '✓' : index + 1}
+                    </span>
+                    <span>
+                      {isActive && <span className="sm:hidden">{index + 1} dari {RESPONDENT_STEPS.length} · </span>}
+                      {label}
+                    </span>
+                  </span>
+                </li>
+              );
+            })}
+          </ol>
+        )}
+      </div>
+      {activeIndex >= 0 && !hideProgress && (
+        <div aria-hidden="true" className="mx-auto h-1 w-full max-w-[720px] overflow-hidden rounded-full bg-n100 sm:hidden">
+          <div
+            className="h-full rounded-full bg-action transition-[width] duration-200"
+            style={{ width: `${((activeIndex + 1) / RESPONDENT_STEPS.length) * 100}%` }}
+          />
+        </div>
+      )}
+    </header>
+  );
+}
+
+function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, homeTo, workspaceAccount = false, overlay = false }: { nav: NavEntry[]; activePath: string; guestOnly?: boolean; guestActions?: boolean; homeTo: string; workspaceAccount?: boolean; overlay?: boolean }) {
   const router = useRouter();
   const pathname = usePathname() ?? '';
   const notify = useToast();
@@ -132,6 +208,7 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
   const current = guestOnly ? null : session;
   const [menuOpen, setMenuOpen] = useState(false);
   const [passwordDialog, setPasswordDialog] = useState(false);
+  const [deleteDialog, setDeleteDialog] = useState(false);
   const menuButtonRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLElement>(null);
   const bp = DESKTOP_NAV[nav.length > GUEST_NAV.length ? 'long' : 'short'];
@@ -161,9 +238,9 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
   }
 
   return (
-    <header className="sticky top-0 z-nav">
+    <header className={`sticky top-0 z-[var(--z-nav)] ${overlay ? '-mb-[52px]' : ''}`}>
       <div className={`relative mx-auto w-[calc(100%-3.5rem)] ${bp.fit}`}>
-        <div className={`relative flex items-center gap-3 bg-dark p-2 ${bp.gap} ${OUTER}`}>
+        <div className={`relative flex items-center gap-3 bg-dark px-2 py-1 ${bp.gap} ${OUTER}`}>
           {/* Fillet cekung, path diambil dari SVG nav referensi (20x20 per sudut). */}
           {([-1, 1] as const).map((side) => (
             <span
@@ -240,6 +317,15 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
                   Ganti kata sandi
                 </button>
               )}
+              {workspaceAccount && current.role !== 'admin' && (
+                <button
+                  type="button"
+                  onClick={() => setDeleteDialog(true)}
+                  className={`inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-[18px] corner-squircle px-4 text-body-sm font-semibold text-n200 ${PRESS_BUTTON} hover:text-n0`}
+                >
+                  Hapus akun
+                </button>
+              )}
               <button
                 type="button"
                 onClick={handleSignOut}
@@ -274,7 +360,7 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
                       if (!allowNavigation(event, guard)) return;
                       setMenuOpen(false);
                     }}
-                    aria-current={activePath === item.to ? 'page' : undefined}
+                    aria-current={activePath === item.to ? (item.to.includes('#') ? 'location' : 'page') : undefined}
                     className={`flex min-h-[44px] items-center px-3 text-body-sm font-normal no-underline ${INNER} transition-colors duration-150 ease-out ${
                       activePath === item.to ? 'bg-action-soft text-action' : 'text-ink hover:bg-n100'
                     }`}
@@ -298,6 +384,18 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
                         className="flex min-h-[44px] w-full items-center justify-center rounded-[10px] px-3 text-body-sm font-semibold text-ink hover:bg-n100"
                       >
                         Ganti kata sandi
+                      </button>
+                    )}
+                    {workspaceAccount && current.role !== 'admin' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMenuOpen(false);
+                          setDeleteDialog(true);
+                        }}
+                        className="flex min-h-[44px] w-full items-center justify-center rounded-[10px] px-3 text-body-sm font-semibold text-danger hover:bg-danger-soft"
+                      >
+                        Hapus akun
                       </button>
                     )}
                     <button
@@ -328,9 +426,40 @@ function PillNavbar({ nav, activePath, guestOnly = false, guestActions = true, h
           </nav>
         )}
         <ChangePasswordDialog open={passwordDialog} onClose={() => setPasswordDialog(false)} />
+        {current && current.role !== 'admin' && (
+          <DeleteAccountDialog open={deleteDialog} onClose={() => setDeleteDialog(false)} />
+        )}
       </div>
     </header>
   );
+}
+
+/** Landing: tautan nav tamu menandai section yang sedang dibaca (scroll-spy), bukan selalu tautan
+    pertama. Dihitung dari event scroll karena IntersectionObserver tidak selalu berjalan di browser
+    tertanam. Di atas section pertama (hero) tidak ada tautan yang aktif. */
+function useLandingSection(enabled: boolean, entries: NavEntry[]): string | null {
+  const [active, setActive] = useState<string | null>(null);
+  useEffect(() => {
+    if (!enabled) return;
+    const targets = entries.map((entry) => entry.to).filter((to) => to.includes('#'));
+    const update = () => {
+      const line = window.innerHeight * 0.35;
+      let found: string | null = null;
+      for (const to of targets) {
+        const rect = document.getElementById(to.split('#')[1])?.getBoundingClientRect();
+        if (rect && rect.top <= line && rect.bottom > line) found = to;
+      }
+      setActive(found);
+    };
+    update();
+    window.addEventListener('scroll', update, { passive: true });
+    window.addEventListener('resize', update);
+    return () => {
+      window.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+    };
+  }, [enabled, entries]);
+  return enabled ? active : null;
 }
 
 export function Shell({
@@ -339,10 +468,13 @@ export function Shell({
   title,
   subtitle,
   hideHeading = false,
+  hideFooter = false,
+  hideProgress = false,
   guestOnly = false,
   chromeless = false,
   bottomInset = false,
   privacyHref,
+  fullBleed = false,
 }: {
   kind: ShellKind;
   children: ReactNode;
@@ -350,6 +482,12 @@ export function Shell({
   subtitle?: string;
   /** Halaman yang menyediakan judulnya sendiri (mis. landing) agar tidak ada dua h1. */
   hideHeading?: boolean;
+  /** Halaman yang menyediakan tautan legal sendiri dapat menyembunyikan footer umum. */
+  hideFooter?: boolean;
+  /** Halaman galat responden: penanda langkah pengisian tidak ditampilkan karena tidak ada progres yang berjalan. */
+  hideProgress?: boolean;
+  /** Landing: konten memakai lebar penuh dan menyediakan footernya sendiri (hero full-bleed, footer hitam). */
+  fullBleed?: boolean;
   /** Landing: navbar selalu tampil seperti pengunjung yang belum masuk. */
   guestOnly?: boolean;
   /** Halaman yang mengatur layout sendiri (mis. login): tanpa navbar dan footer. */
@@ -393,6 +531,10 @@ export function Shell({
   const sectionNav = session?.role === 'org_admin' && inWorkspace ? ORG_NAV : NAV[kind];
   const sidebarActiveTo = activeNavTo(sectionNav, pathname);
   const activePath = kind === 'respondent' ? ROUTES.home : sidebarActiveTo ?? pathname;
+  const landingSpy = topNav === GUEST_NAV && navPath(pathname) === navPath(ROUTES.home);
+  const landingSection = useLandingSection(landingSpy, GUEST_NAV);
+  // Tautan tamu semuanya menuju section landing: di halaman publik lain tidak ada yang aktif.
+  const navActivePath = topNav === GUEST_NAV ? landingSection ?? '' : activePath;
   // Chrome baru untuk seluruh halaman super admin: peran 'admin' (super_admin sudah dinormalisasi
   // di store) DAN path salah satu halaman platform/operasional. org_admin memakai chrome yang sama
   // pada halaman organisasi dengan navigasi sendiri.
@@ -401,8 +543,11 @@ export function Shell({
   // Selama bootstrap belum selesai (`ready` false) chrome admin langsung dipakai agar sidebar tidak
   // berkedip pill lama lebih dulu; peran diverifikasi begitu sesi tersedia.
   const workspacePath = navPath(pathname);
+  const isLegalChrome = LEGAL_CHROME_PATHS.has(workspacePath);
   const usesAdminChrome = Boolean(
-    kind === 'admin' && (!ready || session?.role === 'admin') && ADMIN_CHROME_PATHS.has(workspacePath),
+    kind === 'admin' &&
+      (ADMIN_CHROME_PATHS.has(workspacePath) || isLegalChrome) &&
+      (!ready || session?.role === 'admin'),
   );
   // Ruang organisasi memakai chrome dasbor yang sama, dengan menu org_admin dan label peran.
   // Path khusus org (/admin/org*, /creator/org) boleh optimistis selama bootstrap karena server memang
@@ -410,6 +555,7 @@ export function Shell({
   const usesOrgChrome = Boolean(
     (kind === 'creator' || kind === 'admin') &&
       ((ORG_CHROME_PATHS.has(workspacePath) && (!ready || session?.role === 'org_admin')) ||
+        (isLegalChrome && session?.role === 'org_admin') ||
         (ready && session?.role === 'org_admin' && workspacePath.startsWith(`${ROUTES.creator}/surveys/`))),
   );
 
@@ -464,17 +610,20 @@ export function Shell({
       </a>
 
       {!chromeless && (
-        <PillNavbar
-          nav={topNav}
-          activePath={activePath}
-          guestOnly={guestOnly || kind === 'respondent'}
-          guestActions={!inWorkspace && kind !== 'respondent'}
-          homeTo={kind === 'respondent' ? null : homeTo}
-          workspaceAccount={inWorkspace && Boolean(activeSession)}
-        />
+        kind === 'respondent' ? <RespondentHeader pathname={pathname} hideProgress={hideProgress} /> : (
+          <PillNavbar
+            nav={topNav}
+            activePath={navActivePath}
+            guestOnly={guestOnly}
+            guestActions={!inWorkspace}
+            homeTo={homeTo}
+            workspaceAccount={inWorkspace && Boolean(activeSession)}
+            overlay={fullBleed}
+          />
+        )
       )}
 
-      {chromeless ? (
+      {chromeless || fullBleed ? (
         <main id="konten-utama" ref={mainRef} tabIndex={-1} className="flex flex-1 flex-col focus:outline-none">
           {children}
         </main>
@@ -507,7 +656,14 @@ export function Shell({
           </aside>
         )}
 
-        <main id="konten-utama" ref={mainRef} tabIndex={-1} className="min-w-0 flex-1 focus:outline-none">
+        <main
+          id="konten-utama"
+          ref={mainRef}
+          tabIndex={-1}
+          className={kind === 'respondent'
+            ? 'mx-auto w-full max-w-[720px] min-w-0 flex-1 focus:outline-none'
+            : 'min-w-0 flex-1 focus:outline-none'}
+        >
           {!hideHeading && (
             <div className="mb-6 flex flex-col gap-2">
               <h1 className="text-h1 font-bold text-ink wrap-break-word">{title}</h1>
@@ -519,16 +675,32 @@ export function Shell({
       </div>
       )}
 
-      {!chromeless && (
-      <footer className="border-t border-n200 bg-n50">
-        <div className={`mx-auto flex max-w-[1200px] flex-col gap-2 px-4 lg:flex-row lg:items-center lg:justify-between lg:px-6 ${bottomInset ? 'pt-6 pb-24 lg:pb-6' : 'py-6'}`}>
-          <div>
-            <p className="text-body-sm font-bold text-ink">Svara</p>
-            <p className="text-caption text-ink-muted">Instrumen berskala dan isian singkat, dikelola per versi.</p>
+      {!chromeless && !hideFooter && !fullBleed && (
+      kind === 'respondent' ? (
+        <footer className="mt-auto px-4 lg:px-6">
+          <div className={`mx-auto flex w-full max-w-[720px] flex-col gap-2 border-t border-n200 text-caption text-ink-muted sm:flex-row sm:items-center sm:justify-between ${bottomInset ? 'pt-5 pb-24 lg:pb-6' : 'py-5'}`}>
+            <p>Diselenggarakan dengan <span className="font-medium text-ink">Svara</span></p>
+            <nav aria-label="Tautan kebijakan" className="flex flex-wrap items-center gap-x-4 gap-y-1">
+              <Link href={effectivePrivacyHref} className="inline-flex min-h-[44px] items-center font-medium text-ink-muted underline decoration-1 underline-offset-4 hover:text-ink sm:min-h-0">
+                Kebijakan privasi
+              </Link>
+              <Link href={ROUTES.terms} className="inline-flex min-h-[44px] items-center font-medium text-ink-muted underline decoration-1 underline-offset-4 hover:text-ink sm:min-h-0">
+                Ketentuan layanan
+              </Link>
+            </nav>
           </div>
-          <PolicyLinks privacyHref={effectivePrivacyHref} />
-        </div>
-      </footer>
+        </footer>
+      ) : (
+        <footer className="border-t border-n200 bg-n50">
+          <div className={`mx-auto flex max-w-[1200px] flex-col gap-2 px-4 lg:flex-row lg:items-center lg:justify-between lg:px-6 ${bottomInset ? 'pt-6 pb-24 lg:pb-6' : 'py-6'}`}>
+            <div>
+              <p className="text-body-sm font-bold text-ink">Svara</p>
+              <p className="text-caption text-ink-muted">Instrumen berskala dan isian singkat, dikelola per versi.</p>
+            </div>
+            <PolicyLinks privacyHref={effectivePrivacyHref} />
+          </div>
+        </footer>
+      )
       )}
     </div>
   );

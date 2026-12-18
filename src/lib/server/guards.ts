@@ -1,4 +1,4 @@
-import { cookies } from 'next/headers';
+import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 
 /**
@@ -12,6 +12,7 @@ export interface ServerAccount {
   role: 'super_admin' | 'org_admin' | 'creator';
   status: string;
   organization_id?: string | null;
+  invite_onboarding_dismissed_at?: string | null;
 }
 
 const API_INTERNAL_URL = (process.env.API_INTERNAL_URL ?? 'http://127.0.0.1:3001').replace(/\/+$/, '');
@@ -49,13 +50,27 @@ async function fetchAccount(): Promise<ServerAccount | null> {
   return mock.UI_MOCK ? mock.fetchMockAccount() : accountForCookie(cookie);
 }
 
+export async function optionalAccount(): Promise<ServerAccount | null> {
+  try {
+    return await fetchAccount();
+  } catch {
+    return null;
+  }
+}
+
+/** URL login dengan jejak halaman saat ini agar pengguna kembali ke tujuannya. */
+async function loginUrl(): Promise<string> {
+  const current = (await headers()).get('x-request-path');
+  return current ? `/auth/login?next=${encodeURIComponent(current)}` : '/auth/login';
+}
+
 /**
  * Mirrors the previous client guard: unauthenticated -> login, super_admin
  * cannot open the creator workspace. Returns null when the role is denied.
  */
 export async function requireCreator(): Promise<ServerAccount | null> {
   const account = await fetchAccount();
-  if (!account) redirect('/auth/login');
+  if (!account) redirect(await loginUrl());
   if (account.role === 'super_admin') return null;
   return account;
 }
@@ -63,7 +78,7 @@ export async function requireCreator(): Promise<ServerAccount | null> {
 /** Halaman organisasi: hanya org_admin yang terikat organisasi. */
 export async function requireOrgAdmin(): Promise<ServerAccount | null> {
   const account = await fetchAccount();
-  if (!account) redirect('/auth/login');
+  if (!account) redirect(await loginUrl());
   if (account.role !== 'org_admin' || !account.organization_id) return null;
   return account;
 }
@@ -71,7 +86,7 @@ export async function requireOrgAdmin(): Promise<ServerAccount | null> {
 /** Mirrors the previous client guard: only super_admin may open /admin. */
 export async function requireAdmin(): Promise<ServerAccount | null> {
   const account = await fetchAccount();
-  if (!account) redirect('/auth/login');
+  if (!account) redirect(await loginUrl());
   if (account.role !== 'super_admin') return null;
   return account;
 }
