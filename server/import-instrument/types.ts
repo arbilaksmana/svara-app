@@ -1,7 +1,11 @@
-export type ImportSourceKind = 'docx' | 'pdf' | 'text';
+export type ImportSourceKind = 'docx' | 'pdf' | 'text' | 'xlsx' | 'ods' | 'csv' | 'odt' | 'pptx' | 'rtf' | 'html' | 'md';
+export type ImportUploadKind = ImportSourceKind | 'doc' | 'xls' | 'ppt';
 
 export type ImportErrorCode =
   | 'unsupported_file'
+  | 'legacy_office_format'
+  | 'format_mismatch'
+  | 'unsafe_document'
   | 'encrypted_pdf'
   | 'encrypted_docx'
   | 'corrupt_file'
@@ -74,6 +78,8 @@ export type ImportBlock = ImportParagraphBlock | ImportTableBlock;
 
 export interface DecodedInstrument {
   blocks: ImportBlock[];
+  warnings?: Omit<ImportWarning, 'id'>[];
+  template?: { title: string; questions: ImportProposalQuestion[] };
 }
 
 export type ImportQuestionType = 'likert' | 'short_text' | 'single_choice';
@@ -107,6 +113,8 @@ export type ImportWarningCode =
   | 'unclassified_block'
   | 'field_too_long'
   | 'pdf_table_approximated'
+  | 'hidden_sheet'
+  | 'invalid_template_row'
   | 'blank_pdf_page';
 
 export interface ImportWarning {

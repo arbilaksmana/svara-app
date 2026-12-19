@@ -1,5 +1,6 @@
 import { XMLParser } from 'fast-xml-parser';
-import { unzipSync } from 'fflate';
+import { checkXml } from './document-xml.ts';
+import { unzipDocument } from './office-package.ts';
 import type {
   DecodedInstrument,
   ImportBlock,
@@ -142,8 +143,9 @@ function formattedNumber(value: number, format: string): string {
 
 class NumberingState {
   private readonly counters = new Map<string, number>();
+  private readonly numbering: Map<string, Map<number, NumberingLevel>>;
 
-  constructor(private readonly numbering: Map<string, Map<number, NumberingLevel>>) {}
+  constructor(numbering: Map<string, Map<number, NumberingLevel>>) { this.numbering = numbering; }
 
   marker(numId: string | null, level: number): ImportListMarker | null {
     if (!numId) return null;
@@ -246,12 +248,10 @@ function xmlParser(): XMLParser {
   });
 }
 
-function xmlText(bytes: Uint8Array | undefined, name: string): string | null {
+function xmlText(bytes: Uint8Array | undefined): string | null {
   if (!bytes) return null;
   const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-  if (/<!DOCTYPE/iu.test(text)) {
-    throw new ImportInputError(422, 'unsupported_file', `Berkas ${name} memakai deklarasi XML yang tidak didukung importer.`);
-  }
+  checkXml(text);
   return text;
 }
 
@@ -265,30 +265,17 @@ export function decodeDocx(data: Uint8Array): DecodedInstrument {
   }
   const needed = new Set(['word/document.xml', 'word/numbering.xml']);
   let acceptedBytes = 0;
-  let entryCount = 0;
-  let entries: Record<string, Uint8Array>;
-  try {
-    entries = unzipSync(data, {
-      filter(file) {
-        if (++entryCount > 1024) throw importLimit();
-        if (!needed.has(file.name)) return false;
-        needed.delete(file.name);
-        const size = file.compression === 0 ? file.size : file.originalSize;
-        if (size > IMPORT_DOCX_XML_MAX_BYTES) throw importLimit('Isi XML DOCX melampaui batas ekspansi importer. Gunakan berkas yang lebih kecil.');
-        acceptedBytes += size;
-        if (acceptedBytes > IMPORT_DOCX_EXPANDED_MAX_BYTES) throw importLimit('Isi XML DOCX melampaui batas ekspansi importer. Gunakan berkas yang lebih kecil.');
-        return true;
-      },
-    });
-  } catch (error) {
-    if (error instanceof ImportInputError) throw error;
-    throw new ImportInputError(422, 'corrupt_file', 'Berkas DOCX tidak dapat dibuka atau rusak.');
-  }
-  const documentXml = xmlText(entries['word/document.xml'], 'document.xml');
+  const entries = unzipDocument(data, (name, size) => {
+    if (!needed.has(name)) return false;
+    acceptedBytes += size;
+    if (size > IMPORT_DOCX_XML_MAX_BYTES || acceptedBytes > IMPORT_DOCX_EXPANDED_MAX_BYTES) throw importLimit();
+    return true;
+  });
+  const documentXml = xmlText(entries['word/document.xml']);
   if (!documentXml) {
     throw new ImportInputError(422, 'unsupported_file', 'ZIP ini tidak berisi dokumen WordprocessingML yang dikenali.');
   }
-  const numberingXml = xmlText(entries['word/numbering.xml'], 'numbering.xml');
+  const numberingXml = xmlText(entries['word/numbering.xml']);
   let parsed: XmlElement[];
   try {
     parsed = xmlParser().parse(documentXml, true) as XmlElement[];

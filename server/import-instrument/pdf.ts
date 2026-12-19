@@ -40,7 +40,7 @@ async function decodePdf(data: Uint8Array): Promise<DecodedInstrument> {
       source.cleanup();
     }
     if (!blocks.some((block) => block.kind === 'table' || block.text.trim())) {
-      throw new ImportInputError(422, 'no_readable_text', 'PDF ini tidak memiliki teks yang dapat dibaca. Jika PDF berupa hasil pindai, salin teks dari sumber lain lalu tempelkan.');
+      throw new ImportInputError(422, 'no_readable_text', 'PDF ini tidak berisi teks yang bisa dibaca. Jika ini hasil pindai, unggah dokumen Word atau PDF aslinya.');
     }
     return { blocks };
   } finally {

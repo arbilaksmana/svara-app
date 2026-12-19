@@ -139,6 +139,24 @@ function paragraphLines(document: DecodedInstrument) {
     : block.text.split('\n').map((text, index) => ({ ...block, text, list: index === 0 ? block.list : undefined })));
 }
 
+function spreadsheetPreamble(document: DecodedInstrument): DecodedInstrument {
+  return { ...document, blocks: document.blocks.flatMap((block): DecodedInstrument['blocks'] => {
+    if (block.kind !== 'table') return [block];
+    const header = block.rows.findIndex((row) => row.cells.some(({ text }) => questionHeader.test(text)));
+    const before = header < 0 ? block.rows : block.rows.slice(0, header);
+    const paragraphs: ImportParagraphBlock[] = before.flatMap((row) => {
+      const values = row.cells.filter(({ text }) => text);
+      return values.length === 1 ? [{
+        kind: 'paragraph', index: block.index, text: values[0].text,
+        location: { ...block.location, row: row.index, column: values[0].column + 1 },
+      }] : [];
+    });
+    const used = new Set(paragraphs.map(({ location }) => location.row));
+    const rows = block.rows.filter(({ index }) => !used.has(index));
+    return rows.some((row) => row.cells.some(({ text }) => text)) ? [...paragraphs, { ...block, rows }] : paragraphs;
+  }) };
+}
+
 export function interpretInstrument(document: DecodedInstrument, kind: ImportSourceKind): ImportProposal {
   const proposal: ImportProposal = {
     title: '', purpose: '', object_label: '', instructions: '', questions: [], warnings: [], unmappedBlocks: [],
@@ -147,6 +165,15 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
   const warn = (code: ImportWarningCode, message: string, text: string, location: ImportLocation, questionKey?: string) => {
     proposal.warnings.push({ id: `w${proposal.warnings.length + 1}`, code, message, excerpt: excerptOf(text), location, questionKey });
   };
+  for (const warning of document.warnings ?? []) warn(warning.code, warning.message, warning.excerpt, warning.location);
+  if (document.template) {
+    proposal.title = document.template.title;
+    proposal.questions = document.template.questions;
+    if (!proposal.questions.length) warn('questions_missing', 'Belum ada baris pertanyaan yang valid. Periksa lembar instrumen, lalu unggah lagi.', '', {});
+    return proposal;
+  }
+  const newerDocument = kind !== 'pdf' && kind !== 'docx' && kind !== 'text';
+  const spreadsheet = kind === 'xlsx' || kind === 'ods' || kind === 'csv';
   const unmapped = (text: string, location: ImportLocation, reason: string, blockKind: 'paragraph' | 'table' = 'paragraph', code: ImportWarningCode = 'unclassified_block', questionKey?: string) => {
     proposal.unmappedBlocks.push({ id: `u${proposal.unmappedBlocks.length + 1}`, kind: blockKind, text, location, reason });
     warn(code, reason, text, location, questionKey);
@@ -183,7 +210,8 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const duplicate = new Set(options.map((option) => option.label.toLocaleLowerCase('id'))).size < options.length;
     const frequency = options.filter(({ label: choice }) => /^(?:selalu|sering|kadang(?:[ -]kadang)?|jarang|tidak pernah|always|often|sometimes|rarely|never)$/iu.test(choice)).length >= 2;
     const scaleLabels = options.every(({ label: choice }) => numericLabel.test(choice)
-      || /\b(?:setuju|puas|baik|buruk|agree|satisfi(?:ed|cation))\b/iu.test(choice));
+      || /(?:setuju|puas|baik|buruk|agree|satisfi(?:ed|cation))/iu.test(choice)
+      || newerDocument && /^(?:netral|ragu(?:[ -]ragu)?)$/iu.test(choice));
     const hasScale = (printedScale || suggestedScores || agreement || frequency || scaleLabels) && options.length >= 2 && options.every(({ value }) => value !== null)
       && new Set(options.map(({ value }) => value)).size === options.length;
     const type = unsupportedShape || duplicate || (isFree && options.length > 0) || (options.length === 1)
@@ -236,6 +264,24 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
   }
 
   function matrix(block: ImportTableBlock) {
+    if (!newerDocument) {
+      matrixSegment(block);
+      return;
+    }
+    let start = 0;
+    let seenHeader = false;
+    for (const [index, row] of block.rows.entries()) {
+      if (!row.cells.some(({ text }) => questionHeader.test(text))) continue;
+      if (seenHeader) {
+        matrixSegment({ ...block, rows: block.rows.slice(start, index) });
+        start = index;
+      }
+      seenHeader = true;
+    }
+    matrixSegment(start ? { ...block, rows: block.rows.slice(start) } : block);
+  }
+
+  function matrixSegment(block: ImportTableBlock) {
     const rowText = (row: ImportTableBlock['rows'][number]) => row.cells.map((cell) => cell.text).filter(Boolean).join(' | ');
     const marker = kind === 'pdf' ? pdfQuestionHeader : questionHeader;
     const header = block.rows.findIndex((row) => row.cells.some((cell) => marker.test(cell.text.trim())));
@@ -253,8 +299,11 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const heading = headerCells.filter((cell) => cell.column > col && cell.text && cell !== direction);
     const answeredHeading = heading.find((cell) => /^(?:jawaban|pilihan(?: jawaban)?|answer|response)$/iu.test(cell.text));
     let start = header + 1;
-    const choices = answeredHeading && heading.length === 1 && answeredHeading.colSpan > 1
-      ? (block.rows[start++]?.cells.filter((cell) => cell.column >= answeredHeading.column && cell.column < answeredHeading.column + answeredHeading.colSpan && cell.text) ?? [])
+    const delimitedGroup = (kind === 'csv' || kind === 'md') && answeredHeading &&
+      (block.rows[start]?.cells.filter((cell) => cell.column >= answeredHeading.column && cell.text).length ?? 0) > 1;
+    const choices = answeredHeading && heading.length === 1 && (answeredHeading.colSpan > 1 || delimitedGroup)
+      ? (block.rows[start++]?.cells.filter((cell) => cell.column >= answeredHeading.column &&
+        (delimitedGroup || cell.column < answeredHeading.column + answeredHeading.colSpan) && cell.text) ?? [])
       : heading.filter((cell) => cell !== answeredHeading);
     const headerOptions = choices.map((cell) => optionOf(cell.text, legend));
     const options = headerOptions.every(({ label }) => numericLabel.test(label)) ? headerOptions.map(scoreNumericLabel) : headerOptions;
@@ -268,8 +317,10 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     let aspect = '';
     for (const row of block.rows.slice(start)) {
       const source = { ...block.location, row: row.index };
-      if (row.section) {
-        section = row.section;
+      const single = newerDocument && row.cells.filter(({ text }) => text).length === 1 ? rowText(row) : '';
+      const rowSection = row.section || (textSection.test(single) ? single : '');
+      if (rowSection) {
+        section = rowSection;
         aspect = '';
         continue;
       }
@@ -282,8 +333,10 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       const filled = row.cells.some((cell) => cell.column > col && cell.column !== direction?.column && cell.text && !/^[_ .]+$/u.test(cell.text));
       const filledReason = 'Isi pada kolom jawaban tidak diimpor. Periksa apakah baris ini bagian dari instrumen.';
       if (filled && kind !== 'pdf') warn('unclassified_block', filledReason, label, source);
-      const line = inlineOptions(label, legend);
-      const question = addQuestion(line.label, source, line.options.length ? line.options : options.length ? options : freeText.test(label) ? [] : shared,
+      const binary = newerDocument ? pdfBinary.exec(label) : null;
+      const line = binary ? binaryOptions(label, binary) : inlineOptions(label, legend);
+      const question = addQuestion(line.label, source, line.options.length ? line.options
+        : newerDocument && freeText.test(label) ? [] : options.length ? options : freeText.test(label) ? [] : shared,
         unsupported.test(label) || sharedUnsupported, !line.options.length && printedScores, aspect || section);
       const directionSign = row.cells.find((cell) => cell.column === direction?.column)?.text;
       if (directionSign) {
@@ -294,7 +347,14 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     }
   }
 
-  const lines = paragraphLines(document);
+  function binaryOptions(label: string, binary: RegExpExecArray) {
+    return {
+      label: label.slice(0, binary.index + 1),
+      options: [binary[1] ?? binary[3], binary[2] ?? binary[4]].map((choice) => ({ label: choice, value: null })),
+    };
+  }
+
+  const lines = paragraphLines(spreadsheet ? spreadsheetPreamble(document) : document);
   for (const [index, block] of lines.entries()) {
     if (block.kind === 'table') {
       finishPending();
@@ -370,7 +430,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
         continue;
       }
     }
-    const binary = kind === 'pdf' ? pdfBinary.exec(label) : null;
+    const binary = kind === 'pdf' || newerDocument ? pdfBinary.exec(label) : null;
     const trailingChoices = kind === 'pdf' && /[:?]$/u.test(label) && next?.kind === 'paragraph' &&
       next.location.page === block.location.page && pdfTrailingChoice.test(next.text.trim());
     const trailingChoice = kind === 'pdf' && pending ? pdfTrailingChoice.exec(unmarked) : null;
@@ -446,10 +506,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       finishPending();
       awaitingShared = false;
       mode = 'normal';
-      const line = binary ? {
-        label: label.slice(0, binary.index + 1),
-        options: [binary[1] ?? binary[3], binary[2] ?? binary[4]].map((choice) => ({ label: choice, value: null })),
-      } : inlineOptions(label, legend);
+      const line = binary ? binaryOptions(label, binary) : inlineOptions(label, legend);
       const openClosing = kind === 'pdf' && !line.options.length && pdfOpenClosingPrompt.test(line.label);
       pending = { text: openClosing ? `${line.label} ____` : line.label, source: block.location, options: line.options, unsupported: unsupported.test(label) };
     } else if (mode === 'instructions') {

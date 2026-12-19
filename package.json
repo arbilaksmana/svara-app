@@ -17,7 +17,7 @@
     "test:integration-contract": "tsx server/test/integration-contract.test.ts",
     "test:org-integration-visibility": "tsx server/test/org-integration-visibility.test.ts",
     "test:integration-v1": "tsx server/test/integration-v1.test.ts",
-    "test:survey-import": "tsx --test server/test/survey-import-parser.test.ts server/test/survey-import-api.test.ts src/screens/creator-instrument-import.test.ts",
+    "test:survey-import": "tsx --test server/test/survey-import-parser.test.ts server/test/survey-import-formats.test.ts server/test/survey-import-api.test.ts src/screens/creator-instrument-import.test.ts",
     "typegen": "next typegen",
     "typecheck": "next typegen && tsc --noEmit && tsc -p server/tsconfig.json --noEmit",
     "build": "pnpm typecheck && next build",
