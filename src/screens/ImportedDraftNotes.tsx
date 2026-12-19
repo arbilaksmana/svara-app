@@ -67,7 +67,7 @@ export function ImportedQuestionNotes({ notes, source, needsScoreCheck, busy, on
       {needsScoreCheck && (
         <div className="space-y-1">
           <p className="font-semibold">Cek skor</p>
-          <p>Skor tidak tertulis di dokumen. Svara mengusulkan skor sesuai urutan pilihan. Ubah skornya bila perlu.</p>
+          <p>Skor tidak tertulis di dokumen. Periksa skor usulan Svara dan ubah bila perlu.</p>
           <Button type="button" variant="outline" size="sm" disabled={busy} onClick={(event) => { event.stopPropagation(); onCheck(); }}>Tandai sudah dicek</Button>
         </div>
       )}

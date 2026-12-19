@@ -15,9 +15,24 @@ test('agreement scales recognize neutral options, preserve printed scores, and f
     '4. Pintu mudah dibuka. Pilihan: Tidak setuju (2); Biasa saja; Setuju (5)',
   ].join('\n')));
   assert.deepEqual(proposal.questions.map(({ type, options }) => [type, options.map(({ value }) => value)]), [
-    ['likert', [0, 2, 5]], ['likert', [1, 2, 3, 4, 5]], ['single_choice', [1, 2, 3]], ['single_choice', [2, null, 5]],
+    ['likert', [0, 2, 5]], ['likert', [5, 4, 3, 2, 1]], ['single_choice', [1, 2, 3]], ['single_choice', [2, null, 5]],
   ]);
   assert.deepEqual(proposal.warnings.filter(({ code }) => code === 'scores_suggested').map(({ questionKey }) => questionKey), [proposal.questions[1].key]);
+});
+
+test('proposes scores for satisfaction and quality but uses source order for an unclear declared scale', async () => {
+  const proposal = await proposeInstrument('text', Buffer.from([
+    'Survei ruang latihan',
+    '1. Seberapa puas? Pilihan: Sangat puas; Tidak puas; Sangat tidak puas; Puas; Netral',
+    '2. Bagaimana kualitasnya? Pilihan: Sangat baik; Baik; Cukup; Buruk; Sangat buruk',
+    'Skala jawaban: Biru; Hijau; Jingga',
+    '3. Nilai kondisi pintu.',
+  ].join('\n')));
+  assert.deepEqual(proposal.questions.map(({ type, options }) => [type, options.map(({ value }) => value)]), [
+    ['likert', [5, 2, 1, 4, 3]], ['likert', [5, 4, 3, 2, 1]], ['likert', [1, 2, 3]],
+  ]);
+  assert.deepEqual(proposal.warnings.filter(({ code }) => code === 'scores_suggested').map(({ questionKey }) => questionKey),
+    proposal.questions.map(({ key }) => key));
 });
 
 test('equivalent DOCX matrix, positioned text PDF and pasted list preserve question, section, option and score order', async () => {
@@ -93,7 +108,7 @@ test('PDF positions preserve independent columns and page order, and flag unread
   assert.equal(result.warnings.find(({ code }) => code === 'blank_pdf_page')?.location.page, 2);
 });
 
-test('PDF frequency matrix preserves wrapped statements and flags proposed column scores', async () => {
+test('PDF frequency matrix preserves wrapped statements and flags proposed scores with Selalu highest', async () => {
   const proposal = await proposeInstrument('pdf', pdf([[
     [190, 750, 'Angket taman uji'], [50, 730, 'A. Identitas responden'], [50, 710, 'Nama'], [130, 710, ': ______'],
     [50, 690, 'B. Petunjuk'], [50, 673, 'Beri tanda. SL = Selalu; SR = Sering; KK = Kadang-kadang; TP ='],
@@ -108,14 +123,14 @@ test('PDF frequency matrix preserves wrapped statements and flags proposed colum
     ['Saya memangkas daun.', 'C. Perawatan', 'likert', 1, 12],
   ]);
   assert.deepEqual(proposal.questions[0].options, [
-    { label: 'Selalu', value: 1 }, { label: 'Sering', value: 2 }, { label: 'Kadang-kadang', value: 3 }, { label: 'Tidak Pernah', value: 4 },
+    { label: 'Selalu', value: 4 }, { label: 'Sering', value: 3 }, { label: 'Kadang-kadang', value: 2 }, { label: 'Tidak Pernah', value: 1 },
   ]);
   assert.deepEqual(proposal.warnings.filter(({ code }) => code === 'scores_suggested').map(({ questionKey }) => questionKey),
     proposal.questions.map(({ key }) => key));
   assert.ok(proposal.unmappedBlocks.some(({ text }) => /^Nama\s*:/u.test(text)));
 });
 
-test('PDF agrees on column order for bare ordinal abbreviations but does not score unordered choices', async () => {
+test('PDF scores agreement abbreviations independently of column order but leaves nominal choices unscored', async () => {
   const header = (y: number, choices: string[]): Array<[number, number, string]> => [
     [54, y, 'No'], [195, y, 'Pernyataan'], ...choices.map((choice, i): [number, number, string] => [385 + 38 * i, y, choice]),
   ];
@@ -126,8 +141,8 @@ test('PDF agrees on column order for bare ordinal abbreviations but does not sco
     ...header(570, ['SS', 'TS', 'N', 'S', 'STS']), [58, 550, '3'], [83, 550, 'Taman terawat.'],
   ]]));
   assert.deepEqual(proposal.questions.map(({ type, options }) => [type, options.map(({ value }) => value)]),
-    [['likert', [1, 2, 3, 4, 5]], ['single_choice', [null, null, null]], ['single_choice', [null, null, null, null, null]]]);
-  assert.equal(proposal.warnings.filter(({ code }) => code === 'scores_suggested').length, 1);
+    [['likert', [1, 2, 3, 4, 5]], ['single_choice', [null, null, null]], ['likert', [5, 2, 3, 4, 1]]]);
+  assert.equal(proposal.warnings.filter(({ code }) => code === 'scores_suggested').length, 2);
 });
 
 test('PDF yes/no matrix preserves its internal sections, not the respondent fields', async () => {
