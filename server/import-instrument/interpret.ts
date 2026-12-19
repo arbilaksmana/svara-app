@@ -317,7 +317,9 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     }
     const headerCells = block.rows[header].cells;
     const aspectColumn = kind === 'pdf' ? headerCells.find((cell) => /^(?:aspek|aspect)$/iu.test(cell.text))?.column : undefined;
-    const direction = kind === 'pdf' ? headerCells.find((cell) => pdfDirection.test(cell.text)) : undefined;
+    const direction = headerCells.find((cell) => pdfDirection.test(cell.text) && (kind === 'pdf' ||
+      block.rows.slice(header + 1).some((row) => row.cells.some((value) =>
+        value.column === cell.column && /^[+\-\u2212\u2013]$/u.test(value.text)))));
     const heading = headerCells.filter((cell) => cell.column > col && cell.text && cell !== direction);
     const answeredHeading = heading.find((cell) => /^(?:jawaban|pilihan(?: jawaban)?|answer|response)$/iu.test(cell.text));
     let start = header + 1;
@@ -329,7 +331,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       : heading.filter((cell) => cell !== answeredHeading);
     const headerOptions = choices.map((cell) => optionOf(cell.text, legend));
     const options = headerOptions.every(({ label }) => numericLabel.test(label)) ? headerOptions.map(scoreNumericLabel) : headerOptions;
-    const tableIsScale = kind === 'pdf' && (Boolean(direction) || choices.length > 0 && choices.every((cell) => numericLabel.test(cell.text)));
+    const tableIsScale = Boolean(direction) || kind === 'pdf' && choices.length > 0 && choices.every((cell) => numericLabel.test(cell.text));
     if (kind === 'pdf') {
       warn('pdf_table_approximated', 'Kolom tabel PDF diperkirakan dari posisi teks. Cocokkan urutan butir dan pilihan dengan dokumen.', rowText(block.rows[header]), block.location);
     }
@@ -362,8 +364,9 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       const question = addQuestion(line.label, source, rowOptions, unsupported.test(label) || sharedUnsupported,
         rowOptions === options && tableIsScale || rowOptions === shared && sharedIsScale, aspect || section);
       const directionSign = row.cells.find((cell) => cell.column === direction?.column)?.text;
-      if (directionSign) {
-        unmapped(rowText(row), source, `Kolom arah (${direction?.text}) tidak diterapkan ke skor. Periksa arah butir sebelum memakai skornya.`, 'table', 'unclassified_block', question.key);
+      if (direction && directionSign) {
+        const detail = kind === 'pdf' ? direction.text : `${direction.text}: ${directionSign}`;
+        unmapped(rowText(row), source, `Kolom arah (${detail}) tidak diterapkan ke skor. Periksa arah butir sebelum memakai skornya.`, 'table', 'unclassified_block', question.key);
       } else if (filled && kind === 'pdf') {
         unmapped(rowText(row), source, filledReason, 'table', 'unclassified_block', question.key);
       }

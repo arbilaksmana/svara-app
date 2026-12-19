@@ -65,6 +65,23 @@ test('one spreadsheet can repeat the question header with a different scale in t
   ]);
 });
 
+test('a signed direction column is not an option and its sign remains in the question notes', async () => {
+  const proposal = await proposeInstrument('csv', Buffer.from([
+    'Survei Ruang', 'No,Pertanyaan,Arah,Tidak Setuju (0),Setuju (3)',
+    '1,Lampu cukup.,+', '2,Ruangan bising.,-',
+  ].join('\n')));
+  assert.deepEqual(proposal.questions.map(({ type, options }) => [type, options]), [
+    ['likert', [{ label: 'Tidak Setuju', value: 0 }, { label: 'Setuju', value: 3 }]],
+    ['likert', [{ label: 'Tidak Setuju', value: 0 }, { label: 'Setuju', value: 3 }]],
+  ]);
+  assert.deepEqual(proposal.questions.map(({ key }) => (
+    proposal.warnings.find(({ questionKey }) => questionKey === key)?.message
+  )), [
+    'Kolom arah (Arah: +) tidak diterapkan ke skor. Periksa arah butir sebelum memakai skornya.',
+    'Kolom arah (Arah: -) tidak diterapkan ke skor. Periksa arah butir sebelum memakai skornya.',
+  ]);
+});
+
 test('Markdown imports headings, pipe table, links as labels and list choices', async () => {
   const pipe = (row: string[]) => `| ${row.join(' | ')} |`;
   const input = [
