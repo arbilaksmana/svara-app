@@ -485,7 +485,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       next.location.page === block.location.page && pdfTrailingChoice.test(next.text.trim());
     const trailingChoice = kind === 'pdf' && pending ? pdfTrailingChoice.exec(unmarked) : null;
     const pdfLegend = kind === 'pdf' && !pending && addPdfLegend(text, legend);
-    const pdfChoices = kind === 'pdf' && pending ? pdfMarkedChoices(text) : [];
+    const markedChoices = pending ? pdfMarkedChoices(text) : [];
     const authoredTitle = /^(?:judul|title)\s*:\s*/iu;
     if (!proposal.title && (authoredTitle.test(text) || (first && !numbered && !instructionsHeading.test(text)
       && !identityTitle && !textSection.test(text) &&
@@ -543,8 +543,13 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       addQuestion(label, block.location, block.pdfScale, sharedUnsupported || unsupported.test(label), true);
     } else if (kind === 'pdf' && pdfBlank.test(text)) {
       if (pending && !pending.options.length && !freeText.test(pending.text)) pending.text += ' ____';
-    } else if (pending && pdfChoices.length) {
-      pending.options.push(...pdfChoices);
+    } else if (pending && markedChoices.length) {
+      if (kind === 'pdf') pending.options.push(...markedChoices);
+      else {
+        pending.options.push(...markedChoices.map(({ label }) => optionOf(label, legend)));
+        pending.unsupported ||= /[\u25a1\u2610]|\[\s*\]/u.test(text) &&
+          !/\b(?:pilih (?:tepat )?satu|select (?:exactly )?one)\b/iu.test(`${section} ${pending.text}`);
+      }
     } else if (pending && trailingChoice?.index) {
       pending.options.push({ label: unmarked.slice(0, trailingChoice.index).trim(), value: null });
       pending.unsupported ||= !/\bpilih (?:tepat )?satu\b/iu.test(`${section} ${pending.text}`);

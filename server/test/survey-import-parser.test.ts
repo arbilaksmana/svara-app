@@ -135,6 +135,18 @@ test('plain text keeps binary choices and records skip instructions without appl
   assert.ok(proposal.unmappedBlocks.some(({ text }) => text === 'Jika ya, lanjut ke nomor 3.'));
 });
 
+test('pasted checkbox choices are preserved without assuming a single permitted answer', async () => {
+  const proposal = await proposeInstrument('text', Buffer.from([
+    'Survei Kegiatan', '1. Pilih satu zona:', '\u2610 Dalam \u25a1 Teras ( ) Taman',
+    '2. Kegiatan yang diikuti:', '\u2610 Membaca', '\u2610 Berkebun',
+  ].join('\n')));
+  assert.deepEqual(proposal.questions.map(({ type, options }) => [type, options.map(({ label }) => label)]), [
+    ['single_choice', ['Dalam', 'Teras', 'Taman']], [null, ['Membaca', 'Berkebun']],
+  ]);
+  assert.ok(proposal.warnings.some(({ code, questionKey }) =>
+    code === 'unsupported_question_shape' && questionKey === proposal.questions[1].key));
+});
+
 test('PDF positions preserve independent columns and page order, and flag unreadable pages', async () => {
   const input = pdf([[
     [40, 750, title], [40, 700, '1. Kiri satu? ____'], [330, 700, '3. Kanan satu? ____'],
