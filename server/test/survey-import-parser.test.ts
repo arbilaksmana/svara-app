@@ -6,6 +6,20 @@ import { proposeInstrument } from '../import-instrument/proposal.ts';
 import { ImportInputError } from '../import-instrument/types.ts';
 import { docxFixture, labels, options, p, pdf, pdfFixture, textFixture, title, word } from './survey-import-fixtures.ts';
 
+test('agreement scales recognize neutral options, preserve printed scores, and flag suggested scores', async () => {
+  const proposal = await proposeInstrument('text', Buffer.from([
+    'Survei ruang latihan',
+    '1. Ruang latihan nyaman. Pilihan: Tidak setuju (0); Netral (2); Setuju (5)',
+    '2. Jadwal latihan sesuai. Pilihan: Sangat setuju; Setuju; Ragu-ragu; Tidak setuju; Sangat tidak setuju',
+    '3. Pilih warna. Pilihan: Merah (1); Kuning (2); Hijau (3)',
+    '4. Pintu mudah dibuka. Pilihan: Tidak setuju (2); Biasa saja; Setuju (5)',
+  ].join('\n')));
+  assert.deepEqual(proposal.questions.map(({ type, options }) => [type, options.map(({ value }) => value)]), [
+    ['likert', [0, 2, 5]], ['likert', [1, 2, 3, 4, 5]], ['single_choice', [1, 2, 3]], ['single_choice', [2, null, 5]],
+  ]);
+  assert.deepEqual(proposal.warnings.filter(({ code }) => code === 'scores_suggested').map(({ questionKey }) => questionKey), [proposal.questions[1].key]);
+});
+
 test('equivalent DOCX matrix, positioned text PDF and pasted list preserve question, section, option and score order', async () => {
   const proposals = await Promise.all([
     proposeInstrument('docx', docxFixture),

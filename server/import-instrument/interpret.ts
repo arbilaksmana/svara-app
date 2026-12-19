@@ -31,18 +31,21 @@ const pdfRatingCriterion = /^\(?([a-z])[.)]\s+(.+?)\s*\[\s*\]$/iu;
 const pdfOpenClosingPrompt = /^(?:terakhir|sebagai penutup)[,:]\s+.*\b(?:apa yang (?:ingin|akan)|saran|masukan)\b.*\?$/iu;
 const pdfSectionPrefix = /^(?:bagian|section|subbagian)\s+[\p{L}\d]+[.:]\s*/iu;
 const pdfRatingRange = /\b(?:skala|(?:beri(?:kan)?|isi(?:kan)?)\s+(?:nilai|skor))\s+(\d{1,3})(?:\s*\(([^()]+)\))?\s*(?:[-\u2013\u2014]|sampai(?:\s+dengan)?|hingga|s\.d\.)\s*(\d{1,3})(?:\s*\(([^()]+)\))?(?![\d.,]\d|\d)/iu;
-const ordinalPdfScales = [
-  [/^(?:ss|sangat setuju)$/iu, /^(?:s|setuju)$/iu, /^(?:n|netral)$/iu, /^(?:ts|tidak setuju)$/iu, /^(?:sts|sangat tidak setuju)$/iu],
-  [/^(?:sl|selalu)$/iu, /^(?:sr|sering)$/iu, /^(?:kk|kadang(?:[ -]kadang)?)$/iu, /^(?:jr|jarang)$/iu, /^(?:tp|tidak pernah)$/iu],
+const agreementScale = [
+  /^(?:ss|sangat setuju|strongly agree)$/iu, /^(?:s|setuju|agree)$/iu,
+  /^(?:n|netral|ragu[ -]?ragu|cukup|biasa saja|tidak yakin|neutral|neither agree nor disagree)$/iu,
+  /^(?:ts|tidak setuju|disagree)$/iu, /^(?:sts|sangat tidak setuju|strongly disagree)$/iu,
+];
+const frequencyScale = [
+  /^(?:sl|selalu)$/iu, /^(?:sr|sering)$/iu, /^(?:kk|kadang(?:[ -]kadang)?)$/iu, /^(?:jr|jarang)$/iu, /^(?:tp|tidak pernah)$/iu,
 ];
 
-function isOrdinalPdfScale(options: ImportProposalOption[]): boolean {
-  if (options.length < 3 || options.some(({ value }) => value !== null)) return false;
-  return ordinalPdfScales.some((scale) => {
-    const ranks = options.map(({ label }) => scale.findIndex((rank) => rank.test(label)));
-    return ranks.every((rank) => rank >= 0) && (ranks.slice(1).every((rank, i) => rank > ranks[i])
-      || ranks.slice(1).every((rank, i) => rank < ranks[i]));
-  });
+function ordinalScale(options: ImportProposalOption[], scale: RegExp[], bipolar = false): boolean {
+  if (options.length < 3) return false;
+  const ranks = options.map(({ label }) => scale.findIndex((rank) => rank.test(label.replace(/\s+/gu, ' ').trim())));
+  return ranks.every((rank) => rank >= 0)
+    && (!bipolar || (ranks.some((rank) => rank < 2) && ranks.some((rank) => rank > 2)))
+    && (ranks.slice(1).every((rank, i) => rank > ranks[i]) || ranks.slice(1).every((rank, i) => rank < ranks[i]));
 }
 
 function ratingRangeOf(text: string): ImportProposalOption[] {
@@ -171,7 +174,9 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const required = requiredText.test(text);
     const label = text.replace(requiredText, '').replace(freeText, '').trim() || text;
     const options = ownOptions.map((option) => ({ ...option }));
-    const suggestedScores = kind === 'pdf' && !unsupportedShape && !isFree && isOrdinalPdfScale(options);
+    const agreement = ordinalScale(options, agreementScale, kind !== 'pdf');
+    const suggestedScores = !unsupportedShape && !isFree && options.every(({ value }) => value === null)
+      && (agreement || kind === 'pdf' && ordinalScale(options, frequencyScale));
     if (suggestedScores) options.forEach((option, index) => { option.value = index + 1; });
     proposalTextSize += label.length + questionSection.length + options.reduce((sum, option) => sum + option.label.length, 0);
     if (proposalTextSize > 300_000) throw importLimit();
@@ -179,14 +184,14 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const frequency = options.filter(({ label: choice }) => /^(?:selalu|sering|kadang(?:[ -]kadang)?|jarang|tidak pernah|always|often|sometimes|rarely|never)$/iu.test(choice)).length >= 2;
     const scaleLabels = options.every(({ label: choice }) => numericLabel.test(choice)
       || /\b(?:setuju|puas|baik|buruk|agree|satisfi(?:ed|cation))\b/iu.test(choice));
-    const hasScale = (printedScale || suggestedScores || frequency || scaleLabels) && options.length >= 2 && options.every(({ value }) => value !== null)
+    const hasScale = (printedScale || suggestedScores || agreement || frequency || scaleLabels) && options.length >= 2 && options.every(({ value }) => value !== null)
       && new Set(options.map(({ value }) => value)).size === options.length;
     const type = unsupportedShape || duplicate || (isFree && options.length > 0) || (options.length === 1)
       ? null : options.length >= 2 ? hasScale ? 'likert' : 'single_choice' : isFree ? 'short_text' : null;
     const question: ImportProposalQuestion = { key: `q${proposal.questions.length + 1}`, type, required, section: questionSection, label, hint: '', options, source };
     proposal.questions.push(question);
     if (suggestedScores) {
-      warn('scores_suggested', 'Skor tidak tercetak. Ini usulan berdasarkan urutan pilihan. Cocokkan dan konfirmasi skornya sebelum membuat draf.', text, source, question.key);
+      warn('scores_suggested', 'Skor tidak tertulis di dokumen. Svara mengusulkan skor sesuai urutan pilihan.', text, source, question.key);
     }
     if (label.length > SURVEY_FIELD_LIMIT.questionLabel || questionSection.length > SURVEY_FIELD_LIMIT.section
       || options.some((option) => option.label.length > SURVEY_FIELD_LIMIT.optionLabel)) {
