@@ -79,7 +79,7 @@ test('PDF positions preserve independent columns and page order, and flag unread
   assert.equal(result.warnings.find(({ code }) => code === 'blank_pdf_page')?.location.page, 2);
 });
 
-test('centered matrix headings do not obscure left-aligned wrapped statements or invent legend scores', async () => {
+test('PDF frequency matrix preserves wrapped statements and flags proposed column scores', async () => {
   const proposal = await proposeInstrument('pdf', pdf([[
     [190, 750, 'Angket taman uji'], [50, 730, 'A. Identitas responden'], [50, 710, 'Nama'], [130, 710, ': ______'],
     [50, 690, 'B. Petunjuk'], [50, 673, 'Beri tanda. SL = Selalu; SR = Sering; KK = Kadang-kadang; TP ='],
@@ -90,13 +90,30 @@ test('centered matrix headings do not obscure left-aligned wrapped statements or
     [58, 565, '2'], [83, 565, 'Saya memangkas daun.'],
   ]]));
   assert.deepEqual(proposal.questions.map(({ label, section, type, source }) => [label, section, type, source.page, source.row]), [
-    ['Saya menyiram di pagi hari.', 'C. Perawatan', 'single_choice', 1, 10],
-    ['Saya memangkas daun.', 'C. Perawatan', 'single_choice', 1, 12],
+    ['Saya menyiram di pagi hari.', 'C. Perawatan', 'likert', 1, 10],
+    ['Saya memangkas daun.', 'C. Perawatan', 'likert', 1, 12],
   ]);
   assert.deepEqual(proposal.questions[0].options, [
-    { label: 'Selalu', value: null }, { label: 'Sering', value: null }, { label: 'Kadang-kadang', value: null }, { label: 'Tidak Pernah', value: null },
+    { label: 'Selalu', value: 1 }, { label: 'Sering', value: 2 }, { label: 'Kadang-kadang', value: 3 }, { label: 'Tidak Pernah', value: 4 },
   ]);
+  assert.deepEqual(proposal.warnings.filter(({ code }) => code === 'scores_suggested').map(({ questionKey }) => questionKey),
+    proposal.questions.map(({ key }) => key));
   assert.ok(proposal.unmappedBlocks.some(({ text }) => /^Nama\s*:/u.test(text)));
+});
+
+test('PDF agrees on column order for bare ordinal abbreviations but does not score unordered choices', async () => {
+  const header = (y: number, choices: string[]): Array<[number, number, string]> => [
+    [54, y, 'No'], [195, y, 'Pernyataan'], ...choices.map((choice, i): [number, number, string] => [385 + 38 * i, y, choice]),
+  ];
+  const proposal = await proposeInstrument('pdf', pdf([[
+    [50, 750, 'Angket taman uji'], ...header(710, ['STS', 'TS', 'N', 'S', 'SS']),
+    [58, 690, '1'], [83, 690, 'Gerbang mudah ditemukan.'],
+    ...header(640, ['Kayu', 'Batu', 'Besi']), [58, 620, '2'], [83, 620, 'Bahan yang dipilih'],
+    ...header(570, ['SS', 'TS', 'N', 'S', 'STS']), [58, 550, '3'], [83, 550, 'Taman terawat.'],
+  ]]));
+  assert.deepEqual(proposal.questions.map(({ type, options }) => [type, options.map(({ value }) => value)]),
+    [['likert', [1, 2, 3, 4, 5]], ['single_choice', [null, null, null]], ['single_choice', [null, null, null, null, null]]]);
+  assert.equal(proposal.warnings.filter(({ code }) => code === 'scores_suggested').length, 1);
 });
 
 test('PDF yes/no matrix preserves its internal sections, not the respondent fields', async () => {
@@ -123,14 +140,16 @@ test('PDF semantic differential rows retain the two endpoints and all seven prin
     ...[700, 680].flatMap((y) => Array.from({ length: 7 }, (_, i): [number, number, string] => [180 + 33 * i, y, String(i + 1)])),
   ]]));
   assert.deepEqual(proposal.questions.map(({ label, type, options }) => [label, type, options.map(({ label: choice, value }) => [choice, value])]), [
-    ['Gelap / Terang', 'likert', [['Gelap', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5], ['6', 6], ['Terang', 7]]],
-    ['Gersang / Rindang', 'likert', [['Gersang', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5], ['6', 6], ['Rindang', 7]]],
+    ['Gelap Terang', 'likert', [['1', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5], ['6', 6], ['7', 7]]],
+    ['Gersang Rindang', 'likert', [['1', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5], ['6', 6], ['7', 7]]],
   ]);
 });
 
 test('PDF mixed form keeps marked choices, but does not turn multi-select into single choice', async () => {
   const proposal = await proposeInstrument('pdf', pdf([[
     [170, 750, 'Kuesioner fasilitas taman'],
+    [50, 739, 'Bagian 1: Data diri (isian singkat)'],
+    [50, 735, '1. Nama: ______'], [50, 730, '2. Kota asal: ______'],
     [50, 725, 'Bagian A: Pilih satu'], [50, 708, '1. Jalur mana?'], [50, 692, '( ) Barat'], [140, 692, '( ) Timur'],
     [50, 668, 'Bagian B: Pilih lebih dari satu'], [50, 652, '2. Peralatan mana?'], [50, 636, '[ ] Sapu'], [50, 620, '[ ] Sekop'],
     [50, 598, 'Bagian C: Skala'], [50, 582, '3. Jalur terawat.'], [200, 582, '1'], [218, 582, '2'], [236, 582, '3'],
@@ -143,6 +162,21 @@ test('PDF mixed form keeps marked choices, but does not turn multi-select into s
     ['Jelaskan alasan.', 'short_text', []],
   ]);
   assert.equal(proposal.warnings.find(({ code }) => code === 'unsupported_question_shape')?.questionKey, proposal.questions[1].key);
+  assert.ok(proposal.warnings.some(({ code, excerpt }) => code === 'identity_not_imported' && excerpt.startsWith('2. Kota asal')));
+});
+
+test('PDF section rating range applies to its statements, not to the next section', async () => {
+  const proposal = await proposeInstrument('pdf', pdf([[
+    [50, 750, 'Angket perawatan taman'], [50, 720, 'Bagian A: Skala 1-5'],
+    [50, 700, '1. Jalur terawat.'], [50, 680, '2. Bangku bersih.'],
+    [50, 650, 'Bagian B: Isian'], [50, 630, '3. Jelaskan alasan. ____'],
+  ]]));
+  assert.deepEqual(proposal.questions.map(({ section, type, options }) => [section, type, options.map(({ label, value }) => [label, value])]), [
+    ['Bagian A: Skala 1-5', 'likert', [['1', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5]]],
+    ['Bagian A: Skala 1-5', 'likert', [['1', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5]]],
+    ['Bagian B: Isian', 'short_text', []],
+  ]);
+  assert.equal(proposal.warnings.filter(({ code }) => code === 'scale_range_expanded').length, 2);
 });
 
 test('PDF assessment imports only indicators, inheriting aspect and retaining footer notes for review', async () => {
@@ -188,30 +222,47 @@ test('landscape PDF repeats headers without losing section, score or per-item di
   assert.ok(proposal.warnings.some(({ questionKey, message }) => questionKey === reversed.key && /arah/iu.test(message)));
 });
 
-test('PDF review keeps conditional prompts, explicit choices and unclassified source notes', async () => {
+test('PDF imports branch prompts as ordinary questions with source conditions and no branching', async () => {
   const proposal = await proposeInstrument('pdf', pdf([[
     [50, 750, 'Kuesioner pemakaian taman'],
     [50, 720, '1) Siapa yang menemani? ______'],
     [50, 700, '2) Sudah berkunjung? (Pernah / Belum)'],
-    [68, 680, 'a. Jika pernah, kapan? ______'],
-    [68, 660, 'b. Jika belum, mengapa? ______'],
+    [68, 680, '2a. Jika pernah, kapan? ______'],
+    [68, 660, '2b. Jika belum, mengapa? ______'],
     [50, 640, 'Bagaimana pendapat Anda tentang jalur:'],
     [60, 622, 'a. Rata ['], [142, 622, ']'],
     [60, 604, 'b. Curam ['], [142, 604, ']'],
     [50, 580, 'Catatan acak, tanpa nomor | lanjutkan bila perlu.'],
     [50, 560, 'Masih ada saran?'],
   ]]));
-  assert.deepEqual(proposal.questions.map(({ label, type, options }) => [label, type, options.map(({ label: choice }) => choice)]), [
-    ['Siapa yang menemani?', 'short_text', []],
-    ['Sudah berkunjung?', null, ['Pernah', 'Belum']],
-    ['Bagaimana pendapat Anda tentang jalur:', null, ['Rata', 'Curam']],
-    ['Masih ada saran?', null, []],
+  assert.deepEqual(proposal.questions.map(({ label, type, options, hint }) => [label, type, options.map(({ label: choice }) => choice), hint]), [
+    ['Siapa yang menemani?', 'short_text', [], ''],
+    ['Sudah berkunjung?', 'single_choice', ['Pernah', 'Belum'], ''],
+    ['Jika pernah, kapan?', 'short_text', [], 'Jika pernah'],
+    ['Jika belum, mengapa?', 'short_text', [], 'Jika belum'],
+    ['Bagaimana pendapat Anda tentang jalur:', null, ['Rata', 'Curam'], ''],
+    ['Masih ada saran?', null, [], ''],
   ]);
-  for (const condition of ['Jika pernah, kapan?', 'Jika belum, mengapa?']) {
-    assert.ok(proposal.unmappedBlocks.some(({ text }) => text.includes(condition)));
-  }
-  assert.ok(proposal.warnings.some(({ code, message }) => code === 'unsupported_question_shape' && /kondisional/iu.test(message)));
+  assert.deepEqual(proposal.warnings.filter(({ code }) => code === 'conditional_not_applied').map(({ questionKey }) => questionKey),
+    proposal.questions.slice(2, 4).map(({ key }) => key));
   assert.ok(proposal.unmappedBlocks.some(({ text }) => text.includes('tanpa nomor | lanjutkan')));
+});
+
+test('PDF shared rating instructions make each marked criterion a scale and leave pipe fragments for review', async () => {
+  const proposal = await proposeInstrument('pdf', pdf([[
+    [50, 750, 'Survei fasilitas taman'],
+    [50, 720, 'Beri nilai 1 (Sempit) sampai 10 (Luas) untuk tiap kriteria:'],
+    [68, 700, 'a. Jalur masuk [ ]'], [68, 680, 'b. Pintu keluar [ ]'],
+    [50, 660, 'Contoh: Fasilitas | Skor | Tanggal | Keterangan?'],
+    [50, 640, 'Terakhir, saran apa yang ingin Anda sampaikan?'],
+  ]]));
+  assert.deepEqual(proposal.questions.map(({ label, type }) => [label, type]),
+    [['Jalur masuk', 'likert'], ['Pintu keluar', 'likert'], ['Terakhir, saran apa yang ingin Anda sampaikan?', 'short_text']]);
+  for (const question of proposal.questions.slice(0, 2)) {
+    assert.deepEqual(question.options.map(({ label, value }) => [label, value]),
+      [['Sempit', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5], ['6', 6], ['7', 7], ['8', 8], ['9', 9], ['Luas', 10]]);
+  }
+  assert.ok(proposal.unmappedBlocks.some(({ text }) => text.includes('Fasilitas | Skor |')));
 });
 
 test('blank PDFs, corrupt inputs, unsupported archives and expansion limits are distinct', async () => {

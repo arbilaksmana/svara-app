@@ -24,9 +24,39 @@ const numericLabel = /^[+-]?\d+(?:[.,]\d+)?$/u;
 const pdfBlank = /^(?:_{3}|[.\u2026]{3})[_.\u2026\s]*$/u;
 const pdfChoiceMarker = /(?:^|\s)(?:[\u25a1\u25cb\u25ef\u2610]|\(\s*\)|\[\s*\])\s*/gu;
 const pdfReviewHeading = /^(?:komentar(?: dan saran)?|kesimpulan)\b[^?]*:/iu;
-const pdfCondition = /^(?:\(?\d{0,3}[a-z][.)]\s+)?jika\s+(?:pernah|belum)\b/iu;
+const pdfCondition = /^(?:\(?\d{0,3}[a-z][.)]\s+)?((?:jika|apabila|bila|kalau)\s+(?:pernah|belum|ya|tidak))\b(?:(\s*[,:\-\u2013\u2014]\s*)(\S.*))?/iu;
 const pdfBinary = /\?\s*(?:\(\s*)?(?:(pernah)\s*\/\s*(belum)|(ya)\s*\/\s*(tidak))\s*(?:\)\s*)?$/iu;
 const pdfTrailingChoice = /\[\s*\]$/u;
+const pdfRatingCriterion = /^\(?([a-z])[.)]\s+(.+?)\s*\[\s*\]$/iu;
+const pdfOpenClosingPrompt = /^(?:terakhir|sebagai penutup)[,:]\s+.*\b(?:apa yang (?:ingin|akan)|saran|masukan)\b.*\?$/iu;
+const pdfSectionPrefix = /^(?:bagian|section|subbagian)\s+[\p{L}\d]+[.:]\s*/iu;
+const pdfRatingRange = /\b(?:skala|(?:beri(?:kan)?|isi(?:kan)?)\s+(?:nilai|skor))\s+(\d{1,3})(?:\s*\(([^()]+)\))?\s*(?:[-\u2013\u2014]|sampai(?:\s+dengan)?|hingga|s\.d\.)\s*(\d{1,3})(?:\s*\(([^()]+)\))?(?![\d.,]\d|\d)/iu;
+const ordinalPdfScales = [
+  [/^(?:ss|sangat setuju)$/iu, /^(?:s|setuju)$/iu, /^(?:n|netral)$/iu, /^(?:ts|tidak setuju)$/iu, /^(?:sts|sangat tidak setuju)$/iu],
+  [/^(?:sl|selalu)$/iu, /^(?:sr|sering)$/iu, /^(?:kk|kadang(?:[ -]kadang)?)$/iu, /^(?:jr|jarang)$/iu, /^(?:tp|tidak pernah)$/iu],
+];
+
+function isOrdinalPdfScale(options: ImportProposalOption[]): boolean {
+  if (options.length < 3 || options.some(({ value }) => value !== null)) return false;
+  return ordinalPdfScales.some((scale) => {
+    const ranks = options.map(({ label }) => scale.findIndex((rank) => rank.test(label)));
+    return ranks.every((rank) => rank >= 0) && (ranks.slice(1).every((rank, i) => rank > ranks[i])
+      || ranks.slice(1).every((rank, i) => rank < ranks[i]));
+  });
+}
+
+function ratingRangeOf(text: string): ImportProposalOption[] {
+  const match = pdfRatingRange.exec(text);
+  if (!match) return [];
+  const [, low, lowLabel, high, highLabel] = match;
+  const first = Number(low);
+  const size = Number(high) - first + 1;
+  if (size < 2 || size > IMPORT_MAX_OPTIONS) return [];
+  return Array.from({ length: size }, (_, i) => ({
+    label: (i === 0 ? lowLabel?.trim() : i === size - 1 ? highLabel?.trim() : undefined) || String(first + i),
+    value: first + i,
+  }));
+}
 
 function pdfMarkedChoices(text: string): ImportProposalOption[] {
   const markers = [...text.matchAll(pdfChoiceMarker)];
@@ -120,11 +150,13 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
   };
   const legend = new Map<string, ImportProposalOption>();
   let shared: ImportProposalOption[] = [];
+  let sectionRange: ImportProposalOption[] = [];
   let sharedUnsupported = false;
   let awaitingShared = false;
   let section = '';
   let mode: 'identity' | 'instructions' | 'normal' = 'normal';
-  let pending: { text: string; source: ImportLocation; options: ImportProposalOption[]; unsupported: boolean } | undefined;
+  let pending: { text: string; source: ImportLocation; options: ImportProposalOption[]; unsupported: boolean; condition?: string } | undefined;
+  let criteria: { options: ImportProposalOption[]; page?: number; nextLetter: number } | undefined;
   let reviewNote: { lines: string[]; source: ImportLocation } | undefined;
   const instructions: string[] = [];
   let firstSource: { text: string; location: ImportLocation } | undefined;
@@ -139,18 +171,23 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const required = requiredText.test(text);
     const label = text.replace(requiredText, '').replace(freeText, '').trim() || text;
     const options = ownOptions.map((option) => ({ ...option }));
+    const suggestedScores = kind === 'pdf' && !unsupportedShape && !isFree && isOrdinalPdfScale(options);
+    if (suggestedScores) options.forEach((option, index) => { option.value = index + 1; });
     proposalTextSize += label.length + questionSection.length + options.reduce((sum, option) => sum + option.label.length, 0);
     if (proposalTextSize > 300_000) throw importLimit();
     const duplicate = new Set(options.map((option) => option.label.toLocaleLowerCase('id'))).size < options.length;
     const frequency = options.filter(({ label: choice }) => /^(?:selalu|sering|kadang(?:[ -]kadang)?|jarang|tidak pernah|always|often|sometimes|rarely|never)$/iu.test(choice)).length >= 2;
     const scaleLabels = options.every(({ label: choice }) => numericLabel.test(choice)
       || /\b(?:setuju|puas|baik|buruk|agree|satisfi(?:ed|cation))\b/iu.test(choice));
-    const hasScale = (printedScale || frequency || scaleLabels) && options.length >= 2 && options.every(({ value }) => value !== null)
+    const hasScale = (printedScale || suggestedScores || frequency || scaleLabels) && options.length >= 2 && options.every(({ value }) => value !== null)
       && new Set(options.map(({ value }) => value)).size === options.length;
     const type = unsupportedShape || duplicate || (isFree && options.length > 0) || (options.length === 1)
       ? null : options.length >= 2 ? hasScale ? 'likert' : 'single_choice' : isFree ? 'short_text' : null;
     const question: ImportProposalQuestion = { key: `q${proposal.questions.length + 1}`, type, required, section: questionSection, label, hint: '', options, source };
     proposal.questions.push(question);
+    if (suggestedScores) {
+      warn('scores_suggested', 'Skor tidak tercetak. Ini usulan berdasarkan urutan pilihan. Cocokkan dan konfirmasi skornya sebelum membuat draf.', text, source, question.key);
+    }
     if (label.length > SURVEY_FIELD_LIMIT.questionLabel || questionSection.length > SURVEY_FIELD_LIMIT.section
       || options.some((option) => option.label.length > SURVEY_FIELD_LIMIT.optionLabel)) {
       warn('field_too_long', 'Teks butir, bagian, atau pilihan terlalu panjang. Persingkat sebelum membuat draf.', text, source, question.key);
@@ -168,9 +205,23 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
 
   function finishPending() {
     if (!pending) return;
-    const options = pending.options.length || freeText.test(pending.text) ? pending.options : shared;
-    addQuestion(pending.text, pending.source, options, pending.unsupported || (sharedUnsupported && (kind === 'pdf' || !pending.options.length)));
+    const options = pending.options.length || freeText.test(pending.text) || pending.condition ? pending.options : shared;
+    const unsupportedShape = pending.unsupported || (sharedUnsupported && (kind === 'pdf' || !pending.options.length));
+    if (!options.length && sectionRange.length && !freeText.test(pending.text) && !unsupportedShape && !pending.condition) {
+      addRangeQuestion(pending.text, pending.source, sectionRange);
+    } else {
+      const question = addQuestion(pending.text, pending.source, options, unsupportedShape);
+      if (pending.condition) {
+        question.hint = pending.condition;
+        warn('conditional_not_applied', 'Percabangan belum aktif. Pertanyaan ini akan tampil untuk semua responden.', pending.text, pending.source, question.key);
+      }
+    }
     pending = undefined;
+  }
+
+  function addRangeQuestion(text: string, source: ImportLocation, options: ImportProposalOption[]) {
+    const question = addQuestion(text, source, options, false, true);
+    warn('scale_range_expanded', 'Pilihan angka dibuat dari rentang di sumber. Angka di antaranya mengikuti rentang, bukan daftar skor terpisah.', text, source, question.key);
   }
 
   function finishReviewNote() {
@@ -243,6 +294,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     if (block.kind === 'table') {
       finishPending();
       finishReviewNote();
+      criteria = undefined;
       matrix(block);
       mode = 'normal';
       continue;
@@ -271,14 +323,47 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const unmarked = text.replace(letterMarker, '').trim();
     const numbered = numberMarker.test(text) || Boolean(block.list?.ordered && /^\d+[.)]?$/u.test(block.list.label));
     const label = text.replace(numberMarker, '').trim();
+    const identityTitle = identityHeading.test(unmarked) || kind === 'pdf' && identityHeading.test(unmarked.replace(pdfSectionPrefix, ''));
+    const fieldLabel = kind === 'pdf' ? label : text;
     const next = lines[index + 1];
-    if (kind === 'pdf' && pdfCondition.test(label)) {
-      if (pending) {
-        pending.unsupported = true;
-        finishPending();
+    if (kind === 'pdf') {
+      const criterion = pdfRatingCriterion.exec(text);
+      if (criteria && criterion && criteria.page === block.location.page && criterion[1].toLowerCase().charCodeAt(0) === criteria.nextLetter) {
+        addRangeQuestion(criterion[2], block.location, criteria.options);
+        criteria.nextLetter++;
+        continue;
       }
-      unmapped(text, block.location, 'Alur kondisional tidak diterapkan. Gunakan teks sumber untuk meninjau pertanyaan lanjutan.', 'paragraph', 'unsupported_question_shape');
-      continue;
+      criteria = undefined;
+      const nextCriterion = next?.kind === 'paragraph' && next.location.page === block.location.page && pdfRatingCriterion.exec(next.text.trim());
+      if (nextCriterion && nextCriterion[1].toLowerCase() === 'a' && /:$/u.test(text) && !textSection.test(text)) {
+        const range = ratingRangeOf(text);
+        if (range.length) {
+          finishPending();
+          criteria = { options: range, page: block.location.page, nextLetter: 97 };
+          instructions.push(text);
+          instructionsSource ??= { text, location: block.location };
+          mode = 'normal';
+          continue;
+        }
+      }
+      const condition = pdfCondition.exec(label);
+      if (condition) {
+        finishPending();
+        if (condition[3]) {
+          const body = inlineOptions(condition[3], legend);
+          pending = { text: `${condition[1]}${condition[2]}${body.label}`, source: block.location,
+            options: body.options, unsupported: unsupported.test(body.label), condition: condition[1] };
+          mode = 'normal';
+        } else {
+          unmapped(text, block.location, 'Percabangan belum aktif dan pertanyaan lanjutan belum dikenali. Periksa teks sumber.', 'paragraph', 'conditional_not_applied');
+        }
+        continue;
+      }
+      if (!numbered && /\|[^|]*\|/u.test(text)) {
+        finishPending();
+        unmapped(text, block.location, 'Belum jelas apakah baris ini contoh atau pertanyaan. Periksa teks sumber.');
+        continue;
+      }
     }
     const binary = kind === 'pdf' ? pdfBinary.exec(label) : null;
     const trailingChoices = kind === 'pdf' && /[:?]$/u.test(label) && next?.kind === 'paragraph' &&
@@ -288,7 +373,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const pdfChoices = kind === 'pdf' && pending ? pdfMarkedChoices(text) : [];
     const authoredTitle = /^(?:judul|title)\s*:\s*/iu;
     if (!proposal.title && (authoredTitle.test(text) || (first && !numbered && !instructionsHeading.test(text)
-      && !identityHeading.test(unmarked) && !textSection.test(text) &&
+      && !identityTitle && !textSection.test(text) &&
       (block.headingLevel === 1 || /^title$/iu.test(block.styleName ?? '') || titlePattern.test(text)
         || kind === 'pdf' && /^(?:lembar|penilaian)\b/iu.test(text))))) {
       proposal.title = text.replace(authoredTitle, '');
@@ -297,12 +382,12 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       finishPending();
       proposal.purpose = text.replace(purposeHeading, '');
       if (proposal.purpose.length > SURVEY_FIELD_LIMIT.purpose) warn('field_too_long', 'Tujuan survei terlalu panjang. Persingkat sebelum membuat draf.', text, block.location);
-    } else if (identityHeading.test(unmarked) || identityField.test(text) || kind === 'pdf' && pdfIdentityField.test(text) ||
+    } else if (identityTitle || identityField.test(fieldLabel) || kind === 'pdf' && pdfIdentityField.test(fieldLabel) ||
       (mode === 'identity' && !instructionsHeading.test(unmarked)
       && !block.headingLevel && !pdfLegend
       && !textSection.test(label.replace(letterMarker, '')) && !label.includes('?') && !sharedHeading.test(text))) {
       finishPending();
-      if (identityHeading.test(unmarked)) mode = 'identity';
+      if (identityTitle) mode = 'identity';
       unmapped(text, block.location, 'Identitas tidak mengubah pengaturan responden. Periksa pengaturan identitas di Susun bila diperlukan.', 'paragraph', 'identity_not_imported');
     } else if (instructionsHeading.test(unmarked)) {
       finishPending();
@@ -313,6 +398,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       finishPending();
       section = text.replace(/^#{1,6}\s+/u, '');
       shared = [];
+      sectionRange = kind === 'pdf' ? ratingRangeOf(text) : [];
       sharedUnsupported = kind === 'pdf' && unsupported.test(text);
       awaitingShared = false;
       mode = 'normal';
@@ -359,7 +445,8 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
         label: label.slice(0, binary.index + 1),
         options: [binary[1] ?? binary[3], binary[2] ?? binary[4]].map((choice) => ({ label: choice, value: null })),
       } : inlineOptions(label, legend);
-      pending = { text: line.label, source: block.location, options: line.options, unsupported: unsupported.test(label) };
+      const openClosing = kind === 'pdf' && !line.options.length && pdfOpenClosingPrompt.test(line.label);
+      pending = { text: openClosing ? `${line.label} ____` : line.label, source: block.location, options: line.options, unsupported: unsupported.test(label) };
     } else if (mode === 'instructions') {
       instructions.push(block.list ? `${block.list.label} ${text}` : text);
     } else {

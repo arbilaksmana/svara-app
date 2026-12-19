@@ -31,6 +31,7 @@ export function CreatorInstrumentReview({ original, scope, busy, error, onBack, 
   const [questions, setQuestions] = useState(() => original.questions.map(reviewQuestion));
   const [editing, setEditing] = useState<string | null>(null);
   const [leaveUnmapped, setLeaveUnmapped] = useState(false);
+  const [confirmScores, setConfirmScores] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [focus, setFocus] = useState({ field: 'heading' });
 
@@ -52,16 +53,22 @@ export function CreatorInstrumentReview({ original, scope, busy, error, onBack, 
   const remaining = original.unmappedBlocks.length - usedBlocks.size;
   const warningsByKey = new Map<string, ImportWarning[]>();
   const documentWarnings: ImportWarning[] = [];
+  const suggestedScoreKeys = new Set<string>();
   const originalKeys = new Set(original.questions.map(({ key }) => key));
   for (const warning of original.warnings) {
     if (warning.questionKey && originalKeys.has(warning.questionKey)) {
       const warnings = warningsByKey.get(warning.questionKey) ?? [];
       warnings.push(warning);
       warningsByKey.set(warning.questionKey, warnings);
+      if (warning.code === 'scores_suggested') suggestedScoreKeys.add(warning.questionKey);
     } else {
       documentWarnings.push(warning);
     }
   }
+  const needsScoreConfirmation = included.some(({ key, type, options }) =>
+    suggestedScoreKeys.has(key) && type !== 'short_text' && options.some(({ score }) => score.trim()));
+  const scoreConfirmationError = submitted && needsScoreConfirmation && !confirmScores
+    ? 'Periksa skor usulan, lalu centang konfirmasi untuk membuat draf.' : undefined;
   const prepared = submitted ? prepareReview(original, metadata, questions, leaveUnmapped) : null;
   const issues = new Map(prepared?.issues?.map((issue) => [issue.field, issue.message]));
   const fields = { id, error: (name: string) => issues.get(name) };
@@ -77,6 +84,10 @@ export function CreatorInstrumentReview({ original, scope, busy, error, onBack, 
       focusField(first.field);
       return;
     }
+    if (needsScoreConfirmation && !confirmScores) {
+      focusField('confirm-scores');
+      return;
+    }
     onSave(result.proposal);
   }
 
@@ -85,6 +96,9 @@ export function CreatorInstrumentReview({ original, scope, busy, error, onBack, 
   }
 
   function updateQuestion(key: string, patch: Partial<ReviewQuestion>) {
+    if (suggestedScoreKeys.has(key) && (patch.options || patch.type !== undefined || patch.skipped !== undefined)) {
+      setConfirmScores(false);
+    }
     setQuestions((current) => current.map((item) => item.key === key ? { ...item, ...patch } : item));
   }
 
@@ -227,6 +241,16 @@ export function CreatorInstrumentReview({ original, scope, busy, error, onBack, 
           {!capacity && <p className="text-sm text-muted-foreground">Maksimal {MAX_IMPORT_QUESTIONS} pertanyaan disertakan.</p>}
           <ReviewError id={id('add-question')} message={issues.get('add-question')} />
         </section>
+        {needsScoreConfirmation && (
+          <div className="grid gap-2">
+            <Label className="min-h-8 items-start py-1 leading-normal">
+              <input type="checkbox" className="mt-1" {...reviewAria(id('confirm-scores'), scoreConfirmationError)}
+                checked={confirmScores} onChange={(event) => setConfirmScores(event.target.checked)} />
+              Konfirmasi skor untuk pertanyaan dengan skor usulan
+            </Label>
+            <ReviewError id={id('confirm-scores')} message={scoreConfirmationError} />
+          </div>
+        )}
       </fieldset>
       <div className="grid gap-2 border-t pt-4">
         <p className="text-sm text-muted-foreground">

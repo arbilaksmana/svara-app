@@ -189,9 +189,9 @@ export function pdfPageBlocks(items: TextItem[], width: number, page: number, bl
     if (scale && (!scale.right || [scales[i - 1], scales[i + 1]].some((other) => other?.right &&
       scale.marks.length === other.marks.length && scale.marks.every((part, index) =>
         part.text === other.marks[index].text && Math.abs(part.x - other.marks[index].x) <= 4)))) {
-      paragraph(scale.right ? `${scale.left} / ${scale.right}` : scale.left, i + 1, {
-        pdfScale: scale.marks.map(({ text }, index) => ({
-          label: scale.right && index === 0 ? scale.left : scale.right && index === scale.marks.length - 1 ? scale.right : text,
+      paragraph(scale.right ? `${scale.left} ${scale.right}` : scale.left, i + 1, {
+        pdfScale: scale.marks.map(({ text }) => ({
+          label: text,
           value: Number(text),
         })),
       });

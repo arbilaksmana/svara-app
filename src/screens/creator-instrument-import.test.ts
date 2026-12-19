@@ -12,12 +12,17 @@ const proposal: ImportProposal = {
       options: [{ label: 'Jarang', value: -1 }, { label: 'Sering', value: null }], source: { page: 2, row: 4 } },
     { key: 'q2', type: null, required: false, section: 'Bagian asal', label: 'Centang semua yang sesuai', hint: '',
       options: [{ label: 'A', value: null }], source: { page: 3 } },
+    { key: 'q3', type: 'likert', required: false, section: '', label: 'Taman mudah dijangkau.', hint: '',
+      options: [{ label: 'Setuju', value: 1 }, { label: 'Netral', value: 2 }, { label: 'Tidak setuju', value: 3 }],
+      source: { page: 3, row: 5 } },
   ],
   warnings: [
     { id: 'w1', code: 'ambiguous_choices', message: 'Pilihan jawaban belum jelas.', excerpt: 'Apakah Anda setuju?',
       location: { page: 2, row: 4 }, questionKey: 'q1' },
     { id: 'w2', code: 'unsupported_question_shape', message: 'Jawaban dengan banyak pilihan belum didukung.',
       excerpt: 'Centang semua yang sesuai', location: { page: 3 }, questionKey: 'q2' },
+    { id: 'w3', code: 'scores_suggested', message: 'Skor tidak tercetak.',
+      excerpt: 'Taman mudah dijangkau.', location: { page: 3, row: 5 }, questionKey: 'q3' },
   ],
   unmappedBlocks: [
     { id: 'u1', kind: 'paragraph', text: 'Apa masukan Anda?', location: { page: 4, paragraph: 8 },
@@ -49,7 +54,7 @@ test('review corrects an ambiguous item, explicitly skips unsupported content, a
       return Response.json({
         data: {
           survey: { id: 'draft-review', status: 'draft' }, versions: [{ id: 'v1', status: 'draft' }],
-          questions: [{ version_id: 'v1', order: 1, code: 'Q1' }, { version_id: 'v1', order: 2, code: 'Q2' }],
+          questions: [1, 2, 3].map((order) => ({ version_id: 'v1', order, code: `Q${order}` })),
         },
       }, { status: 201 });
     }
@@ -126,6 +131,16 @@ test('review corrects an ambiguous item, explicitly skips unsupported content, a
     assert.equal(document.activeElement, leaveUnmapped);
     await act(() => leaveUnmapped.click());
     await save();
+    assert.equal(writes.length, 0, 'Skor usulan harus dikonfirmasi setelah perbaikan lain');
+    const confirmScores = field('Konfirmasi skor untuk pertanyaan dengan skor usulan');
+    assert.equal(document.activeElement, confirmScores);
+    await act(() => confirmScores.click());
+    await click('Sunting pertanyaan 3');
+    await set('Skor pilihan 1', '0');
+    await save();
+    assert.equal(writes.length, 0, 'Mengedit skor usulan meminta konfirmasi ulang');
+    await act(() => confirmScores.click());
+    await save();
 
     assert.deepEqual(created, ['draft-review']);
     assert.equal(writes.length, 1);
@@ -137,12 +152,14 @@ test('review corrects an ambiguous item, explicitly skips unsupported content, a
       questions: [
         { type: 'single_choice', label: 'Seberapa sering Anda membaca?', section: 'Kebiasaan', hint: '', required: true,
           options: [{ label: 'Tidak pernah', value: 0 }, { label: 'Sering', value: null }] },
+        { type: 'likert', label: 'Taman mudah dijangkau.', section: '', hint: '', required: false,
+          options: [{ label: 'Setuju', value: 0 }, { label: 'Netral', value: 2 }, { label: 'Tidak setuju', value: 3 }] },
         { type: 'short_text', label: 'Apa masukan Anda?', section: 'Masukan', hint: '', required: false, options: [] },
       ],
     });
     const notes = JSON.parse(sessionStorage.getItem('svara-import-review:draft-review') ?? '{}');
-    assert.deepEqual(notes.questions?.Q2?.source, { page: 4, paragraph: 8 });
-    assert.deepEqual(notes.questions?.Q2?.notes, []);
+    assert.deepEqual(notes.questions?.Q3?.source, { page: 4, paragraph: 8 });
+    assert.deepEqual(notes.questions?.Q3?.notes, []);
   } finally {
     await act(() => root.unmount());
   }
