@@ -897,9 +897,7 @@ export function SusunPage({ id }: { id: string }) {
         if (!(event.target as Element).closest('article[data-question-key]')) setSelectedKey(null);
       }}>
         {versionChips.length > 0 && (
-          <div className="pointer-events-none sticky top-28 z-10 flex justify-end">
-            <VersionChipPills chips={versionChips} className="pointer-events-auto rounded-full bg-n0/90 p-1 shadow-raised backdrop-blur" />
-          </div>
+          <VersionChipPills chips={versionChips} className="flex-wrap justify-end self-end" />
         )}
         <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
           {banner && (

@@ -860,8 +860,7 @@ test('SUSUN-CHROME-01: chrome workspace sama di Susun, Bagikan, dan Hasil', asyn
     assert.match(page.html, /Tersimpan/, `${page.label} menyimpan ruang indikator autosave`);
     assert.match(page.html, /Pratinjau tampilan responden/, `${page.label} menampilkan aksi pratinjau`);
     assert.match(page.html, /Menu survei/, `${page.label} menampilkan menu survei`);
-    // Keputusan QA staging: pill versi pindah ke kanvas editor Susun (kanan, sticky),
-    // jadi chrome Susun tidak lagi memuat slot version-chips; Bagikan/Hasil tetap di kepala.
+    // Chip Susun berada di awal kanvas editor, sedangkan Bagikan/Hasil tetap di kepala.
     const positions = [
       'data-survey-workspace="title"',
       ...(page.key === 'susun' ? [] : ['data-survey-workspace="version-chips"']),
@@ -871,10 +870,8 @@ test('SUSUN-CHROME-01: chrome workspace sama di Susun, Bagikan, dan Hasil', asyn
       'data-survey-workspace="tabs"',
     ].map((needle) => page.html.indexOf(needle));
     if (page.key === 'susun') {
-      assert.ok(
-        page.html.indexOf('data-survey-workspace="version-chips"') > page.html.indexOf('data-survey-workspace="tabs"'),
-        'pill versi Susun berada di kanvas editor, sesudah chrome',
-      );
+      assert.match(page.html, /<main tabindex="-1"[^>]*><div [^>]*data-survey-workspace="version-chips"/u,
+        'chip versi Susun mendapat baris sendiri di awal kanvas editor');
     }
     assert.ok(positions.every((position) => position >= 0), `${page.label} memuat seluruh slot chrome`);
     assert.deepEqual([...positions].sort((a, b) => a - b), positions, `${page.label} memakai urutan slot chrome yang sama`);
