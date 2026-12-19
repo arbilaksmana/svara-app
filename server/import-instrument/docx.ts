@@ -182,10 +182,16 @@ function paragraphBlock(
   const styleName = attribute(firstChild(properties, 'pStyle'), 'val') ?? undefined;
   const headingMatch = styleName?.match(/^(?:Heading|heading|Judul)\s*([1-6])$/u);
   const marker = numbering.marker(numId, level);
+  const text = paragraphText(paragraph);
+  const runs = childElements(paragraph, 'r').map((run) => {
+    const bold = firstChild(firstChild(run, 'rPr'), 'b');
+    return { text: paragraphText(run), bold: bold !== null && !/^(?:0|off|false)$/iu.test(attribute(bold, 'val') ?? '') };
+  });
   return {
     kind: 'paragraph',
     index: blockIndex,
-    text: paragraphText(paragraph),
+    text,
+    bold: Boolean(text.trim()) && text === runs.map((run) => run.text).join('') && runs.every((run) => !run.text.trim() || run.bold),
     indent: Math.floor(left / 240),
     styleName,
     headingLevel: headingMatch ? Number(headingMatch[1]) : undefined,

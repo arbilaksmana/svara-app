@@ -86,6 +86,16 @@ test('Word imports a matrix inside a layout table and keeps the wrapper caption'
   assert.equal(proposal.unmappedBlocks[0]?.text, 'Catatan alat ukur');
 });
 
+test('Word accepts a fully bold title before an instrument section but not partially bold prose', async () => {
+  const font = '<w:rPr><w:b/></w:rPr>';
+  const heading = '<w:rPr><w:b w:val="false"/></w:rPr>';
+  const questions = p('Bagian 1') + p('1. Saran ____');
+  const emphasized = (trailing: string) => word(
+    `<w:p><w:r>${font}<w:t>Evaluasi ruang</w:t></w:r>${trailing}</w:p>` + questions);
+  assert.equal((await proposeInstrument('docx', emphasized(''))).title, 'Evaluasi ruang');
+  assert.equal((await proposeInstrument('docx', emphasized(`<w:r>${heading}<w:t> belum dimulai.</w:t></w:r>`))).title, '');
+});
+
 test('plain text covers inline, free-text, unsupported selection, missing title and identity notes', async () => {
   const result = await proposeInstrument('text', Buffer.from(
     'Identitas responden\nNama: ______\nBagian A\n1. Warna? a) Merah b) Biru\n2. Jelaskan alasan. ____\n' +

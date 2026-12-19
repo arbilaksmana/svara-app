@@ -504,10 +504,12 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const pdfLegend = kind === 'pdf' && !pending && addPdfLegend(text, legend);
     const markedChoices = pending ? pdfMarkedChoices(text) : [];
     const authoredTitle = /^(?:judul|title)\s*:\s*/iu;
+    const boldTitle = block.bold && !/[.:?!]$/u.test(text) && next?.kind === 'paragraph' &&
+      (next.headingLevel === 2 || textSection.test(next.text.trim()));
     if (!proposal.title && (authoredTitle.test(text) || (first && !numbered && !instructionsHeading.test(text)
       && !identityTitle && !textSection.test(text) &&
       (block.headingLevel === 1 || /^title$/iu.test(block.styleName ?? '') || titlePattern.test(text)
-        || kind === 'pdf' && /^(?:lembar|penilaian)\b/iu.test(text))))) {
+        || boldTitle || kind === 'pdf' && /^(?:lembar|penilaian)\b/iu.test(text))))) {
       proposal.title = text.replace(authoredTitle, '');
       if (proposal.title.length > SURVEY_FIELD_LIMIT.title) warn('field_too_long', 'Judul maksimal 200 karakter. Persingkat sebelum membuat draf.', text, block.location);
     } else if (!proposal.purpose && purposeHeading.test(text) && text.replace(purposeHeading, '').trim()) {
