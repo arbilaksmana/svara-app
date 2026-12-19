@@ -44,7 +44,7 @@ export function prepareImportedDraft(proposal: ImportProposal): { draft: ImportP
   const suggestedScores = new Set(proposal.warnings.filter(({ code }) => code === 'scores_suggested').map(({ questionKey }) => questionKey));
   for (const question of proposal.questions) {
     const hasSuggestedScores = suggestedScores.has(question.key);
-    if (!hasSuggestedScores && isReady(question)) {
+    if (isReady(question)) {
       draft.questions.push(question);
     } else {
       pending.push({

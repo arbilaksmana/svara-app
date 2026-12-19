@@ -98,23 +98,25 @@ test('import closes the source dialog and opens Susun without a second confirmat
     readError = false;
     await click('Impor dan buka Susun');
     assert.equal(document.querySelector('[role="dialog"]'), null);
-    assert.deepEqual(destinations, [{ url: '/creator/surveys/draft-import/susun', pendingCount: 3 }]);
+    assert.deepEqual(destinations, [{ url: '/creator/surveys/draft-import/susun', pendingCount: 2 }]);
     assert.deepEqual(postPaths, [
       '/api/v1/survey-import/proposal/text', '/api/v1/survey-import/proposal/text', '/api/v1/surveys/import-draft',
     ]);
     assert.deepEqual(writes, [{
       title: 'Survei kebun', purpose: '', object_label: '', instructions: '', owner_scope: 'organization', confirmed: true,
       identity_schema: { builtins: { name: 'required', age: 'hidden', email: 'hidden', gender: 'hidden' }, custom: [] },
-      questions: [{ type: 'single_choice', label: question.label, section: question.section, hint: '', required: true, options: question.options }],
+      questions: [
+        { type: 'single_choice', label: question.label, section: question.section, hint: '', required: true, options: question.options },
+        { type: 'likert', label: proposal.questions[2].label, section: question.section, hint: '', required: true, options: proposal.questions[2].options },
+      ],
     }]);
 
     await act(() => root.render(createElement(Review, { id: 'draft-import' })));
     assert.equal(document.querySelector('summary')?.textContent, 'Catatan impor');
     assert.equal(document.querySelector('details')?.open, false);
-    assert.match(document.body.textContent ?? '', /3 bagian dokumen tidak masuk ke draf/);
+    assert.match(document.body.textContent ?? '', /2 bagian dokumen tidak masuk ke draf/);
     assert.match(document.body.textContent ?? '', /Teks butir ambigu/);
     assert.match(document.body.textContent ?? '', /Teks sumber belum dikenali/);
-    assert.match(document.body.textContent ?? '', /Skor tidak tercetak di sumber/);
     assert.match(document.body.textContent ?? '', /Skor tidak dibalik saat impor/);
     assert.match(document.body.textContent ?? '', /Pertanyaan ini sudah masuk ke draf/);
     assert.doesNotMatch(document.body.textContent ?? '', /Salinan baris|Kolom arah/);
@@ -142,4 +144,12 @@ test('import with no complete questions can start an empty draft without guessin
   assert.equal(draft.title, 'Survei baru');
   assert.deepEqual(draft.questions, []);
   assert.deepEqual(pending.map(({ key }) => key), ['q2', 'u1', 'u2']);
+});
+
+test('suggested scores are included in the draft without guessing an unsupported question type', async () => {
+  const { prepareImportedDraft } = await import('./creator-import-draft');
+  const { draft, pending } = prepareImportedDraft(proposal);
+  assert.deepEqual(draft.questions.map(({ key }) => key), ['q1', 'q3']);
+  assert.deepEqual(draft.questions[1].options.map(({ value }) => value), [1, 2]);
+  assert.deepEqual(pending.map(({ key }) => key), ['q2', 'u1']);
 });
