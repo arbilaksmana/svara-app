@@ -281,6 +281,21 @@ test('PDF section rating range applies to its statements, not to the next sectio
   assert.equal(proposal.warnings.filter(({ code }) => code === 'scale_range_expanded').length, 2);
 });
 
+test('an inline scale range applies only to its prompt and preserves endpoint labels', async () => {
+  const lines = ['Survei Udara', '1. Seberapa nyaman udara? Skala 1 (Pengap) sampai 4 (Segar)', '2. Usul perbaikan ____'];
+  for (const proposal of await Promise.all([
+    proposeInstrument('text', Buffer.from(lines.join('\n'))),
+    proposeInstrument('pdf', pdf([lines.map((line, index) => [50, 750 - index * 25, line])])),
+  ])) {
+    assert.deepEqual(proposal.questions.map(({ type, options }) => [type, options.map(({ label, value }) => [label, value])]), [
+      ['likert', [['Pengap', 1], ['2', 2], ['3', 3], ['Segar', 4]]],
+      ['short_text', []],
+    ]);
+    assert.deepEqual(proposal.warnings.filter(({ code }) => code === 'scale_range_expanded').map(({ questionKey }) => questionKey),
+      [proposal.questions[0].key]);
+  }
+});
+
 test('PDF assessment imports only indicators, inheriting aspect and retaining footer notes for review', async () => {
   const proposal = await proposeInstrument('pdf', pdf([[
     [185, 750, 'Lembar telaah taman'], [50, 725, 'Skor: 1 = Kurang layak; 2 = Cukup layak; 3 = Layak; 4 = Sangat layak.'],

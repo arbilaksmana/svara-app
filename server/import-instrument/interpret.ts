@@ -269,10 +269,13 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
 
   function finishPending() {
     if (!pending) return;
-    const options = pending.options.length || freeText.test(pending.text) || pending.condition ? pending.options : shared;
+    const isFree = freeText.test(pending.text);
     const unsupportedShape = pending.unsupported || (sharedUnsupported && (kind === 'pdf' || !pending.options.length));
-    if (!options.length && sectionRange.length && !freeText.test(pending.text) && !unsupportedShape && !pending.condition) {
-      addRangeQuestion(pending.text, pending.source, sectionRange);
+    const canUseRange = !pending.options.length && !isFree && !unsupportedShape && !pending.condition;
+    const ownRange = canUseRange && /[?:.]\s*(?:skala|beri(?:kan)?|isi(?:kan)?)\s+/iu.test(pending.text) ? ratingRangeOf(pending.text) : [];
+    const options = pending.options.length || isFree || pending.condition ? pending.options : shared;
+    if (ownRange.length || canUseRange && !options.length && sectionRange.length) {
+      addRangeQuestion(pending.text, pending.source, ownRange.length ? ownRange : sectionRange);
     } else {
       const question = addQuestion(pending.text, pending.source, options, unsupportedShape, options === shared && sharedIsScale);
       if (pending.condition) {
