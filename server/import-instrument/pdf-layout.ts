@@ -11,6 +11,7 @@ export const pdfDirection = /^(?:arah|\+\s*\/\s*[-\u2212\u2013])$/iu;
 const sectionMarker = /^[A-Z]\d*[.)]\s+\S/u;
 const itemNumber = /^\d{1,3}[.)]?$/u;
 const legendDefinition = /(?:^|[\s;:])(?:[A-Z]{1,5}|\d{1,2})\s*=/u;
+const answerGroup = /^(?:jawaban|pilihan(?: jawaban)?|answer|response)$/iu;
 const center = (part: Segment) => (part.x + part.end) / 2;
 const textOf = (parts: Segment[]) => parts.map(({ text }) => text).join(' ').trim();
 
@@ -51,19 +52,24 @@ function matrixHeader(lines: Line[], index: number) {
   const aspect = left.find(({ text }) => /^(?:aspek|aspect)$/iu.test(text));
   if (left.some((part) => part !== number && part !== aspect)) return;
   const right = segments.filter(({ x }) => x > question.x);
-  const grouped = right.length === 1 && /^(?:jawaban|pilihan(?: jawaban)?|answer|response)$/iu.test(right[0].text);
+  const previous = lines[index - 1];
+  const staggeredGroup = Boolean(number && !right.length && previous?.segments.length === 1 &&
+    previous.y - lines[index].y <= 16 && previous.segments[0].x > question.end && answerGroup.test(previous.segments[0].text));
+  const grouped = staggeredGroup || right.length === 1 && answerGroup.test(right[0].text);
   const subheader = grouped && lines[index + 1] && lines[index].y - lines[index + 1].y <= 26
     ? lines[index + 1].segments : [];
   if (grouped && subheader.some(({ x }) => x <= question.x + 18)) return;
+  if (staggeredGroup && (!subheader.length || center(previous.segments[0]) < subheader[0].x ||
+    center(previous.segments[0]) > subheader[subheader.length - 1].end)) return;
   const answers = grouped ? subheader : right;
   const choiceCount = answers.filter(({ text }) => !pdfDirection.test(text)).length;
   if (choiceCount < 2 || answers.length > choiceCount + 1) return;
   if (choiceCount > IMPORT_MAX_OPTIONS) throw importLimit();
-  return { columns: [...left, question, ...answers], question, number, aspect, firstRow: index + (grouped ? 2 : 1) };
+  return { columns: [...left, question, ...answers], question, number, aspect, staggeredGroup, firstRow: index + (grouped ? 2 : 1) };
 }
 
 function readMatrix(lines: Line[], start: number, header: NonNullable<ReturnType<typeof matrixHeader>>) {
-  const { columns, question, number, aspect, firstRow } = header;
+  const { columns, question, number, aspect, staggeredGroup, firstRow } = header;
   const questionColumn = columns.indexOf(question);
   const right = columns.slice(questionColumn + 1);
   const firstAnswer = center(right[0]);
@@ -89,7 +95,8 @@ function readMatrix(lines: Line[], start: number, header: NonNullable<ReturnType
       labelX = undefined;
       continue;
     }
-    const marker = number && line.segments.find((part) => Math.abs(center(part) - center(number)) <= 9 && itemNumber.test(part.text));
+    const marker = number && line.segments.find((part) => itemNumber.test(part.text) &&
+      (Math.abs(center(part) - center(number)) <= 9 || staggeredGroup && part === line.segments[0] && part.end <= leftEdge));
     const isContent = (part: Segment) => part !== marker && part.x >= leftEdge && center(part) < answerEdge;
     const label = line.segments.filter((part) => isContent(part) && part.x >= questionEdge);
     if (!label.length || (number && !marker && labelX === undefined)) break;
@@ -175,8 +182,9 @@ export function pdfPageBlocks(items: TextItem[], width: number, page: number, bl
       i = columns.end - 1;
       continue;
     }
-    const header = headers[i];
-    const table = header && readMatrix(lines, i, header);
+    const tableStart = headers[i + 1]?.staggeredGroup ? i + 1 : i;
+    const header = headers[tableStart];
+    const table = header && readMatrix(lines, tableStart, header);
     if (table) {
       blocks.push({ kind: 'table', index: blocks.length, location: { page, row: i + 1 }, rows: table.rows });
       i = table.end - 1;

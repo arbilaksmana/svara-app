@@ -121,6 +121,27 @@ test('PDF positions preserve independent columns and page order, and flag unread
   assert.equal(result.warnings.find(({ code }) => code === 'blank_pdf_page')?.location.page, 2);
 });
 
+test('PDF imports grouped headers with centered labels and left aligned numbers across pages', async () => {
+  const table = (start: number, labels: string[]): Array<[number, number, string]> => [
+    [410, 720, 'Jawaban'], [64, 712, 'No'], [186, 712, 'Pertanyaan'],
+    [362, 704, '1'], [405, 704, '2'], [450, 704, '3'],
+    ...labels.flatMap((label, i): Array<[number, number, string]> => [
+      [52, 680 - i * 30, `${i + start}.`], [92, 680 - i * 30, label],
+    ]),
+  ];
+  const proposal = await proposeInstrument('pdf', pdf([
+    [[50, 760, 'Survei Kelas'], ...table(1, ['Meja kokoh.', 'Papan jelas.'])],
+    table(3, ['Kursi nyaman.']),
+  ]));
+  assert.deepEqual(proposal.questions.map(({ label, type, options, source }) =>
+    [label, type, options.map(({ value }) => value), source.page]), [
+    ['Meja kokoh.', 'likert', [1, 2, 3], 1],
+    ['Papan jelas.', 'likert', [1, 2, 3], 1],
+    ['Kursi nyaman.', 'likert', [1, 2, 3], 2],
+  ]);
+  assert.equal(proposal.warnings.filter(({ code }) => code === 'pdf_table_approximated').length, 2);
+});
+
 test('PDF frequency matrix preserves wrapped statements and flags proposed scores with Selalu highest', async () => {
   const proposal = await proposeInstrument('pdf', pdf([[
     [190, 750, 'Angket taman uji'], [50, 730, 'A. Identitas responden'], [50, 710, 'Nama'], [130, 710, ': ______'],
