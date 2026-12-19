@@ -240,7 +240,7 @@ test('publishing an imported draft does not pass private snippets into public fo
   assert.equal((await closed.json()).data, null);
 });
 
-test('creator downloads a real two-sheet XLSX template, uploads it as a proposal, and gets a specific legacy Excel error', async () => {
+test('creator downloads the XLSX template, uploads it as a proposal, and gets a specific legacy Excel error', async () => {
   const creator = await login('creator.a@svara.local');
   const path = '/survey-import/template.xlsx';
   assert.equal((await fetch(`${base}${path}`)).status, 401);
@@ -251,6 +251,7 @@ test('creator downloads a real two-sheet XLSX template, uploads it as a proposal
   const proposal = await post('/survey-import/proposal/xlsx', creator, new Uint8Array(await response.arrayBuffer()), 'application/octet-stream');
   assert.equal(proposal.status, 200);
   const { data } = await proposal.json() as { data: ImportProposal };
+  assert.equal(data.title, 'Instrumen impor');
   assert.deepEqual(data.questions.map(({ type, required, options }) => [type, required, options.map(({ value }) => value)]),
     [['single_choice', true, [null, null]], ['short_text', false, []], ['likert', true, [0, 2, 4]]]);
   assert.deepEqual(data.warnings, []);

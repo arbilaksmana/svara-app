@@ -2,7 +2,7 @@ import { cell, corruptDocument, DocumentBlocks, MAX_COLUMNS } from './document-b
 import { attr, child, children, tag, text, xmlPart } from './document-xml.ts';
 import type { XmlNode } from './document-xml.ts';
 import { relationshipRef, relationships } from './office-package.ts';
-import { EXCEL_GUIDE_SHEET, hasExcelImportHeader, readExcelTemplate } from './excel-template.ts';
+import { EXCEL_GUIDE_SHEET, EXCEL_SURVEY_SHEET, hasExcelImportHeader, readExcelTemplate } from './excel-template.ts';
 import { IMPORT_MAX_BLOCKS, importLimit } from './types.ts';
 import type { ImportTableRow } from './types.ts';
 
@@ -112,9 +112,10 @@ export function decodeXlsx(parts: Record<string, Uint8Array>) {
   });
   const templates = visible.filter(({ rows }) => hasExcelImportHeader(rows));
   if (templates.length) {
-    readExcelTemplate(output.document, templates);
+    const survey = visible.find(({ name }) => name === EXCEL_SURVEY_SHEET);
+    readExcelTemplate(output.document, templates, survey);
     for (const { rows, sheet, name } of visible) {
-      if (name === EXCEL_GUIDE_SHEET || !rows.length || templates.some((item) => item.sheet === sheet)) continue;
+      if (name === EXCEL_GUIDE_SHEET || sheet === survey?.sheet || !rows.length || templates.some((item) => item.sheet === sheet)) continue;
       (output.document.warnings ??= []).push({
         code: 'unclassified_block', message: 'Lembar ini dilewati karena kepala kolom tidak sama dengan template Excel Svara.',
         excerpt: name.slice(0, 180), location: { table: sheet },

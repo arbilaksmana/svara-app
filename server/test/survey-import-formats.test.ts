@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { strToU8, zipSync } from 'fflate';
+import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { buildExcelImportTemplate } from '../import-instrument/excel-template-download.ts';
 import { proposeInstrument } from '../import-instrument/proposal.ts';
 import { ImportInputError } from '../import-instrument/types.ts';
 import type { ImportErrorCode } from '../import-instrument/types.ts';
@@ -212,6 +213,7 @@ test('XLSX template preserves the declared type, literal labels, choice order, s
     ['Akhir', 'Pernah ke taman?', 'pilihan tunggal', 'Tidak;Ya', '', 'ya'],
   ]), sheet([['Petunjuk'], ['1. Contoh ini bukan pertanyaan?']]), 'visible');
   const proposal = await proposeInstrument('xlsx', bytes);
+  assert.equal(proposal.title, 'Instrumen impor');
   assert.deepEqual(proposal.questions.map(({ label, type, section, required, options, source }) =>
     [label, type, section, required, options.map(({ label, value }) => [label, value]), source.row]), [
     ['1. Apa usul Anda? [isian]', 'short_text', 'Awal', false, [], 2],
@@ -220,6 +222,24 @@ test('XLSX template preserves the declared type, literal labels, choice order, s
     ['Pernah ke taman?', 'single_choice', 'Akhir', true, [['Tidak', null], ['Ya', null]], 7],
   ]);
   assert.deepEqual(proposal.warnings.filter(({ code }) => code === 'invalid_template_row').map(({ location }) => location.row), [4, 6]);
+});
+
+test('XLSX imports the survey title entered in the downloaded Svara template', async () => {
+  const parts = unzipSync(buildExcelImportTemplate());
+  assert.match(strFromU8(parts['xl/workbook.xml']), /name="Survei"/u);
+  const surveyPart = 'xl/worksheets/sheet1.xml';
+  const survey = strFromU8(parts[surveyPart]);
+  assert.match(survey, /<c r="A2"[^>]*><is><t>Judul survei<\/t><\/is><\/c>/u);
+  assert.match(survey, /<c r="B2"[^>]*\/>/u);
+  const guide = strFromU8(parts['xl/worksheets/sheet3.xml']);
+  assert.match(guide, /Lembar Survei.*Judul survei/u);
+  parts[surveyPart] = strToU8(survey.replace(/<c r="B2"[^>]*\/>/u,
+    '<c r="B2" t="inlineStr"><is><t>  Evaluasi jalur taman  </t></is></c>'));
+
+  const proposal = await proposeInstrument('xlsx', Buffer.from(zipSync(parts)));
+  assert.equal(proposal.title, 'Evaluasi jalur taman');
+  assert.equal(proposal.questions.length, 3);
+  assert.deepEqual(proposal.warnings, []);
 });
 
 const errorCode = (code: ImportErrorCode, message?: RegExp) => (error: unknown) =>

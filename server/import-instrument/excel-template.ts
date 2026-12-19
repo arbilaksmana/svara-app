@@ -5,6 +5,8 @@ import { IMPORT_MAX_OPTIONS, IMPORT_MAX_QUESTIONS, excerptOf, importLimit } from
 export const EXCEL_IMPORT_HEADERS = ['Bagian', 'Pertanyaan', 'Tipe', 'Pilihan', 'Skor', 'Wajib'];
 export const EXCEL_IMPORT_SHEET = 'Instrumen';
 export const EXCEL_GUIDE_SHEET = 'Petunjuk';
+export const EXCEL_SURVEY_SHEET = 'Survei';
+export const EXCEL_SURVEY_TITLE = 'Judul survei';
 const typeNames: ReadonlyMap<string, ImportQuestionType> = new Map([
   ['isian singkat', 'short_text'], ['pilihan tunggal', 'single_choice'], ['skala', 'likert'],
 ]);
@@ -20,9 +22,19 @@ function score(value: string): number {
   return /^[+-]?\d+(?:[.,]\d+)?$/u.test(value) ? Number(value.replace(',', '.')) : Number.NaN;
 }
 
-export function readExcelTemplate(document: DecodedInstrument, tables: Array<{ rows: ImportTableRow[]; sheet: number }>) {
-  const result: NonNullable<DecodedInstrument['template']> = { title: 'Instrumen impor', questions: [] };
+type TemplateSheet = { rows: ImportTableRow[]; sheet: number };
+
+export function readExcelTemplate(document: DecodedInstrument, tables: TemplateSheet[], survey?: TemplateSheet) {
+  const titleRow = survey?.rows.find(({ cells }) => cells.some(({ column, text }) => column === 0 && text === EXCEL_SURVEY_TITLE));
+  const title = titleRow?.cells.find(({ column }) => column === 1)?.text || 'Instrumen impor';
+  const result: NonNullable<DecodedInstrument['template']> = { title, questions: [] };
   document.template = result;
+  if (survey && titleRow && title.length > SURVEY_FIELD_LIMIT.title) {
+    (document.warnings ??= []).push({
+      code: 'field_too_long', message: 'Judul maksimal 200 karakter. Persingkat sebelum membuat draf.',
+      excerpt: excerptOf(title), location: { table: survey.sheet, row: titleRow.index },
+    });
+  }
   for (const { rows, sheet } of tables) {
     for (const row of rows.slice(1)) {
       if (!row.cells.some(({ text }) => text)) continue;
