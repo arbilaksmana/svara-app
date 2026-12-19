@@ -159,6 +159,21 @@ function printedScale({ segments }: Line) {
   return { left, right, marks };
 }
 
+function wrappedOpenPrompt(lines: Line[], start: number, text: string, headers: ReturnType<typeof matrixHeader>[]) {
+  if (lines[start].segments.length !== 1 || !/^\d{1,3}[.)]\s+\p{L}/u.test(text) || /[.!?_:]$/u.test(text)) return;
+  const parts = [text];
+  const x = lines[start].segments[0].x;
+  for (let i = start + 1; i < Math.min(lines.length, start + 6); i++) {
+    const line = lines[i];
+    if (headers[i] || line.segments.length !== 1 || Math.abs(line.segments[0].x - x) > 8 || lines[i - 1].y - line.y > 19) break;
+    const next = textOf(line.segments);
+    if (!/^\p{Ll}/u.test(next)) break;
+    parts.push(next);
+    if (/\?\s*(?:_{3,}|\.{4,})$/u.test(next)) return { text: parts.join(' '), end: i };
+    if (/[.!?_:]$/u.test(next)) break;
+  }
+}
+
 export function pdfPageBlocks(items: TextItem[], width: number, page: number, blocks: ImportBlock[]): void {
   const lines = positionedLines(items);
   const paragraph = (text: string, row: number, fields: Pick<ImportParagraphBlock, 'headingLevel' | 'pdfScale'> = {}) => {
@@ -203,6 +218,12 @@ export function pdfPageBlocks(items: TextItem[], width: number, page: number, bl
           value: Number(text),
         })),
       });
+      continue;
+    }
+    const wrapped = wrappedOpenPrompt(lines, i, text, headers);
+    if (wrapped) {
+      paragraph(wrapped.text, i + 1);
+      i = wrapped.end;
       continue;
     }
     const followsLegend = legendDefinition.test(text) && next && !headers[i + 1] &&

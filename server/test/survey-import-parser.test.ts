@@ -142,6 +142,19 @@ test('PDF imports grouped headers with centered labels and left aligned numbers 
   assert.equal(proposal.warnings.filter(({ code }) => code === 'pdf_table_approximated').length, 2);
 });
 
+test('PDF joins a numbered prompt wrapped across lines before its answer blank', async () => {
+  const proposal = await proposeInstrument('pdf', pdf([[
+    [50, 750, 'Survei Pintu'], [50, 720, '1. Apa yang harus diperbaiki agar'],
+    [50, 708, 'pintu masuk tetap aman selama'], [50, 696, 'hujan deras? ____'],
+    [50, 674, '2. Saran lain ____'],
+  ]]));
+  assert.deepEqual(proposal.questions.map(({ label, type }) => [label, type]), [
+    ['Apa yang harus diperbaiki agar pintu masuk tetap aman selama hujan deras?', 'short_text'],
+    ['Saran lain', 'short_text'],
+  ]);
+  assert.deepEqual(proposal.unmappedBlocks, []);
+});
+
 test('PDF frequency matrix preserves wrapped statements and flags proposed scores with Selalu highest', async () => {
   const proposal = await proposeInstrument('pdf', pdf([[
     [190, 750, 'Angket taman uji'], [50, 730, 'A. Identitas responden'], [50, 710, 'Nama'], [130, 710, ': ______'],
