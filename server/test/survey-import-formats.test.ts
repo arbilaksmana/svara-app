@@ -95,6 +95,19 @@ test('spreadsheet quality scales keep printed scores and defer rows with missing
   ]);
 });
 
+test('a free spreadsheet pairs choices and printed scores by position and saves malformed rows for review', async () => {
+  const proposal = await proposeInstrument('xlsx', workbook(sheet([
+    ['Survei Keran'], ['No', 'Pertanyaan', 'Pilihan', 'Skor'],
+    ['1', 'Kondisi keran?', 'Buruk; Cukup; Baik', '-1,5; 2; 6'],
+    ['2', 'Tekanan air?', 'Rendah; Sedang; Tinggi', '0; 4'],
+  ]), sheet([])));
+  assert.deepEqual(proposal.questions.map(({ label, type, options }) => [label, type, options]), [
+    ['Kondisi keran?', 'likert', [{ label: 'Buruk', value: -1.5 }, { label: 'Cukup', value: 2 }, { label: 'Baik', value: 6 }]],
+  ]);
+  assert.ok(proposal.unmappedBlocks.some(({ text, location }) =>
+    text === '2 | Tekanan air? | Rendah; Sedang; Tinggi | 0; 4' && location.row === 4));
+});
+
 test('Markdown imports headings, pipe table, links as labels and list choices', async () => {
   const pipe = (row: string[]) => `| ${row.join(' | ')} |`;
   const input = [

@@ -102,6 +102,13 @@ function scoreNumericLabel(option: ImportProposalOption): ImportProposalOption {
   return option.value === null && Number.isFinite(value) ? { ...option, value } : option;
 }
 
+function separateScores(choices: string, scores: string): ImportProposalOption[] {
+  const labels = choices.split(';').map((label) => label.trim());
+  const values = scores.split(';').map((score) => scoreNumericLabel({ label: score.trim(), value: null }).value);
+  if (labels.length < 2 || labels.length !== values.length || labels.some((label) => !label) || values.includes(null)) return [];
+  return labels.map((label, index) => ({ label, value: values[index] }));
+}
+
 function listedOptions(text: string, legend: ReadonlyMap<string, ImportProposalOption>): ImportProposalOption[] {
   const markers = [...text.matchAll(/(?:^|\s+)\(?([a-z])[.)]\s+/giu)];
   if (markers.length >= 2 && markers.every((marker, index) => marker[1].toLowerCase().charCodeAt(0) === 97 + index)) {
@@ -236,7 +243,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const scaleLabels = options.every(({ label: choice }) => numericLabel.test(choice)
       || /\b(?:setuju|puas|baik|buruk|agree|satisfi(?:ed|cation))\b/iu.test(choice)
       || newerDocument && /^(?:netral|sedang|ragu(?:[ -]ragu)?)$/iu.test(choice));
-    const looksLikeScale = declaredScale || suggestedScores || agreement || frequency || scaleLabels;
+    const looksLikeScale = declaredScale || suggestedScores || agreement || frequency || scaleLabels || kind !== 'pdf' && ranks !== undefined;
     const scores = options.flatMap(({ value }) => value === null ? [] : [value]);
     const hasScale = looksLikeScale && scores.length >= 2 && scores.length === options.length && new Set(scores).size === scores.length;
     const incompleteScale = kind !== 'pdf' && looksLikeScale && scores.length > 0 && !hasScale;
@@ -334,6 +341,9 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
         value.column === cell.column && /^[+\-\u2212\u2013]$/u.test(value.text)))));
     const heading = headerCells.filter((cell) => cell.column > col && cell.text && cell !== direction);
     const answeredHeading = heading.find((cell) => /^(?:jawaban|pilihan(?: jawaban)?|answer|response)$/iu.test(cell.text));
+    const choicesColumn = heading.find((cell) => /^(?:pilihan(?: jawaban)?|options?|choices?)$/iu.test(cell.text))?.column;
+    const scoresColumn = spreadsheet && heading.length === 2 && choicesColumn !== undefined
+      ? heading.find((cell) => /^(?:skor|scores?)$/iu.test(cell.text))?.column : undefined;
     let start = header + 1;
     const delimitedGroup = (kind === 'csv' || kind === 'md') && answeredHeading &&
       (block.rows[start]?.cells.filter((cell) => cell.column >= answeredHeading.column && cell.text).length ?? 0) > 1;
@@ -366,20 +376,27 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
         if (rowText(row)) unmapped(rowText(row), source, 'Tidak ada teks butir pada kolom pertanyaan. Periksa baris ini.', 'table');
         continue;
       }
+      const byColumn = scoresColumn === undefined ? undefined : separateScores(
+        row.cells.find((cell) => cell.column === choicesColumn)?.text ?? '',
+        row.cells.find((cell) => cell.column === scoresColumn)?.text ?? '',
+      );
+      if (byColumn && !byColumn.length) {
+        unmapped(rowText(row), source, 'Pisahkan pilihan dan skor dengan titik koma. Isi satu skor untuk setiap pilihan sesuai urutannya.', 'table');
+        continue;
+      }
       const filled = row.cells.some((cell) => cell.column > col && cell.column !== direction?.column && cell.text && !/^[_ .]+$/u.test(cell.text));
       const filledReason = 'Isi pada kolom jawaban tidak diimpor. Periksa apakah baris ini bagian dari instrumen.';
-      if (filled && kind !== 'pdf') warn('unclassified_block', filledReason, label, source);
       const binary = newerDocument ? pdfBinary.exec(label) : null;
       const line = binary ? binaryOptions(label, binary) : inlineOptions(label, legend);
-      const rowOptions = line.options.length ? line.options
-        : newerDocument && freeText.test(label) ? [] : options.length ? options : freeText.test(label) ? [] : shared;
+      const rowOptions = byColumn ?? (line.options.length ? line.options
+        : newerDocument && freeText.test(label) ? [] : options.length ? options : freeText.test(label) ? [] : shared);
       const question = addQuestion(line.label, source, rowOptions, unsupported.test(label) || sharedUnsupported,
         rowOptions === options && tableIsScale || rowOptions === shared && sharedIsScale, aspect || section);
       const directionSign = row.cells.find((cell) => cell.column === direction?.column)?.text;
       if (direction && directionSign) {
         const detail = kind === 'pdf' ? direction.text : `${direction.text}: ${directionSign}`;
         unmapped(rowText(row), source, `Kolom arah (${detail}) tidak diterapkan ke skor. Periksa arah butir sebelum memakai skornya.`, 'table', 'unclassified_block', question.key);
-      } else if (filled && kind === 'pdf') {
+      } else if (filled && !byColumn) {
         unmapped(rowText(row), source, filledReason, 'table', 'unclassified_block', question.key);
       }
     }
