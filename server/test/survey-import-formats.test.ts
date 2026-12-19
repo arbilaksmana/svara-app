@@ -281,6 +281,11 @@ test('XLSX imports the survey title entered in the downloaded Svara template', a
 const errorCode = (code: ImportErrorCode, message?: RegExp) => (error: unknown) =>
   error instanceof ImportInputError && error.code === code && (!message || message.test(error.message));
 
+test('non-UTF-8 CSV is rejected with a clear re-export instruction instead of replacing characters', async () => {
+  const input = Buffer.from('Survei Kaf\u00e9\nPertanyaan,Jawaban\nPilihannya?,Ya', 'latin1');
+  await assert.rejects(proposeInstrument('csv', input), errorCode('corrupt_file', /Simpan ulang sebagai CSV UTF-8/u));
+});
+
 test('checks signatures and structures rather than trusting the requested format', async () => {
   await assert.rejects(proposeInstrument('xlsx', odt), errorCode('format_mismatch'));
   await assert.rejects(proposeInstrument('odt', xlsx), errorCode('format_mismatch'));

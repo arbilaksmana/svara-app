@@ -65,7 +65,13 @@ function decode(kind: Exclude<ImportUploadKind, 'text'>, bytes: Uint8Array): { k
     return { kind, document: decodeRtf(Buffer.from(bytes).toString('latin1').replace(/^\xef\xbb\xbf/u, '')) };
   }
   if (kind !== 'html' && kind !== 'md' && kind !== 'csv') throw corruptDocument();
-  const source = readUtf8(bytes);
+  let source: string;
+  try {
+    source = readUtf8(bytes);
+  } catch (error) {
+    if (kind !== 'csv') throw error;
+    throw new ImportInputError(422, 'corrupt_file', 'Karakter di berkas CSV tidak dapat dibaca. Simpan ulang sebagai CSV UTF-8, lalu unggah lagi.');
+  }
   if (source.length > IMPORT_TEXT_MAX_CHARS) throw importLimit();
   if (hasBinaryControl(source)) throw corruptDocument();
   if (kind === 'html' && !looksLikeHtml(source)) return mismatch();
