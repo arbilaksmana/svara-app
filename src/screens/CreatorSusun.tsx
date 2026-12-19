@@ -952,38 +952,42 @@ export function SusunPage({ id }: { id: string }) {
             <div className="flex items-center gap-1">
               <span draggable aria-hidden="true" onDragStart={() => setDragSectionKey(section.key)} onDragEnd={() => { setDragSectionKey(null); setDragOverSectionKey(null); }} className="hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 border-b-2 border-ink px-1 pb-2">
-                  <span className="shrink-0 text-caption font-bold uppercase tracking-wide text-action">Bagian {sectionIndex + 1}</span>
-                  <InlineInput
-                    value={sectionNameDrafts[section.key] ?? sectionDisplayName(section.key)}
-                    ariaLabel={`Nama bagian ${sectionIndex + 1}`}
-                    placeholder="Nama bagian"
-                    multiline
-                    maxLength={SURVEY_FIELD_LIMIT.section}
-                    invalid={sectionNameDrafts[section.key] !== undefined && sectionNameConflict(sectionNameDrafts[section.key], section.key, sectionKeys) !== null}
-                    describedBy={sectionNameDrafts[section.key] !== undefined && sectionNameConflict(sectionNameDrafts[section.key], section.key, sectionKeys) !== null ? `nama-bagian-galat-${sectionIndex + 1}` : undefined}
-                    onChange={(value) => {
-                      const result = sectionNameChangeFor(value, section.key, sectionKeys, sectionIndex + 1);
-                      if (result.draft !== null) {
-                        setSectionNameDrafts((current) => ({ ...current, [section.key]: result.draft ?? value }));
-                        return;
-                      }
-                      setSectionNameDrafts((current) => { const next = { ...current }; delete next[section.key]; return next; });
-                      if (result.renameTo !== null && result.renameTo !== section.key) renameSection(section.key, result.renameTo);
-                    }}
-                    onBlur={(value) => {
-                      if (sectionNameDrafts[section.key] === undefined) return;
-                      const result = sectionNameCommitFor(value, section.key, sectionKeys, sectionIndex + 1);
-                      if (result.conflictIndex !== null) return;
-                      setSectionNameDrafts((current) => { const next = { ...current }; delete next[section.key]; return next; });
-                      if (result.renameTo !== null && result.renameTo !== section.key) renameSection(section.key, result.renameTo);
-                    }}
-                    className="min-w-0 flex-1 text-h3 font-bold text-ink md:text-h3"
-                  />
-                  <span className="hidden shrink-0 text-caption text-ink-muted sm:inline">{section.questions.length} pertanyaan</span>
-                  <IconButton label={`Naikkan bagian ${sectionIndex + 1}`} icon={UpIcon} disabled={sectionIndex === 0} onClick={() => moveSection(section.key, -1)} />
-                  <IconButton label={`Turunkan bagian ${sectionIndex + 1}`} icon={DownIcon} disabled={sectionIndex === sections.length - 1} onClick={() => moveSection(section.key, 1)} />
-                  <IconButton label={`Hapus bagian ${sectionIndex + 1}`} icon={TrashIcon} danger onClick={() => deleteSection(section.key)} />
+                <div className="flex flex-col gap-1 border-b-2 border-ink px-1 pb-2 sm:flex-row sm:items-center sm:gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <span className="shrink-0 text-caption font-bold uppercase tracking-wide text-action">Bagian {sectionIndex + 1}</span>
+                    <InlineInput
+                      value={sectionNameDrafts[section.key] ?? sectionDisplayName(section.key)}
+                      ariaLabel={`Nama bagian ${sectionIndex + 1}`}
+                      placeholder="Nama bagian"
+                      multiline
+                      maxLength={SURVEY_FIELD_LIMIT.section}
+                      invalid={sectionNameDrafts[section.key] !== undefined && sectionNameConflict(sectionNameDrafts[section.key], section.key, sectionKeys) !== null}
+                      describedBy={sectionNameDrafts[section.key] !== undefined && sectionNameConflict(sectionNameDrafts[section.key], section.key, sectionKeys) !== null ? `nama-bagian-galat-${sectionIndex + 1}` : undefined}
+                      onChange={(value) => {
+                        const result = sectionNameChangeFor(value, section.key, sectionKeys, sectionIndex + 1);
+                        if (result.draft !== null) {
+                          setSectionNameDrafts((current) => ({ ...current, [section.key]: result.draft ?? value }));
+                          return;
+                        }
+                        setSectionNameDrafts((current) => { const next = { ...current }; delete next[section.key]; return next; });
+                        if (result.renameTo !== null && result.renameTo !== section.key) renameSection(section.key, result.renameTo);
+                      }}
+                      onBlur={(value) => {
+                        if (sectionNameDrafts[section.key] === undefined) return;
+                        const result = sectionNameCommitFor(value, section.key, sectionKeys, sectionIndex + 1);
+                        if (result.conflictIndex !== null) return;
+                        setSectionNameDrafts((current) => { const next = { ...current }; delete next[section.key]; return next; });
+                        if (result.renameTo !== null && result.renameTo !== section.key) renameSection(section.key, result.renameTo);
+                      }}
+                      className="flex-1 wrap-break-word text-h3 font-bold text-ink md:text-h3"
+                    />
+                  </div>
+                  <div className="flex shrink-0 items-center justify-end gap-1">
+                    <span className="me-1 hidden text-caption text-ink-muted sm:inline">{section.questions.length} pertanyaan</span>
+                    <IconButton label={`Naikkan bagian ${sectionIndex + 1}`} icon={UpIcon} disabled={sectionIndex === 0} onClick={() => moveSection(section.key, -1)} />
+                    <IconButton label={`Turunkan bagian ${sectionIndex + 1}`} icon={DownIcon} disabled={sectionIndex === sections.length - 1} onClick={() => moveSection(section.key, 1)} />
+                    <IconButton label={`Hapus bagian ${sectionIndex + 1}`} icon={TrashIcon} danger onClick={() => deleteSection(section.key)} />
+                  </div>
                 </div>
                 {sectionNameDrafts[section.key] !== undefined && (() => {
                   const conflict = sectionNameConflict(sectionNameDrafts[section.key], section.key, sectionKeys);

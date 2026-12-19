@@ -830,6 +830,12 @@ test('SUSUN-UI-01: kanvas Susun menampilkan status simpan, ghost petunjuk, dan l
     'tanda wajib harus berada di akhir label, bukan sebagai kontrol terpisah di ujung kartu',
   );
   assert.doesNotMatch(html, /Versi draf baru, belum diterbitkan\./, 'teks status draf tidak boleh menjadi petunjuk item');
+  const sectionName = html.indexOf('aria-label="Nama bagian 1"');
+  assert.ok(sectionName >= 0, 'judul bagian dapat diedit dengan nama aksesibel');
+  for (const action of ['Naikkan', 'Turunkan', 'Hapus']) {
+    const button = html.indexOf(`aria-label="${action} bagian 1"`);
+    assert.ok(button > sectionName, `${action} bagian tetap dapat dikenali setelah judul bagian`);
+  }
 });
 
 test('SUSUN-CHROME-01: chrome workspace sama di Susun, Bagikan, dan Hasil', async (t) => {
