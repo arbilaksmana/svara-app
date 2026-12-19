@@ -109,6 +109,19 @@ test('explicit shared scale ends introductory instructions and applies to number
     [['Kebun dirawat', [-2, 0, 2]], ['Kebun dibuka', [-2, 0, 2]]]);
 });
 
+test('numbered sections preserve their labels without turning a lettered answer into a heading', async () => {
+  for (const [a, b] of [['A', 'B'], ['I', 'II']]) {
+    const proposal = await proposeInstrument('text', Buffer.from([
+      'Survei Rute', `${a}. Awal`, '1. Asal ____', `${b}. Tujuan`, '2. Arah mana?', 'A. Utara', 'B. Selatan', '3. Alasan ____',
+    ].join('\n')));
+    assert.deepEqual(proposal.questions.map(({ section, label, options }) => [section, label, options.map(({ label: option }) => option)]), [
+      [`${a}. Awal`, 'Asal', []],
+      [`${b}. Tujuan`, 'Arah mana?', ['Utara', 'Selatan']],
+      [`${b}. Tujuan`, 'Alasan', []],
+    ]);
+  }
+});
+
 test('PDF positions preserve independent columns and page order, and flag unreadable pages', async () => {
   const input = pdf([[
     [40, 750, title], [40, 700, '1. Kiri satu? ____'], [330, 700, '3. Kanan satu? ____'],

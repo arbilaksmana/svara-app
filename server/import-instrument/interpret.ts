@@ -17,6 +17,8 @@ const identityHeading = /^(?:identitas|biodata|data (?:diri|responden)|responden
 const identityField = /^(?:nama(?: lengkap)?|kelas|usia|umur|jenis kelamin|email|e-mail|alamat|sekolah|program keahlian)\s*:/iu;
 const pdfIdentityField = /^(?:nama (?:responden|validator)|tanggal(?: pengisian)?)\s*:/iu;
 const textSection = /^(?:bagian|section|subbagian|aspek|dimensi)\s+\S/iu;
+const enumeratedSection = /^([A-Z]|[IVX]{2,5})[.)]\s+\p{Lu}[^?!_:;]{0,119}$/u;
+const romanSections = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
 const sharedHeading = /^(?:pilihan(?: jawaban)?(?: bersama| untuk [^:]+)?|skala(?: jawaban| untuk [^:]+)?|opsi(?: jawaban)?|shared (?:choices|options)|answer scale)\s*:\s*/iu;
 const titlePattern = /^(?:survei|survey|angket|kuesioner|questionnaire|instrumen)\b/iu;
 const purposeHeading = /^(?:tujuan(?: survei)?|purpose)\s*:\s*/iu;
@@ -197,6 +199,8 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
   let sharedUnsupported = false;
   let awaitingShared = false;
   let section = '';
+  let sectionMarkers: readonly string[] = [];
+  let nextSectionMarker = 0;
   let mode: 'identity' | 'instructions' | 'normal' = 'normal';
   let pending: { text: string; source: ImportLocation; options: ImportProposalOption[]; unsupported: boolean; condition?: string } | undefined;
   let criteria: { options: ImportProposalOption[]; page?: number; nextLetter: number } | undefined;
@@ -422,6 +426,13 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const identityTitle = identityHeading.test(unmarked) || kind === 'pdf' && identityHeading.test(unmarked.replace(pdfSectionPrefix, ''));
     const fieldLabel = kind === 'pdf' ? label : text;
     const next = lines[index + 1];
+    const sectionMarker = kind !== 'pdf' && next?.kind === 'paragraph' && numberMarker.test(next.text.trim()) &&
+      !awaitingShared && (!pending || freeText.test(pending.text)) ? enumeratedSection.exec(text)?.[1] : undefined;
+    if (sectionMarker && !sectionMarkers.length && !pending && !proposal.questions.length) {
+      if (sectionMarker === 'I') sectionMarkers = romanSections;
+      else if (sectionMarker === 'A') sectionMarkers = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ'.split('');
+    }
+    const isEnumeratedSection = Boolean(sectionMarker && sectionMarker === sectionMarkers[nextSectionMarker]);
     if (kind === 'pdf') {
       const criterion = pdfRatingCriterion.exec(text);
       if (criteria && criterion && criteria.page === block.location.page && criterion[1].toLowerCase().charCodeAt(0) === criteria.nextLetter) {
@@ -490,8 +501,9 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       mode = 'instructions';
       instructions.push(text);
       instructionsSource ??= { text, location: block.location };
-    } else if (textSection.test(label.replace(letterMarker, '')) || !numbered && (block.headingLevel || /^#{1,6}\s/u.test(text))) {
+    } else if (isEnumeratedSection || textSection.test(label.replace(letterMarker, '')) || !numbered && (block.headingLevel || /^#{1,6}\s/u.test(text))) {
       finishPending();
+      if (isEnumeratedSection) nextSectionMarker++;
       section = text.replace(/^#{1,6}\s+/u, '');
       shared = [];
       sharedIsScale = false;
