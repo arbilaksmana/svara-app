@@ -42,6 +42,7 @@ import { allocateQuestionCodes } from '../question-codes.ts';
 import { CONTINUABLE_CLOSE_REASONS, requirePublishableNotice, respondentQuestionSignature } from './public.ts';
 import { encryptLinkToken } from '../link-token-crypto.ts';
 import { SURVEY_FIELD_LIMIT } from '../survey-field-limits.ts';
+import { applyImportReviewAction, importReviewForDraft, parseImportReview, parseImportReviewAction, reconcileImportScores, saveImportReview } from '../survey-import-review.ts';
 import { identitySettingsInput, RESPONDENT_GENDER_LABELS } from '../respondent-identity.ts';
 import { identitySchemaFor, type CustomIdentityKey, type IdentityFields, type IdentityValues } from '../identity-schema.ts';
 import { sanitizeRichTextInput, sanitizeRichTextOrNull, stripRichText } from '../rich-text.ts';
@@ -650,6 +651,7 @@ async function respondCreateDraft(req: AuthedRequest, res: Response, fromImport:
     if (fromImport && req.body?.confirmed !== true) fail(422, 'confirmation_required', 'Konfirmasi bahwa Anda ingin membuat draf baru dari instrumen.');
     if (fromImport && !titleInput) fail(422, 'validation_error', 'Isi judul survei sebelum membuat draf.');
     const instrument = fromImport ? importedDraft(req.body) : null;
+    const importReview = instrument ? parseImportReview(req.body?.import_review, instrument.questions) : null;
     const identity = identitySettingsInput({ identity_schema: req.body?.identity_schema }, DEFAULT_IDENTITY_FIELDS);
     const title = titleInput || 'Survei baru';
     // owner_scope menentukan siapa pemilik lingkup survei, bukan sekadar label.
@@ -691,6 +693,7 @@ async function respondCreateDraft(req: AuthedRequest, res: Response, fromImport:
       await run('INSERT INTO survey_settings (survey_id, allow_results, allow_individual) VALUES (?, 1, 0)', id);
       const draft = await createDraft(id, notice.notice_version, identity);
       if (instrument) await writeDraftQuestions(draft.id, instrument.questions);
+      if (importReview) await saveImportReview(draft.id, importReview);
     });
     await audit(req, 'Buat survei', id, 'berhasil', { owner_scope: ownerScope, notice_source: notice.source, ...(fromImport ? { source: 'instrument_import' } : {}) });
     res.status(201).json({ data: await detailFor(id) });
@@ -704,6 +707,31 @@ async function respondCreateDraft(req: AuthedRequest, res: Response, fromImport:
 
 surveysRouter.post('/surveys', (req: AuthedRequest, res) => respondCreateDraft(req, res, false));
 surveysRouter.post('/surveys/import-draft', (req: AuthedRequest, res) => respondCreateDraft(req, res, true));
+
+surveysRouter.get('/surveys/:id/import-review', async (req: AuthedRequest, res: Response) => {
+  try {
+    if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    const survey = await requireManageSurvey(req.account, req.params.id);
+    res.set('Cache-Control', 'no-store').json({ data: await importReviewForDraft(survey.id) });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
+
+surveysRouter.patch('/surveys/:id/import-review', async (req: AuthedRequest, res: Response) => {
+  try {
+    if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
+    const survey = await requireManageSurvey(req.account, req.params.id);
+    const change = parseImportReviewAction(req.body);
+    const review = await withTx(async () => {
+      await get('SELECT id FROM surveys WHERE id = ? FOR UPDATE', survey.id);
+      return applyImportReviewAction(survey.id, change);
+    });
+    res.set('Cache-Control', 'no-store').json({ data: review });
+  } catch (error) {
+    sendError(res, error);
+  }
+});
 
 surveysRouter.get('/surveys/:id', async (req: AuthedRequest, res: Response) => {
   try {
@@ -726,13 +754,15 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
     const purpose = sanitizeRichTextInput(req.body?.purpose ?? '', 'purpose', SURVEY_FIELD_LIMIT.purpose);
     const objectLabel = asString(req.body?.object_label ?? '', 'object_label', SURVEY_FIELD_LIMIT.objectLabel);
     const instructions = sanitizeRichTextInput(req.body?.instructions ?? '', 'instructions', SURVEY_FIELD_LIMIT.instructions);
-    const questions = parseQuestions(req.body?.questions ?? []);
+    const rawQuestions: unknown = req.body?.questions ?? [];
+    const questions = parseQuestions(rawQuestions);
     const baseUpdatedAt = typeof req.body?.base_updated_at === 'string' ? req.body.base_updated_at : null;
     if (!rateLimit({ key: `survey-save:${req.account.id}`, limit: 600, windowMs: 60 * 1000 })) {
       fail(429, 'rate_limited', 'Penyimpanan terlalu sering. Tunggu sebentar lalu coba lagi.');
     }
     const notice = await noticeVersionFor(survey.organization_id);
     const preview = req.query.preview === 'true';
+    let importReviewChanged = false;
     const instrumentChange = await withTx(async () => {
       const locked = await get<{ id: string; updated_at: string }>('SELECT id, updated_at FROM surveys WHERE id = ? FOR UPDATE', survey.id);
       if (baseUpdatedAt && locked?.updated_at !== baseUpdatedAt) {
@@ -769,7 +799,13 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
       let target = source;
       if (draft) {
         if (identityChanged) await updateDraftIdentity(draft.id, fields);
-        if (questionsChanged) await writeDraftQuestions(draft.id, questions);
+        if (questionsChanged) {
+          const retainedCodes = new Set(Array.isArray(rawQuestions) ? rawQuestions.flatMap((item: unknown) =>
+            item && typeof item === 'object' && 'code' in item && typeof item.code === 'string' ? [item.code.trim().toUpperCase()] : [],
+          ) : []);
+          importReviewChanged = await reconcileImportScores(draft.id, draftQuestions ?? [], questions, retainedCodes);
+          await writeDraftQuestions(draft.id, questions);
+        }
       } else if (questionsChanged || identityChanged) {
         target = await createDraft(survey.id, notice.notice_version, identityChanged ? fields : currentFields);
         await writeDraftQuestions(target.id, questions);
@@ -790,7 +826,7 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
       return change;
     });
     if (!preview) await audit(req, 'Simpan draf', survey.id, 'berhasil');
-    res.json({ data: { ...await detailFor(survey.id), instrumentChange } });
+    res.json({ data: { ...await detailFor(survey.id), instrumentChange, ...(importReviewChanged ? { importReviewChanged } : {}) } });
   } catch (error) {
     sendError(res, error);
   }
@@ -980,6 +1016,7 @@ surveysRouter.post('/surveys/:id/publish', async (req: AuthedRequest, res: Respo
       const now = nowIso();
       await closePublishedVersions(survey.id, now, 'superseded');
       await run('UPDATE survey_versions SET status = ?, published_at = ? WHERE id = ?', 'published', now, draft.id);
+      await run('DELETE FROM survey_import_reviews WHERE version_id = ?', draft.id);
       await run('UPDATE surveys SET status = ?, current_version_id = ?, updated_at = ? WHERE id = ?', 'published', draft.id, now, survey.id);
       const publicToken = await activatePublicLinkForVersion(survey, draft.id, now);
       return { draft, publicToken };

@@ -1,5 +1,6 @@
 import { IMPORT_MAX_OPTIONS, type ImportProposal, type ImportProposalQuestion } from '../../server/import-instrument/types';
-import { importSourceLabel, isImportDirectionNote, type PendingImportItem } from '../lib/import-review';
+import type { PendingImportItem } from '../../server/import-review-model';
+import { importSourceLabel, isImportDirectionNote } from '../lib/import-review';
 import { SURVEY_FIELD_LIMIT as LIMIT } from '../lib/survey-field-limits';
 
 function isReady(question: ImportProposalQuestion): boolean {

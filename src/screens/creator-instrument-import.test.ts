@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { GlobalRegistrator } from '@happy-dom/global-registrator';
 import { act, createElement } from 'react';
 import type { ImportProposal, ImportProposalQuestion } from '../../server/import-instrument/types';
+import type { ImportReview, ImportReviewInput } from '../../server/import-review-model';
 import { ROUTES } from '../lib/routes';
 
 const question: ImportProposalQuestion = {
@@ -40,9 +41,10 @@ test('import closes the source dialog and opens Susun without a second confirmat
   ]);
   const root = createRoot(document.body.appendChild(document.createElement('div')));
   const destinations: Array<{ url: string; pendingCount: number }> = [];
-  const writes: unknown[] = [];
+  const writes: Array<{ import_review: ImportReviewInput }> = [];
   const postPaths: string[] = [];
   let readError = true;
+  let stored: ImportReview | null = null;
   t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
     if (init.method === 'POST') postPaths.push(path);
     if (path === '/api/v1/survey-import/proposal/text') {
@@ -50,14 +52,17 @@ test('import closes the source dialog and opens Susun without a second confirmat
       return Response.json({ data: proposal });
     }
     if (path === '/api/v1/surveys/import-draft') {
-      writes.push(JSON.parse(String(init.body)));
+      const input = JSON.parse(String(init.body));
+      writes.push(input);
+      stored = { ...input.import_review, versionId: 'v1', questions: { Q1: input.import_review.questions[0], Q2: input.import_review.questions[1] } };
       return Response.json({
         data: {
           survey: { id: 'draft-import', status: 'draft' }, versions: [{ id: 'v1', status: 'draft' }],
-          questions: [{ version_id: 'v1', order: 1, code: 'Q1' }],
+          questions: [{ version_id: 'v1', order: 1, code: 'Q1' }, { version_id: 'v1', order: 2, code: 'Q2' }],
         },
       }, { status: 201 });
     }
+    if (path === '/api/v1/surveys/draft-import/import-review') return Response.json({ data: stored });
     return new Response(null, { status: 503 });
   });
   const click = async (name: string) => {
@@ -71,10 +76,12 @@ test('import closes the source dialog and opens Susun without a second confirmat
     return label.control;
   };
   function Review({ id }: { id: string }) {
-    const review = useImportReview(id);
+    const { review } = useImportReview(id, true);
     return review && createElement('div', null,
-      createElement(ImportedDraftNotes, { review }),
-      createElement(ImportedQuestionNotes, { notes: review.questions.Q1.notes, source: 'halaman 2' }),
+      createElement(ImportedDraftNotes, { review, busy: false, onDismiss: () => {} }),
+      ...Object.entries(review.questions).map(([key, { notes, needsScoreCheck }]) => createElement(ImportedQuestionNotes, {
+        key, notes, needsScoreCheck, source: 'halaman 2', busy: false, onCheck: () => {}, onDismiss: () => {},
+      })),
     );
   }
 
@@ -109,30 +116,31 @@ test('import closes the source dialog and opens Susun without a second confirmat
         { type: 'single_choice', label: question.label, section: question.section, hint: '', required: true, options: question.options },
         { type: 'likert', label: proposal.questions[2].label, section: question.section, hint: '', required: true, options: proposal.questions[2].options },
       ],
+      import_review: {
+        documentNotes: [], omittedCount: 0,
+        pending: [
+          { key: 'q2', text: 'Teks butir ambigu', options: [], source: { page: 2 }, reason: 'Tipe, teks, atau pilihan belum bisa diimpor. Cocokkan dengan sumber sebelum menambahkan pertanyaan.' },
+          { key: 'u1', text: 'Teks sumber belum dikenali', source: { page: 3 }, reason: 'Teks ini belum dikenali.' },
+        ],
+        questions: [
+          { source: { page: 2 }, notes: [directionNote], needsScoreCheck: false },
+          { source: { page: 2 }, notes: [], needsScoreCheck: true },
+        ],
+      },
     }]);
 
     await act(() => root.render(createElement(Review, { id: 'draft-import' })));
     assert.equal(document.querySelector('summary')?.textContent, 'Catatan impor');
     assert.equal(document.querySelector('details')?.open, false);
-    assert.match(document.body.textContent ?? '', /2 bagian dokumen tidak masuk ke draf/);
+    assert.match(document.body.textContent ?? '', /2 cuplikan dari bagian yang tidak masuk ke draf/);
     assert.match(document.body.textContent ?? '', /Teks butir ambigu/);
     assert.match(document.body.textContent ?? '', /Teks sumber belum dikenali/);
     assert.match(document.body.textContent ?? '', /Skor tidak dibalik saat impor/);
     assert.match(document.body.textContent ?? '', /Pertanyaan ini sudah masuk ke draf/);
     assert.doesNotMatch(document.body.textContent ?? '', /Salinan baris|Kolom arah/);
     assert.doesNotMatch(document.body.textContent ?? '', /Setuju \(1\)|Tidak setuju \(2\)/);
-    const notes = sessionStorage.getItem('svara-import-review:draft-import') ?? '';
-    assert.deepEqual(JSON.parse(notes).questions.Q1.source, { page: 2 });
-    assert.doesNotMatch(notes, /Teks butir|Teks sumber belum dikenali/);
-
-    sessionStorage.setItem('svara-import-review:old-draft', JSON.stringify({
-      questions: { Q1: { source: { page: 2 }, notes: [directionNote] } },
-      documentNotes: [],
-      pendingCount: 2,
-    }));
-    await act(() => root.render(createElement(Review, { id: 'old-draft' })));
-    assert.match(document.body.textContent ?? '', /1 bagian dokumen tidak masuk ke draf/);
-    assert.match(document.body.textContent ?? '', /Skor tidak dibalik saat impor/);
+    assert.match(document.body.textContent ?? '', /Cek skor.*Skor tidak tertulis di dokumen/s);
+    assert.equal(sessionStorage.getItem('svara-import-review:draft-import'), null);
   } finally {
     await act(() => root.unmount());
   }

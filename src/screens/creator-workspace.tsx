@@ -486,8 +486,8 @@ export function SurveyWorkspaceChrome({
               )}
             </div>
             {activeTab !== 'susun' ? <VersionChipPills chips={versionChips} className="h-10" /> : null}
-            <div className="ms-auto flex min-h-10 items-center gap-1.5" data-survey-workspace="actions">
-              <div role="status" aria-live="polite" data-survey-workspace="save-indicator" className="flex w-28 items-center gap-1.5 whitespace-nowrap text-caption text-ink-muted">
+            <div className="ms-auto flex min-h-10 min-w-0 max-w-full items-center gap-1.5" data-survey-workspace="actions">
+              <div role="status" aria-live="polite" data-survey-workspace="save-indicator" className="flex w-28 min-w-0 items-center gap-1.5 whitespace-nowrap text-caption text-ink-muted">
                 <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', indicator.dotClass)} />
                 <span className="truncate">{indicator.text}</span>
               </div>

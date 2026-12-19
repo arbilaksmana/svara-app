@@ -1,7 +1,9 @@
-import { importSourceLabel, isImportDirectionNote, type ImportReview } from '../lib/import-review';
+import type { ImportReview } from '../../server/import-review-model';
+import { Button } from '../components/ui/button';
+import { importSourceLabel, isImportDirectionNote } from '../lib/import-review';
 
-export function ImportedDraftNotes({ review }: { review: ImportReview }) {
-  if (!review.pendingCount && !review.documentNotes.length) return null;
+export function ImportedDraftNotes({ review, busy, onDismiss }: { review: ImportReview; busy: boolean; onDismiss: () => void }) {
+  if (!review.pending.length && !review.documentNotes.length && !review.omittedCount) return null;
 
   return (
     <details className="min-w-0 text-body-sm">
@@ -9,9 +11,9 @@ export function ImportedDraftNotes({ review }: { review: ImportReview }) {
         Catatan impor
       </summary>
       <div className="grid gap-3 pb-4">
-        {review.pendingCount > 0 && <p className="font-semibold">{review.pendingCount} bagian dokumen tidak masuk ke draf</p>}
-        {review.pendingCount > 0 && (review.pending.length ? (
+        {review.pending.length > 0 && (
           <>
+            <p className="font-semibold">{review.pending.length} cuplikan dari bagian yang tidak masuk ke draf</p>
             <p className="text-ink-muted">
               Daftar ini bisa berisi pertanyaan, petunjuk, atau catatan. Untuk menambahkan pertanyaan yang belum ada, pilih jenis pertanyaan di bagian yang sesuai, lalu salin teksnya.
             </p>
@@ -37,24 +39,39 @@ export function ImportedDraftNotes({ review }: { review: ImportReview }) {
               })}
             </ul>
           </>
-        ) : <p className="text-ink-muted">Cuplikan hanya tersedia sesaat setelah impor. Buka dokumen asli untuk melihat bagian yang tidak diimpor.</p>)}
+        )}
         {!!review.documentNotes.length && (
           <ul className="list-disc space-y-1 ps-5">
             {review.documentNotes.map((note) => <li className="wrap-anywhere" key={note}>{note}</li>)}
           </ul>
         )}
+        {!!review.omittedCount && <p className="text-ink-muted">Sebagian rincian tidak disimpan karena batas ukuran. Buka dokumen asli untuk memeriksanya.</p>}
+        <div>
+          <p className="mb-2 text-ink-muted">Catatan dokumen yang ditutup tidak akan tampil lagi.</p>
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onDismiss}>Tutup catatan impor</Button>
+        </div>
       </div>
     </details>
   );
 }
 
-export function ImportedQuestionNotes({ notes, source }: { notes: string[]; source: string }) {
+export function ImportedQuestionNotes({ notes, source, needsScoreCheck, busy, onCheck, onDismiss }: {
+  notes: string[]; source: string; needsScoreCheck: boolean; busy: boolean;
+  onCheck: () => void; onDismiss: () => void;
+}) {
   const hasDirectionNote = notes.some(isImportDirectionNote);
   const otherNotes = [...new Set(notes.filter((note) => !isImportDirectionNote(note)))];
 
   return (
-    <div className="mb-3 rounded-md border border-n200 bg-n50 p-3 text-body-sm">
-      <p className="font-semibold">{hasDirectionNote ? 'Skor tidak dibalik saat impor' : 'Catatan impor pertanyaan'}</p>
+    <div data-import-question-notes className="mb-3 rounded-md border border-n200 bg-n50 p-3 text-body-sm">
+      {needsScoreCheck && (
+        <div className="space-y-1">
+          <p className="font-semibold">Cek skor</p>
+          <p>Skor tidak tertulis di dokumen. Svara mengusulkan skor sesuai urutan pilihan. Ubah skornya bila perlu.</p>
+          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={(event) => { event.stopPropagation(); onCheck(); }}>Tandai sudah dicek</Button>
+        </div>
+      )}
+      {!!notes.length && <p className={needsScoreCheck ? 'mt-3 font-semibold' : 'font-semibold'}>{hasDirectionNote ? 'Skor tidak dibalik saat impor' : 'Catatan impor pertanyaan'}</p>}
       {hasDirectionNote && (
         <p className="mt-1">Pertanyaan ini sudah masuk ke draf. Tanda +/− di dokumen tidak mengubah nilainya. Jika bertanda minus, cocokkan nilai tiap pilihan dengan pedoman skornya sebelum dipakai.</p>
       )}
@@ -64,6 +81,7 @@ export function ImportedQuestionNotes({ notes, source }: { notes: string[]; sour
         </ul>
       )}
       {source && <p className="mt-1 text-caption text-ink-muted">Sumber: {source}</p>}
+      {!!notes.length && <Button type="button" variant="ghost" size="sm" className="mt-1" disabled={busy} onClick={(event) => { event.stopPropagation(); onDismiss(); }}>Tutup catatan pertanyaan</Button>}
     </div>
   );
 }

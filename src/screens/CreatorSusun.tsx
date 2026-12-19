@@ -9,6 +9,8 @@ import { GripVertical } from 'runeicons-react/icons/GripVertical';
 import { Plus } from 'runeicons-react/icons/Plus';
 import { Trash2 } from 'runeicons-react/icons/Trash2';
 import { Shell } from '../components/Shell';
+import { useToast } from '../components/Toast';
+import type { ImportReviewAction } from '../../server/import-review-model';
 import { ImportedDraftNotes, ImportedQuestionNotes } from './ImportedDraftNotes';
 import { withIconClass } from '../components/rune-icon';
 import { CREATOR_ENTER, CREATOR_MENU_OPEN, CREATOR_PRESS, CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog, CreatorSwitch } from './creator-ui';
@@ -27,7 +29,7 @@ import { CreatorIdentityEditor } from './creator-identity-editor';
 import { identitySchemaFor } from '../../server/identity-schema';
 import { SurveyImageEditor } from './survey-image-editor';
 import { editorVersionFor, findSurvey, publishedVersionFor, surveyImages, versionsFor } from '../lib/fixtures/surveys';
-import { ApiError, managerSurveyImageUrl } from '../lib/api';
+import { ApiError, managerSurveyImageUrl, updateSurveyImportReview } from '../lib/api';
 import { canManageAs, saveDraftWithDetail, useStore } from '../lib/store';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../lib/editor-sync';
 import { importSourceLabel, useImportReview } from '../lib/import-review';
@@ -512,12 +514,14 @@ export function ScaleRangeEditor({ question, questionIndex, onRangeChange, onEnd
 
 export function SusunPage({ id }: { id: string }) {
   const router = useRouter();
+  const notify = useToast();
   const { revision, session } = useStore();
   void revision;
   const survey = findSurvey(id);
   const canManage = canManageAs(session, survey);
-  const storedImportReview = useImportReview(id);
-  const importReview = survey?.status === 'draft' ? storedImportReview : null;
+  const { review: importReview, failed: importReviewFailed, refresh: refreshImportReview } = useImportReview(id, canManage && survey?.status === 'draft');
+  const [importReviewBusy, setImportReviewBusy] = useState(false);
+  const editorRef = useRef<HTMLElement>(null);
   const [draft, setDraft] = useState<EditDraft>(() => loadDraft(id));
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
@@ -546,6 +550,7 @@ export function SusunPage({ id }: { id: string }) {
   const saver = useMemo(() => createSerialSaver<EditDraft>(async (snapshot) => {
     const payload = payloadFor(snapshot, baseUpdatedAtRef.current);
     const { detail } = await saveDraftWithDetail(id, payload);
+    if (detail.importReviewChanged) void refreshImportReview();
     baseUpdatedAtRef.current = detail.survey.updated_at ?? baseUpdatedAtRef.current;
     const targetVersion = detail.versions.find((version) => version.status === 'draft')
       ?? detail.versions.find((version) => version.id === detail.survey.current_version_id);
@@ -556,7 +561,22 @@ export function SusunPage({ id }: { id: string }) {
     if (generatedCodes.size > 0) {
       setDraftSynced((current) => ({ ...current, questions: applyGeneratedQuestionCodes(current.questions, generatedCodes) }));
     }
-  }), [id, setDraftSynced]);
+  }), [id, refreshImportReview, setDraftSynced]);
+
+  async function updateImportReview(change: ImportReviewAction, focus: HTMLElement | null) {
+    if (importReviewBusy) return;
+    setImportReviewBusy(true);
+    try {
+      await updateSurveyImportReview(id, change);
+      focus?.focus({ preventScroll: true });
+      await refreshImportReview();
+      notify(change.action === 'check_score' ? 'Skor ditandai sudah dicek.' : 'Catatan ditutup.');
+    } catch (error) {
+      notify(error instanceof ApiError ? error.message : 'Catatan belum dapat diperbarui. Coba lagi.', 'danger');
+    } finally {
+      setImportReviewBusy(false);
+    }
+  }
 
   const mutate = (recipe: (current: EditDraft) => EditDraft) => {
     saver.markDirty();
@@ -871,7 +891,7 @@ export function SusunPage({ id }: { id: string }) {
         </div>
       )}
 
-      <main className="mx-auto mt-5 flex w-full max-w-[720px] flex-col gap-5 pb-6" onClick={(event) => {
+      <main ref={editorRef} tabIndex={-1} className="mx-auto mt-5 flex w-full max-w-[720px] flex-col gap-5 pb-6" onClick={(event) => {
         // Klik di luar kartu pertanyaan menutup panel pengaturan yang terbuka; klik di dalam kartu
         // (termasuk kontrolnya) tidak mengubah seleksi karena artikel menangani sendiri.
         if (!(event.target as Element).closest('article[data-question-key]')) setSelectedKey(null);
@@ -994,7 +1014,9 @@ export function SusunPage({ id }: { id: string }) {
               const sourceLocation = imported && importSourceLabel(imported.source);
               const questionShift = dragKey && dragOverKey ? dragShiftDirection(draft.questions.map((item) => item.key), dragKey, dragOverKey, question.key) : null;
               return (
-                <article key={question.key} data-question-key={question.key} onClick={() => setSelectedKey(question.key)} onFocusCapture={() => setSelectedKey(question.key)} onDragOver={(event) => { if (!dragKey) return; event.preventDefault(); setDragOverKey(question.key); }} onDrop={() => {
+                <article key={question.key} data-question-key={question.key} onClick={() => setSelectedKey(question.key)} onFocusCapture={(event) => {
+                  if (event.target instanceof HTMLElement && !event.target.closest('[data-import-question-notes]')) setSelectedKey(question.key);
+                }} onDragOver={(event) => { if (!dragKey) return; event.preventDefault(); setDragOverKey(question.key); }} onDrop={() => {
                   if (!dragKey || dragKey === question.key) return;
                   mutate((current) => {
                     const from = current.questions.findIndex((item) => item.key === dragKey);
@@ -1022,10 +1044,14 @@ export function SusunPage({ id }: { id: string }) {
                       <div className={cn('grid', dragKey ? '[grid-template-rows:0fr]' : '[grid-template-rows:1fr]', 'motion-safe:transition-[grid-template-rows] motion-safe:duration-200 motion-safe:ease-out')}>
                         <div className="min-h-0 overflow-hidden">
                         <div className="mb-3 mt-1"><RichTextEditor value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" onChange={(value) => updateQuestion(question.key, { hint: value })} textClassName="text-caption text-ink-muted md:text-caption" /></div>
-                        {!!imported?.notes.length && (
-                          <ImportedQuestionNotes notes={imported.notes} source={sourceLocation ?? ''} />
+                        {importReview && imported && (!!imported.notes.length || imported.needsScoreCheck) && (
+                          <ImportedQuestionNotes
+                            notes={imported.notes} source={sourceLocation ?? ''} needsScoreCheck={imported.needsScoreCheck} busy={importReviewBusy}
+                            onCheck={() => void updateImportReview({ versionId: importReview.versionId, questionCode: question.code, action: 'check_score' }, editorRef.current?.querySelector(`[aria-label="Label pertanyaan ${questionIndex + 1}"]`) ?? null)}
+                            onDismiss={() => void updateImportReview({ versionId: importReview.versionId, questionCode: question.code, action: 'dismiss_question' }, editorRef.current?.querySelector(`[aria-label="Label pertanyaan ${questionIndex + 1}"]`) ?? null)}
+                          />
                         )}
-                        {isSelected && sourceLocation && !imported?.notes.length && (
+                        {isSelected && sourceLocation && !imported?.notes.length && !imported?.needsScoreCheck && (
                           <p className="mb-3 text-caption text-ink-muted">Sumber impor: {sourceLocation}</p>
                         )}
                         {questionImage && (
@@ -1119,7 +1145,12 @@ export function SusunPage({ id }: { id: string }) {
             </div>
           </div>
         ) : <div className="flex justify-center"><CreatorButton variant="secondary" onClick={addSection}><PlusIcon className="size-4" /> Tambah bagian</CreatorButton></div>}
-        {importReview && <ImportedDraftNotes review={importReview} />}
+        {importReview && <ImportedDraftNotes review={importReview} busy={importReviewBusy}
+          onDismiss={() => void updateImportReview({ versionId: importReview.versionId, action: 'dismiss_document' }, editorRef.current)} />}
+        {importReviewFailed && <div className="flex flex-wrap items-center gap-2 text-body-sm">
+          Catatan impor belum dapat dimuat.
+          <CreatorButton variant="secondary" onClick={() => void refreshImportReview()}>Coba lagi</CreatorButton>
+        </div>}
       </main>
 
       <CreatorConfirmDialog

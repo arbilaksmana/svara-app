@@ -9,7 +9,7 @@ import { Input } from '../components/ui/input';
 import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
 import { proposeSurveyImport, type SurveyScope } from '../lib/api';
-import { rememberImportReview } from '../lib/import-review';
+import { importReviewInput } from '../lib/import-review';
 import { createImportedDraft } from '../lib/store';
 import { prepareImportedDraft } from './creator-import-draft';
 
@@ -57,8 +57,7 @@ export function CreatorInstrumentImport({ scope, disabled, onCreated }: {
         : await proposeSurveyImport('text', text);
       const { draft, pending } = prepareImportedDraft(proposal);
       fallback = 'Draf tidak dapat dibuat. Periksa koneksi lalu coba lagi.';
-      const detail = await createImportedDraft(draftScope, draft);
-      rememberImportReview(draft, detail, pending);
+      const detail = await createImportedDraft(draftScope, draft, importReviewInput(draft, pending));
       setOpen(false);
       reset();
       onCreated(detail.survey.id, pending.length);
@@ -98,7 +97,7 @@ export function CreatorInstrumentImport({ scope, disabled, onCreated }: {
                 <p id={`${id}-format`} className="text-sm text-muted-foreground">DOCX atau PDF berbasis teks, maksimal 5 MB. Untuk hasil pindai, tempelkan teks dari sumber lain.</p>
               </>
             ) : <Field label="Teks instrumen"><Textarea rows={8} maxLength={TEXT_LIMIT} value={text} onChange={(event) => setText(event.target.value)} /></Field>}
-            <p className="text-sm text-muted-foreground">Berkas tidak disimpan. Hapus identitas atau jawaban yang tidak diperlukan sebelum mengimpor.</p>
+          <p className="text-sm text-muted-foreground">Berkas tidak disimpan. Cuplikan yang perlu diperiksa disimpan di draf dan hanya terlihat oleh pengelola survei. Hapus identitas atau jawaban yang tidak diperlukan sebelum mengimpor.</p>
           </fieldset>
           <p role="alert" className="text-sm text-destructive empty:hidden">{error}</p>
           <BusyButton type="submit" className="justify-self-end" disabled={busy} loading={busy}>

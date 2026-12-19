@@ -33,6 +33,7 @@ import { mockResponse } from './mock-preview';
 import type { IdentityFields, RespondentIdentityPayload } from './respondent-identity';
 import type { IdentitySchema, IdentityValues } from '../../server/identity-schema';
 import type { ImportProposal, ImportSourceKind } from '../../server/import-instrument/types';
+import type { ImportReview, ImportReviewAction, ImportReviewInput } from '../../server/import-review-model';
 import {
   demoCreateConsent,
   demoPublicContext,
@@ -405,15 +406,23 @@ export function proposeSurveyImport(kind: ImportSourceKind, source: Blob | strin
   return call(`/survey-import/proposal/${kind}`, { method: 'POST', rawBody: source });
 }
 
-export function createImportedDraft(ownerScope: SurveyScope, proposal: ImportProposal): Promise<SurveyDetail> {
+export function createImportedDraft(ownerScope: SurveyScope, proposal: ImportProposal, importReview: ImportReviewInput): Promise<SurveyDetail> {
   const { title, purpose, object_label, instructions } = proposal;
   const questions = proposal.questions.map(({ label, hint, required, section, type, options }) => ({
     label, hint, required, section, type, options: type === 'short_text' ? [] : options,
   }));
   return call('/surveys/import-draft', {
     method: 'POST',
-    body: { title, purpose, object_label, instructions, questions, owner_scope: ownerScope, confirmed: true, identity_schema: NEW_DRAFT_IDENTITY },
+    body: { title, purpose, object_label, instructions, questions, owner_scope: ownerScope, confirmed: true, identity_schema: NEW_DRAFT_IDENTITY, import_review: importReview },
   });
+}
+
+export function getSurveyImportReview(id: string): Promise<ImportReview | null> {
+  return call(`/surveys/${encodeURIComponent(id)}/import-review`);
+}
+
+export function updateSurveyImportReview(id: string, change: ImportReviewAction): Promise<ImportReview | null> {
+  return call(`/surveys/${encodeURIComponent(id)}/import-review`, { method: 'PATCH', body: change });
 }
 
 export interface InstrumentChange {
@@ -423,6 +432,7 @@ export interface InstrumentChange {
 
 export interface SurveySaveResult extends SurveyDetail {
   instrumentChange: InstrumentChange;
+  importReviewChanged?: boolean;
 }
 
 export async function previewSurveyChange(id: string, payload: SurveyPayload): Promise<SurveySaveResult> {
