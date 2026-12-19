@@ -210,7 +210,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const duplicate = new Set(options.map((option) => option.label.toLocaleLowerCase('id'))).size < options.length;
     const frequency = options.filter(({ label: choice }) => /^(?:selalu|sering|kadang(?:[ -]kadang)?|jarang|tidak pernah|always|often|sometimes|rarely|never)$/iu.test(choice)).length >= 2;
     const scaleLabels = options.every(({ label: choice }) => numericLabel.test(choice)
-      || /(?:setuju|puas|baik|buruk|agree|satisfi(?:ed|cation))/iu.test(choice)
+      || /\b(?:setuju|puas|baik|buruk|agree|satisfi(?:ed|cation))\b/iu.test(choice)
       || newerDocument && /^(?:netral|ragu(?:[ -]ragu)?)$/iu.test(choice));
     const hasScale = (printedScale || suggestedScores || agreement || frequency || scaleLabels) && options.length >= 2 && options.every(({ value }) => value !== null)
       && new Set(options.map(({ value }) => value)).size === options.length;
