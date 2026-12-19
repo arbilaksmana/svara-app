@@ -230,10 +230,12 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const frequency = options.filter(({ label: choice }) => /^(?:selalu|sering|kadang(?:[ -]kadang)?|jarang|tidak pernah|always|often|sometimes|rarely|never)$/iu.test(choice)).length >= 2;
     const scaleLabels = options.every(({ label: choice }) => numericLabel.test(choice)
       || /\b(?:setuju|puas|baik|buruk|agree|satisfi(?:ed|cation))\b/iu.test(choice)
-      || newerDocument && /^(?:netral|ragu(?:[ -]ragu)?)$/iu.test(choice));
-    const hasScale = (declaredScale || suggestedScores || agreement || frequency || scaleLabels) && options.length >= 2 && options.every(({ value }) => value !== null)
-      && new Set(options.map(({ value }) => value)).size === options.length;
-    const type = unsupportedShape || duplicate || (isFree && options.length > 0) || (options.length === 1)
+      || newerDocument && /^(?:netral|sedang|ragu(?:[ -]ragu)?)$/iu.test(choice));
+    const looksLikeScale = declaredScale || suggestedScores || agreement || frequency || scaleLabels;
+    const scores = options.flatMap(({ value }) => value === null ? [] : [value]);
+    const hasScale = looksLikeScale && scores.length >= 2 && scores.length === options.length && new Set(scores).size === scores.length;
+    const incompleteScale = kind !== 'pdf' && looksLikeScale && scores.length > 0 && !hasScale;
+    const type = unsupportedShape || duplicate || incompleteScale || (isFree && options.length > 0) || (options.length === 1)
       ? null : options.length >= 2 ? hasScale ? 'likert' : 'single_choice' : isFree ? 'short_text' : null;
     const question: ImportProposalQuestion = { key: `q${proposal.questions.length + 1}`, type, required, section: questionSection, label, hint: '', options, source };
     proposal.questions.push(question);
@@ -249,6 +251,8 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     }
     if (unsupportedShape) {
       warn('unsupported_question_shape', 'Format jawaban mungkin tidak didukung. Pilih tipe yang sesuai secara manual atau hapus butir ini.', text, source, question.key);
+    } else if (incompleteScale) {
+      warn('ambiguous_choices', 'Skor skala belum lengkap atau ada skor yang sama. Cocokkan skor dengan sumber sebelum menambah butir.', text, source, question.key);
     } else if (!type) {
       warn('ambiguous_choices', 'Tipe atau pilihan jawaban belum jelas. Cocokkan dengan sumber, lalu pilih tipe dan lengkapi jawaban atau hapus butir ini.', text, source, question.key);
     }

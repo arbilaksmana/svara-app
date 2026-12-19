@@ -82,6 +82,19 @@ test('a signed direction column is not an option and its sign remains in the que
   ]);
 });
 
+test('spreadsheet quality scales keep printed scores and defer rows with missing scores', async () => {
+  const proposal = await proposeInstrument('csv', Buffer.from([
+    'Survei Suhu', 'Pertanyaan,Buruk (-2),Sedang (0),Baik (5)', 'Suhu sesuai.',
+    'Pertanyaan,Buruk (-2),Sedang,Baik (5)', 'Ventilasi memadai.',
+  ].join('\n')));
+  assert.deepEqual(proposal.questions.map(({ type, options }) => [type, options.map(({ value }) => value)]), [
+    ['likert', [-2, 0, 5]], [null, [-2, null, 5]],
+  ]);
+  assert.deepEqual(proposal.warnings.map(({ code, questionKey }) => [code, questionKey]), [
+    ['ambiguous_choices', proposal.questions[1].key],
+  ]);
+});
+
 test('Markdown imports headings, pipe table, links as labels and list choices', async () => {
   const pipe = (row: string[]) => `| ${row.join(' | ')} |`;
   const input = [

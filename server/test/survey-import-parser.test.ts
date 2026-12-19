@@ -15,9 +15,10 @@ test('agreement scales recognize neutral options, preserve printed scores, and f
     '4. Pintu mudah dibuka. Pilihan: Tidak setuju (2); Biasa saja; Setuju (5)',
   ].join('\n')));
   assert.deepEqual(proposal.questions.map(({ type, options }) => [type, options.map(({ value }) => value)]), [
-    ['likert', [0, 2, 5]], ['likert', [5, 4, 3, 2, 1]], ['single_choice', [1, 2, 3]], ['single_choice', [2, null, 5]],
+    ['likert', [0, 2, 5]], ['likert', [5, 4, 3, 2, 1]], ['single_choice', [1, 2, 3]], [null, [2, null, 5]],
   ]);
   assert.deepEqual(proposal.warnings.filter(({ code }) => code === 'scores_suggested').map(({ questionKey }) => questionKey), [proposal.questions[1].key]);
+  assert.ok(proposal.warnings.some(({ questionKey, code }) => questionKey === proposal.questions[3].key && code === 'ambiguous_choices'));
 });
 
 test('proposes scores for satisfaction and quality but uses source order for an unclear declared scale', async () => {
