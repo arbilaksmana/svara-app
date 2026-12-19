@@ -108,4 +108,12 @@ test('creator review writes nothing; only confirmation creates a populated, unpu
   assert.deepEqual(await all(
     'SELECT o.label, o.value FROM question_options o JOIN questions q ON q.id = o.question_id WHERE q.version_id = ? ORDER BY q.ord, o.ord', version.id,
   ), [...options, { label: 'Pilihan A', value: null }, { label: 'Pilihan B', value: null }]);
+
+  const empty = await save({ confirmed: true, questions: [] });
+  assert.equal(empty.status, 201);
+  const { data: emptyDraft } = await empty.json();
+  assert.equal(emptyDraft.survey.status, 'draft');
+  assert.equal(emptyDraft.versions[0].published_at, null);
+  assert.deepEqual(emptyDraft.questions, []);
+  assert.deepEqual(emptyDraft.publicLinks, []);
 });

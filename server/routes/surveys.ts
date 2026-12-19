@@ -601,7 +601,7 @@ function importPlainRichText(value: unknown): unknown {
 
 function importedDraft(body: Record<string, unknown>) {
   const { questions: raw } = body;
-  if (!Array.isArray(raw) || !raw.length) fail(422, 'validation_error', 'Tambahkan minimal satu pertanyaan sebelum membuat draf.');
+  if (!Array.isArray(raw)) fail(422, 'validation_error', 'Daftar pertanyaan impor tidak valid.');
   if (raw.length > 300) fail(422, 'validation_error', 'Instrumen maksimal 300 pertanyaan.');
   const questions = parseQuestions(raw.map((item, index) => {
     if (!item || typeof item !== 'object' || !['short_text', 'single_choice', 'likert'].includes(item.type)) {
@@ -647,7 +647,7 @@ async function respondCreateDraft(req: AuthedRequest, res: Response, fromImport:
       fail(429, 'rate_limited', 'Terlalu banyak survei dibuat dalam satu jam. Coba lagi nanti.');
     }
     const titleInput = surveyTitleInput(req.body?.title ?? '');
-    if (fromImport && req.body?.confirmed !== true) fail(422, 'confirmation_required', 'Tinjau instrumen dan konfirmasi bahwa Anda ingin membuat draf baru.');
+    if (fromImport && req.body?.confirmed !== true) fail(422, 'confirmation_required', 'Konfirmasi bahwa Anda ingin membuat draf baru dari instrumen.');
     if (fromImport && !titleInput) fail(422, 'validation_error', 'Isi judul survei sebelum membuat draf.');
     const instrument = fromImport ? importedDraft(req.body) : null;
     const identity = identitySettingsInput({ identity_schema: req.body?.identity_schema }, DEFAULT_IDENTITY_FIELDS);

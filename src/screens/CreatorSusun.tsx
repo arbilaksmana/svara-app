@@ -9,6 +9,7 @@ import { GripVertical } from 'runeicons-react/icons/GripVertical';
 import { Plus } from 'runeicons-react/icons/Plus';
 import { Trash2 } from 'runeicons-react/icons/Trash2';
 import { Shell } from '../components/Shell';
+import { ImportedDraftNotes, ImportedQuestionNotes } from './ImportedDraftNotes';
 import { withIconClass } from '../components/rune-icon';
 import { CREATOR_ENTER, CREATOR_MENU_OPEN, CREATOR_PRESS, CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog, CreatorSwitch } from './creator-ui';
 import { ROUTES } from '../lib/routes';
@@ -880,14 +881,6 @@ export function SusunPage({ id }: { id: string }) {
             <VersionChipPills chips={versionChips} className="pointer-events-auto rounded-full bg-n0/90 p-1 shadow-raised backdrop-blur" />
           </div>
         )}
-        {!!importReview?.documentNotes.length && (
-          <details className="rounded-lg border border-n200 bg-n0 px-4 text-body-sm">
-            <summary className="cursor-pointer py-3 font-semibold">Catatan sumber impor</summary>
-            <ul className="list-disc space-y-1 pb-3 ps-5">
-              {importReview.documentNotes.map((note) => <li className="wrap-anywhere" key={note}>{note}</li>)}
-            </ul>
-          </details>
-        )}
         <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
           {banner && (
             <div className="mb-4">
@@ -1030,13 +1023,7 @@ export function SusunPage({ id }: { id: string }) {
                         <div className="min-h-0 overflow-hidden">
                         <div className="mb-3 mt-1"><RichTextEditor value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" onChange={(value) => updateQuestion(question.key, { hint: value })} textClassName="text-caption text-ink-muted md:text-caption" /></div>
                         {!!imported?.notes.length && (
-                          <div className="mb-3 rounded-md border border-n200 bg-n50 p-3 text-body-sm">
-                            <p className="font-semibold">Perlu dicek</p>
-                            <ul className="mt-1 space-y-1">
-                              {[...new Set(imported.notes)].map((note) => <li key={note}>{note}</li>)}
-                            </ul>
-                            {sourceLocation && <p className="mt-1 text-ink-muted">Sumber: {sourceLocation}</p>}
-                          </div>
+                          <ImportedQuestionNotes notes={imported.notes} source={sourceLocation ?? ''} />
                         )}
                         {isSelected && sourceLocation && !imported?.notes.length && (
                           <p className="mb-3 text-caption text-ink-muted">Sumber impor: {sourceLocation}</p>
@@ -1132,6 +1119,7 @@ export function SusunPage({ id }: { id: string }) {
             </div>
           </div>
         ) : <div className="flex justify-center"><CreatorButton variant="secondary" onClick={addSection}><PlusIcon className="size-4" /> Tambah bagian</CreatorButton></div>}
+        {importReview && <ImportedDraftNotes review={importReview} />}
       </main>
 
       <CreatorConfirmDialog
