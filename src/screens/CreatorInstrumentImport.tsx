@@ -2,6 +2,7 @@
 
 import { useId, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
+import type { ImportUploadKind } from '../../server/import-instrument/types';
 import { BusyButton } from '../components/BusyButton';
 import { Button } from '../components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '../components/ui/dialog';
@@ -15,6 +16,12 @@ import { prepareImportedDraft } from './creator-import-draft';
 
 const FILE_LIMIT = 5_000_000;
 const TEXT_LIMIT = 200_000;
+const FILE_FORMATS = new Map<string, Exclude<ImportUploadKind, 'text'>>([
+  ['docx', 'docx'], ['pdf', 'pdf'], ['xlsx', 'xlsx'], ['ods', 'ods'], ['csv', 'csv'], ['odt', 'odt'],
+  ['pptx', 'pptx'], ['rtf', 'rtf'], ['html', 'html'], ['htm', 'html'], ['md', 'md'], ['markdown', 'md'],
+  ['doc', 'doc'], ['xls', 'xls'], ['ppt', 'ppt'],
+]);
+const FILE_ACCEPT = [...FILE_FORMATS.keys()].map((extension) => `.${extension}`).join(',');
 
 function Field({ label, children }: { label: string; children: ReactNode }) {
   return <Label className="flex min-w-0 flex-col items-start gap-2">{label}{children}</Label>;
@@ -45,15 +52,17 @@ export function CreatorInstrumentImport({ scope, disabled, onCreated }: {
     event.preventDefault();
     if (busy) return;
     setError('');
-    const extension = file?.name.split('.').at(-1)?.toLowerCase();
-    if (source === 'file' && (!file || (extension !== 'docx' && extension !== 'pdf'))) return setError('Pilih berkas DOCX atau PDF berbasis teks.');
+    const extension = file?.name.toLowerCase().match(/\.([^.]+)$/u)?.[1] ?? '';
+    const format = FILE_FORMATS.get(extension);
+    if (source === 'file' && !file) return setError('Pilih berkas instrumen terlebih dahulu.');
+    if (source === 'file' && !format) return setError('Pilih salah satu format dokumen yang tercantum, atau tempelkan teks.');
     if (source === 'file' && file && file.size > FILE_LIMIT) return setError('Gunakan berkas maksimal 5 MB atau tempelkan teks.');
     if (source === 'text' && !text.trim()) return setError('Tempelkan teks instrumen terlebih dahulu.');
     setBusy(true);
     let fallback = 'Instrumen tidak dapat dibaca. Gunakan sumber lain atau coba lagi.';
     try {
-      const proposal = source === 'file' && file && (extension === 'docx' || extension === 'pdf')
-        ? await proposeSurveyImport(extension, file)
+      const proposal = source === 'file' && file && format
+        ? await proposeSurveyImport(format, file)
         : await proposeSurveyImport('text', text);
       const { draft, pending } = prepareImportedDraft(proposal);
       fallback = 'Draf tidak dapat dibuat. Periksa koneksi lalu coba lagi.';
@@ -92,9 +101,10 @@ export function CreatorInstrumentImport({ scope, disabled, onCreated }: {
             </div>
             {source === 'file' ? (
               <>
-                <Field label="Berkas instrumen"><Input type="file" accept=".docx,.pdf" aria-describedby={`${id}-format`}
+                <Field label="Berkas instrumen"><Input type="file" accept={FILE_ACCEPT} aria-describedby={`${id}-format`}
                   onChange={(event) => setFile(event.target.files?.[0] ?? null)} /></Field>
-                <p id={`${id}-format`} className="text-sm text-muted-foreground">DOCX atau PDF berbasis teks, maksimal 5 MB. Untuk hasil pindai, tempelkan teks dari sumber lain.</p>
+                <p id={`${id}-format`} className="text-sm text-muted-foreground">DOCX, PDF berisi teks, XLSX, ODS, CSV, ODT, PPTX, RTF, HTML, atau Markdown. Maksimal 5 MB. Untuk hasil pindai, unggah dokumen Word atau PDF aslinya.</p>
+                <a href="/api/v1/survey-import/template.xlsx" download className="w-fit text-sm font-medium underline underline-offset-4">Unduh template Excel Svara</a>
               </>
             ) : <Field label="Teks instrumen"><Textarea rows={8} maxLength={TEXT_LIMIT} value={text} onChange={(event) => setText(event.target.value)} /></Field>}
           <p className="text-sm text-muted-foreground">Berkas tidak disimpan. Cuplikan yang perlu diperiksa disimpan di draf dan hanya terlihat oleh pengelola survei. Hapus identitas atau jawaban yang tidak diperlukan sebelum mengimpor.</p>

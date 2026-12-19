@@ -59,7 +59,9 @@ test('creator review writes nothing; only confirmation creates a populated, unpu
   assert.equal((await post(path, '', bytes, media)).status, 401);
   assert.equal((await post(path, admin, bytes, media)).status, 403);
   assert.equal((await post(path, creator, bytes, media, false)).status, 403);
-  assert.equal((await post('/survey-import/proposal/xlsx', creator, bytes, media)).status, 415);
+  const renamed = await post('/survey-import/proposal/xlsx', creator, bytes, media);
+  assert.equal(renamed.status, 415);
+  assert.equal((await renamed.json()).code, 'format_mismatch');
   const tooLarge = await post(path, creator, new Uint8Array(5_000_001), media);
   assert.equal(tooLarge.status, 413);
   assert.equal((await tooLarge.json()).code, 'input_too_large');
@@ -236,4 +238,26 @@ test('publishing an imported draft does not pass private snippets into public fo
   assert.equal((await exportResult.text()).includes(excerpt), false);
   const closed = await fetch(`${base}${path}/import-review`, { headers: { Cookie: creator } });
   assert.equal((await closed.json()).data, null);
+});
+
+test('creator downloads a real two-sheet XLSX template, uploads it as a proposal, and gets a specific legacy Excel error', async () => {
+  const creator = await login('creator.a@svara.local');
+  const path = '/survey-import/template.xlsx';
+  assert.equal((await fetch(`${base}${path}`)).status, 401);
+  const response = await fetch(`${base}${path}`, { headers: { Cookie: creator } });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get('content-type') ?? '', /^application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet\b/u);
+  assert.match(response.headers.get('content-disposition') ?? '', /template-instrumen-svara\.xlsx/u);
+  const proposal = await post('/survey-import/proposal/xlsx', creator, new Uint8Array(await response.arrayBuffer()), 'application/octet-stream');
+  assert.equal(proposal.status, 200);
+  const { data } = await proposal.json() as { data: ImportProposal };
+  assert.deepEqual(data.questions.map(({ type, required, options }) => [type, required, options.map(({ value }) => value)]),
+    [['single_choice', true, [null, null]], ['short_text', false, []], ['likert', true, [0, 2, 4]]]);
+  assert.deepEqual(data.warnings, []);
+  const old = await post('/survey-import/proposal/xls', creator,
+    Uint8Array.of(0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1), 'application/octet-stream');
+  assert.equal(old.status, 415);
+  const error = await old.json();
+  assert.equal(error.code, 'legacy_office_format');
+  assert.match(error.error, /Simpan sebagai \.xlsx/u);
 });

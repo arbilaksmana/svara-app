@@ -85,6 +85,10 @@ Tanpa `SEED_DEMO=1` basis data tetap kosong dan admin pertama dibuat lewat `pnpm
 4. Creator membaca hasil agregat per versi. Teks bebas, jawaban individual, dan ekspor memerlukan izin terpisah. `GET /surveys/:id/summary`, `/responses`, dan `/export` tanpa `?version` memakai versi terbit; setelah survei ditutup atau diarsipkan, versi terakhir yang pernah terbit (draf yang ikut ditutup arsip tidak dipilih). `409 no_published_version` hanya bila survei belum pernah terbit.
 5. Publikasi menutup versi terbit sebelumnya. Jika tidak ada versi terbit, tautan umum tidak menerima kiriman baru.
 
+Creator juga dapat memilih **Impor instrumen** untuk membaca DOCX, PDF berisi teks, XLSX, ODS, CSV UTF-8, ODT, PPTX, RTF, HTML, atau Markdown. Batas unggahan 5 MB. Svara tidak membaca foto atau PDF hasil pindai; unggah dokumen Word atau PDF aslinya. Untuk `.doc`, `.xls`, atau `.ppt`, simpan ulang sebagai `.docx`, `.xlsx`, atau `.pptx`.
+
+Gunakan **Unduh template Excel Svara** jika bagian, tipe, pilihan, skor, dan status wajib harus masuk sesuai isian. Ganti contoh di lembar **Instrumen** tanpa mengubah kepala kolom. Lembar **Petunjuk** menjelaskan aturan pengisian. Pada dokumen lain, periksa hasilnya: rumus memakai nilai terakhir yang tersimpan, lembar tersembunyi dilewati, dan format jawaban tidak selalu bisa dikenali.
+
 ## Arsitektur
 
 ```text

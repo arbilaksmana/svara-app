@@ -32,7 +32,7 @@ import type {
 import { mockResponse } from './mock-preview';
 import type { IdentityFields, RespondentIdentityPayload } from './respondent-identity';
 import type { IdentitySchema, IdentityValues } from '../../server/identity-schema';
-import type { ImportProposal, ImportSourceKind } from '../../server/import-instrument/types';
+import type { ImportProposal, ImportUploadKind } from '../../server/import-instrument/types';
 import type { ImportReview, ImportReviewAction, ImportReviewInput } from '../../server/import-review-model';
 import {
   demoCreateConsent,
@@ -402,7 +402,7 @@ export async function createSurvey(title: string, ownerScope?: SurveyScope): Pro
   });
 }
 
-export function proposeSurveyImport(kind: ImportSourceKind, source: Blob | string): Promise<ImportProposal> {
+export function proposeSurveyImport(kind: ImportUploadKind, source: Blob | string): Promise<ImportProposal> {
   return call(`/survey-import/proposal/${kind}`, { method: 'POST', rawBody: source });
 }
 

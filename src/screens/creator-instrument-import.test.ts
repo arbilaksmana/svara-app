@@ -91,6 +91,9 @@ test('import closes the source dialog and opens Susun without a second confirmat
       onCreated: (id: string, pendingCount: number) => destinations.push({ url: ROUTES.creatorSusun(id), pendingCount }),
     })));
     await click('Impor instrumen');
+    assert.match(field('Berkas instrumen').getAttribute('accept') ?? '', /\.xlsx.*\.odt/u);
+    const template = [...document.querySelectorAll('a')].find((link) => link.textContent === 'Unduh template Excel Svara');
+    assert.equal(template?.getAttribute('href'), '/api/v1/survey-import/template.xlsx');
     await act(() => field('Tempel teks').click());
     const text = field('Teks instrumen') as HTMLTextAreaElement;
     await act(() => {
