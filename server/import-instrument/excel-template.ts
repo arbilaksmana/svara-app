@@ -24,10 +24,14 @@ function score(value: string): number {
 
 type TemplateSheet = { rows: ImportTableRow[]; sheet: number };
 
+export function unmappedExcelRow(row: ImportTableRow, sheet: number, reason: string) {
+  return { text: row.cells.map(({ text }) => text).filter(Boolean).join(' | '), location: { table: sheet, row: row.index }, reason };
+}
+
 export function readExcelTemplate(document: DecodedInstrument, tables: TemplateSheet[], survey?: TemplateSheet) {
   const titleRow = survey?.rows.find(({ cells }) => cells.some(({ column, text }) => column === 0 && text === EXCEL_SURVEY_TITLE));
   const title = titleRow?.cells.find(({ column }) => column === 1)?.text || 'Instrumen impor';
-  const result: NonNullable<DecodedInstrument['template']> = { title, questions: [] };
+  const result: NonNullable<DecodedInstrument['template']> = { title, questions: [], unmappedRows: [] };
   document.template = result;
   if (survey && titleRow && title.length > SURVEY_FIELD_LIMIT.title) {
     (document.warnings ??= []).push({
@@ -42,8 +46,10 @@ export function readExcelTemplate(document: DecodedInstrument, tables: TemplateS
         row.cells.find((cell) => cell.column === index)?.text ?? '');
       const location = { table: sheet, row: row.index };
       const invalid = (message: string) => {
+        const reason = `Baris ${row.index} dilewati. ${message}`;
+        result.unmappedRows.push(unmappedExcelRow(row, sheet, reason));
         (document.warnings ??= []).push({
-          code: 'invalid_template_row', message: `Baris ${row.index} dilewati. ${message}`, excerpt: excerptOf(label), location,
+          code: 'invalid_template_row', message: reason, excerpt: excerptOf(label), location,
         });
       };
       const type = typeNames.get(typeName.toLowerCase());
@@ -75,4 +81,5 @@ export function readExcelTemplate(document: DecodedInstrument, tables: TemplateS
       }
     }
   }
+  return result;
 }

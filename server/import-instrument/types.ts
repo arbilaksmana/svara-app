@@ -79,7 +79,7 @@ export type ImportBlock = ImportParagraphBlock | ImportTableBlock;
 export interface DecodedInstrument {
   blocks: ImportBlock[];
   warnings?: Omit<ImportWarning, 'id'>[];
-  template?: { title: string; questions: ImportProposalQuestion[] };
+  template?: { title: string; questions: ImportProposalQuestion[]; unmappedRows: Omit<ImportUnmappedBlock, 'id' | 'kind'>[] };
 }
 
 export type ImportQuestionType = 'likert' | 'short_text' | 'single_choice';

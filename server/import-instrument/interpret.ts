@@ -180,6 +180,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
   if (document.template) {
     proposal.title = document.template.title;
     proposal.questions = document.template.questions;
+    proposal.unmappedBlocks = document.template.unmappedRows.map((row, index) => ({ ...row, id: `u${index + 1}`, kind: 'table' }));
     if (!proposal.questions.length) warn('questions_missing', 'Belum ada baris pertanyaan yang valid. Periksa lembar instrumen, lalu unggah lagi.', '', {});
     return proposal;
   }

@@ -252,6 +252,12 @@ test('XLSX template preserves the declared type, literal labels, choice order, s
     ['Pernah ke taman?', 'single_choice', 'Akhir', true, [['Tidak', null], ['Ya', null]], 7],
   ]);
   assert.deepEqual(proposal.warnings.filter(({ code }) => code === 'invalid_template_row').map(({ location }) => location.row), [4, 6]);
+  assert.deepEqual(proposal.unmappedBlocks.map(({ text, location }) => [text, location.table, location.row]), [
+    ['Akhir | Baris yang keliru | skala | Ya;Tidak | 4 | ya', 1, 4],
+    ['Akhir | Tebak jawaban? | tidak dikenal | Ya;Tidak | tidak', 1, 6],
+    ['Petunjuk', 2, 1],
+    ['1. Contoh ini bukan pertanyaan?', 2, 2],
+  ]);
 });
 
 test('XLSX imports the survey title entered in the downloaded Svara template', async () => {
