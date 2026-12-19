@@ -74,6 +74,18 @@ test('Word list markers and body order are preserved, including lettered choices
   assert.equal(result.unmappedBlocks[0]?.text, 'Catatan tabel');
 });
 
+test('Word imports a matrix inside a layout table and keeps the wrapper caption', async () => {
+  const row = (...values: string[]) => `<w:tr>${values.map((value) => `<w:tc>${p(value)}</w:tc>`).join('')}</w:tr>`;
+  const input = word(p('Survei Aula') + '<w:tbl><w:tr><w:tc>' + p('Catatan alat ukur') +
+    '<w:tbl>' + row('Pernyataan', 'Buruk (0)', 'Baik (3)') + row('Sirkulasi udara.') +
+    '</w:tbl></w:tc></w:tr></w:tbl>');
+  const proposal = await proposeInstrument('docx', input);
+  assert.deepEqual(proposal.questions.map(({ label, type, options }) => [label, type, options]), [
+    ['Sirkulasi udara.', 'likert', [{ label: 'Buruk', value: 0 }, { label: 'Baik', value: 3 }]],
+  ]);
+  assert.equal(proposal.unmappedBlocks[0]?.text, 'Catatan alat ukur');
+});
+
 test('plain text covers inline, free-text, unsupported selection, missing title and identity notes', async () => {
   const result = await proposeInstrument('text', Buffer.from(
     'Identitas responden\nNama: ______\nBagian A\n1. Warna? a) Merah b) Biru\n2. Jelaskan alasan. ____\n' +

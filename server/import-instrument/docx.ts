@@ -295,14 +295,21 @@ export function decodeDocx(data: Uint8Array): DecodedInstrument {
   const blocks: ImportBlock[] = [];
   let paragraphNumber = 0;
   let tableNumber = 0;
+  function addTable(table: XmlElement) {
+    blocks.push(tableBlock(table, blocks.length, ++tableNumber));
+    for (const row of childElements(table, 'tr')) {
+      for (const cell of childElements(row, 'tc')) {
+        for (const nested of childElements(cell, 'tbl')) addTable(nested);
+      }
+    }
+  }
   for (const element of elementChildren(body)) {
     const tag = tagName(element);
     if (tag === 'p') {
       paragraphNumber += 1;
       blocks.push(paragraphBlock(element, blocks.length, paragraphNumber, numbering));
     } else if (tag === 'tbl') {
-      tableNumber += 1;
-      blocks.push(tableBlock(element, blocks.length, tableNumber));
+      addTable(element);
     }
   }
   let textSize = 0;
