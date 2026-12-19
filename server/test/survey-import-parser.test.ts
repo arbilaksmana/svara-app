@@ -122,6 +122,19 @@ test('numbered sections preserve their labels without turning a lettered answer 
   }
 });
 
+test('plain text keeps binary choices and records skip instructions without applying branching', async () => {
+  const proposal = await proposeInstrument('text', Buffer.from([
+    'Survei Akses', '1. Pernah memakai jalur ini? (Ya / Tidak)', 'Jika ya, lanjut ke nomor 3.',
+    '2. Mengapa belum pernah? ____', '3. Saran ____',
+  ].join('\n')));
+  assert.deepEqual(proposal.questions.map(({ label, type, options }) => [label, type, options.map((option) => option.label)]), [
+    ['Pernah memakai jalur ini?', 'single_choice', ['Ya', 'Tidak']], ['Mengapa belum pernah?', 'short_text', []],
+    ['Saran', 'short_text', []],
+  ]);
+  assert.ok(proposal.warnings.some(({ code }) => code === 'conditional_not_applied'));
+  assert.ok(proposal.unmappedBlocks.some(({ text }) => text === 'Jika ya, lanjut ke nomor 3.'));
+});
+
 test('PDF positions preserve independent columns and page order, and flag unreadable pages', async () => {
   const input = pdf([[
     [40, 750, title], [40, 700, '1. Kiri satu? ____'], [330, 700, '3. Kanan satu? ____'],

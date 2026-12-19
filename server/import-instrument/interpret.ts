@@ -472,7 +472,12 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
         continue;
       }
     }
-    const binary = kind === 'pdf' || newerDocument ? pdfBinary.exec(label) : null;
+    if (kind !== 'pdf' && pdfCondition.exec(label)?.[2]) {
+      finishPending();
+      unmapped(text, block.location, 'Percabangan belum aktif. Periksa petunjuk dari sumber sebelum menerbitkan survei.', 'paragraph', 'conditional_not_applied');
+      continue;
+    }
+    const binary = pdfBinary.exec(label);
     const trailingChoices = kind === 'pdf' && /[:?]$/u.test(label) && next?.kind === 'paragraph' &&
       next.location.page === block.location.page && pdfTrailingChoice.test(next.text.trim());
     const trailingChoice = kind === 'pdf' && pending ? pdfTrailingChoice.exec(unmarked) : null;
