@@ -10,9 +10,7 @@ import { Dialog, DialogClose, DialogContent, DialogDescription, DialogHeader, Di
 import { Label } from '../components/ui/label';
 import { Textarea } from '../components/ui/textarea';
 import { proposeSurveyImport, type SurveyScope } from '../lib/api';
-import { importReviewInput } from '../lib/import-review';
-import { createImportedDraft } from '../lib/store';
-import { prepareImportedDraft } from './creator-import-draft';
+import { createAndOpenImportedDraft, type ImportedDraftNavigation } from './creator-import-draft';
 
 const TEXT_LIMIT_LABEL = IMPORT_TEXT_MAX_CHARS.toLocaleString('id-ID');
 const FILE_FORMATS = new Map<string, Exclude<ImportUploadKind, 'text'>>([
@@ -22,15 +20,30 @@ const FILE_FORMATS = new Map<string, Exclude<ImportUploadKind, 'text'>>([
 ]);
 const FILE_ACCEPT = [...FILE_FORMATS.keys()].map((extension) => `.${extension}`).join(',');
 
-export function CreatorInstrumentImport({ scope, disabled, onCreated }: {
+export function validateInstrumentSource(input: string | File | null): { error: string } | { format: ImportUploadKind; input: string | File } {
+  if (typeof input === 'string') {
+    if (input.length > IMPORT_TEXT_MAX_CHARS) {
+      return { error: `Teks instrumen melebihi ${TEXT_LIMIT_LABEL} karakter. Bagi teks menjadi beberapa bagian, lalu impor satu per satu.` };
+    }
+    if (!input.trim()) return { error: 'Tempelkan teks instrumen terlebih dahulu.' };
+    return { format: 'text', input };
+  }
+  if (!input?.name) return { error: 'Pilih berkas instrumen terlebih dahulu.' };
+  const extension = input.name.toLowerCase().match(/\.([^.]+)$/u)?.[1] ?? '';
+  const format = FILE_FORMATS.get(extension);
+  if (!format) return { error: 'Pilih berkas dengan jenis yang tercantum, atau tempelkan teks.' };
+  if (input.size > IMPORT_FILE_MAX_BYTES) return { error: 'Gunakan berkas maksimal 5 MB atau tempelkan teks.' };
+  return { format, input };
+}
+
+export function CreatorInstrumentImport({ scope, disabled, router, link, onCreated }: ImportedDraftNavigation & {
   scope: SurveyScope;
   disabled: boolean;
-  onCreated: (id: string, pendingCount: number) => void;
 }) {
   const id = useId();
   const [open, setOpen] = useState(false);
   const [source, setSource] = useState<'file' | 'text'>('file');
-  const [file, setFile] = useState<File | null>(null);
+  const [fileName, setFileName] = useState('');
   const [text, setText] = useState('');
   const [draftScope, setDraftScope] = useState<SurveyScope>(scope);
   const [busy, setBusy] = useState(false);
@@ -47,7 +60,7 @@ export function CreatorInstrumentImport({ scope, disabled, onCreated }: {
 
   function changeSource(next: typeof source) {
     setSource(next);
-    setFile(null);
+    setFileName('');
     setError(null);
   }
 
@@ -60,31 +73,26 @@ export function CreatorInstrumentImport({ scope, disabled, onCreated }: {
     event.preventDefault();
     if (busy) return;
     setError(null);
-    const reject = (message: string) => setError({ message, field: true });
-    const extension = file?.name.toLowerCase().match(/\.([^.]+)$/u)?.[1] ?? '';
-    const format = FILE_FORMATS.get(extension);
-    if (source === 'file' && !file) return reject('Pilih berkas instrumen terlebih dahulu.');
-    if (source === 'file' && !format) return reject('Pilih berkas dengan jenis yang tercantum, atau tempelkan teks.');
-    if (source === 'file' && file && file.size > IMPORT_FILE_MAX_BYTES) return reject('Gunakan berkas maksimal 5 MB atau tempelkan teks.');
-    if (source === 'text' && text.length > IMPORT_TEXT_MAX_CHARS) {
-      return reject(`Teks instrumen melebihi ${TEXT_LIMIT_LABEL} karakter. Bagi teks menjadi beberapa bagian, lalu impor satu per satu.`);
+    const selected = validateInstrumentSource(source === 'file' ? fileRef.current?.files?.[0] ?? null : text);
+    if ('error' in selected) {
+      setError({ message: selected.error, field: true });
+      return;
     }
-    if (source === 'text' && !text.trim()) return reject('Tempelkan teks instrumen terlebih dahulu.');
     submitRef.current?.focus();
     setBusy(true);
     let readingSource = true;
     let fallback = 'Instrumen tidak dapat dibaca. Gunakan sumber lain atau coba lagi.';
     try {
-      const proposal = source === 'file' && file && format
-        ? await proposeSurveyImport(format, file)
-        : await proposeSurveyImport('text', text);
-      const { draft, pending } = prepareImportedDraft(proposal);
+      const proposal = await proposeSurveyImport(selected.format, selected.input);
       readingSource = false;
       fallback = 'Draf tidak dapat dibuat. Periksa koneksi lalu coba lagi.';
-      const detail = await createImportedDraft(draftScope, draft, importReviewInput(draft, pending));
-      setOpen(false);
-      reset();
-      onCreated(detail.survey.id, pending.length);
+      await createAndOpenImportedDraft(proposal, draftScope, {
+        router, link, onCreated: (pendingCount) => {
+          setOpen(false);
+          reset();
+          onCreated(pendingCount);
+        },
+      });
     } catch (cause) {
       setError({ message: cause instanceof Error ? cause.message : fallback, field: readingSource });
     } finally {
@@ -126,9 +134,9 @@ export function CreatorInstrumentImport({ scope, disabled, onCreated }: {
                   <input ref={fileRef} id={`${id}-file`} type="file" accept={FILE_ACCEPT}
                     className="absolute inset-0 size-full cursor-pointer opacity-0"
                     aria-invalid={fieldInvalid} aria-describedby={`${fieldDescription} ${id}-file-name`}
-                    onChange={(event) => { setFile(event.target.files?.[0] ?? null); setError(null); }} />
+                    onChange={(event) => { setFileName(event.target.files?.[0]?.name ?? ''); setError(null); }} />
                   <span aria-hidden="true" className="font-medium text-primary">Pilih berkas</span>
-                  <span id={`${id}-file-name`} className="min-w-0 wrap-anywhere">{file?.name ?? 'Belum ada berkas dipilih'}</span>
+                  <span id={`${id}-file-name`} className="min-w-0 wrap-anywhere">{fileName || 'Belum ada berkas dipilih'}</span>
                 </div>
                 <p id={`${id}-help`} className="text-sm text-muted-foreground">DOCX, PDF berisi teks, XLSX, ODS, CSV, ODT, PPTX, RTF, HTML, atau Markdown. Maksimal 5 MB. Untuk hasil pindai, unggah dokumen Word atau PDF yang teksnya bisa disalin, atau tempelkan teks.</p>
                 <a href="/api/v1/survey-import/template.xlsx" download className="inline-flex min-h-11 w-fit items-center text-sm font-medium underline underline-offset-4">Unduh template Excel Svara</a>

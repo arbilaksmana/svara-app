@@ -1,6 +1,9 @@
 import { IMPORT_MAX_OPTIONS, type ImportProposal, type ImportProposalQuestion } from '../../server/import-instrument/types';
 import type { PendingImportItem } from '../../server/import-review-model';
-import { importSourceLabel, isImportDirectionNote } from '../lib/import-review';
+import type { SurveyScope } from '../lib/api';
+import { importReviewInput, importSourceLabel, isImportDirectionNote } from '../lib/import-review';
+import { ROUTES } from '../lib/routes';
+import { createImportedDraft } from '../lib/store';
 import { SURVEY_FIELD_LIMIT as LIMIT } from '../lib/survey-field-limits';
 
 function isReady(question: ImportProposalQuestion): boolean {
@@ -68,4 +71,17 @@ export function prepareImportedDraft(proposal: ImportProposal): { draft: ImportP
     pending.push({ key: block.id, text: block.text, reason: block.reason, source: block.location });
   }
   return { draft, pending };
+}
+
+export type ImportedDraftNavigation = {
+  router: { push: (href: string) => void };
+  link: (href: string) => string;
+  onCreated: (pendingCount: number) => void;
+};
+
+export async function createAndOpenImportedDraft(proposal: ImportProposal, scope: SurveyScope, navigation: ImportedDraftNavigation) {
+  const { draft, pending } = prepareImportedDraft(proposal);
+  const detail = await createImportedDraft(scope, draft, importReviewInput(draft, pending));
+  navigation.onCreated(pending.length);
+  navigation.router.push(navigation.link(ROUTES.creatorSusun(detail.survey.id)));
 }
