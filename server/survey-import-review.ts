@@ -1,6 +1,6 @@
 import { get, run } from './db.ts';
 import { fail } from './http.ts';
-import { IMPORT_REVIEW_LIMIT as LIMIT, type ImportReview, type ImportReviewAction, type StoredImportReview } from './import-review-model.ts';
+import { IMPORT_REVIEW_LIMIT as LIMIT, type ImportQuestionReview, type ImportReview, type ImportReviewAction, type StoredImportReview } from './import-review-model.ts';
 import { IMPORT_MAX_OPTIONS, type ImportLocation } from './import-instrument/types.ts';
 import { SURVEY_FIELD_LIMIT } from './survey-field-limits.ts';
 
@@ -158,11 +158,11 @@ export async function reconcileImportScores(
   const previous = new Map(before.map((question) => [question.code, question]));
   const current = new Map(after.map((question) => [question.code, question]));
   // Read provenance before removing notes from deleted codes, which may be reused in this save.
-  const copiedReviews = after.flatMap((question) => {
+  const copiedReviews = after.flatMap<[string, ImportQuestionReview]>((question) => {
     const origin = copiedFrom.get(question.code);
     const note = origin && Object.hasOwn(row.review.questions, origin) ? row.review.questions[origin] : undefined;
     return origin && note?.needsScoreCheck && sameLikertScores(previous.get(origin), question)
-      ? [[question.code, { source: note.source, notes: [], needsScoreCheck: true }] as const]
+      ? [[question.code, { source: note.source, notes: [], needsScoreCheck: true }]]
       : [];
   });
   let changed = false;
