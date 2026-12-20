@@ -1,13 +1,12 @@
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
-import { parentPort, workerData } from 'node:worker_threads';
-import { getDocument, PasswordException } from 'pdfjs-dist/legacy/build/pdf.mjs';
+import { getDocument, InvalidPDFException, PasswordException } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
 import { pdfPageBlocks } from './pdf-layout.ts';
 import { IMPORT_MAX_BLOCKS, IMPORT_PDF_MAX_ITEMS, IMPORT_PDF_MAX_PAGES, IMPORT_TEXT_MAX_CHARS, ImportInputError, importLimit } from './types.ts';
 import type { DecodedInstrument, ImportBlock } from './types.ts';
 
-async function decodePdf(data: Uint8Array): Promise<DecodedInstrument> {
+export async function decodePdf(data: Uint8Array): Promise<DecodedInstrument> {
   const root = dirname(createRequire(import.meta.url).resolve('pdfjs-dist/package.json'));
   const task = getDocument({
     data, verbosity: 0, useSystemFonts: false, useWorkerFetch: false, useWasm: false,
@@ -43,21 +42,15 @@ async function decodePdf(data: Uint8Array): Promise<DecodedInstrument> {
       throw new ImportInputError(422, 'no_readable_text', 'PDF ini tidak berisi teks yang bisa dibaca. Jika ini hasil pindai, unggah dokumen Word atau PDF aslinya.');
     }
     return { blocks };
+  } catch (error) {
+    if (error instanceof PasswordException) {
+      throw new ImportInputError(422, 'encrypted_pdf', 'PDF dilindungi kata sandi. Unggah salinan tanpa kata sandi atau tempelkan teksnya.');
+    }
+    if (error instanceof InvalidPDFException) {
+      throw new ImportInputError(422, 'corrupt_file', 'PDF tidak dapat dibaca. Unggah PDF lain atau tempelkan teksnya.');
+    }
+    throw error;
   } finally {
     await task.destroy().catch(() => {});
   }
-}
-
-if (parentPort) {
-  const port = parentPort;
-  void decodePdf(workerData as Uint8Array).then(
-    (document) => port.postMessage({ document }),
-    (error: unknown) => {
-      const safeError = error instanceof ImportInputError ? error
-        : error instanceof PasswordException
-          ? new ImportInputError(422, 'encrypted_pdf', 'PDF dilindungi kata sandi. Unggah salinan tanpa kata sandi atau tempelkan teksnya.')
-          : new ImportInputError(422, 'corrupt_file', 'PDF tidak dapat dibaca. Unggah PDF lain atau tempelkan teksnya.');
-      port.postMessage({ error: { status: safeError.status, code: safeError.code, message: safeError.message } });
-    },
-  );
 }

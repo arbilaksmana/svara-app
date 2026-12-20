@@ -3,12 +3,13 @@ import { once } from 'node:events';
 import { request } from 'node:http';
 import type { IncomingMessage, Server } from 'node:http';
 import { after, before, test } from 'node:test';
+import { Worker } from 'node:worker_threads';
 import { closeTestDatabase, lockTestDatabase, resetTestDatabase } from './test-db.ts';
 import { app } from '../app.ts';
 import { all } from '../db.ts';
 import type { ImportProposal } from '../import-instrument/types.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
-import { docxFixture, labels, options } from './survey-import-fixtures.ts';
+import { docxFixture, labels, options, pdf } from './survey-import-fixtures.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
@@ -360,4 +361,35 @@ test('draft JSON is bounded with chunked transfer and its quota is checked witho
   } finally {
     rejected.req.destroy();
   }
+});
+
+test('health requests stay responsive during extraction and interpretation of a large PDF', { timeout: 10_000 }, async (t) => {
+  const creator = await login('creator.a@svara.local');
+  const pdfPages = Array.from({ length: 75 }, (_, page) =>
+    Array.from({ length: 35 }, (_, row): [number, number, string] =>
+      [36, 750 - 18 * row, `Halaman ${page + 1}, baris ${row + 1}. Periksa kondisi jalur dan kebun.`]));
+  const source = new Uint8Array(pdf(pdfPages));
+  const emit = Worker.prototype.emit;
+  const { promise: online, resolve } = Promise.withResolvers<void>();
+  t.mock.method(Worker.prototype, 'emit', function (this: Worker, event: string | symbol, ...args: unknown[]) {
+    if (event === 'online') resolve();
+    return emit.call(this, event, ...args);
+  });
+  const started = performance.now();
+  const result = post('/survey-import/proposal/pdf', creator, source, 'application/octet-stream');
+  const health = online.then(async () => {
+    const healthStarted = performance.now();
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      const response = await fetch(`${base}/health`);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { data: { ok: true } });
+    }));
+    return performance.now() - healthStarted;
+  });
+  const first = await Promise.race([health.then(() => 'health'), result.then(() => 'import')]);
+  const [latency, response] = await Promise.all([health, result]);
+  assert.equal(first, 'health');
+  assert.equal(response.status, 200);
+  await response.text();
+  t.diagnostic(`${source.length} bytes, 4 health requests in ${latency.toFixed(0)}ms; import in ${(performance.now() - started).toFixed(0)}ms`);
 });

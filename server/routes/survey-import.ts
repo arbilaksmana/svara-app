@@ -2,7 +2,7 @@ import express from 'express';
 import type { NextFunction, Request, Response } from 'express';
 import { ApiError, fail, sendError } from '../http.ts';
 import { buildExcelImportTemplate } from '../import-instrument/excel-template-download.ts';
-import { proposeInstrument } from '../import-instrument/proposal.ts';
+import { ImportWorkerError, proposeInstrument } from '../import-instrument/proposal.ts';
 import type { ImportUploadKind } from '../import-instrument/types.ts';
 import { IMPORT_FILE_MAX_BYTES, IMPORT_TEXT_MAX_CHARS, ImportInputError, importLimit } from '../import-instrument/types.ts';
 import { allowSurveyCreate, rateLimit, requireAuth, type AuthedRequest } from '../security.ts';
@@ -70,6 +70,7 @@ function sendImportError(req: Request, res: Response, error: unknown) {
     }
   }
   if (error instanceof ImportInputError) res.status(error.status).json({ code: error.code, error: error.message });
+  else if (error instanceof ImportWorkerError) res.status(500).json({ code: 'internal_error', error: error.message });
   else sendError(res, error);
 }
 
