@@ -134,11 +134,12 @@ export function QuestionChoiceOptions({
     const centerInset = `${100 / (options.length * 2)}%`;
     const labels = options.map((option, index) => scalePointLabel(option, index + 1));
     const adaptive = options.length > 7 || labels.some(Boolean);
+    const dense = options.length >= 6 && labels.filter((label) => label.length > 24).length >= 3;
     const style: CSSProperties & { '--scale-columns': string } = { '--scale-columns': columns };
     return (
       <div className="@container w-full min-w-0">
-        <div className={cn('relative', adaptive && '@xs:mx-3')}>
-          {options.length > 1 && (
+        <div className={cn('relative', adaptive && !dense && '@xs:mx-3')}>
+          {options.length > 1 && !dense && (
             <span
               aria-hidden="true"
               data-likert-connector="true"
@@ -146,7 +147,10 @@ export function QuestionChoiceOptions({
               style={{ left: centerInset, right: centerInset }}
             />
           )}
-          <div className={cn('relative grid', adaptive ? 'grid-cols-1 @xs:[grid-template-columns:var(--scale-columns)]' : '[grid-template-columns:var(--scale-columns)]')} style={style}>
+          <div className={cn('relative grid',
+            adaptive ? 'grid-cols-1' : '[grid-template-columns:var(--scale-columns)]',
+            adaptive && !dense && '@xs:[grid-template-columns:var(--scale-columns)]',
+          )} style={style}>
             {options.map((option, index) => {
               const selected = selectedId === option.id;
               const inputId = `${name}-${option.id}`;
@@ -184,8 +188,9 @@ export function QuestionChoiceOptions({
                   {label && (
                     <span data-likert-label className={cn(
                       'min-w-0 max-w-full wrap-break-word text-caption text-ink-muted',
-                      adaptive && 'text-start @xs:mt-1 @xs:text-center',
-                      roomyEndpoint && '@xs:w-max @xs:max-w-[calc(100%_+_1.25rem)]',
+                      adaptive && 'text-start',
+                      adaptive && !dense && '@xs:mt-1 @xs:text-center',
+                      roomyEndpoint && !dense && '@xs:w-max @xs:max-w-[calc(100%_+_1.25rem)]',
                     )}>
                       {renderOptionLabel ? renderOptionLabel(option, index) : label}
                     </span>
@@ -195,8 +200,9 @@ export function QuestionChoiceOptions({
               const itemClass = cn(
                 'relative z-10 min-h-11 min-w-0 items-center rounded-md px-0.5 has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-action/70',
                 adaptive
-                  ? 'grid grid-cols-[1.5rem_2.5rem_minmax(0,1fr)] gap-x-1 py-1 @xs:flex @xs:flex-col @xs:pt-0'
+                  ? 'grid grid-cols-[1.5rem_2.5rem_minmax(0,1fr)] gap-x-1 py-1'
                   : 'flex flex-col pb-1',
+                adaptive && !dense && '@xs:flex @xs:flex-col @xs:pt-0',
               );
               return interactive ? (
                 <label key={option.id} htmlFor={inputId} data-scale-adaptive={adaptive || undefined} className={cn(itemClass, 'cursor-pointer')}>
