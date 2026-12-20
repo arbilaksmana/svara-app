@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import type { Server } from 'node:http';
+import { request } from 'node:http';
+import type { IncomingMessage, Server } from 'node:http';
 import { after, before, test } from 'node:test';
 import { closeTestDatabase, lockTestDatabase, resetTestDatabase } from './test-db.ts';
 import { app } from '../app.ts';
@@ -261,4 +262,102 @@ test('creator downloads the XLSX template, uploads it as a proposal, and gets a 
   const error = await old.json();
   assert.equal(error.code, 'legacy_office_format');
   assert.match(error.error, /Simpan sebagai \.xlsx/u);
+});
+
+function pauseUpload(path: string, cookie: string, contentType: string, csrf = true, size = 64) {
+  const req = request(`${base}${path}`, {
+    method: 'POST',
+    headers: {
+      Cookie: cookie, 'Content-Type': contentType, 'Content-Length': size,
+      ...(csrf ? { 'X-Svara-Client': 'web' } : {}),
+    },
+  });
+  const response = new Promise<number>((resolve, reject) => {
+    req.once('response', (res) => { res.resume(); resolve(res.statusCode ?? 0); });
+    req.once('error', reject);
+    req.setTimeout(2000, () => req.destroy(new Error('API waited for the request body')));
+  });
+  req.flushHeaders();
+  return { req, response };
+}
+
+test('import resolves early admission failures without waiting for the body', async () => {
+  const creator = await login('creator.a@svara.local');
+  const admin = await login('admin@svara.local');
+  const draft = '/surveys/import-draft';
+  const proposal = '/survey-import/proposal/text';
+  for (const [path, cookie, contentType, csrf, size, status] of [
+    [draft, '', 'application/json', true, 64, 401],
+    [draft, admin, 'application/json', true, 64, 403],
+    [draft, creator, 'application/json', false, 64, 403],
+    [draft, creator, 'application/json', true, 2 * 1024 * 1024 + 1, 413],
+    [proposal, creator, 'application/json', true, 64, 415],
+  ] as const) {
+    const upload = pauseUpload(path, cookie, contentType, csrf, size);
+    try {
+      assert.equal(await upload.response, status);
+    } finally {
+      upload.req.destroy();
+    }
+  }
+});
+
+test('import counts incomplete bodies against its slots and releases them on disconnect', { timeout: 5000 }, async (t) => {
+  const creator = await login('creator.a@svara.local');
+  const path = '/survey-import/proposal/text';
+  const media = 'application/octet-stream';
+  const reading: Promise<unknown>[] = [];
+  const closed: Promise<unknown>[] = [];
+  const observe = (incoming: IncomingMessage) => {
+    if (incoming.url !== `/api/v1${path}`) return;
+    reading.push(once(incoming, 'resume'));
+    closed.push(new Promise((resolve) => incoming.once('close', resolve)));
+  };
+  server.on('request', observe);
+  const uploads = Array.from({ length: 2 }, () => pauseUpload(path, creator, media));
+  for (const { response } of uploads) void response.catch(() => {});
+  t.after(() => {
+    server.off('request', observe);
+    for (const { req } of uploads) req.destroy();
+  });
+  while (reading.length < uploads.length) await once(server, 'request');
+  await Promise.all(reading);
+  server.off('request', observe);
+  const rejected = pauseUpload(path, creator, media);
+  try {
+    assert.equal(await rejected.response, 429);
+  } finally {
+    rejected.req.destroy();
+  }
+  for (const { req } of uploads) req.destroy();
+  await Promise.all(closed);
+  assert.equal((await post(path, creator, 'Survei uji\n1. Apa saran Anda?', media)).status, 200);
+});
+
+test('draft JSON is bounded with chunked transfer and its quota is checked without reading', async () => {
+  const creator = await login('creator.b@svara.local');
+  const path = '/surveys/import-draft';
+  const req = request(`${base}${path}`, {
+    method: 'POST',
+    headers: { Cookie: creator, 'Content-Type': 'application/json', 'X-Svara-Client': 'web' },
+  });
+  const response = once(req, 'response');
+  req.write(Buffer.alloc(2 * 1024 * 1024, 32));
+  req.end(' ');
+  const [tooLarge] = await response;
+  tooLarge.resume();
+  assert.equal(tooLarge.statusCode, 413);
+
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const result = await post(path, creator, '{}');
+    await result.text();
+    if (result.status === 429) break;
+    assert.equal(result.status, 422);
+  }
+  const rejected = pauseUpload(path, creator, 'application/json');
+  try {
+    assert.equal(await rejected.response, 429);
+  } finally {
+    rejected.req.destroy();
+  }
 });

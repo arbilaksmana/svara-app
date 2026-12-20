@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import type { Response } from 'express';
 import { all, get, nowIso, run, withTx } from '../db.ts';
-import { rateLimit, type AuthedRequest } from '../security.ts';
+import { allowSurveyCreate, rateLimit, type AuthedRequest } from '../security.ts';
 import { enqueueEmail } from '../email-queue.ts';
 import { INVITATION_URL_PLACEHOLDER, invitationEmail, recipientEmailOrNull } from '../mailer.ts';
 import type { AuditActor } from '../http.ts';
@@ -644,7 +644,7 @@ async function respondCreateDraft(req: AuthedRequest, res: Response, fromImport:
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
     if (req.account.role !== 'creator') fail(403, 'forbidden_role', 'Hanya pembuat survei yang dapat membuat survei.');
-    if (!rateLimit({ key: `survey-create:${req.account.id}`, limit: 30, windowMs: 60 * 60 * 1000 })) {
+    if (!fromImport && !allowSurveyCreate(req.account.id)) {
       fail(429, 'rate_limited', 'Terlalu banyak survei dibuat dalam satu jam. Coba lagi nanti.');
     }
     const titleInput = surveyTitleInput(req.body?.title ?? '');
