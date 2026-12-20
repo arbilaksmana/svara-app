@@ -21,7 +21,7 @@ test('agreement scales recognize neutral options, preserve printed scores, and f
   assert.ok(proposal.warnings.some(({ questionKey, code }) => questionKey === proposal.questions[3].key && code === 'ambiguous_choices'));
 });
 
-test('proposes scores for satisfaction and quality but uses source order for an unclear declared scale', async () => {
+test('proposes scores for satisfaction and quality but defers a scale without an identifiable direction', async () => {
   const proposal = await proposeInstrument('text', Buffer.from([
     'Survei ruang latihan',
     '1. Seberapa puas? Pilihan: Sangat puas; Tidak puas; Sangat tidak puas; Puas; Netral',
@@ -30,10 +30,22 @@ test('proposes scores for satisfaction and quality but uses source order for an 
     '3. Nilai kondisi pintu.',
   ].join('\n')));
   assert.deepEqual(proposal.questions.map(({ type, options }) => [type, options.map(({ value }) => value)]), [
-    ['likert', [5, 2, 1, 4, 3]], ['likert', [5, 4, 3, 2, 1]], ['likert', [1, 2, 3]],
+    ['likert', [5, 2, 1, 4, 3]], ['likert', [5, 4, 3, 2, 1]], [null, [null, null, null]],
   ]);
   assert.deepEqual(proposal.warnings.filter(({ code }) => code === 'scores_suggested').map(({ questionKey }) => questionKey),
-    proposal.questions.map(({ key }) => key));
+    proposal.questions.slice(0, 2).map(({ key }) => key));
+  assert.ok(proposal.warnings.some(({ code, questionKey }) =>
+    code === 'ambiguous_choices' && questionKey === proposal.questions[2].key));
+});
+
+test('explicit polarity determines proposed scores regardless of position, not printed scores', async () => {
+  const proposal = await proposeInstrument('text', Buffer.from([
+    'Skala: Paling positif; Tengah; Paling negatif', '1. Nilai pencahayaan.',
+    '2. Nilai suhu. Pilihan: Paling positif (0); Tengah (6); Paling negatif (8)',
+  ].join('\n')));
+  assert.deepEqual(proposal.questions.map(({ options }) => options.map(({ value }) => value)), [[3, 2, 1], [0, 6, 8]]);
+  assert.deepEqual(proposal.warnings.filter(({ code }) => code === 'scores_suggested').map(({ questionKey }) => questionKey),
+    [proposal.questions[0].key]);
 });
 
 test('equivalent DOCX matrix, positioned text PDF and pasted list preserve question, section, option and score order', async () => {

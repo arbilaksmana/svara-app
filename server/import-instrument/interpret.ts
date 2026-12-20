@@ -57,6 +57,12 @@ const qualityScale = [
   /^(?:sangat baik|very good)$/iu, /^(?:baik|good)$/iu, neutralRating,
   /^(?:buruk|(?:tidak|kurang) baik|poor)$/iu, /^(?:sangat buruk|sangat tidak baik|very poor)$/iu,
 ];
+const polarityScale = [
+  /^(?:paling positif|most positive|sangat positif|very positive)$/iu,
+  /^(?:positif|positive)$/iu, /^(?:tengah|midpoint|n|netral|neutral)$/iu,
+  /^(?:negatif|negative)$/iu,
+  /^(?:paling negatif|most negative|sangat negatif|very negative)$/iu,
+];
 
 function ordinalRanks(labels: string[], scale: RegExp[], bipolar = false): number[] | undefined {
   if (labels.length < 2) return;
@@ -240,12 +246,13 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const agreement = ordinalRanks(labels, agreementScale, !declaredScale && kind !== 'pdf');
     const ranks = agreement ?? ordinalRanks(labels, frequencyScale)
       ?? ordinalRanks(labels, satisfactionScale, !declaredScale)
-      ?? ordinalRanks(labels, qualityScale, !declaredScale);
+      ?? ordinalRanks(labels, qualityScale, !declaredScale)
+      ?? ordinalRanks(labels, polarityScale, !declaredScale);
     const suggestedScores = !unsupportedShape && !isFree && options.length >= 2
-      && options.every(({ value }) => value === null) && (ranks !== undefined || declaredScale);
+      && options.every(({ value }) => value === null) && ranks !== undefined;
     if (suggestedScores) {
-      const scores = ranks?.map((rank) => 1 + ranks.filter((other) => other > rank).length);
-      options.forEach((option, index) => { option.value = scores?.[index] ?? index + 1; });
+      const scores = ranks.map((rank) => 1 + ranks.filter((other) => other > rank).length);
+      options.forEach((option, index) => { option.value = scores[index]; });
     }
     proposalTextSize += label.length + questionSection.length + options.reduce((sum, option) => sum + option.label.length, 0);
     if (proposalTextSize > 300_000) throw importLimit();
@@ -257,16 +264,14 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const looksLikeScale = declaredScale || suggestedScores || ranks !== undefined || frequency || scaleLabels;
     const scores = options.flatMap(({ value }) => value === null ? [] : [value]);
     const hasScale = looksLikeScale && scores.length >= 2 && scores.length === options.length && new Set(scores).size === scores.length;
-    const incompleteScale = kind !== 'pdf' && looksLikeScale && scores.length > 0 && !hasScale;
-    const type = unsupportedShape || duplicate || incompleteScale || (isFree && options.length > 0) || (options.length === 1)
+    const unknownScale = declaredScale && options.length >= 2 && !scores.length && !ranks;
+    const incompleteScale = looksLikeScale && scores.length > 0 && !hasScale;
+    const type = unsupportedShape || duplicate || unknownScale || incompleteScale || (isFree && options.length > 0) || (options.length === 1)
       ? null : options.length >= 2 ? hasScale ? 'likert' : 'single_choice' : isFree ? 'short_text' : null;
     const question: ImportProposalQuestion = { key: `q${proposal.questions.length + 1}`, type, required, section: questionSection, label, hint: '', options, source };
     proposal.questions.push(question);
     if (suggestedScores) {
-      const message = ranks
-        ? 'Skor tidak tertulis di dokumen. Pilihan paling positif mendapat skor tertinggi.'
-        : 'Arah skala belum jelas dan skor tidak tertulis di dokumen. Skor mengikuti urutan pilihan.';
-      warn('scores_suggested', message, text, source, question.key);
+      warn('scores_suggested', 'Skor tidak tertulis di dokumen. Pilihan paling positif mendapat skor tertinggi.', text, source, question.key);
     }
     if (label.length > SURVEY_FIELD_LIMIT.questionLabel || questionSection.length > SURVEY_FIELD_LIMIT.section
       || options.some((option) => option.label.length > SURVEY_FIELD_LIMIT.optionLabel)) {
@@ -274,6 +279,8 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     }
     if (unsupportedShape) {
       warn('unsupported_question_shape', 'Format jawaban mungkin tidak didukung. Pilih tipe yang sesuai secara manual atau hapus butir ini.', text, source, question.key);
+    } else if (unknownScale) {
+      warn('ambiguous_choices', 'Arah skala belum jelas dan skor tidak tertulis. Tentukan skor dari sumber sebelum menambah butir.', text, source, question.key);
     } else if (incompleteScale) {
       warn('ambiguous_choices', 'Skor skala belum lengkap atau ada skor yang sama. Cocokkan skor dengan sumber sebelum menambah butir.', text, source, question.key);
     } else if (!type) {
