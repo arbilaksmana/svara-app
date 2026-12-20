@@ -10,6 +10,8 @@ const questionHeader = /^(?:pertanyaan|pernyataan|butir|question|statement|item)
 const optionsHeader = /^(?:pilihan(?: jawaban)?|options?|choices?)$/iu;
 const scoresHeader = /^(?:skor|scores?)$/iu;
 const metadataHeader = /^(?:keterangan|catatan|komentar|rubrik|remarks?|notes?|comments?)$/iu;
+const numberHeader = /^(?:no\.?|nomor|number|#)$/iu;
+const dimensionHeader = /^(?:dimensi|dimension|domain|subscale|aspek|aspect|faktor|factor)\s+[^.!?]+$/iu;
 const numberMarker = /^(?:\(?\d{1,3}[.)]|\d{1,3}\s*[-:])\s+/u;
 const letterMarker = /^(?:\(?[a-z][.)]|[-*\u2022])\s+/iu;
 const freeText = /(?:\[(?:jawaban (?:bebas|singkat)|teks (?:bebas|singkat)|isian|free text|short answer)\]|\b(?:jawaban (?:bebas|singkat)|isian singkat|free text|short answer)\s*:?\s*$|_{3,}|\.{4,})/iu;
@@ -162,6 +164,21 @@ function addPdfLegend(text: string, legend: Map<string, ImportProposalOption>): 
   return true;
 }
 
+function numberedLegendOf(lines: ReturnType<typeof paragraphLines>, start: number) {
+  const options: ImportProposalOption[] = [];
+  let end = start;
+  for (; end < lines.length; end++) {
+    const block = lines[end];
+    if (block.kind !== 'paragraph' || block.list || block.location.page !== lines[start].location.page) break;
+    const match = /^\s*(\d{1,2})\s*(?:[:=]|[-\u2013\u2014](?=\s))\s*(\p{L}[^:!?]{0,100})$/u.exec(block.text);
+    if (!match || options.length && Number(match[1]) !== (options.at(-1)?.value ?? 0) + 1) break;
+    options.push({ label: match[2].trim().replace(/[.;]$/u, ''), value: Number(match[1]) });
+    if (options.length > IMPORT_MAX_OPTIONS) return;
+  }
+  if (options.length < 3) return;
+  return { options, end };
+}
+
 function paragraphLines(document: DecodedInstrument) {
   return document.blocks.flatMap((block): Array<ImportParagraphBlock | ImportTableBlock> => block.kind === 'table'
     ? [block]
@@ -211,6 +228,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     warn(code, reason, text, location, questionKey, details);
   };
   const legend = new Map<string, ImportProposalOption>();
+  let numberedLegend: ImportProposalOption[] = [];
   let shared: ImportProposalOption[] = [];
   let sharedIsScale = false;
   let sectionRange: ImportProposalOption[] = [];
@@ -356,6 +374,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       return;
     }
     const headerCells = block.rows[header].cells;
+    const numberColumn = headerCells.find((cell) => cell.column < col && numberHeader.test(cell.text))?.column;
     const aspectColumn = kind === 'pdf' ? headerCells.find((cell) => /^(?:aspek|aspect)$/iu.test(cell.text))?.column : undefined;
     const direction = headerCells.find((cell) => pdfDirection.test(cell.text) && (kind === 'pdf' ||
       block.rows.slice(header + 1).some((row) => row.cells.some((value) =>
@@ -374,6 +393,13 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
         (delimitedGroup || cell.column < answeredHeading.column + answeredHeading.colSpan) && cell.text) ?? [])
       : heading.filter((cell) => cell !== answeredHeading && !(spreadsheet && scoresHeader.test(cell.text)));
     const headerOptions = choices.map((cell) => optionOf(cell.text, legend));
+    const legendForHeadings = headerOptions.map((option) => numberedLegend.find(({ label }) =>
+      label.toLocaleLowerCase('id').replace(/\s+/gu, ' ') === option.label.toLocaleLowerCase('id').replace(/\s+/gu, ' ')));
+    if (legendForHeadings.every((option) => option !== undefined)) {
+      for (const [index, option] of legendForHeadings.entries()) {
+        if (headerOptions[index].value === null && option) headerOptions[index] = option;
+      }
+    }
     const options = headerOptions.every(({ label }) => numericLabel.test(label)) ? headerOptions.map(scoreNumericLabel) : headerOptions;
     const tableIsScale = Boolean(direction) || kind === 'pdf' && choices.length > 0 && choices.every((cell) => numericLabel.test(cell.text));
     if (kind === 'pdf') {
@@ -385,8 +411,12 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     let aspect = '';
     for (const row of block.rows.slice(start)) {
       const source = { ...block.location, row: row.index };
-      const single = newerDocument && row.cells.filter(({ text }) => text).length === 1 ? rowText(row) : '';
-      const rowSection = row.section || (textSection.test(single) ? single : '');
+      const populated = row.cells.filter(({ text }) => text);
+      const single = populated.length === 1 ? populated[0] : undefined;
+      const rowSection = row.section || (single && (
+        (newerDocument || numberColumn !== undefined) && (textSection.test(single.text) || dimensionHeader.test(single.text)) ||
+        single.colSpan > 1 && single.column <= col && single.column + single.colSpan > col && !/[?!]$/u.test(single.text)
+      ) ? single.text : '');
       if (rowSection) {
         section = rowSection;
         aspect = '';
@@ -445,7 +475,9 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
   }
 
   const lines = paragraphLines(spreadsheet ? spreadsheetPreamble(document) : document);
+  let legendEndsAt = 0;
   for (const [index, block] of lines.entries()) {
+    if (index < legendEndsAt) continue;
     if (block.kind === 'table') {
       finishPending();
       finishReviewNote();
@@ -475,6 +507,21 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     }
     const first = firstSource === undefined && proposal.questions.length === 0;
     firstSource ??= { text, location: block.location };
+    const definitions = (kind === 'docx' || kind === 'pdf') && numberedLegendOf(lines, index);
+    if (definitions) {
+      finishPending();
+      numberedLegend = definitions.options;
+      for (const option of numberedLegend) legend.set(String(option.value), option);
+      if (kind === 'docx') {
+        shared = numberedLegend;
+        sharedIsScale = true;
+        mode = 'normal';
+      }
+      legendEndsAt = definitions.end;
+      instructions.push(...lines.slice(index, legendEndsAt).flatMap((line) => line.kind === 'paragraph' ? [line.text.trim()] : []));
+      instructionsSource ??= { text, location: block.location };
+      continue;
+    }
     const unmarked = text.replace(letterMarker, '').trim();
     const numbered = numberMarker.test(text) || Boolean(block.list?.ordered && /^\d+[.)]?$/u.test(block.list.label));
     const label = text.replace(numberMarker, '').trim();

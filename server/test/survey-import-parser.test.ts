@@ -108,6 +108,30 @@ test('Word accepts a fully bold title before an instrument section but not parti
   assert.equal((await proposeInstrument('docx', emphasized(`<w:r>${heading}<w:t> belum dimulai.</w:t></w:r>`))).title, '');
 });
 
+test('Word uses a preceding numeric legend and treats dimension rows as sections', async () => {
+  const row = (...values: string[]) => `<w:tr>${values.map((value) => `<w:tc>${p(value)}</w:tc>`).join('')}</w:tr>`;
+  const merged = (label: string) => `<w:tr><w:tc><w:tcPr><w:gridSpan w:val="5"/></w:tcPr>${p(label)}</w:tc></w:tr>`;
+  const proposal = await proposeInstrument('docx', word(
+    p('Skala Penataan Taman') + p('Petunjuk: Gunakan skala berikut.') + p('1 : Buruk') + p('2 : Sedang') + p('3 : Baik') +
+    '<w:tbl>' + row('No.', 'Pernyataan', 'Buruk', 'Sedang', 'Baik') +
+    row('', 'Dimensi 1: Jalur', '', '', '') + row('1', 'Jalur tertata.') +
+    merged('Perlengkapan') + row('2', 'Tempat sampah tersedia.') + '</w:tbl>',
+  ));
+  assert.deepEqual(proposal.questions.map(({ section, label, options }) => [section, label, options.map(({ value }) => value)]), [
+    ['Dimensi 1: Jalur', 'Jalur tertata.', [1, 2, 3]], ['Perlengkapan', 'Tempat sampah tersedia.', [1, 2, 3]],
+  ]);
+});
+
+test('Word does not import a numbered response legend as questions', async () => {
+  const proposal = await proposeInstrument('docx', word(
+    p('Petunjuk: Beri nilai untuk setiap pernyataan.') + p('1 : Rendah') + p('2 : Cukup') + p('3 : Tinggi') +
+    p('1. Jalur utama terang.') + p('2. Papan arah terbaca.'),
+  ));
+  assert.deepEqual(proposal.questions.map(({ label, type, options }) => [label, type, options.map(({ value }) => value)]), [
+    ['Jalur utama terang.', 'likert', [1, 2, 3]], ['Papan arah terbaca.', 'likert', [1, 2, 3]],
+  ]);
+});
+
 test('plain text covers inline, free-text, unsupported selection, missing title and identity notes', async () => {
   const result = await proposeInstrument('text', Buffer.from(
     'Identitas responden\nNama: ______\nBagian A\n1. Warna? a) Merah b) Biru\n2. Jelaskan alasan. ____\n' +
