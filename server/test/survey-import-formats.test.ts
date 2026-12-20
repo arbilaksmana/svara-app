@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { buildExcelImportTemplate } from '../import-instrument/excel-template-download.ts';
+import { unzipDocument } from '../import-instrument/office-package.ts';
 import { proposeInstrument } from '../import-instrument/proposal.ts';
 import { ImportInputError } from '../import-instrument/types.ts';
 import type { ImportErrorCode } from '../import-instrument/types.ts';
@@ -348,6 +349,26 @@ test('upload size, compression ratio and archive entry count have independent ca
   const many = Object.fromEntries(Array.from({ length: 1024 }, (_, index) => [`xl/media/item${index}.txt`, '']));
   await assert.rejects(proposeInstrument('xlsx', workbook(sheet(rows), sheet([]), 'hidden', many)), errorCode('input_too_large'));
   await assert.rejects(proposeInstrument('csv', Buffer.alloc(5_000_001)), errorCode('input_too_large', /5 MB/u));
+});
+
+test('archive directory limits precede selection or extraction of even the first part', () => {
+  const entries = Object.fromEntries(Array.from({ length: 1025 }, (_, index) => [`part${index}.xml`, strToU8('<root/>')]));
+  function keep(): boolean {
+    assert.fail('parts must not be selected for extraction from an over-budget directory');
+  }
+  assert.throws(() => unzipDocument(zipSync(entries), keep), errorCode('input_too_large'));
+
+  // Ordinary, moderately compressible entries that fit individually but exceed the combined limit.
+  let seed = 42;
+  const sample = Uint8Array.from({ length: 16_384 }, () => {
+    seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+    return seed >>> 24;
+  });
+  const part = Uint8Array.from({ length: 6_010_000 }, (_, index) => sample[index % sample.length]);
+  const onePart = zipSync({ 'part.xml': part });
+  assert.ok(Buffer.from(part).equals(unzipDocument(onePart, () => true)['part.xml']));
+  const archive = zipSync({ 'a.xml': part, 'b.xml': part, 'c.xml': part, 'd.xml': part });
+  assert.throws(() => unzipDocument(archive, keep), errorCode('input_too_large'));
 });
 
 test('PDF with a raster image and no text recommends the original source rather than OCR', async () => {
