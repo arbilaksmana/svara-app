@@ -97,10 +97,10 @@ test('teks di batas ukuran diterima utuh; teks lebih panjang diminta dibagi', ()
   assert.deepEqual(validateInstrumentSource(input), { format: 'text', input });
   const tooLong = validateInstrumentSource(input + '!');
   assert.ok('error' in tooLong);
-  assert.match(tooLong.error, /200\.000.*bagi/is);
+  assert.match(tooLong.error, /200\.000.*persingkat.*setiap impor membuat draf baru/is);
   const noFile = validateInstrumentSource(null);
   assert.ok('error' in noFile);
-  assert.match(noFile.error, /Pilih berkas instrumen/);
+  assert.match(noFile.error, /Pilih berkas yang berisi pertanyaan/);
 });
 
 test('catatan dokumen dan pertanyaan dibedakan di Susun', () => {
