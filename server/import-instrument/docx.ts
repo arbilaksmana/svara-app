@@ -177,8 +177,6 @@ function paragraphBlock(
   const numId = attribute(firstChild(numberingProperties, 'numId'), 'val');
   const levelValue = Number.parseInt(attribute(firstChild(numberingProperties, 'ilvl'), 'val') ?? '0', 10);
   const level = Number.isInteger(levelValue) && levelValue >= 0 && levelValue <= 8 ? levelValue : 0;
-  const indentation = firstChild(properties, 'ind');
-  const left = Number.parseInt(attribute(indentation, 'left') ?? '0', 10) || 0;
   const styleName = attribute(firstChild(properties, 'pStyle'), 'val') ?? undefined;
   const headingMatch = styleName?.match(/^(?:Heading|heading|Judul)\s*([1-6])$/u);
   const marker = numbering.marker(numId, level);
@@ -192,7 +190,6 @@ function paragraphBlock(
     index: blockIndex,
     text,
     bold: Boolean(text.trim()) && text === runs.map((run) => run.text).join('') && runs.every((run) => !run.text.trim() || run.bold),
-    indent: Math.floor(left / 240),
     styleName,
     headingLevel: headingMatch ? Number(headingMatch[1]) : undefined,
     list: marker ?? undefined,

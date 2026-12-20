@@ -49,7 +49,6 @@ export interface ImportParagraphBlock {
   styleName?: string;
   headingLevel?: number;
   bold?: boolean;
-  indent?: number;
   list?: ImportListMarker;
   pdfScale?: ImportProposalOption[];
 }
