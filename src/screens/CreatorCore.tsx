@@ -129,12 +129,13 @@ export function CreatorListPage() {
     {
       accessorKey: 'title',
       header: 'Judul',
+      size: 224,
       enableHiding: false,
       cell: ({ row }) => {
         const s = row.original;
         const canManage = canManageAs(session, s);
         return (
-          <div className="flex min-w-56 flex-col gap-1 whitespace-normal wrap-anywhere">
+          <div className="flex flex-col gap-1 whitespace-normal wrap-anywhere">
             <span className="font-bold text-foreground">{s.title}</span>
             <span className="text-caption text-muted-foreground">
               {canCreate && !canManage ? 'Diberikan akses · ' : ''}
@@ -147,23 +148,27 @@ export function CreatorListPage() {
     {
       accessorKey: 'status',
       header: 'Status',
+      size: 96,
       cell: ({ row }) => <UiBadge variant={STATUS_VARIANT[row.original.status]}>{STATUS_LABEL[row.original.status]}</UiBadge>,
     },
     {
       id: 'versions',
       accessorFn: (s) => versionsFor(s.id).length,
       header: 'Versi',
+      size: 80,
       cell: ({ row }) => `${versionsFor(row.original.id).length} versi`,
     },
     {
       accessorKey: 'updated_at',
       header: 'Diperbarui',
+      size: 120,
       cell: ({ row }) => <StackedWIB iso={row.original.updated_at} />,
     },
     {
       id: 'actions',
       header: 'Aksi',
-      meta: { className: 'w-px text-center sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0' },
+      size: 208,
+      meta: { className: 'text-center sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0' },
       enableSorting: false,
       enableHiding: false,
       cell: ({ row }) => {
@@ -304,6 +309,8 @@ export function CreatorListPage() {
               emptyMessage={listEmptyMessage}
               title="Survei"
               compact
+              fixedLayout
+              focusOnPageChange
               filter={query}
               onFilterChange={setQuery}
               filterPlaceholder="Cari judul…"
