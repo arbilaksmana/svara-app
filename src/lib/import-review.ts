@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { IMPORT_REVIEW_LIMIT as LIMIT, type ImportReview, type ImportReviewInput, type PendingImportItem } from '../../server/import-review-model';
-import { IMPORT_MAX_OPTIONS, type ImportLocation, type ImportProposal } from '../../server/import-instrument/types';
+import { IMPORT_REVIEW_LIMIT as LIMIT, type ImportQuestionNote, type ImportReview, type ImportReviewInput, type PendingImportItem } from '../../server/import-review-model';
+import { IMPORT_MAX_OPTIONS, isImportQuestionNoteCode, type ImportLocation, type ImportProposal, type ImportQuestionNoteCode } from '../../server/import-instrument/types';
 import { SURVEY_FIELD_LIMIT } from './survey-field-limits';
 import { getSurveyImportReview } from './api';
 
-export function isImportDirectionNote(message: string): boolean {
-  return /^Kolom arah \(.+\) tidak diterapkan ke skor\./u.test(message);
+export function importQuestionNoteKey(questionKey: string, code: ImportQuestionNoteCode): string {
+  return `${questionKey}:${code}`;
 }
 
 export function importSourceLabel(source: ImportLocation): string {
@@ -42,7 +42,9 @@ function* excerptChunks(value: string) {
 
 export function importReviewInput(proposal: ImportProposal, pending: PendingImportItem[]): ImportReviewInput {
   const documentNotes = new Set<string>();
-  const questionNotes = new Map<string, Set<string>>();
+  const questionNotes = new Map<string, Map<string, ImportQuestionNote>>();
+  const extraCells = new Map(proposal.unmappedBlocks.flatMap(({ noteCode, questionKey, text }) =>
+    noteCode === 'question_extra_cells' && questionKey ? [[importQuestionNoteKey(questionKey, noteCode), text] as const] : []));
   const scoreChecks = new Set<string>();
   for (const warning of proposal.warnings) {
     if (warning.code === 'title_missing') {
@@ -54,10 +56,17 @@ export function importReviewInput(proposal: ImportProposal, pending: PendingImpo
         scoreChecks.add(warning.questionKey);
         continue;
       }
-      const notes = questionNotes.get(warning.questionKey) ?? new Set<string>();
-      notes.add(warning.code === 'choice_semantics_mismatch'
-        ? 'Pertanyaan dari sumber meminta persetujuan, tetapi pilihan jawabannya menunjukkan frekuensi. Sesuaikan pertanyaan atau pilihannya.'
-        : warning.message);
+      const notes = questionNotes.get(warning.questionKey) ?? new Map<string, ImportQuestionNote>();
+      if (isImportQuestionNoteCode(warning.code)) {
+        const key = importQuestionNoteKey(warning.questionKey, warning.code);
+        const excerpt = extraCells.get(key);
+        notes.set(key, { noteCode: warning.code, message: warning.message, ...(excerpt !== undefined && { excerpt }) });
+      } else {
+        const message = warning.code === 'choice_semantics_mismatch'
+          ? 'Pertanyaan dari sumber meminta persetujuan, tetapi pilihan jawabannya menunjukkan frekuensi. Sesuaikan pertanyaan atau pilihannya.'
+          : warning.message;
+        notes.set(message, message);
+      }
       questionNotes.set(warning.questionKey, notes);
     } else if (warning.code !== 'field_too_long' && warning.code !== 'unclassified_block') {
       const location = importSourceLabel(warning.location);
@@ -85,8 +94,16 @@ export function importReviewInput(proposal: ImportProposal, pending: PendingImpo
     append(result.documentNotes, 'Judul tidak dikenali. Ganti judul sementara "Survei baru" sebelum menerbitkan survei.', LIMIT.documentNotes);
   }
   proposal.questions.forEach(({ key }, index) => {
-    for (const note of questionNotes.get(key) ?? []) {
-      append(result.questions[index].notes, boundedText(note, LIMIT.note), LIMIT.notesPerQuestion, note.length > LIMIT.note);
+    for (const note of questionNotes.get(key)?.values() ?? []) {
+      if (typeof note === 'string') {
+        append(result.questions[index].notes, boundedText(note, LIMIT.note), LIMIT.notesPerQuestion, note.length > LIMIT.note);
+      } else {
+        const { message, excerpt, noteCode } = note;
+        append(result.questions[index].notes, {
+          noteCode, message: boundedText(message, LIMIT.note),
+          ...(excerpt !== undefined && { excerpt: boundedText(excerpt, LIMIT.excerpt) }),
+        }, LIMIT.notesPerQuestion, message.length > LIMIT.note || (excerpt?.length ?? 0) > LIMIT.excerpt);
+      }
     }
   });
   for (const note of documentNotes) append(result.documentNotes, boundedText(note, LIMIT.note), LIMIT.documentNotes, note.length > LIMIT.note);
@@ -103,7 +120,7 @@ export function importReviewInput(proposal: ImportProposal, pending: PendingImpo
       const continuation = part > 1;
       append(result.pending, {
         key: continuation ? `${item.key}:${part}` : item.key,
-        text, source: item.source, reason,
+        text, source: item.source, reason, ...(item.noteCode && { noteCode: item.noteCode }),
         ...(continuation ? { continuation: true } : { options, ...(truncated && { truncated: true }) }),
       }, LIMIT.pending, truncated && !continuation);
     }

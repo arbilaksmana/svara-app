@@ -1,6 +1,12 @@
-import type { ImportReview } from '../../server/import-review-model';
+import type { ImportQuestionNote, ImportReview } from '../../server/import-review-model';
+import type { ImportQuestionNoteCode } from '../../server/import-instrument/types';
 import { Button } from '../components/ui/button';
-import { hasDocumentImportNotes, importSourceLabel, isImportDirectionNote } from '../lib/import-review';
+import { hasDocumentImportNotes, importSourceLabel } from '../lib/import-review';
+
+function isDirectionNote(noteCode: ImportQuestionNoteCode | undefined, message: string): boolean {
+  // Old saved reviews carry only the original message.
+  return noteCode === 'question_direction' || (noteCode === undefined && /^Kolom arah \(.+\)(?: di sumber)? tidak diterapkan ke skor\./u.test(message));
+}
 
 export function ImportedDraftNotes({ review, busy, onDismiss, onQuestionNotes }: {
   review: ImportReview; busy: boolean; onDismiss: (trigger: HTMLButtonElement) => void; onQuestionNotes?: () => void;
@@ -38,7 +44,7 @@ export function ImportedDraftNotes({ review, busy, onDismiss, onQuestionNotes }:
                       </ul>
                     )}
                     <p className="mt-1 text-ink-muted">
-                      {isImportDirectionNote(item.reason) ? 'Baris ini memuat tanda +/−. Cocokkan nilai jawaban dengan dokumen sebelum menambahkan pertanyaan.' : item.reason}
+                      {isDirectionNote(item.noteCode, item.reason) ? 'Baris ini memuat tanda +/−. Cocokkan nilai jawaban dengan dokumen sebelum menambahkan pertanyaan.' : item.reason}
                     </p>
                     {item.truncated && <p className="mt-1 text-ink-muted">Rincian cuplikan dipersingkat.</p>}
                   </li>
@@ -70,11 +76,14 @@ export function ImportedDraftNotes({ review, busy, onDismiss, onQuestionNotes }:
 }
 
 export function ImportedQuestionNotes({ notes, source, needsScoreCheck, busy, onCheck, onDismiss }: {
-  notes: string[]; source: string; needsScoreCheck: boolean; busy: boolean;
+  notes: ImportQuestionNote[]; source: string; needsScoreCheck: boolean; busy: boolean;
   onCheck: () => void; onDismiss: (trigger: HTMLButtonElement) => void;
 }) {
-  const hasDirectionNote = notes.some(isImportDirectionNote);
-  const otherNotes = [...new Set(notes.filter((note) => !isImportDirectionNote(note)))];
+  const direction = (note: ImportQuestionNote) => typeof note === 'string'
+    ? isDirectionNote(undefined, note)
+    : isDirectionNote(note.noteCode, note.message);
+  const hasDirectionNote = notes.some(direction);
+  const otherNotes = [...new Set(notes.filter((note) => !direction(note)))];
 
   return (
     <div data-import-question-notes tabIndex={-1} className="mb-3 scroll-mt-32 rounded-md border border-n200 bg-n50 p-3 text-body-sm focus:outline-2 focus:outline-ring">
@@ -91,7 +100,14 @@ export function ImportedQuestionNotes({ notes, source, needsScoreCheck, busy, on
       )}
       {!!otherNotes.length && (
         <ul className="mt-1 space-y-1">
-          {otherNotes.map((note) => <li key={note}>{note}</li>)}
+          {otherNotes.map((note) => typeof note === 'string'
+            ? <li key={note}>{note}</li>
+            : (
+              <li className="wrap-anywhere" key={note.noteCode}>
+                <p>Sel tambahan tidak ikut diimpor. Cocokkan dengan dokumen asli.</p>
+                <p className="whitespace-pre-wrap">{note.excerpt ?? note.message}</p>
+              </li>
+            ))}
         </ul>
       )}
       {source && <p className="mt-1 text-caption text-ink-muted">Sumber: {source}</p>}

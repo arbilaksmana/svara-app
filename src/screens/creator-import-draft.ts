@@ -1,7 +1,7 @@
-import { IMPORT_MAX_OPTIONS, type ImportProposal, type ImportProposalQuestion } from '../../server/import-instrument/types';
+import { IMPORT_MAX_OPTIONS, isImportQuestionNoteCode, type ImportProposal, type ImportProposalQuestion } from '../../server/import-instrument/types';
 import type { PendingImportItem } from '../../server/import-review-model';
 import type { SurveyScope } from '../lib/api';
-import { hasDocumentImportNotes, importReviewInput, importSourceLabel, isImportDirectionNote } from '../lib/import-review';
+import { hasDocumentImportNotes, importQuestionNoteKey, importReviewInput } from '../lib/import-review';
 import { ROUTES } from '../lib/routes';
 import { createImportedDraft } from '../lib/store';
 import { SURVEY_FIELD_LIMIT as LIMIT } from '../lib/survey-field-limits';
@@ -29,7 +29,7 @@ function isReady(question: ImportProposalQuestion): boolean {
 }
 
 export function prepareImportedDraft(proposal: ImportProposal): { draft: ImportProposal; pending: PendingImportItem[] } {
-  const draft = { ...proposal, questions: [] as ImportProposalQuestion[], unmappedBlocks: [] };
+  const draft: ImportProposal = { ...proposal, questions: [], unmappedBlocks: [] };
   const pending: PendingImportItem[] = [];
   const metadata = [
     ['title', 'Judul survei', LIMIT.title, 'Survei baru'],
@@ -62,13 +62,16 @@ export function prepareImportedDraft(proposal: ImportProposal): { draft: ImportP
     }
   }
   const importedKeys = new Set(draft.questions.map(({ key }) => key));
-  // PDF direction notes also carry a copy of the source row. A saved question already shows that note.
-  const notedRows = new Set(proposal.warnings
-    .filter(({ questionKey, message }) => questionKey && importedKeys.has(questionKey) && isImportDirectionNote(message))
-    .map(({ location }) => importSourceLabel(location)));
+  const attachedNotes = new Set(proposal.warnings.flatMap(({ questionKey, code }) =>
+    questionKey && importedKeys.has(questionKey) && isImportQuestionNoteCode(code) ? [importQuestionNoteKey(questionKey, code)] : []));
   for (const block of proposal.unmappedBlocks) {
-    if (isImportDirectionNote(block.reason) && notedRows.has(importSourceLabel(block.location))) continue;
-    pending.push({ key: block.id, text: block.text, reason: block.reason, source: block.location });
+    const { noteCode, questionKey } = block;
+    if (noteCode && questionKey && attachedNotes.has(importQuestionNoteKey(questionKey, noteCode))) {
+      // Keep the source excerpt with its question rather than in the document's pending list.
+      draft.unmappedBlocks.push(block);
+      continue;
+    }
+    pending.push({ key: block.id, text: block.text, reason: block.reason, source: block.location, ...(noteCode && { noteCode }) });
   }
   return { draft, pending };
 }

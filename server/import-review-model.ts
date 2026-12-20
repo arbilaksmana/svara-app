@@ -1,4 +1,4 @@
-import type { ImportLocation, ImportProposalOption } from './import-instrument/types.ts';
+import type { ImportLocation, ImportProposalOption, ImportQuestionNoteCode } from './import-instrument/types.ts';
 
 export const IMPORT_REVIEW_LIMIT = {
   bytes: 128_000, excerpt: 4000, note: 500, documentNotes: 200, notesPerQuestion: 6, pending: 500,
@@ -9,14 +9,21 @@ export interface PendingImportItem {
   text: string;
   reason: string;
   source: ImportLocation;
+  noteCode?: ImportQuestionNoteCode;
   options?: ImportProposalOption[];
   continuation?: true;
   truncated?: true;
 }
 
+export type ImportQuestionNote = string | {
+  noteCode: ImportQuestionNoteCode;
+  message: string;
+  excerpt?: string;
+};
+
 export interface ImportQuestionReview {
   source: ImportLocation;
-  notes: string[];
+  notes: ImportQuestionNote[];
   needsScoreCheck: boolean;
 }
 

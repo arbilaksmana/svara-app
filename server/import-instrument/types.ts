@@ -103,6 +103,12 @@ export interface ImportProposalQuestion {
   source: ImportLocation;
 }
 
+export type ImportQuestionNoteCode = 'question_direction' | 'question_extra_cells';
+
+export function isImportQuestionNoteCode(value: unknown): value is ImportQuestionNoteCode {
+  return value === 'question_direction' || value === 'question_extra_cells';
+}
+
 export type ImportWarningCode =
   | 'title_missing'
   | 'questions_missing'
@@ -112,8 +118,7 @@ export type ImportWarningCode =
   | 'conditional_not_applied'
   | 'unsupported_question_shape'
   | 'ambiguous_choices'
-  | 'question_direction'
-  | 'question_extra_cells'
+  | ImportQuestionNoteCode
   | 'pdf_layout_review'
   | 'identity_not_imported'
   | 'unclassified_block'
@@ -140,7 +145,7 @@ export interface ImportUnmappedBlock {
   text: string;
   location: ImportLocation;
   reason: string;
-  noteCode?: 'question_direction' | 'question_extra_cells';
+  noteCode?: ImportQuestionNoteCode;
   questionKey?: string;
 }
 

@@ -1,7 +1,7 @@
 import { get, run } from './db.ts';
 import { fail } from './http.ts';
-import { IMPORT_REVIEW_LIMIT as LIMIT, type ImportQuestionReview, type ImportReview, type ImportReviewAction, type StoredImportReview } from './import-review-model.ts';
-import { IMPORT_MAX_OPTIONS, type ImportLocation } from './import-instrument/types.ts';
+import { IMPORT_REVIEW_LIMIT as LIMIT, type ImportQuestionNote, type ImportQuestionReview, type ImportReview, type ImportReviewAction, type StoredImportReview } from './import-review-model.ts';
+import { IMPORT_MAX_OPTIONS, isImportQuestionNoteCode, type ImportLocation } from './import-instrument/types.ts';
 import { SURVEY_FIELD_LIMIT } from './survey-field-limits.ts';
 
 function invalid(): never {
@@ -29,6 +29,13 @@ function text(raw: unknown, max: number): string {
   return raw;
 }
 
+function questionNote(raw: unknown): ImportQuestionNote {
+  if (typeof raw === 'string') return text(raw, LIMIT.note);
+  const { noteCode, message, excerpt } = record(raw);
+  if (!isImportQuestionNoteCode(noteCode)) invalid();
+  return { noteCode, message: text(message, LIMIT.note), ...(excerpt !== undefined && { excerpt: text(excerpt, LIMIT.excerpt) }) };
+}
+
 function source(raw: unknown): ImportLocation {
   const value = record(raw);
   const location: ImportLocation = {};
@@ -53,6 +60,8 @@ export function parseImportReview(raw: unknown, questions: ScoredQuestion[]): St
   const body = record(raw);
   const pending = list(body.pending, LIMIT.pending).map((item) => {
     const value = record(item);
+    const { noteCode } = value;
+    if (noteCode !== undefined && !isImportQuestionNoteCode(noteCode)) invalid();
     const options = value.options === undefined ? undefined : list(value.options, IMPORT_MAX_OPTIONS).map((entry) => {
       const option = record(entry);
       if (option.value !== null && (typeof option.value !== 'number' || !Number.isFinite(option.value))) invalid();
@@ -61,6 +70,7 @@ export function parseImportReview(raw: unknown, questions: ScoredQuestion[]): St
     if ((value.continuation !== undefined && value.continuation !== true) || (value.truncated !== undefined && value.truncated !== true)) invalid();
     return {
       key: text(value.key, 80), text: text(value.text, LIMIT.excerpt), reason: text(value.reason, LIMIT.note), source: source(value.source), options,
+      ...(noteCode !== undefined && { noteCode }),
       ...(value.continuation === true && { continuation: true as const }),
       ...(value.truncated === true && { truncated: true as const }),
     };
@@ -80,7 +90,7 @@ export function parseImportReview(raw: unknown, questions: ScoredQuestion[]): St
       if (typeof value.needsScoreCheck !== 'boolean' || (value.needsScoreCheck && questions[index].type !== 'likert')) invalid();
       return [questions[index].code, {
         source: source(value.source),
-        notes: list(value.notes, LIMIT.notesPerQuestion).map((note) => text(note, LIMIT.note)),
+        notes: list(value.notes, LIMIT.notesPerQuestion).map(questionNote),
         needsScoreCheck: value.needsScoreCheck,
       }];
     })),

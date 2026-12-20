@@ -154,9 +154,14 @@ test('import notes survive a fresh read, stay manager-only, and can be closed', 
   const sameOrganization = await login('officer@svara.local');
   const privateText = '<b>Cuplikan polos khusus pengelola</b>';
   const review = {
-    pending: [{ key: 'u1', text: privateText, reason: 'Bukan pertanyaan yang lengkap.', source: { page: 2 }, options: [{ label: 'Ya', value: null }] }],
+    pending: [{ key: 'u1', text: privateText, reason: 'Bukan pertanyaan yang lengkap.', source: { page: 2 },
+      options: [{ label: 'Ya', value: null }], noteCode: 'question_direction' }],
     documentNotes: ['Periksa sumber.'],
-    questions: [{ source: { page: 1 }, notes: ['Periksa catatan pertanyaan.'], needsScoreCheck: true }],
+    questions: [{ source: { page: 1 }, notes: [
+      'Catatan lama tanpa kode.',
+      { noteCode: 'question_direction', message: 'Periksa catatan pertanyaan.' },
+      { noteCode: 'question_extra_cells', message: 'Periksa sel tambahan.', excerpt: privateText },
+    ], needsScoreCheck: true }],
   };
   const questions = [{ label: 'Sarana nyaman.', type: 'likert', options: [{ label: 'STS', value: 1 }, { label: 'SS', value: 2 }] }];
   const create = (owner_scope: 'individual' | 'organization', import_review: unknown = review) =>
@@ -177,7 +182,7 @@ test('import notes survive a fresh read, stay manager-only, and can be closed', 
   assert.equal(fresh.headers.get('cache-control'), 'no-store');
   const { data: savedReview } = await fresh.json();
   assert.deepEqual(savedReview.pending, review.pending);
-  assert.equal(savedReview.questions[questionCode].needsScoreCheck, true);
+  assert.deepEqual(savedReview.questions[questionCode], review.questions[0]);
   assert.equal((await request(path, '')).status, 401);
   assert.equal((await request(path, sameOrganization)).status, 403);
   assert.equal((await request(path, sameOrganization, 'PATCH', { versionId, action: 'dismiss_document' })).status, 403);
@@ -188,6 +193,11 @@ test('import notes survive a fresh read, stay manager-only, and can be closed', 
   assert.equal((await request(orgPath, wrongOrganization)).status, 403);
   assert.equal((await request(orgPath, wrongOrganization, 'PATCH', { versionId: orgData.versions[0].id, action: 'dismiss_document' })).status, 403);
   assert.equal((await request(path, creator, 'PATCH', { versionId: 'stale', action: 'dismiss_document' })).status, 409);
+  const invalidReview = await create('individual', {
+    ...review, pending: [{ ...review.pending[0], noteCode: 'unknown' }],
+  });
+  assert.equal(invalidReview.status, 422);
+  assert.equal((await invalidReview.json()).code, 'invalid_import_review');
 
   assert.equal((await request(path, creator, 'PATCH', { versionId, action: 'dismiss_document' })).status, 200);
   const { data: dismissed } = await (await request(path, creator)).json();
