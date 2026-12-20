@@ -135,6 +135,8 @@ export interface ImportUnmappedBlock {
   text: string;
   location: ImportLocation;
   reason: string;
+  noteCode?: 'question_direction' | 'question_extra_cells';
+  questionKey?: string;
 }
 
 export interface ImportProposal {

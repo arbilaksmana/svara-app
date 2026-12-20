@@ -224,7 +224,10 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
   const spreadsheet = kind === 'xlsx' || kind === 'ods' || kind === 'csv';
   const unmapped = (text: string, location: ImportLocation, reason: string, blockKind: 'paragraph' | 'table' = 'paragraph',
     code: ImportWarningCode = 'unclassified_block', questionKey?: string, details?: Pick<ImportWarning, 'direction'>) => {
-    proposal.unmappedBlocks.push({ id: `u${proposal.unmappedBlocks.length + 1}`, kind: blockKind, text, location, reason });
+    proposal.unmappedBlocks.push({
+      id: `u${proposal.unmappedBlocks.length + 1}`, kind: blockKind, text, location, reason,
+      ...(code === 'question_direction' || code === 'question_extra_cells' ? { noteCode: code, questionKey } : {}),
+    });
     warn(code, reason, text, location, questionKey, details);
   };
   const legend = new Map<string, ImportProposalOption>();
