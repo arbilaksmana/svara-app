@@ -168,12 +168,14 @@ test('judul yang tidak dikenali dijelaskan di Susun setelah draf dibuat', () => 
     title: '',
     warnings: [{ id: 'w1', code: 'title_missing', message: 'Isi judul sebelum membuat draf.', excerpt: '', location: {} }],
   });
-  const { documentNotes } = importReviewInput(draft, pending);
+  const review = importReviewInput(draft, pending);
   const html = renderToStaticMarkup(createElement(ImportedDraftNotes, {
-    review: { versionId: 'v1', questions: {}, pending: [], documentNotes }, busy: false, onDismiss: () => {},
+    review: { ...review, versionId: 'v1', questions: {}, pending: review.pending ?? [], documentNotes: review.documentNotes ?? [] },
+    busy: false, onDismiss: () => {},
   }));
   assert.equal(draft.title, 'Survei baru');
   assert.match(html, /Judul tidak dikenali.*Ganti judul.*Survei baru/s);
+  assert.match(html, /Judul tidak dikenali.*cuplikan dari bagian yang tidak masuk ke draf/s);
   assert.doesNotMatch(html, /sebelum membuat draf/);
 });
 

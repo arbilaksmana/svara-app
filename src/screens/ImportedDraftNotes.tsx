@@ -21,6 +21,11 @@ export function ImportedDraftNotes({ review, busy, onDismiss, onQuestionNotes }:
         {review.pending.length > 0 && <span className="ms-2 font-normal"> ({review.pending.length} cuplikan)</span>}
       </summary>
       <div className="grid gap-3 pb-4">
+        {!!review.documentNotes.length && (
+          <ul className="list-disc space-y-1 ps-5">
+            {review.documentNotes.map((note) => <li className="wrap-anywhere" key={note}>{note}</li>)}
+          </ul>
+        )}
         {onQuestionNotes && <Button type="button" variant="outline" className="justify-self-start" onClick={onQuestionNotes}>Buka catatan pertanyaan</Button>}
         {review.pending.length > 0 && (
           <>
@@ -52,11 +57,6 @@ export function ImportedDraftNotes({ review, busy, onDismiss, onQuestionNotes }:
               })}
             </ul>
           </>
-        )}
-        {!!review.documentNotes.length && (
-          <ul className="list-disc space-y-1 ps-5">
-            {review.documentNotes.map((note) => <li className="wrap-anywhere" key={note}>{note}</li>)}
-          </ul>
         )}
         {(!!review.omittedCount || !!review.truncatedCount) && (
           <div className="text-ink-muted">
