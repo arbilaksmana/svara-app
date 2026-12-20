@@ -120,6 +120,25 @@ test('creator review writes nothing; only confirmation creates a populated, unpu
   assert.deepEqual(emptyDraft.publicLinks, []);
 });
 
+test('expanded HTML entities in imported instructions and hints stay literal and fit the draft', async () => {
+  const creator = await login('creator.a@svara.local');
+  const source = '&'.repeat(899) + '&lt;';
+  const created = await post('/surveys/import-draft', creator, JSON.stringify({
+    title: 'Petunjuk dengan simbol', confirmed: true, instructions: source,
+    questions: [{ label: 'Apakah petunjuk jelas?', type: 'short_text', hint: source }],
+  }));
+  assert.equal(created.status, 201);
+  const { data } = await created.json();
+  const stored = '&amp;'.repeat(899) + '&amp;lt;';
+  assert.equal(data.survey.instructions, stored);
+  assert.equal(data.questions[0].hint, stored);
+
+  const tooLong = await post('/surveys/import-draft', creator, JSON.stringify({
+    title: 'Petunjuk yang terlalu panjang', confirmed: true, instructions: '&'.repeat(2001), questions: [],
+  }));
+  assert.equal(tooLong.status, 422);
+});
+
 test('import notes survive a fresh read, stay manager-only, and can be closed', async () => {
   const creator = await login('creator.a@svara.local');
   const wrongOrganization = await login('creator.b@svara.local');
