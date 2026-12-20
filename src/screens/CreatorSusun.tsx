@@ -519,7 +519,7 @@ export function SusunPage({ id }: { id: string }) {
   void revision;
   const survey = findSurvey(id);
   const canManage = canManageAs(session, survey);
-  const { review: importReview, failed: importReviewFailed, refresh: refreshImportReview } = useImportReview(id, canManage && survey?.status === 'draft');
+  const { review: importReview, failed: importReviewFailed, refresh: refreshImportReview } = useImportReview(id, canManage && !!survey);
   const [importReviewBusy, setImportReviewBusy] = useState(false);
   const editorRef = useRef<HTMLElement>(null);
   const [draft, setDraft] = useState<EditDraft>(() => loadDraft(id));

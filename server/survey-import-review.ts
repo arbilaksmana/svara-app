@@ -87,12 +87,21 @@ export function parseImportReview(raw: unknown, questions: ScoredQuestion[]): St
   };
 }
 
-export async function importReviewForDraft(surveyId: string): Promise<ImportReview | null> {
-  const row = await get<{ version_id: string; review: StoredImportReview }>(
-    `SELECT r.version_id, r.review FROM survey_import_reviews r JOIN survey_versions v ON v.id = r.version_id
-     WHERE v.survey_id = ? AND v.status = 'draft' ORDER BY v.number DESC LIMIT 1`, surveyId,
+async function editableReviewRow(surveyId: string) {
+  return get<{ version_id: string; review: StoredImportReview | null }>(
+    `SELECT v.id AS version_id, r.review FROM survey_versions v LEFT JOIN survey_import_reviews r ON r.version_id = v.id
+     WHERE v.survey_id = ? AND v.published_at IS NULL AND v.status IN ('draft', 'closed')
+     ORDER BY (v.status = 'draft') DESC, v.number DESC LIMIT 1`, surveyId,
   );
-  return row ? { ...row.review, versionId: row.version_id } : null;
+}
+
+export async function importReviewForDraft(surveyId: string): Promise<ImportReview | null> {
+  const row = await editableReviewRow(surveyId);
+  return row?.review ? { ...row.review, versionId: row.version_id } : null;
+}
+
+export async function moveImportReview(fromVersionId: string, toVersionId: string): Promise<void> {
+  await run('UPDATE survey_import_reviews SET version_id = ? WHERE version_id = ?', toVersionId, fromVersionId);
 }
 
 export async function saveImportReview(versionId: string, review: StoredImportReview): Promise<void> {
@@ -117,11 +126,10 @@ export function parseImportReviewAction(raw: unknown): ImportReviewAction {
 }
 
 export async function applyImportReviewAction(surveyId: string, change: ImportReviewAction): Promise<ImportReview | null> {
-  const draft = await get<{ id: string }>("SELECT id FROM survey_versions WHERE survey_id = ? AND status = 'draft' ORDER BY number DESC LIMIT 1", surveyId);
-  if (draft?.id !== change.versionId) fail(409, 'import_review_changed', 'Draf sudah berubah. Muat ulang untuk melihat catatan terbaru.');
-  const review = await importReviewForDraft(surveyId);
-  if (!review) return null;
-  const { versionId, ...stored } = review;
+  const row = await editableReviewRow(surveyId);
+  if (row?.version_id !== change.versionId) fail(409, 'import_review_changed', 'Draf sudah berubah. Muat ulang untuk melihat catatan terbaru.');
+  if (!row.review) return null;
+  const { version_id: versionId, review: stored } = row;
   if (change.action === 'dismiss_document') {
     stored.documentNotes = [];
     stored.pending = [];

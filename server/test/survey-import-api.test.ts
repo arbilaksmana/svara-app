@@ -212,6 +212,35 @@ test('import notes survive a fresh read, stay manager-only, and can be closed', 
   assert.equal((await request(orgPath, creator)).status, 404);
 });
 
+test('owners can still read and clear private import excerpts after archiving', async () => {
+  const creator = await login('creator.a@svara.local');
+  const other = await login('creator.b@svara.local');
+  const created = await post('/surveys/import-draft', creator, JSON.stringify({
+    title: 'Draf arsip', confirmed: true, questions: [],
+    import_review: {
+      pending: [{ key: 'u1', text: 'Cuplikan sintetis', reason: 'Periksa.', source: { page: 1 } }],
+      documentNotes: [], questions: [],
+    },
+  }));
+  assert.equal(created.status, 201);
+  const { data } = await created.json();
+  const path = `/surveys/${data.survey.id}`;
+  const archived = await post(`${path}/archive`, creator, '{}');
+  assert.equal(archived.status, 200);
+  assert.equal((await archived.json()).data.versions[0].id, data.versions[0].id);
+  const review = await fetch(`${base}${path}/import-review`, { headers: { Cookie: creator } });
+  assert.equal(review.status, 200);
+  assert.equal((await review.json()).data?.pending[0].text, 'Cuplikan sintetis');
+  assert.equal((await fetch(`${base}${path}/import-review`, { headers: { Cookie: other } })).status, 403);
+  const closed = await fetch(`${base}${path}/import-review`, {
+    method: 'PATCH', headers: { Cookie: creator, 'X-Svara-Client': 'web', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'dismiss_document', versionId: data.versions[0].id }),
+  });
+  assert.equal(closed.status, 200);
+  assert.equal((await closed.json()).data, null);
+  assert.deepEqual(await all('SELECT version_id FROM survey_import_reviews WHERE version_id = ?', data.versions[0].id), []);
+});
+
 test('oversized import notes cannot create a draft or store their source snippets', async () => {
   const creator = await login('creator.a@svara.local');
   const before = await all('SELECT id FROM surveys ORDER BY id');
