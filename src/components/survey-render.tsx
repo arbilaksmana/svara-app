@@ -1,6 +1,6 @@
 'use client';
 
-import type { ReactNode } from 'react';
+import type { CSSProperties, ReactNode } from 'react';
 import { Radio } from './ui/radio';
 import { cn } from '../lib/utils';
 import { RichText } from './RichText';
@@ -13,6 +13,12 @@ export interface SurveyRenderOption {
   id: string;
   label: string;
   value: number | null;
+}
+
+export function scalePointLabel({ label, value }: Pick<SurveyRenderOption, 'label' | 'value'>, fallback?: number): string {
+  const text = label.trim();
+  const score = value ?? fallback;
+  return score !== undefined && /^[+-]?\d+(?:[.,]\d+)?$/u.test(text) && Number(text.replace(',', '.')) === score ? '' : text;
 }
 
 /** Nama bagian yang ditampilkan. Data lama sering menyimpan prefix "Bagian 1 · "; prefix itu
@@ -123,24 +129,30 @@ export function QuestionChoiceOptions({
   const isLikert = type === 'likert';
 
   if (isLikert) {
+    if (!options.length) return null;
     const columns = `repeat(${options.length},minmax(0,1fr))`;
     const centerInset = `${100 / (options.length * 2)}%`;
+    const labels = options.map((option, index) => scalePointLabel(option, index + 1));
+    const adaptive = options.length > 7 || labels.some(Boolean);
+    const style: CSSProperties & { '--scale-columns': string } = { '--scale-columns': columns };
     return (
-      <div className="w-full">
+      <div className="@container w-full min-w-0">
         <div className="relative">
           {options.length > 1 && (
             <span
               aria-hidden="true"
               data-likert-connector="true"
-              className="absolute top-[11px] h-0.5 bg-n200"
+              className={cn('absolute top-[11px] h-0.5 bg-n200', adaptive && 'hidden @xs:block')}
               style={{ left: centerInset, right: centerInset }}
             />
           )}
-          <div className="relative grid" style={{ gridTemplateColumns: columns }}>
+          <div className={cn('relative grid', adaptive ? 'grid-cols-1 @xs:[grid-template-columns:var(--scale-columns)]' : '[grid-template-columns:var(--scale-columns)]')} style={style}>
             {options.map((option, index) => {
               const selected = selectedId === option.id;
               const inputId = `${name}-${option.id}`;
-              const scaleName = `${option.value ?? index + 1}${option.label.trim() ? `, ${option.label.trim()}` : ''}`;
+              const score = option.value ?? index + 1;
+              const label = labels[index];
+              const scaleName = label ? `${score}, ${label}` : String(score);
               const content = (
                 <>
                   {interactive && (
@@ -166,37 +178,35 @@ export function QuestionChoiceOptions({
                       )}
                     />
                   </span>
-                  <span className="font-mono text-caption font-bold text-n700">{option.value ?? index + 1}</span>
+                  <span data-likert-score className="font-mono text-caption font-bold text-n700">{score}</span>
+                  {label && (
+                    <span data-likert-label className={cn(
+                      'min-w-0 max-w-full wrap-break-word text-caption text-ink-muted',
+                      adaptive && 'text-start @xs:mt-1 @xs:text-center',
+                    )}>
+                      {renderOptionLabel ? renderOptionLabel(option, index) : label}
+                    </span>
+                  )}
                 </>
               );
-              const itemClass = 'relative z-10 flex min-h-[44px] min-w-0 flex-col items-center rounded-md px-0.5 pt-0 pb-1 has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-action/70';
+              const itemClass = cn(
+                'relative z-10 min-h-11 min-w-0 items-center rounded-md px-0.5 has-[:focus-visible]:ring-[3px] has-[:focus-visible]:ring-action/70',
+                adaptive
+                  ? 'grid grid-cols-[1.5rem_2.5rem_minmax(0,1fr)] gap-x-1 py-1 @xs:flex @xs:flex-col @xs:pt-0'
+                  : 'flex flex-col pb-1',
+              );
               return interactive ? (
-                <label key={option.id} htmlFor={inputId} className={cn(itemClass, 'cursor-pointer')}>
+                <label key={option.id} htmlFor={inputId} data-scale-adaptive={adaptive || undefined} className={cn(itemClass, 'cursor-pointer')}>
                   {content}
                 </label>
               ) : (
-                <div key={option.id} className={itemClass}>
+                <div key={option.id} data-scale-adaptive={adaptive || undefined} className={itemClass}>
                   {content}
                 </div>
               );
             })}
           </div>
         </div>
-        {options.some((option) => option.label.trim()) && (
-          <div className="mt-1 grid gap-x-1" style={{ gridTemplateColumns: columns }}>
-            {options.map((option, index) => (
-              <span
-                key={`${option.id}-label`}
-                className={cn(
-                  'min-w-0 wrap-break-word text-caption text-ink-muted',
-                  index === 0 ? 'text-left' : index === options.length - 1 ? 'text-right' : 'text-center',
-                )}
-              >
-                {renderOptionLabel ? renderOptionLabel(option, index) : option.label}
-              </span>
-            ))}
-          </div>
-        )}
       </div>
     );
   }

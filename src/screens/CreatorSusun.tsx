@@ -22,7 +22,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
 import { MoreHorizontalLocal } from '../components/icons-local';
-import { QuestionChoiceOptions, SURVEY_TITLE_CLASS, groupQuestionsBySection, sectionDisplayName } from '../components/survey-render';
+import { QuestionChoiceOptions, SURVEY_TITLE_CLASS, groupQuestionsBySection, scalePointLabel, sectionDisplayName } from '../components/survey-render';
 import { RichTextEditor } from '../components/RichTextEditor';
 import { SurveyImageFigure } from '../components/SurveyImage';
 import { CreatorIdentityEditor } from './creator-identity-editor';
@@ -169,7 +169,7 @@ export function scaleOptionsForRange(options: EditOption[], start: number, end: 
   const step = end < start ? -1 : 1;
   const previous = preserveMiddle ? scaleRangeForOptions(options) : null;
   if (previous?.kind === 'standard' && previous.end === start && previous.start === end) {
-    return options.map((option, index) => ({ ...option, value: start + step * index }));
+    return options.map((option, index) => ({ ...option, label: scalePointLabel(option), value: start + step * index }));
   }
   const first = options[0];
   const last = options.length > 1 ? options.at(-1) : undefined;
@@ -180,7 +180,7 @@ export function scaleOptionsForRange(options: EditOption[], start: number, end: 
   return Array.from({ length: Math.abs(end - start) + 1 }, (_, index) => {
     const value = start + step * index;
     const existing = value === start ? first : value === end ? last : preserveMiddle ? middleByValue.get(value) : undefined;
-    return { key: existing?.key ?? nextKey('o'), label: existing?.label ?? '', value };
+    return { key: existing?.key ?? nextKey('o'), label: existing ? scalePointLabel(existing) : '', value };
   });
 }
 
@@ -211,13 +211,13 @@ export function normalizedScaleOptions(options: EditOption[], direction: ScaleDi
   return {
     options: kept.length < 2
       ? scaleOptionsForRange(kept, start, end)
-      : kept.map((option, index) => ({ ...option, value: start + (descending ? -index : index) })),
+      : kept.map((option, index) => ({ ...option, label: scalePointLabel(option), value: start + (descending ? -index : index) })),
     dropped: options.length - kept.length,
   };
 }
 
 export function scaleHasLegacyMiddleLabels(options: EditOption[]): boolean {
-  return options.slice(1, -1).some((option) => option.label.trim() !== '');
+  return options.slice(1, -1).some((option, index) => scalePointLabel(option, index + 2) !== '');
 }
 
 /** Catatan eksplisit untuk draf lama; normalisasi hanya terjadi saat creator menekan tombolnya. */
@@ -313,7 +313,7 @@ function useAutoHeightTextarea(value: string, enabled = true) {
 }
 
 function InlineInput({ value, onChange, onBlur, placeholder, className, ariaLabel, multiline = false, invalid = false, describedBy, maxLength }: {
-  value: string; onChange: (value: string) => void; onBlur?: (value: string) => void; placeholder: string; className?: string; ariaLabel: string; multiline?: boolean; invalid?: boolean; describedBy?: string; maxLength?: number;
+  value: string; onChange: (value: string) => void; onBlur?: (value: string) => void; placeholder?: string; className?: string; ariaLabel: string; multiline?: boolean; invalid?: boolean; describedBy?: string; maxLength?: number;
 }) {
   const ref = useAutoHeightTextarea(value, multiline);
   const cls = cn('h-auto w-full min-w-0 border-0 bg-transparent p-0 text-inherit shadow-none outline-none placeholder:text-n400', className);
@@ -533,8 +533,10 @@ export function ScaleRangeEditor({ question, questionIndex, onRangeChange, onEnd
       </div>
     );
   }
-  const startLabel = question.options[0]?.label ?? '';
-  const endLabel = question.options.at(-1)?.label ?? '';
+  const first = question.options[0];
+  const last = question.options.at(-1);
+  const startLabel = first ? scalePointLabel(first) : '';
+  const endLabel = last ? scalePointLabel(last) : '';
   const descending = range.start > range.end;
   const high = Math.max(range.start, range.end);
   const low = Math.min(range.start, range.end);
@@ -569,11 +571,11 @@ export function ScaleRangeEditor({ question, questionIndex, onRangeChange, onEnd
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className="flex flex-col gap-1 text-caption text-n600">
           <span className="font-bold">{range.start} Label (opsional)</span>
-          <Input value={startLabel} maxLength={SURVEY_FIELD_LIMIT.optionLabel} onChange={(event) => onEndpointLabelChange('start', event.target.value)} />
+          <Textarea rows={1} className="min-h-9 resize-none wrap-break-word [field-sizing:content]" value={startLabel} maxLength={SURVEY_FIELD_LIMIT.optionLabel} onChange={(event) => onEndpointLabelChange('start', event.target.value)} />
         </label>
         <label className="flex flex-col gap-1 text-caption text-n600">
           <span className="font-bold">{range.end} Label (opsional)</span>
-          <Input value={endLabel} maxLength={SURVEY_FIELD_LIMIT.optionLabel} onChange={(event) => onEndpointLabelChange('end', event.target.value)} />
+          <Textarea rows={1} className="min-h-9 resize-none wrap-break-word [field-sizing:content]" value={endLabel} maxLength={SURVEY_FIELD_LIMIT.optionLabel} onChange={(event) => onEndpointLabelChange('end', event.target.value)} />
         </label>
       </div>
       {legacyMiddle && <p className="mt-3 text-caption text-ink-muted">Label titik tengah dari versi sebelumnya tetap tampil ke responden.</p>}
@@ -1074,7 +1076,6 @@ export function SusunPage({ id }: { id: string }) {
                     <InlineInput
                       value={sectionNameDrafts[section.key] ?? sectionDisplayName(section.key)}
                       ariaLabel={`Nama bagian ${sectionIndex + 1}`}
-                      placeholder="Nama bagian"
                       multiline
                       maxLength={SURVEY_FIELD_LIMIT.section}
                       invalid={sectionNameDrafts[section.key] !== undefined && sectionNameConflict(sectionNameDrafts[section.key], section.key, sectionKeys) !== null}

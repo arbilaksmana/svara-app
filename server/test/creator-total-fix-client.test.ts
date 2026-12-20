@@ -458,7 +458,7 @@ test('editor menerima skala turun 5 sampai 1, 4 sampai 0, dan 10 sampai 1', () =
     assert.doesNotMatch(html, /Rentang tidak standar/);
     assert.match(html, new RegExp(`Dari ${start} sampai ${end}`));
     assert.match(html, /aria-label="Arah skor"[\s\S]*?>Turun</);
-    assert.match(html, new RegExp(`${start} Label \\(opsional\\)[\\s\\S]*?value="Sangat setuju"`));
+    assert.match(html, new RegExp(`${start} Label \\(opsional\\)</span><textarea[^>]*>Sangat setuju</textarea>`));
   }
 });
 
@@ -893,7 +893,7 @@ test('CFB-01: tombol kembali chrome berupa ikon 44px dengan nama dan tooltip yan
   assert.match(source('src/screens/creator-workspace.tsx'), /TooltipContent>\{label\}<\/TooltipContent>|Kembali ke daftar survei/, 'tooltip ikon memakai nama aksi yang sama');
 });
 
-test('CFB-02: skala tampil sebagai satu deret titik bergaris dengan angka dan label ujung di luar deret', () => {
+test('CFB-02: setiap titik skala menampilkan skor, label, dan status pilihan', () => {
   const html = render(createElement(QuestionChoiceOptions, {
     type: 'likert',
     name: 'q-skala-dots',
@@ -907,20 +907,16 @@ test('CFB-02: skala tampil sebagai satu deret titik bergaris dengan angka dan la
       { id: 'e', label: 'Sangat setuju', value: 5 },
     ],
   }), '/p/token');
-  assert.match(html, /grid-template-columns:repeat\(5,minmax\(0,1fr\)\)/, 'jumlah kolom mengikuti titik dan boleh menyusut di lebar 320px');
   assert.match(html, /data-likert-connector="true"/, 'titik dihubungkan satu garis horizontal');
   assert.equal((html.match(/data-likert-dot="true"/g) ?? []).length, 5, 'setiap titik dirender sebagai dot');
   assert.ok(html.indexOf('data-likert-dot="true"') < html.indexOf('>1</span>'), 'angka berada setelah/dot di atas angka');
   assert.match(html, /aria-label="1, Tidak setuju"/);
   assert.match(html, /aria-label="2"/);
   assert.match(html, /aria-label="5, Sangat setuju"/);
-  assert.match(html, /min-h-\[44px\]/, 'area klik titik memenuhi minimum 24px dan target sentuh proyek');
   assert.match(html, /bg-action/, 'titik terpilih terisi');
   assert.match(html, /ring-2/, 'titik terpilih punya ring, bukan hanya warna');
   assert.match(html, /has-\[:focus-visible\]:ring/, 'fokus keyboard terlihat');
-  const connectorAt = html.indexOf('data-likert-connector="true"');
-  const startLabelAt = html.indexOf('Tidak setuju');
-  assert.ok(connectorAt >= 0 && startLabelAt > connectorAt, 'label ujung berada di luar deret titik');
+  assert.match(html, /<label[^>]*for="q-skala-dots-a"[^>]*>[\s\S]*?>1<\/span><span[^>]*>Tidak setuju<\/span><\/label>/);
 });
 
 test('CFB-02: editor skala membatasi rentang standar maksimal sepuluh titik', () => {
@@ -946,6 +942,28 @@ test('CFB-02: editor skala membatasi rentang standar maksimal sepuluh titik', ()
   }), '/creator/surveys/s_demo1/susun');
   assert.match(panel, />9</, 'rentang 0 berakhir maksimal di 9');
   assert.doesNotMatch(panel, />10</, 'rentang 0 tidak menawarkan titik kesebelas');
+});
+
+test('skala lama tidak menggandakan label angka, tetapi tetap menamai setiap pilihan', () => {
+  const options = [{ id: 'a', label: '5', value: 5 }, { id: 'b', label: 'Cukup baik', value: 4 }, { id: 'c', label: '3', value: 3 }];
+  for (const interactive of [true, false]) {
+    const html = render(createElement(QuestionChoiceOptions, { type: 'likert', name: 'legacy-scale', options, interactive }), '/p/token');
+    assert.equal((html.match(/>5<\/span>/g) ?? []).length, 1);
+    assert.equal((html.match(/>3<\/span>/g) ?? []).length, 1);
+    assert.match(html, />Cukup baik<\/span>/);
+    if (interactive) {
+      assert.match(html, /aria-label="5"/);
+      assert.match(html, /aria-label="4, Cukup baik"/);
+      assert.match(html, /aria-label="3"/);
+    }
+  }
+
+  const editor = render(createElement(SusunModule.ScaleRangeEditor, {
+    question: { key: 'legacy-scale', options: options.map(({ id, label, value }) => ({ key: id, label: id === 'b' ? '4' : label, value })) },
+    questionIndex: 0, onRangeChange() {}, onEndpointLabelChange() {}, onNormalize() {},
+  }), '/creator');
+  assert.doesNotMatch(editor, /<textarea[^>]*>[35]<\/textarea>/);
+  assert.doesNotMatch(editor, /Label titik tengah dari versi sebelumnya/);
 });
 
 test('CFB-03: tombol tambah Skala, Pilihan, dan Isian memakai varian primer yang konsisten', async (t) => {

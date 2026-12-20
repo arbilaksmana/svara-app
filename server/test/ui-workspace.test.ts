@@ -904,6 +904,19 @@ test('SUSUN-UI-02: kepala bagian responden tidak menampilkan hitungan pertanyaan
   assert.doesNotMatch(html, /pertanyaan/, 'hitungan hanya boleh tampil di kepala bagian creator');
 });
 
+test('bagian tanpa nama tidak menampilkan placeholder tetapi masih dapat diberi nama', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [{ ...susunFixture.survey, owner_id: OWNER.id }],
+    versions: susunFixture.versions.map((item) => ({ ...item, question_ids: [...item.question_ids] })),
+    questions: susunFixture.questions.map((item) => ({ ...item, option_ids: [...item.option_ids], section: '' })),
+    options: susunFixture.options.map((item) => ({ ...item })),
+  });
+  const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
+  const [section] = inputTags(html, 'Nama bagian 1');
+  assert.ok(section, 'nama bagian tetap bisa diedit');
+  assert.doesNotMatch(section, /placeholder="Nama bagian"/);
+});
+
 test('SUSUN-UI-03: bagian tanpa nama tidak memakai nama tiruan "Umum"', () => {
   assert.equal(sectionDisplayName('Bagian 2'), '');
   assert.equal(sectionDisplayName(''), '');
