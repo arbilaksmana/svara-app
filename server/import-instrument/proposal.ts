@@ -1,58 +1,70 @@
 import { Worker } from 'node:worker_threads';
-import { interpretInstrument } from './interpret.ts';
-import { decodePlainText } from './text.ts';
 import { IMPORT_FILE_MAX_BYTES, ImportInputError, importLimit } from './types.ts';
-import type { DecodedInstrument, ImportErrorCode, ImportSourceKind, ImportUploadKind } from './types.ts';
+import type { ImportProposal, ImportUploadKind } from './types.ts';
+import { isImportWorkerReply } from './worker-protocol.ts';
+import type { ImportWorkerJob, ImportWorkerReply } from './worker-protocol.ts';
 
-type ReadResult = { document: DecodedInstrument; kind?: ImportSourceKind } | { error: { status: number; code: ImportErrorCode; message: string } };
-
-function readFile(kind: Exclude<ImportUploadKind, 'text'>, bytes: Buffer): Promise<Extract<ReadResult, { document: DecodedInstrument }>> {
-  return new Promise((resolve, reject) => {
-    const pdf = kind === 'pdf' && bytes.subarray(0, 1024).includes(Buffer.from('%PDF-'));
-    const worker = new Worker(new URL(pdf ? './pdf.ts' : './file-worker.ts', import.meta.url), {
-      workerData: pdf ? new Uint8Array(bytes) : { kind, bytes: new Uint8Array(bytes) },
-      execArgv: [],
-      stdout: true,
-      stderr: true,
-      resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 24 },
-    });
-    worker.stdout.resume();
-    worker.stderr.resume();
-    const timer = setTimeout(() => {
-      reject(importLimit('Berkas terlalu rumit untuk dibaca. Bagi dokumen menjadi bagian yang lebih kecil.'));
-      void worker.terminate();
-    }, 10_000);
-    worker.once('message', (result: ReadResult) => {
-      clearTimeout(timer);
-      if ('error' in result) reject(new ImportInputError(result.error.status, result.error.code, result.error.message));
-      else resolve(result);
-      void worker.terminate();
-    });
-    worker.once('error', (error: NodeJS.ErrnoException) => {
-      clearTimeout(timer);
-      reject(error.code === 'ERR_WORKER_OUT_OF_MEMORY' ? importLimit()
-        : new ImportInputError(422, 'corrupt_file', 'Berkas tidak dapat dibaca. Simpan ulang berkas atau tempelkan teksnya.'));
-    });
-    worker.once('exit', () => {
-      clearTimeout(timer);
-      reject(new ImportInputError(422, 'corrupt_file', 'Pembacaan berkas berhenti. Simpan ulang berkas atau tempelkan teksnya.'));
-    });
-  });
+export class ImportWorkerError extends Error {
+  constructor() {
+    super('Impor tidak dapat diproses saat ini. Coba lagi nanti.');
+    this.name = 'ImportWorkerError';
+  }
 }
 
-export async function proposeInstrument(kind: ImportUploadKind, bytes: Buffer) {
+type WorkerStage = 'startup' | 'protocol' | 'runtime' | 'exit' | 'decode' | 'interpret';
+
+export async function proposeInstrument(kind: ImportUploadKind, bytes: Buffer): Promise<ImportProposal> {
   if (bytes.length > IMPORT_FILE_MAX_BYTES) throw importLimit('Berkas maksimal 5 MB.');
   if (!bytes.length) throw new ImportInputError(422, 'no_readable_text', 'Sumber kosong. Pilih berkas berisi teks atau tempelkan teks instrumen.');
-  if (kind === 'text') {
-    let text: string;
-    try {
-      text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
-    } catch {
-      throw new ImportInputError(422, 'invalid_input', 'Teks tidak dapat dibaca. Tempelkan ulang teks instrumen.');
+
+  return new Promise((resolve, reject) => {
+    function internal(stage: WorkerStage) {
+      console.error('[survey-import] worker internal failure', { kind, stage });
+      reject(new ImportWorkerError());
     }
-    if (!text.trim()) throw new ImportInputError(422, 'no_readable_text', 'Tempelkan teks instrumen yang tidak kosong.');
-    return interpretInstrument(decodePlainText(text), kind);
-  }
-  const result = await readFile(kind, bytes);
-  return interpretInstrument(result.document, result.kind ?? 'pdf');
+    let worker: Worker;
+    try {
+      const input = new Uint8Array(bytes);
+      worker = new Worker(new URL('./file-worker.ts', import.meta.url), {
+        workerData: { kind, bytes: input } satisfies ImportWorkerJob,
+        transferList: [input.buffer],
+        execArgv: [],
+        stdout: true,
+        stderr: true,
+        resourceLimits: { maxOldGenerationSizeMb: 128, maxYoungGenerationSizeMb: 24 },
+      });
+    } catch {
+      internal('startup');
+      return;
+    }
+    worker.stdout.resume();
+    worker.stderr.resume();
+    let timedOut = false;
+    let outOfMemory = false;
+    let fault: WorkerStage | undefined;
+    let reply: ImportWorkerReply | undefined;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      void worker.terminate().catch(() => {});
+    }, 10_000);
+    worker.on('message', (message: unknown) => {
+      if (reply || !isImportWorkerReply(message, kind)) fault = 'protocol';
+      else reply = message;
+    });
+    worker.once('error', (error: NodeJS.ErrnoException) => {
+      if (error.code === 'ERR_WORKER_OUT_OF_MEMORY') outOfMemory = true;
+      else fault ??= 'runtime';
+    });
+    worker.once('messageerror', () => { fault = 'protocol'; });
+    // The route keeps its slot until the thread has stopped, including after a timeout.
+    worker.once('exit', (code) => {
+      clearTimeout(timer);
+      if (timedOut) reject(importLimit('Isi instrumen terlalu rumit untuk diolah. Bagi dokumen menjadi bagian yang lebih kecil.'));
+      else if (outOfMemory) reject(importLimit());
+      else if (fault || code !== 0 || !reply) internal(fault ?? 'exit');
+      else if (reply.type === 'internal-error') internal(reply.stage);
+      else if (reply.type === 'input-error') reject(new ImportInputError(reply.status, reply.code, reply.message));
+      else resolve(reply.proposal);
+    });
+  });
 }

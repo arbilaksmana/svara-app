@@ -2,10 +2,11 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { buildExcelImportTemplate } from '../import-instrument/excel-template-download.ts';
+import { unzipDocument } from '../import-instrument/office-package.ts';
 import { proposeInstrument } from '../import-instrument/proposal.ts';
 import { ImportInputError } from '../import-instrument/types.ts';
 import type { ImportErrorCode } from '../import-instrument/types.ts';
-import { pdf, pdfFixture } from './survey-import-fixtures.ts';
+import { docxFixture, pdf, pdfFixture } from './survey-import-fixtures.ts';
 
 const title = 'Survei Taman Kampung';
 const likert = ['Sangat tidak setuju', 'Tidak setuju', 'Netral', 'Setuju', 'Sangat setuju'];
@@ -309,6 +310,21 @@ test('checks signatures and structures rather than trusting the requested format
   await assert.rejects(proposeInstrument('xlsx', workbook('<worksheet><sheetData></worksheet>', sheet([]))), errorCode('corrupt_file'));
 });
 
+test('DOCX requires the manifest to declare exactly one ordinary Word main part', async () => {
+  const parts = unzipSync(docxFixture);
+  const manifest = strFromU8(parts['[Content_Types].xml']);
+  const contentType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml';
+  const altered = (value: string) => Buffer.from(zipSync({ ...parts, '[Content_Types].xml': strToU8(value) }));
+  delete parts['[Content_Types].xml'];
+  await assert.rejects(proposeInstrument('docx', Buffer.from(zipSync(parts))), errorCode('format_mismatch'));
+  await assert.rejects(proposeInstrument('docx', altered(manifest.replace(contentType,
+    'application/vnd.ms-word.document.macroEnabled.main+xml'))), errorCode('format_mismatch'));
+  await assert.rejects(proposeInstrument('docx', altered(manifest.replace('</Types>', `<Override PartName="/word/document.xml" ContentType="${contentType}"/></Types>`))),
+    errorCode('corrupt_file'));
+  await assert.rejects(proposeInstrument('docx', xlsx), errorCode('format_mismatch'));
+  assert.equal((await proposeInstrument('docx', docxFixture)).source.kind, 'docx');
+});
+
 test('old binary Office formats give specific steps to save a new copy', async () => {
   const compound = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
   for (const [old, updated] of [['doc', 'docx'], ['xls', 'xlsx'], ['ppt', 'pptx']] as const) {
@@ -333,6 +349,26 @@ test('upload size, compression ratio and archive entry count have independent ca
   const many = Object.fromEntries(Array.from({ length: 1024 }, (_, index) => [`xl/media/item${index}.txt`, '']));
   await assert.rejects(proposeInstrument('xlsx', workbook(sheet(rows), sheet([]), 'hidden', many)), errorCode('input_too_large'));
   await assert.rejects(proposeInstrument('csv', Buffer.alloc(5_000_001)), errorCode('input_too_large', /5 MB/u));
+});
+
+test('archive directory limits precede selection or extraction of even the first part', () => {
+  const entries = Object.fromEntries(Array.from({ length: 1025 }, (_, index) => [`part${index}.xml`, strToU8('<root/>')]));
+  function keep(): boolean {
+    assert.fail('parts must not be selected for extraction from an over-budget directory');
+  }
+  assert.throws(() => unzipDocument(zipSync(entries), keep), errorCode('input_too_large'));
+
+  // Ordinary, moderately compressible entries that fit individually but exceed the combined limit.
+  let seed = 42;
+  const sample = Uint8Array.from({ length: 16_384 }, () => {
+    seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+    return seed >>> 24;
+  });
+  const part = Uint8Array.from({ length: 6_010_000 }, (_, index) => sample[index % sample.length]);
+  const onePart = zipSync({ 'part.xml': part });
+  assert.ok(Buffer.from(part).equals(unzipDocument(onePart, () => true)['part.xml']));
+  const archive = zipSync({ 'a.xml': part, 'b.xml': part, 'c.xml': part, 'd.xml': part });
+  assert.throws(() => unzipDocument(archive, keep), errorCode('input_too_large'));
 });
 
 test('PDF with a raster image and no text recommends the original source rather than OCR', async () => {

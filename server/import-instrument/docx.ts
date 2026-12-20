@@ -1,6 +1,6 @@
 import { XMLParser } from 'fast-xml-parser';
 import { checkXml } from './document-xml.ts';
-import { unzipDocument } from './office-package.ts';
+import { officeFormatMismatch, officeKinds, unzipDocument } from './office-package.ts';
 import type {
   DecodedInstrument,
   ImportBlock,
@@ -261,7 +261,7 @@ function xmlText(bytes: Uint8Array | undefined): string | null {
   return text;
 }
 
-/** DOCX dibuka sebagai ZIP lokal. Hanya document.xml/numbering.xml yang didekompresi, dengan batas ekspansi kumulatif. */
+/** DOCX dibuka sebagai ZIP lokal; lampiran dan media tidak didekompresi. */
 export function decodeDocx(data: Uint8Array): DecodedInstrument {
   if ([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1].every((byte, index) => data[index] === byte)) {
     throw new ImportInputError(422, 'encrypted_docx', 'Berkas ini mungkin DOCX terkunci atau dokumen Word lama. Simpan sebagai DOCX tanpa kata sandi atau tempelkan teksnya.');
@@ -269,7 +269,7 @@ export function decodeDocx(data: Uint8Array): DecodedInstrument {
   if (data.length < 4 || data[0] !== 0x50 || data[1] !== 0x4b) {
     throw new ImportInputError(422, 'corrupt_file', 'Berkas DOCX tidak memiliki tanda ZIP yang valid.');
   }
-  const needed = new Set(['word/document.xml', 'word/numbering.xml']);
+  const needed = new Set(['[Content_Types].xml', 'mimetype', 'word/document.xml', 'word/numbering.xml']);
   let acceptedBytes = 0;
   const entries = unzipDocument(data, (name, size) => {
     if (!needed.has(name)) return false;
@@ -277,10 +277,13 @@ export function decodeDocx(data: Uint8Array): DecodedInstrument {
     if (size > IMPORT_DOCX_XML_MAX_BYTES || acceptedBytes > IMPORT_DOCX_EXPANDED_MAX_BYTES) throw importLimit();
     return true;
   });
-  const documentXml = xmlText(entries['word/document.xml']);
-  if (!documentXml) {
+  const kinds = officeKinds(entries);
+  if (!kinds.length && !Object.hasOwn(entries, 'word/document.xml')) {
     throw new ImportInputError(422, 'unsupported_file', 'ZIP ini tidak berisi dokumen WordprocessingML yang dikenali.');
   }
+  if (kinds.length !== 1 || kinds[0] !== 'docx') throw officeFormatMismatch();
+  const documentXml = xmlText(entries['word/document.xml']);
+  if (!documentXml) throw new ImportInputError(422, 'corrupt_file', 'Dokumen DOCX tidak memiliki isi utama.');
   const numberingXml = xmlText(entries['word/numbering.xml']);
   let parsed: XmlElement[];
   try {

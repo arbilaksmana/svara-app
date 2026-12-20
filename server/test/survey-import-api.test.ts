@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
-import type { Server } from 'node:http';
+import { request } from 'node:http';
+import type { IncomingMessage, Server } from 'node:http';
 import { after, before, test } from 'node:test';
+import { Worker } from 'node:worker_threads';
 import { closeTestDatabase, lockTestDatabase, resetTestDatabase } from './test-db.ts';
 import { app } from '../app.ts';
 import { all } from '../db.ts';
 import type { ImportProposal } from '../import-instrument/types.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
-import { docxFixture, labels, options } from './survey-import-fixtures.ts';
+import { docxFixture, labels, options, pdf } from './survey-import-fixtures.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
@@ -212,9 +214,11 @@ test('oversized import notes cannot create a draft or store their source snippet
 test('publishing an imported draft does not pass private snippets into public forms or the codebook', async () => {
   const creator = await login('creator.a@svara.local');
   const excerpt = 'CUPLIKAN_KHUSUS_PENGELOLA';
+  const label = '\uFF1DLabel, "teks"';
+  const optionLabel = '\uFF20Opsi';
   const created = await post('/surveys/import-draft', creator, JSON.stringify({
     title: 'Draf uji sumber privat', purpose: 'Memeriksa alur impor dan publikasi.', confirmed: true,
-    questions: [{ label: 'Apa saran Anda?', type: 'short_text', options: [] }],
+    questions: [{ label, type: 'single_choice', options: [{ label: optionLabel }, { label: 'Lainnya' }] }],
     import_review: {
       pending: [{ key: 'example', text: excerpt, reason: 'Perlu diperiksa.', source: {} }],
       questions: [{ source: {}, notes: [], needsScoreCheck: false }], documentNotes: [],
@@ -222,6 +226,8 @@ test('publishing an imported draft does not pass private snippets into public fo
   }));
   assert.equal(created.status, 201);
   const { data } = await created.json();
+  assert.equal(data.questions[0].label, label);
+  assert.equal(data.questions[0].options[0].label, optionLabel);
   const path = `/surveys/${data.survey.id}`;
   const draft = await fetch(`${base}${path}/import-review`, { headers: { Cookie: creator } });
   assert.equal(draft.status, 200);
@@ -235,7 +241,10 @@ test('publishing an imported draft does not pass private snippets into public fo
   assert.equal(publicForm.status, 200);
   assert.equal(exportResult.status, 200);
   assert.equal((await publicForm.text()).includes(excerpt), false);
-  assert.equal((await exportResult.text()).includes(excerpt), false);
+  const codebook = await exportResult.text();
+  assert.equal(codebook.includes(excerpt), false);
+  assert.ok(codebook.includes(`"'\uFF1DLabel, ""teks"""`));
+  assert.ok(codebook.includes(`,'${optionLabel},`));
   const closed = await fetch(`${base}${path}/import-review`, { headers: { Cookie: creator } });
   assert.equal((await closed.json()).data, null);
 });
@@ -261,4 +270,133 @@ test('creator downloads the XLSX template, uploads it as a proposal, and gets a 
   const error = await old.json();
   assert.equal(error.code, 'legacy_office_format');
   assert.match(error.error, /Simpan sebagai \.xlsx/u);
+});
+
+function pauseUpload(path: string, cookie: string, contentType: string, csrf = true, size = 64) {
+  const req = request(`${base}${path}`, {
+    method: 'POST',
+    headers: {
+      Cookie: cookie, 'Content-Type': contentType, 'Content-Length': size,
+      ...(csrf ? { 'X-Svara-Client': 'web' } : {}),
+    },
+  });
+  const response = new Promise<number>((resolve, reject) => {
+    req.once('response', (res) => { res.resume(); resolve(res.statusCode ?? 0); });
+    req.once('error', reject);
+    req.setTimeout(2000, () => req.destroy(new Error('API waited for the request body')));
+  });
+  req.flushHeaders();
+  return { req, response };
+}
+
+test('import resolves early admission failures without waiting for the body', async () => {
+  const creator = await login('creator.a@svara.local');
+  const admin = await login('admin@svara.local');
+  const draft = '/surveys/import-draft';
+  const proposal = '/survey-import/proposal/text';
+  for (const [path, cookie, contentType, csrf, size, status] of [
+    [draft, '', 'application/json', true, 64, 401],
+    [draft, admin, 'application/json', true, 64, 403],
+    [draft, creator, 'application/json', false, 64, 403],
+    [draft, creator, 'application/json', true, 2 * 1024 * 1024 + 1, 413],
+    [proposal, creator, 'application/json', true, 64, 415],
+  ] as const) {
+    const upload = pauseUpload(path, cookie, contentType, csrf, size);
+    try {
+      assert.equal(await upload.response, status);
+    } finally {
+      upload.req.destroy();
+    }
+  }
+});
+
+test('import counts incomplete bodies against its slots and releases them on disconnect', { timeout: 5000 }, async (t) => {
+  const creator = await login('creator.a@svara.local');
+  const path = '/survey-import/proposal/text';
+  const media = 'application/octet-stream';
+  const reading: Promise<unknown>[] = [];
+  const closed: Promise<unknown>[] = [];
+  const observe = (incoming: IncomingMessage) => {
+    if (incoming.url !== `/api/v1${path}`) return;
+    reading.push(once(incoming, 'resume'));
+    closed.push(new Promise((resolve) => incoming.once('close', resolve)));
+  };
+  server.on('request', observe);
+  const uploads = Array.from({ length: 2 }, () => pauseUpload(path, creator, media));
+  for (const { response } of uploads) void response.catch(() => {});
+  t.after(() => {
+    server.off('request', observe);
+    for (const { req } of uploads) req.destroy();
+  });
+  while (reading.length < uploads.length) await once(server, 'request');
+  await Promise.all(reading);
+  server.off('request', observe);
+  const rejected = pauseUpload(path, creator, media);
+  try {
+    assert.equal(await rejected.response, 429);
+  } finally {
+    rejected.req.destroy();
+  }
+  for (const { req } of uploads) req.destroy();
+  await Promise.all(closed);
+  assert.equal((await post(path, creator, 'Survei uji\n1. Apa saran Anda?', media)).status, 200);
+});
+
+test('draft JSON is bounded with chunked transfer and its quota is checked without reading', async () => {
+  const creator = await login('creator.b@svara.local');
+  const path = '/surveys/import-draft';
+  const req = request(`${base}${path}`, {
+    method: 'POST',
+    headers: { Cookie: creator, 'Content-Type': 'application/json', 'X-Svara-Client': 'web' },
+  });
+  const response = once(req, 'response');
+  req.write(Buffer.alloc(2 * 1024 * 1024, 32));
+  req.end(' ');
+  const [tooLarge] = await response;
+  tooLarge.resume();
+  assert.equal(tooLarge.statusCode, 413);
+
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const result = await post(path, creator, '{}');
+    await result.text();
+    if (result.status === 429) break;
+    assert.equal(result.status, 422);
+  }
+  const rejected = pauseUpload(path, creator, 'application/json');
+  try {
+    assert.equal(await rejected.response, 429);
+  } finally {
+    rejected.req.destroy();
+  }
+});
+
+test('health requests stay responsive during extraction and interpretation of a large PDF', { timeout: 10_000 }, async (t) => {
+  const creator = await login('creator.a@svara.local');
+  const pdfPages = Array.from({ length: 75 }, (_, page) =>
+    Array.from({ length: 35 }, (_, row): [number, number, string] =>
+      [36, 750 - 18 * row, `Halaman ${page + 1}, baris ${row + 1}. Periksa kondisi jalur dan kebun.`]));
+  const source = new Uint8Array(pdf(pdfPages));
+  const emit = Worker.prototype.emit;
+  const { promise: online, resolve } = Promise.withResolvers<void>();
+  t.mock.method(Worker.prototype, 'emit', function (this: Worker, event: string | symbol, ...args: unknown[]) {
+    if (event === 'online') resolve();
+    return emit.call(this, event, ...args);
+  });
+  const started = performance.now();
+  const result = post('/survey-import/proposal/pdf', creator, source, 'application/octet-stream');
+  const health = online.then(async () => {
+    const healthStarted = performance.now();
+    await Promise.all(Array.from({ length: 4 }, async () => {
+      const response = await fetch(`${base}/health`);
+      assert.equal(response.status, 200);
+      assert.deepEqual(await response.json(), { data: { ok: true } });
+    }));
+    return performance.now() - healthStarted;
+  });
+  const first = await Promise.race([health.then(() => 'health'), result.then(() => 'import')]);
+  const [latency, response] = await Promise.all([health, result]);
+  assert.equal(first, 'health');
+  assert.equal(response.status, 200);
+  await response.text();
+  t.diagnostic(`${source.length} bytes, 4 health requests in ${latency.toFixed(0)}ms; import in ${(performance.now() - started).toFixed(0)}ms`);
 });

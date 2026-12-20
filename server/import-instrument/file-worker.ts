@@ -2,15 +2,17 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { decodeCsv } from './csv.ts';
 import { decodeDocx } from './docx.ts';
 import { corruptDocument, readUtf8 } from './document-blocks.ts';
-import { attr, children, xmlPart } from './document-xml.ts';
 import { decodeHtml, decodeMarkdown, looksLikeHtml } from './html.ts';
+import { interpretInstrument } from './interpret.ts';
 import { decodeOdf } from './odf.ts';
-import { officeParts } from './office-package.ts';
+import { officeFormatMismatch, officeKinds, officeParts } from './office-package.ts';
 import { decodePptx } from './pptx.ts';
 import { decodeRtf } from './rtf.ts';
+import { decodePlainText } from './text.ts';
 import { decodeXlsx } from './xlsx.ts';
 import type { DecodedInstrument, ImportSourceKind, ImportUploadKind } from './types.ts';
 import { IMPORT_TEXT_MAX_CHARS, ImportInputError, importLimit } from './types.ts';
+import type { ImportWorkerJob, ImportWorkerReply } from './worker-protocol.ts';
 
 const compound = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const zip = [0x50, 0x4b, 0x03, 0x04];
@@ -24,7 +26,7 @@ function hasBinaryControl(source: string) {
 }
 
 function mismatch(): never {
-  throw new ImportInputError(415, 'format_mismatch', 'Isi berkas tidak cocok dengan format yang dipilih. Ekspor ulang dokumen, lalu unggah lagi.');
+  throw officeFormatMismatch();
 }
 
 function decode(kind: Exclude<ImportUploadKind, 'text'>, bytes: Uint8Array): { kind: ImportSourceKind; document: DecodedInstrument } {
@@ -42,17 +44,7 @@ function decode(kind: Exclude<ImportUploadKind, 'text'>, bytes: Uint8Array): { k
   if (zip.every((byte, index) => bytes[index] === byte)) {
     if (kind === 'docx') return { kind, document: decodeDocx(bytes) };
     const parts = officeParts(bytes);
-    const mime = Object.hasOwn(parts, 'mimetype') ? readUtf8(parts.mimetype).trim() : '';
-    const manifest = Object.hasOwn(parts, '[Content_Types].xml') ? xmlPart(parts, '[Content_Types].xml', 'Types') : undefined;
-    const mimeType = new Map(children(manifest, 'Override').map((item) => [attr(item, 'PartName'), attr(item, 'ContentType')]));
-    const office = 'application/vnd.openxmlformats-officedocument.';
-    const recognized = [
-      ...(mimeType.get('/xl/workbook.xml') === `${office}spreadsheetml.sheet.main+xml` ? ['xlsx'] : []),
-      ...(mimeType.get('/ppt/presentation.xml') === `${office}presentationml.presentation.main+xml` ? ['pptx'] : []),
-      ...(Object.hasOwn(parts, 'word/document.xml') ? ['docx'] : []),
-      ...(mime === 'application/vnd.oasis.opendocument.text' ? ['odt'] : []),
-      ...(mime === 'application/vnd.oasis.opendocument.spreadsheet' ? ['ods'] : []),
-    ];
+    const recognized = officeKinds(parts);
     if (recognized.length !== 1 || recognized[0] !== kind) return mismatch();
     if (kind === 'xlsx') return { kind, document: decodeXlsx(parts) };
     if (kind === 'pptx') return { kind, document: decodePptx(parts) };
@@ -83,12 +75,38 @@ function decode(kind: Exclude<ImportUploadKind, 'text'>, bytes: Uint8Array): { k
   return { kind, document: kind === 'html' ? decodeHtml(source) : decodeMarkdown(source) };
 }
 
-if (parentPort) {
-  const { kind, bytes } = workerData as { kind: Exclude<ImportUploadKind, 'text'>; bytes: Uint8Array };
+function decodePastedText(bytes: Uint8Array): DecodedInstrument {
+  let text: string;
   try {
-    parentPort.postMessage(decode(kind, bytes));
-  } catch (error) {
-    const safe = error instanceof ImportInputError ? error : corruptDocument();
-    parentPort.postMessage({ error: { status: safe.status, code: safe.code, message: safe.message } });
+    text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+  } catch {
+    throw new ImportInputError(422, 'invalid_input', 'Teks tidak dapat dibaca. Tempelkan ulang teks instrumen.');
   }
+  if (!text.trim()) throw new ImportInputError(422, 'no_readable_text', 'Tempelkan teks instrumen yang tidak kosong.');
+  return decodePlainText(text);
+}
+
+async function processJob({ kind, bytes }: ImportWorkerJob): Promise<ImportWorkerReply> {
+  let stage: 'decode' | 'interpret' = 'decode';
+  try {
+    let decoded: { kind: ImportSourceKind; document: DecodedInstrument };
+    if (kind === 'text') decoded = { kind, document: decodePastedText(bytes) };
+    else if (kind === 'pdf' && Buffer.from(bytes.subarray(0, 1024)).includes('%PDF-')) {
+      const { decodePdf } = await import('./pdf.ts');
+      decoded = { kind, document: await decodePdf(bytes) };
+    } else decoded = decode(kind, bytes);
+    stage = 'interpret';
+    return { type: 'proposal', proposal: interpretInstrument(decoded.document, decoded.kind) };
+  } catch (error) {
+    if (error instanceof ImportInputError) {
+      return { type: 'input-error', status: error.status, code: error.code, message: error.message };
+    }
+    return { type: 'internal-error', stage };
+  }
+}
+
+if (parentPort) {
+  const port = parentPort;
+  port.postMessage(await processJob(workerData as ImportWorkerJob));
+  port.close();
 }

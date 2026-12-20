@@ -1,10 +1,50 @@
 import assert from 'node:assert/strict';
+import { setImmediate } from 'node:timers/promises';
 import { test } from 'node:test';
+import { Worker } from 'node:worker_threads';
 import { strToU8, zipSync } from 'fflate';
 import { decodeDocx } from '../import-instrument/docx.ts';
 import { proposeInstrument } from '../import-instrument/proposal.ts';
 import { ImportInputError } from '../import-instrument/types.ts';
 import { docxFixture, labels, options, p, pdf, pdfFixture, textFixture, title, word } from './survey-import-fixtures.ts';
+
+test('the event loop can serve other work before a large pasted instrument finishes interpretation', async () => {
+  const bytes = Buffer.from(`${title}\n${Array.from({ length: 300 }, (_, i) =>
+    `${i + 1}. ${'Periksa area dan kondisi kebun. '.repeat(18)}Apa saran Anda?`).join('\n')}`);
+  assert.ok(bytes.length > 170_000 && bytes.length < 200_000);
+  const pending = proposeInstrument('text', bytes);
+  const first = await Promise.race([pending.then(() => 'import'), setImmediate('heartbeat')]);
+  const proposal = await pending;
+  assert.equal(first, 'heartbeat');
+  assert.equal(proposal.questions.length, 300);
+});
+
+test('an invalid worker reply is logged as internal without exposing its contents', async (t) => {
+  const emit = Worker.prototype.emit;
+  const sentinel = 'UNTRUSTED_CONTENT_SHOULD_NOT_BE_LOGGED';
+  t.mock.method(Worker.prototype, 'emit', function (this: Worker, event: string | symbol, ...args: unknown[]) {
+    return event === 'message' ? emit.call(this, event, { type: sentinel }) : emit.call(this, event, ...args);
+  });
+  const log = t.mock.method(console, 'error', () => {});
+  await assert.rejects(proposeInstrument('docx', docxFixture), (error: Error) =>
+    error.name === 'ImportWorkerError' && !error.message.includes(sentinel));
+  assert.match(JSON.stringify(log.mock.calls.map(({ arguments: args }) => args)), /docx.*protocol/u);
+  assert.doesNotMatch(JSON.stringify(log.mock.calls.map(({ arguments: args }) => args)), new RegExp(sentinel, 'u'));
+});
+
+test('a timed-out import does not settle before the worker exits', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const emit = Worker.prototype.emit;
+  let exited = false;
+  t.mock.method(Worker.prototype, 'emit', function (this: Worker, event: string | symbol, ...args: unknown[]) {
+    if (event === 'exit') exited = true;
+    return emit.call(this, event, ...args);
+  });
+  const pending = proposeInstrument('text', Buffer.from(textFixture));
+  t.mock.timers.tick(10_000);
+  await assert.rejects(pending, (error: unknown) => error instanceof ImportInputError && error.code === 'input_too_large');
+  assert.equal(exited, true);
+});
 
 test('agreement scales recognize neutral options, preserve printed scores, and flag suggested scores', async () => {
   const proposal = await proposeInstrument('text', Buffer.from([
