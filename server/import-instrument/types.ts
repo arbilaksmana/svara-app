@@ -51,6 +51,9 @@ export interface ImportParagraphBlock {
   bold?: boolean;
   list?: ImportListMarker;
   pdfScale?: ImportProposalOption[];
+  pdfScaleLabelsUnresolved?: boolean;
+  pdfLayoutUnresolved?: boolean;
+  pdfResponseLegend?: ImportProposalOption[];
 }
 
 export interface ImportTableCell {
@@ -111,10 +114,12 @@ export type ImportWarningCode =
   | 'ambiguous_choices'
   | 'question_direction'
   | 'question_extra_cells'
+  | 'pdf_layout_review'
   | 'identity_not_imported'
   | 'unclassified_block'
   | 'field_too_long'
   | 'pdf_table_approximated'
+  | 'pdf_scale_labels_unresolved'
   | 'hidden_sheet'
   | 'invalid_template_row'
   | 'blank_pdf_page';

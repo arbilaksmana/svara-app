@@ -315,6 +315,85 @@ test('PDF semantic differential rows retain the two endpoints and all seven prin
   ]);
 });
 
+test('PDF maps a shared circle scale to both anchors without reversing printed values', async () => {
+  const columns = (y: number, marks: (index: number) => string) =>
+    Array.from({ length: 5 }, (_, i): [number, number, string] => [175 + i * 28, y, marks(i)]);
+  const proposal = await proposeInstrument('pdf', pdf([[
+    ...columns(725, (i) => String(i + 1)),
+    [70, 703, 'Dingin'], ...columns(703, () => 'o'), [320, 703, 'Hangat'], [445, 703, '1'],
+    [70, 681, 'Tenang'], ...columns(681, () => 'o'), [320, 681, 'Bising'], [445, 681, '2'],
+  ]]));
+  assert.deepEqual(proposal.questions.map(({ label, options }) => [label, options.map(({ label, value }) => [label, value])]), [
+    ['Dingin / Hangat', [['1', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5]]],
+    ['Tenang / Bising', [['1', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5]]],
+  ]);
+  assert.ok(proposal.questions.every(({ type }) => type === 'likert'));
+});
+
+test('PDF leading answer blanks use a nearby explicit scale, not free text', async () => {
+  const proposal = await proposeInstrument('pdf', pdf([[
+    [175, 720, '1'], [310, 720, '2'], [450, 720, '3'],
+    [160, 705, 'Tidak'], [294, 705, 'Cukup'], [440, 705, 'Ya'],
+    [70, 650, '1. ____ Aman'], [70, 625, '2. ____ Teduh'],
+  ], [
+    [70, 700, '3. ____ Terang'],
+    [70, 645, '4. Saran ____'],
+  ]]));
+  assert.deepEqual(proposal.questions.map(({ label, type, options }) => [label, type, options.map(({ value }) => value)]), [
+    ['Aman', 'likert', [1, 2, 3]], ['Teduh', 'likert', [1, 2, 3]], ['Terang', 'likert', [1, 2, 3]], ['Saran', 'short_text', []],
+  ]);
+});
+
+test('PDF numeric matrix associates wrapped headers and stems and leaves office totals in notes', async () => {
+  const values = (y: number): Array<[number, number, string]> => [[335, y, '0'], [405, y, '1'], [475, y, '2']];
+  const proposal = await proposeInstrument('pdf', pdf([[
+    [314, 737, 'Tidak'], [386, 737, 'Kadang'], [455, 737, 'Hampir'],
+    [311, 726, 'pernah'], [383, 726, 'kadang'], [455, 726, 'selalu'],
+    [80, 692, '1. Papan petunjuk terlihat'], ...values(692), [94, 680, 'dari jalan utama.'],
+    [80, 650, '2. Informasi tersedia'], [94, 638, 'pada saat libur.'], ...values(638),
+    [170, 601, 'For office use only: Total score _____ = _____ + _____'],
+  ]]));
+  assert.deepEqual(proposal.questions.map(({ label, type, options }) => [label, type, options]), [
+    ['Papan petunjuk terlihat dari jalan utama.', 'likert', [
+      { label: 'Tidak pernah', value: 0 }, { label: 'Kadang kadang', value: 1 }, { label: 'Hampir selalu', value: 2 },
+    ]],
+    ['Informasi tersedia pada saat libur.', 'likert', [
+      { label: 'Tidak pernah', value: 0 }, { label: 'Kadang kadang', value: 1 }, { label: 'Hampir selalu', value: 2 },
+    ]],
+  ]);
+  assert.ok(proposal.unmappedBlocks.some(({ text }) => text.includes('Total score')));
+});
+
+test('PDF matrix retains abbreviated labels and scores with a question-level review note', async () => {
+  const proposal = await proposeInstrument('pdf', pdf([[
+    [55, 735, 'No'], [165, 735, 'Pernyataan'], [340, 735, '1'], [403, 735, '2'], [466, 735, '3'],
+    [333, 719, 'TP'], [400, 719, 'JR'], [462, 719, 'SL'],
+    [58, 695, '1'], [110, 695, 'Pintu mudah dibuka.'],
+    [340, 691, 'o'], [403, 691, 'o'], [466, 691, 'o'],
+    [58, 667, '2'], [110, 667, 'Lantai bersih.'],
+  ]]));
+  assert.deepEqual(proposal.questions.map(({ type, options }) => [type, options]), [
+    ['likert', [{ label: 'TP', value: 1 }, { label: 'JR', value: 2 }, { label: 'SL', value: 3 }]],
+    ['likert', [{ label: 'TP', value: 1 }, { label: 'JR', value: 2 }, { label: 'SL', value: 3 }]],
+  ]);
+  assert.deepEqual(proposal.warnings.filter(({ code }) => code === 'pdf_scale_labels_unresolved').map(({ questionKey }) => questionKey),
+    proposal.questions.map(({ key }) => key));
+});
+
+test('PDF columns preserve independent wrapped stems and their printed option scores off-center', async () => {
+  const proposal = await proposeInstrument('pdf', pdf([[
+    [40, 720, '1.'], [58, 720, 'Apakah bangku'], [280, 720, '3 .'], [301, 720, 'Apakah lampu'],
+    [58, 707, 'cukup kuat?'], [301, 707, 'cukup terang?'],
+    [58, 693, 'a. Tidak'], [252, 693, '0'], [301, 693, 'a. Redup'], [525, 693, '2'],
+    [58, 680, 'b. Ya'], [252, 680, '4'], [301, 680, 'b. Terang'], [525, 680, '5'],
+    [40, 660, '2.'], [58, 660, 'Saran ____'], [280, 660, '4 .'], [301, 660, 'Usulan ____'],
+  ]]));
+  assert.deepEqual(proposal.questions.map(({ label, options }) => [label, options.map(({ label, value }) => [label, value])]), [
+    ['Apakah bangku cukup kuat?', [['Tidak', 0], ['Ya', 4]]], ['Saran', []],
+    ['Apakah lampu cukup terang?', [['Redup', 2], ['Terang', 5]]], ['Usulan', []],
+  ]);
+});
+
 test('PDF mixed form keeps marked choices, but does not turn multi-select into single choice', async () => {
   const proposal = await proposeInstrument('pdf', pdf([[
     [170, 750, 'Kuesioner fasilitas taman'],
