@@ -2,11 +2,10 @@ import { parentPort, workerData } from 'node:worker_threads';
 import { decodeCsv } from './csv.ts';
 import { decodeDocx } from './docx.ts';
 import { corruptDocument, readUtf8 } from './document-blocks.ts';
-import { attr, children, xmlPart } from './document-xml.ts';
 import { decodeHtml, decodeMarkdown, looksLikeHtml } from './html.ts';
 import { interpretInstrument } from './interpret.ts';
 import { decodeOdf } from './odf.ts';
-import { officeParts } from './office-package.ts';
+import { officeFormatMismatch, officeKinds, officeParts } from './office-package.ts';
 import { decodePptx } from './pptx.ts';
 import { decodeRtf } from './rtf.ts';
 import { decodePlainText } from './text.ts';
@@ -27,7 +26,7 @@ function hasBinaryControl(source: string) {
 }
 
 function mismatch(): never {
-  throw new ImportInputError(415, 'format_mismatch', 'Isi berkas tidak cocok dengan format yang dipilih. Ekspor ulang dokumen, lalu unggah lagi.');
+  throw officeFormatMismatch();
 }
 
 function decode(kind: Exclude<ImportUploadKind, 'text'>, bytes: Uint8Array): { kind: ImportSourceKind; document: DecodedInstrument } {
@@ -45,17 +44,7 @@ function decode(kind: Exclude<ImportUploadKind, 'text'>, bytes: Uint8Array): { k
   if (zip.every((byte, index) => bytes[index] === byte)) {
     if (kind === 'docx') return { kind, document: decodeDocx(bytes) };
     const parts = officeParts(bytes);
-    const mime = Object.hasOwn(parts, 'mimetype') ? readUtf8(parts.mimetype).trim() : '';
-    const manifest = Object.hasOwn(parts, '[Content_Types].xml') ? xmlPart(parts, '[Content_Types].xml', 'Types') : undefined;
-    const mimeType = new Map(children(manifest, 'Override').map((item) => [attr(item, 'PartName'), attr(item, 'ContentType')]));
-    const office = 'application/vnd.openxmlformats-officedocument.';
-    const recognized = [
-      ...(mimeType.get('/xl/workbook.xml') === `${office}spreadsheetml.sheet.main+xml` ? ['xlsx'] : []),
-      ...(mimeType.get('/ppt/presentation.xml') === `${office}presentationml.presentation.main+xml` ? ['pptx'] : []),
-      ...(Object.hasOwn(parts, 'word/document.xml') ? ['docx'] : []),
-      ...(mime === 'application/vnd.oasis.opendocument.text' ? ['odt'] : []),
-      ...(mime === 'application/vnd.oasis.opendocument.spreadsheet' ? ['ods'] : []),
-    ];
+    const recognized = officeKinds(parts);
     if (recognized.length !== 1 || recognized[0] !== kind) return mismatch();
     if (kind === 'xlsx') return { kind, document: decodeXlsx(parts) };
     if (kind === 'pptx') return { kind, document: decodePptx(parts) };

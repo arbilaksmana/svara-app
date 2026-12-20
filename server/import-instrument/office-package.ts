@@ -1,6 +1,6 @@
 import { posix } from 'node:path';
 import { unzipSync } from 'fflate';
-import { corruptDocument } from './document-blocks.ts';
+import { corruptDocument, readUtf8 } from './document-blocks.ts';
 import { attr, children, xmlPart } from './document-xml.ts';
 import type { XmlNode } from './document-xml.ts';
 import { ImportInputError, importLimit } from './types.ts';
@@ -46,6 +46,35 @@ export function officeParts(data: Uint8Array) {
     if (size > 4_000_000 || parsedBytes > 12_000_000) throw importLimit();
     return true;
   });
+}
+
+const mainParts = [
+  ['docx', '/word/document.xml', 'wordprocessingml.document'],
+  ['xlsx', '/xl/workbook.xml', 'spreadsheetml.sheet'],
+  ['pptx', '/ppt/presentation.xml', 'presentationml.presentation'],
+] as const;
+
+export function officeKinds(parts: Record<string, Uint8Array>) {
+  const types = new Map<string, string>();
+  if (Object.hasOwn(parts, '[Content_Types].xml')) {
+    for (const override of children(xmlPart(parts, '[Content_Types].xml', 'Types'), 'Override')) {
+      const part = attr(override, 'PartName');
+      const contentType = attr(override, 'ContentType');
+      if (!part || !contentType || types.has(part)) throw corruptDocument();
+      types.set(part, contentType);
+    }
+  }
+  const mime = Object.hasOwn(parts, 'mimetype') ? readUtf8(parts.mimetype).trim() : '';
+  return [
+    ...mainParts.filter(([, part, type]) =>
+      types.get(part) === `application/vnd.openxmlformats-officedocument.${type}.main+xml`).map(([kind]) => kind),
+    ...(mime === 'application/vnd.oasis.opendocument.text' ? ['odt'] as const : []),
+    ...(mime === 'application/vnd.oasis.opendocument.spreadsheet' ? ['ods'] as const : []),
+  ];
+}
+
+export function officeFormatMismatch(): ImportInputError {
+  return new ImportInputError(415, 'format_mismatch', 'Isi berkas tidak cocok dengan format yang dipilih. Ekspor ulang dokumen, lalu unggah lagi.');
 }
 
 interface Relationship { target: string; type: string }

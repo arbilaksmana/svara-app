@@ -5,7 +5,7 @@ import { buildExcelImportTemplate } from '../import-instrument/excel-template-do
 import { proposeInstrument } from '../import-instrument/proposal.ts';
 import { ImportInputError } from '../import-instrument/types.ts';
 import type { ImportErrorCode } from '../import-instrument/types.ts';
-import { pdf, pdfFixture } from './survey-import-fixtures.ts';
+import { docxFixture, pdf, pdfFixture } from './survey-import-fixtures.ts';
 
 const title = 'Survei Taman Kampung';
 const likert = ['Sangat tidak setuju', 'Tidak setuju', 'Netral', 'Setuju', 'Sangat setuju'];
@@ -307,6 +307,21 @@ test('checks signatures and structures rather than trusting the requested format
   await assert.rejects(proposeInstrument('xlsx', xlsx.subarray(0, 125)), errorCode('corrupt_file'));
   await assert.rejects(proposeInstrument('csv', Buffer.from('Pertanyaan,Pilihan\n"Tidak ditutup,Ya')), errorCode('corrupt_file'));
   await assert.rejects(proposeInstrument('xlsx', workbook('<worksheet><sheetData></worksheet>', sheet([]))), errorCode('corrupt_file'));
+});
+
+test('DOCX requires the manifest to declare exactly one ordinary Word main part', async () => {
+  const parts = unzipSync(docxFixture);
+  const manifest = strFromU8(parts['[Content_Types].xml']);
+  const contentType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml';
+  const altered = (value: string) => Buffer.from(zipSync({ ...parts, '[Content_Types].xml': strToU8(value) }));
+  delete parts['[Content_Types].xml'];
+  await assert.rejects(proposeInstrument('docx', Buffer.from(zipSync(parts))), errorCode('format_mismatch'));
+  await assert.rejects(proposeInstrument('docx', altered(manifest.replace(contentType,
+    'application/vnd.ms-word.document.macroEnabled.main+xml'))), errorCode('format_mismatch'));
+  await assert.rejects(proposeInstrument('docx', altered(manifest.replace('</Types>', `<Override PartName="/word/document.xml" ContentType="${contentType}"/></Types>`))),
+    errorCode('corrupt_file'));
+  await assert.rejects(proposeInstrument('docx', xlsx), errorCode('format_mismatch'));
+  assert.equal((await proposeInstrument('docx', docxFixture)).source.kind, 'docx');
 });
 
 test('old binary Office formats give specific steps to save a new copy', async () => {
