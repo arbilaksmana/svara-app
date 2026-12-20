@@ -27,7 +27,9 @@ const textSection = /^(?:bagian|section|subbagian|aspek|dimensi)\s+\S/iu;
 const enumeratedSection = /^([A-Z]|[IVX]{2,5})[.)]\s+\p{Lu}[^?!_:;]{0,119}$/u;
 const romanSections = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
 const sharedHeading = /^(?:pilihan(?: jawaban)?(?: bersama| untuk [^:]+)?|skala(?: jawaban| untuk [^:]+)?|opsi(?: jawaban)?|shared (?:choices|options)|answer scale)\s*:\s*/iu;
-const titlePattern = /^(?:survei|survey|angket|kuesioner|questionnaire|instrumen)\b/iu;
+const titlePattern = /^(?:(?:survei|survey|angket|kuesioner|questionnaire|instrumen)\b|(?:skala|scale)\s+\p{L})/iu;
+const abbreviatedTitle = /^(?:[A-Z]{2,10}|\p{Lu}(?:\s+\p{Lu}){1,9})\s*[-\u2013]\s*(?:\d{1,2}|[A-Z]{1,3})$/u;
+const genericTitle = /^(?:survei|survey|angket|kuesioner|questionnaire|instrumen|skala|scale)[.:]?$/iu;
 const purposeHeading = /^(?:tujuan(?: survei)?|purpose)\s*:\s*/iu;
 const numericLabel = /^[+-]?\d+(?:[.,]\d+)?$/u;
 const pdfBlank = /^(?:_{3}|[.\u2026]{3})[_.\u2026\s]*$/u;
@@ -591,10 +593,17 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const authoredTitle = /^(?:judul|title)\s*:\s*/iu;
     const boldTitle = block.bold && !/[.:?!]$/u.test(text) && next?.kind === 'paragraph' &&
       (next.headingLevel === 2 || textSection.test(next.text.trim()));
-    if (!proposal.title && (authoredTitle.test(text) || (first && !numbered && !instructionsHeading.test(text)
-      && !identityTitle && !textSection.test(text) &&
-      (block.headingLevel === 1 || /^title$/iu.test(block.styleName ?? '') || titlePattern.test(text)
-        || boldTitle || kind === 'pdf' && /^(?:lembar|penilaian)\b/iu.test(text))))) {
+    const beforeContent = index < 24 && !proposal.questions.length && !pending && !section && mode === 'normal' &&
+      (block.location.page === undefined || block.location.page === 1);
+    const candidate = !numbered && !instructionsHeading.test(text) && !identityTitle && !textSection.test(text)
+      && !genericTitle.test(text) && !sharedHeading.test(text) && !freeText.test(text) && !/[?!]$/u.test(text);
+    const questionnaireTitle = titlePattern.test(text) || /^(?:\p{L}+\s+){1,6}(?:scale|questionnaire)(?:\s+\([^()]+\))?$/iu.test(text);
+    if (!proposal.title && (authoredTitle.test(text) || candidate && (
+      first && (block.headingLevel === 1 || /^title$/iu.test(block.styleName ?? '') || boldTitle
+        || kind === 'pdf' && /^(?:lembar|penilaian)\b/iu.test(text)) ||
+      beforeContent && (questionnaireTitle || kind === 'pdf' && abbreviatedTitle.test(text)
+        || kind === 'docx' && block.bold && /\s\([A-Z]{2,10}\)$/u.test(text))
+    ))) {
       proposal.title = text.replace(authoredTitle, '');
       if (proposal.title.length > SURVEY_FIELD_LIMIT.title) warn('field_too_long', 'Judul maksimal 200 karakter. Persingkat sebelum membuat draf.', text, block.location);
     } else if (!proposal.purpose && purposeHeading.test(text) && text.replace(purposeHeading, '').trim()) {

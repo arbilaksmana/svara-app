@@ -108,6 +108,16 @@ test('Word accepts a fully bold title before an instrument section but not parti
   assert.equal((await proposeInstrument('docx', emphasized(`<w:r>${heading}<w:t> belum dimulai.</w:t></w:r>`))).title, '');
 });
 
+test('leading cover labels do not hide a substantive title and guessing a title is avoided', async () => {
+  const title = 'Skala Kepuasan Taman';
+  const body = [[50, 740, 'Lampiran 1'], [220, 710, title], [50, 670, '1. Saran ____']] satisfies Array<[number, number, string]>;
+  assert.equal((await proposeInstrument('pdf', pdf([body]))).title, title);
+  assert.equal((await proposeInstrument('docx', word(p('Lampiran 1') + p(title) + p('1. Saran ____')))).title, title);
+  const unknown = await proposeInstrument('pdf', pdf([[body[0], body[2]]]));
+  assert.equal(unknown.title, '');
+  assert.ok(unknown.warnings.some(({ code, message }) => code === 'title_missing' && message.includes('Isi judul')));
+});
+
 test('Word uses a preceding numeric legend and treats dimension rows as sections', async () => {
   const row = (...values: string[]) => `<w:tr>${values.map((value) => `<w:tc>${p(value)}</w:tc>`).join('')}</w:tr>`;
   const merged = (label: string) => `<w:tr><w:tc><w:tcPr><w:gridSpan w:val="5"/></w:tcPr>${p(label)}</w:tc></w:tr>`;
