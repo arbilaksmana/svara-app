@@ -800,13 +800,18 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
       const identityChanged = stableStringify(identitySchemaFor(fields)) !== stableStringify(identitySchemaFor(currentFields));
       const questionsChanged = JSON.stringify(questions) !== JSON.stringify(draftQuestions ?? baseline);
       let target = source;
-      const retainedCodes = new Set(Array.isArray(rawQuestions) ? rawQuestions.flatMap((item: unknown) =>
-        item && typeof item === 'object' && 'code' in item && typeof item.code === 'string' ? [item.code.trim().toUpperCase()] : [],
-      ) : []);
+      const retainedCodes = new Set<string>();
+      const copiedFrom = new Map<string, string>();
+      if (Array.isArray(rawQuestions)) for (const [index, item] of rawQuestions.entries()) {
+        const code = typeof item.code === 'string' ? item.code.trim().toUpperCase() : '';
+        const origin = typeof item.copied_from_code === 'string' ? item.copied_from_code.trim().toUpperCase() : '';
+        if (code) retainedCodes.add(code);
+        else if (origin) copiedFrom.set(questions[index].code, origin);
+      }
       if (draft) {
         if (identityChanged) await updateDraftIdentity(draft.id, fields);
         if (questionsChanged) {
-          importReviewChanged = await reconcileImportScores(draft.id, draftQuestions ?? [], questions, retainedCodes);
+          importReviewChanged = await reconcileImportScores(draft.id, draftQuestions ?? [], questions, retainedCodes, copiedFrom);
           await writeDraftQuestions(draft.id, questions);
         }
       } else if (questionsChanged || identityChanged) {
@@ -815,7 +820,7 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
         if (source) await copySurveyImages(source.id, target.id, survey.id);
         if (reviewSource) {
           await moveImportReview(reviewSource.id, target.id);
-          await reconcileImportScores(target.id, draftQuestions ?? [], questions, retainedCodes);
+          await reconcileImportScores(target.id, draftQuestions ?? [], questions, retainedCodes, copiedFrom);
           importReviewChanged = true;
         }
       }

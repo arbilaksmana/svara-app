@@ -145,11 +145,26 @@ export async function applyImportReviewAction(surveyId: string, change: ImportRe
   return importReviewForDraft(surveyId);
 }
 
-export async function reconcileImportScores(versionId: string, before: ScoredQuestion[], after: ScoredQuestion[], retainedCodes: Set<string>): Promise<boolean> {
+function sameLikertScores(before: ScoredQuestion | undefined, after: ScoredQuestion): boolean {
+  return before?.type === 'likert' && after.type === 'likert' && before.options.length === after.options.length
+    && after.options.every(({ value }, index) => value === before.options[index].value);
+}
+
+export async function reconcileImportScores(
+  versionId: string, before: ScoredQuestion[], after: ScoredQuestion[], retainedCodes: Set<string>, copiedFrom: ReadonlyMap<string, string>,
+): Promise<boolean> {
   const row = await get<{ review: StoredImportReview }>('SELECT review FROM survey_import_reviews WHERE version_id = ?', versionId);
   if (!row) return false;
   const previous = new Map(before.map((question) => [question.code, question]));
   const current = new Map(after.map((question) => [question.code, question]));
+  // Read provenance before removing notes from deleted codes, which may be reused in this save.
+  const copiedReviews = after.flatMap((question) => {
+    const origin = copiedFrom.get(question.code);
+    const note = origin && Object.hasOwn(row.review.questions, origin) ? row.review.questions[origin] : undefined;
+    return origin && note?.needsScoreCheck && sameLikertScores(previous.get(origin), question)
+      ? [[question.code, { source: note.source, notes: [], needsScoreCheck: true }] as const]
+      : [];
+  });
   let changed = false;
   for (const [code, note] of Object.entries(row.review.questions)) {
     const updated = current.get(code);
@@ -157,14 +172,14 @@ export async function reconcileImportScores(versionId: string, before: ScoredQue
     if (!updated || !retainedCodes.has(code)) {
       delete row.review.questions[code];
       changed = true;
-    } else if (note.needsScoreCheck) {
-      const values = previous.get(code)?.options.map(({ value }) => value);
-      if (updated.type !== 'likert' || values?.length !== updated.options.length
-          || updated.options.some(({ value }, i) => value !== values[i])) {
-        note.needsScoreCheck = false;
-        changed = true;
-      }
+    } else if (note.needsScoreCheck && !sameLikertScores(previous.get(code), updated)) {
+      note.needsScoreCheck = false;
+      changed = true;
     }
+  }
+  for (const [code, note] of copiedReviews) {
+    row.review.questions[code] = note;
+    changed = true;
   }
   if (changed) await saveImportReview(versionId, row.review);
   return changed;

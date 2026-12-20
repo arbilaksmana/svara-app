@@ -367,6 +367,7 @@ export async function getSurvey(id: string): Promise<SurveyDetail> {
 
 export interface QuestionPayload {
   code: string;
+  copied_from_code?: string;
   type: Question['type'];
   required: boolean;
   section: string;

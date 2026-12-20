@@ -763,7 +763,10 @@ export function SusunPage({ id }: { id: string }) {
       const index = current.questions.findIndex((question) => question.key === key);
       const source = current.questions[index];
       if (!source) return current;
-      const copy = { ...source, key: copyKey, code: '', options: source.options.map((option) => ({ ...option, key: nextKey('o') })) };
+      const copy = {
+        ...source, key: copyKey, code: '', copiedFromCode: source.code || source.copiedFromCode,
+        options: source.options.map((option) => ({ ...option, key: nextKey('o') })),
+      };
       const questions = [...current.questions];
       questions.splice(index + 1, 0, copy);
       return { ...current, questions };
