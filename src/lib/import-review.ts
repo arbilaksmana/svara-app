@@ -18,6 +18,10 @@ export function importSourceLabel(source: ImportLocation): string {
   ].filter(Boolean).join(', ');
 }
 
+export function hasDocumentImportNotes(review: Pick<ImportReview, 'pending' | 'documentNotes' | 'omittedCount' | 'truncatedCount'>): boolean {
+  return !!(review.pending.length || review.documentNotes.length || review.omittedCount || review.truncatedCount);
+}
+
 function boundedText(value: string, limit: number): string {
   const text = value.replace(/[\0\p{Surrogate}]/gu, '\uFFFD');
   if (text.length <= limit) return text;

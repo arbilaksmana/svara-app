@@ -99,6 +99,8 @@ test('catatan dokumen dan pertanyaan dibedakan di Susun', () => {
   assert.match(renderDraft, /1 cuplikan dari bagian yang tidak masuk ke draf/);
   assert.match(renderDraft, /Teks butir ambigu/);
   assert.match(renderDraft, /Periksa sumber/);
+  assert.match(renderDraft, /Hapus catatan impor/);
+  assert.doesNotMatch(renderDraft, /Tutup catatan impor/);
   const renderQuestion = renderToStaticMarkup(createElement(ImportedQuestionNotes, {
     notes: [directionNote], source: 'halaman 2', needsScoreCheck: true, busy: false, onCheck: () => {}, onDismiss: () => {},
   }));
@@ -106,6 +108,19 @@ test('catatan dokumen dan pertanyaan dibedakan di Susun', () => {
   assert.match(renderQuestion, /Pertanyaan ini sudah masuk ke draf/);
   assert.doesNotMatch(renderQuestion, /Kolom arah/);
   assert.match(renderQuestion, /Cek skor.*Skor tidak tertulis di dokumen/s);
+});
+
+test('catatan berupa skor saja tetap memiliki jalan menuju pertanyaan tanpa aksi hapus dokumen', () => {
+  const review: ImportReview = {
+    versionId: 'v2', documentNotes: [], pending: [],
+    questions: { Q01: { source: {}, notes: [], needsScoreCheck: true } },
+  };
+  const html = renderToStaticMarkup(createElement(ImportedDraftNotes, {
+    review, busy: false, onDismiss: () => {}, onQuestionNotes: () => {},
+  }));
+  assert.match(html, /Catatan impor/);
+  assert.match(html, /Buka catatan pertanyaan/);
+  assert.doesNotMatch(html, /Hapus catatan impor/);
 });
 
 test('import with no complete questions can start an empty draft without guessing a type', () => {

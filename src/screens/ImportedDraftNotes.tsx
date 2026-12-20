@@ -1,16 +1,21 @@
 import type { ImportReview } from '../../server/import-review-model';
 import { Button } from '../components/ui/button';
-import { importSourceLabel, isImportDirectionNote } from '../lib/import-review';
+import { hasDocumentImportNotes, importSourceLabel, isImportDirectionNote } from '../lib/import-review';
 
-export function ImportedDraftNotes({ review, busy, onDismiss }: { review: ImportReview; busy: boolean; onDismiss: () => void }) {
-  if (!review.pending.length && !review.documentNotes.length && !review.omittedCount && !review.truncatedCount) return null;
+export function ImportedDraftNotes({ review, busy, onDismiss, onQuestionNotes }: {
+  review: ImportReview; busy: boolean; onDismiss: (trigger: HTMLButtonElement) => void; onQuestionNotes?: () => void;
+}) {
+  const hasDocumentNotes = hasDocumentImportNotes(review);
+  if (!hasDocumentNotes && !onQuestionNotes) return null;
 
   return (
-    <details className="min-w-0 text-body-sm">
-      <summary className="min-h-11 w-fit cursor-pointer rounded-sm py-3 font-medium text-ink-muted underline decoration-n400 underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring">
+    <details className="min-w-0 rounded-lg border border-n200 bg-n0 px-4 text-body-sm">
+      <summary className="min-h-11 w-fit cursor-pointer rounded-sm py-3 font-semibold text-ink underline decoration-n400 underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring">
         Catatan impor
+        {review.pending.length > 0 && <span className="ms-2 font-normal">({review.pending.length} cuplikan)</span>}
       </summary>
       <div className="grid gap-3 pb-4">
+        {onQuestionNotes && <Button type="button" variant="outline" className="justify-self-start" onClick={onQuestionNotes}>Buka catatan pertanyaan</Button>}
         {review.pending.length > 0 && (
           <>
             <p className="font-semibold">{review.pending.length} cuplikan dari bagian yang tidak masuk ke draf</p>
@@ -54,10 +59,11 @@ export function ImportedDraftNotes({ review, busy, onDismiss }: { review: Import
             <p>Buka dokumen asli untuk memeriksa isi lengkap.</p>
           </div>
         )}
-        <div>
-          <p className="mb-2 text-ink-muted">Catatan dokumen yang ditutup tidak akan tampil lagi.</p>
-          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onDismiss}>Tutup catatan impor</Button>
-        </div>
+        {hasDocumentNotes && (
+          <div>
+            <Button type="button" variant="outline" disabled={busy} onClick={(event) => onDismiss(event.currentTarget)}>Hapus catatan impor</Button>
+          </div>
+        )}
       </div>
     </details>
   );
@@ -65,18 +71,18 @@ export function ImportedDraftNotes({ review, busy, onDismiss }: { review: Import
 
 export function ImportedQuestionNotes({ notes, source, needsScoreCheck, busy, onCheck, onDismiss }: {
   notes: string[]; source: string; needsScoreCheck: boolean; busy: boolean;
-  onCheck: () => void; onDismiss: () => void;
+  onCheck: () => void; onDismiss: (trigger: HTMLButtonElement) => void;
 }) {
   const hasDirectionNote = notes.some(isImportDirectionNote);
   const otherNotes = [...new Set(notes.filter((note) => !isImportDirectionNote(note)))];
 
   return (
-    <div data-import-question-notes className="mb-3 rounded-md border border-n200 bg-n50 p-3 text-body-sm">
+    <div data-import-question-notes tabIndex={-1} className="mb-3 scroll-mt-32 rounded-md border border-n200 bg-n50 p-3 text-body-sm focus:outline-2 focus:outline-ring">
       {needsScoreCheck && (
         <div className="space-y-1">
           <p className="font-semibold">Cek skor</p>
           <p>Skor tidak tertulis di dokumen. Periksa skor usulan Svara dan ubah bila perlu.</p>
-          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={(event) => { event.stopPropagation(); onCheck(); }}>Tandai sudah dicek</Button>
+          <Button type="button" variant="outline" disabled={busy} onClick={(event) => { event.stopPropagation(); onCheck(); }}>Tandai sudah dicek</Button>
         </div>
       )}
       {!!notes.length && <p className={needsScoreCheck ? 'mt-3 font-semibold' : 'font-semibold'}>{hasDirectionNote ? 'Skor tidak dibalik saat impor' : 'Catatan impor pertanyaan'}</p>}
@@ -89,7 +95,7 @@ export function ImportedQuestionNotes({ notes, source, needsScoreCheck, busy, on
         </ul>
       )}
       {source && <p className="mt-1 text-caption text-ink-muted">Sumber: {source}</p>}
-      {!!notes.length && <Button type="button" variant="ghost" size="sm" className="mt-1" disabled={busy} onClick={(event) => { event.stopPropagation(); onDismiss(); }}>Tutup catatan pertanyaan</Button>}
+      {!!notes.length && <Button type="button" variant="ghost" className="mt-1" disabled={busy} onClick={(event) => { event.stopPropagation(); onDismiss(event.currentTarget); }}>Hapus catatan pertanyaan</Button>}
     </div>
   );
 }

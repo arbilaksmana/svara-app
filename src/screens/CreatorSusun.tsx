@@ -521,7 +521,11 @@ export function SusunPage({ id }: { id: string }) {
   const canManage = canManageAs(session, survey);
   const { review: importReview, failed: importReviewFailed, refresh: refreshImportReview } = useImportReview(id, canManage && !!survey);
   const [importReviewBusy, setImportReviewBusy] = useState(false);
-  const editorRef = useRef<HTMLElement>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const [notesToDelete, setNotesToDelete] = useState<{
+    change: ImportReviewAction; count: number; trigger: HTMLButtonElement; fallback: HTMLElement | null;
+  } | null>(null);
+  const notesReturnFocus = useRef<HTMLElement | null>(null);
   const [draft, setDraft] = useState<EditDraft>(() => loadDraft(id));
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
@@ -564,15 +568,17 @@ export function SusunPage({ id }: { id: string }) {
   }), [id, refreshImportReview, setDraftSynced]);
 
   async function updateImportReview(change: ImportReviewAction, focus: HTMLElement | null) {
-    if (importReviewBusy) return;
+    if (importReviewBusy) return false;
     setImportReviewBusy(true);
     try {
       await updateSurveyImportReview(id, change);
       focus?.focus({ preventScroll: true });
       await refreshImportReview();
-      notify(change.action === 'check_score' ? 'Skor ditandai sudah dicek.' : 'Catatan ditutup.');
+      notify(change.action === 'check_score' ? 'Skor ditandai sudah dicek.' : 'Catatan impor dihapus.');
+      return true;
     } catch (error) {
       notify(error instanceof ApiError ? error.message : 'Catatan belum dapat diperbarui. Coba lagi.', 'danger');
+      return false;
     } finally {
       setImportReviewBusy(false);
     }
@@ -894,7 +900,7 @@ export function SusunPage({ id }: { id: string }) {
         </div>
       )}
 
-      <main ref={editorRef} tabIndex={-1} className="mx-auto mt-5 flex w-full max-w-[720px] flex-col gap-5 pb-6" onClick={(event) => {
+      <div ref={editorRef} data-survey-workspace="editor" className="mx-auto mt-5 flex w-full max-w-[720px] flex-col gap-5 pb-6" onClick={(event) => {
         // Klik di luar kartu pertanyaan menutup panel pengaturan yang terbuka; klik di dalam kartu
         // (termasuk kontrolnya) tidak mengubah seleksi karena artikel menangani sendiri.
         if (!(event.target as Element).closest('article[data-question-key]')) setSelectedKey(null);
@@ -902,6 +908,18 @@ export function SusunPage({ id }: { id: string }) {
         {versionChips.length > 0 && (
           <VersionChipPills chips={versionChips} className="flex-wrap justify-end self-end" />
         )}
+        {importReview && <ImportedDraftNotes review={importReview} busy={importReviewBusy}
+          onQuestionNotes={Object.values(importReview.questions).some((note) => note.notes.length || note.needsScoreCheck)
+            ? () => editorRef.current?.querySelector<HTMLElement>('[data-import-question-notes]')?.focus()
+            : undefined}
+          onDismiss={(trigger) => setNotesToDelete({
+            change: { versionId: importReview.versionId, action: 'dismiss_document' }, count: importReview.pending.length,
+            trigger, fallback: editorRef.current?.querySelector('[aria-label="Judul survei"]') ?? null,
+          })} />}
+        {importReviewFailed && <div className="flex flex-wrap items-center gap-2 text-body-sm">
+          Catatan impor belum dapat dimuat.
+          <CreatorButton variant="secondary" onClick={() => void refreshImportReview()}>Coba lagi</CreatorButton>
+        </div>}
         <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
           {banner && (
             <div className="mb-4">
@@ -1053,7 +1071,11 @@ export function SusunPage({ id }: { id: string }) {
                           <ImportedQuestionNotes
                             notes={imported.notes} source={sourceLocation ?? ''} needsScoreCheck={imported.needsScoreCheck} busy={importReviewBusy}
                             onCheck={() => void updateImportReview({ versionId: importReview.versionId, questionCode: question.code, action: 'check_score' }, editorRef.current?.querySelector(`[aria-label="Label pertanyaan ${questionIndex + 1}"]`) ?? null)}
-                            onDismiss={() => void updateImportReview({ versionId: importReview.versionId, questionCode: question.code, action: 'dismiss_question' }, editorRef.current?.querySelector(`[aria-label="Label pertanyaan ${questionIndex + 1}"]`) ?? null)}
+                            onDismiss={(trigger) => setNotesToDelete({
+                              change: { versionId: importReview.versionId, questionCode: question.code, action: 'dismiss_question' },
+                              count: imported.notes.length,
+                              trigger, fallback: editorRef.current?.querySelector(`[aria-label="Label pertanyaan ${questionIndex + 1}"]`) ?? null,
+                            })}
                           />
                         )}
                         {isSelected && sourceLocation && !imported?.notes.length && !imported?.needsScoreCheck && (
@@ -1150,13 +1172,36 @@ export function SusunPage({ id }: { id: string }) {
             </div>
           </div>
         ) : <div className="flex justify-center"><CreatorButton variant="secondary" onClick={addSection}><PlusIcon className="size-4" /> Tambah bagian</CreatorButton></div>}
-        {importReview && <ImportedDraftNotes review={importReview} busy={importReviewBusy}
-          onDismiss={() => void updateImportReview({ versionId: importReview.versionId, action: 'dismiss_document' }, editorRef.current)} />}
-        {importReviewFailed && <div className="flex flex-wrap items-center gap-2 text-body-sm">
-          Catatan impor belum dapat dimuat.
-          <CreatorButton variant="secondary" onClick={() => void refreshImportReview()}>Coba lagi</CreatorButton>
-        </div>}
-      </main>
+      </div>
+
+      <CreatorConfirmDialog
+        open={notesToDelete !== null}
+        title={notesToDelete?.change.action === 'dismiss_question' ? 'Hapus catatan pertanyaan?' : 'Hapus catatan impor?'}
+        detail={notesToDelete?.change.action === 'dismiss_question'
+          ? `${notesToDelete.count} catatan akan dihapus permanen. Pertanyaan dan tanda Cek skor tidak diubah.`
+          : `Catatan dokumen dan ${notesToDelete?.count ?? 0} cuplikan akan dihapus permanen. Tinjau dulu isi yang masih diperlukan. Pertanyaan dan catatannya tidak diubah.`}
+        confirmLabel={notesToDelete?.change.action === 'dismiss_question' ? 'Hapus catatan pertanyaan' : 'Hapus catatan impor'}
+        busy={importReviewBusy}
+        onClose={() => {
+          notesReturnFocus.current = notesToDelete?.trigger ?? null;
+          setNotesToDelete(null);
+        }}
+        onConfirm={() => {
+          if (!notesToDelete) return;
+          void updateImportReview(notesToDelete.change, null).then((removed) => {
+            if (!removed) return;
+            notesReturnFocus.current = notesToDelete.fallback;
+            setNotesToDelete(null);
+          });
+        }}
+        onCloseAutoFocus={(event) => {
+          const target = notesReturnFocus.current;
+          notesReturnFocus.current = null;
+          if (!target?.isConnected) return;
+          event.preventDefault();
+          target.focus();
+        }}
+      />
 
       <CreatorConfirmDialog
         open={pendingConfirm !== null}

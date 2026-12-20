@@ -87,10 +87,10 @@ export function CreatorInstrumentImport({ scope, disabled, router, link, onCreat
       readingSource = false;
       fallback = 'Draf tidak dapat dibuat. Periksa koneksi lalu coba lagi.';
       await createAndOpenImportedDraft(proposal, draftScope, {
-        router, link, onCreated: (pendingCount) => {
+        router, link, onCreated: (pendingCount, hasNotes) => {
           setOpen(false);
           reset();
-          onCreated(pendingCount);
+          onCreated(pendingCount, hasNotes);
         },
       });
     } catch (cause) {
