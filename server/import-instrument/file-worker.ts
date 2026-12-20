@@ -24,7 +24,7 @@ function hasBinaryControl(source: string) {
 }
 
 function mismatch(): never {
-  throw new ImportInputError(415, 'format_mismatch', 'Isi berkas tidak cocok dengan format yang dipilih. Ekspor ulang dokumen, lalu unggah lagi.');
+  throw new ImportInputError(415, 'format_mismatch', 'Isi berkas tidak cocok dengan ekstensinya. Ekspor ulang dokumen, lalu unggah lagi.');
 }
 
 function decode(kind: Exclude<ImportUploadKind, 'text'>, bytes: Uint8Array): { kind: ImportSourceKind; document: DecodedInstrument } {

@@ -92,14 +92,34 @@ test('import closes the source dialog and opens Susun without a second confirmat
     })));
     await click('Impor instrumen');
     assert.match(field('Berkas instrumen').getAttribute('accept') ?? '', /\.xlsx.*\.odt/u);
+    const input = field('Berkas instrumen') as HTMLInputElement;
+    await act(() => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['judul'], 'uji.csv'));
+      input.files = transfer.files;
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+    });
     const template = [...document.querySelectorAll('a')].find((link) => link.textContent === 'Unduh template Excel Svara');
     assert.equal(template?.getAttribute('href'), '/api/v1/survey-import/template.xlsx');
     await act(() => field('Tempel teks').click());
+    await act(() => field('Unggah berkas').click());
+    await click('Impor dan buka Susun');
+    assert.match(document.querySelector('[role="alert"]')?.textContent ?? '', /Pilih berkas instrumen/);
+    assert.deepEqual(postPaths, []);
+    await act(() => field('Tempel teks').click());
     const text = field('Teks instrumen') as HTMLTextAreaElement;
-    await act(() => {
-      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(text, 'Teks pengujian');
+    assert.equal(text.hasAttribute('maxlength'), false, 'Tempelan harus tetap utuh untuk divalidasi');
+    const setText = async (value: string) => act(() => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(text, value);
       text.dispatchEvent(new Event('input', { bubbles: true }));
     });
+    await setText('x'.repeat(200_001));
+    await click('Impor dan buka Susun');
+    assert.match(document.getElementById(text.getAttribute('aria-describedby')!.split(' ').at(-1)!)?.textContent ?? '', /200\.000.*bagi/is);
+    assert.equal(text.getAttribute('aria-invalid'), 'true');
+    assert.deepEqual(postPaths, []);
+    await setText('Teks pengujian');
+    assert.equal(text.getAttribute('aria-invalid'), null);
     await click('Impor dan buka Susun');
     assert.match(document.querySelector('[role="alert"]')?.textContent ?? '', /Teks tidak dapat dibaca/);
     assert.deepEqual(writes, []);
