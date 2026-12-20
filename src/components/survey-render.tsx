@@ -7,6 +7,8 @@ import { RichText } from './RichText';
 
 export type SurveyQuestionType = 'likert' | 'short_text' | 'single_choice';
 
+export const SURVEY_TITLE_CLASS = 'wrap-break-word text-h3 font-bold text-ink @3xs:text-h2 @md:text-h1';
+
 export interface SurveyRenderOption {
   id: string;
   label: string;

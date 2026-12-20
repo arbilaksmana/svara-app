@@ -881,6 +881,22 @@ test('SUSUN-CHROME-01: chrome workspace sama di Susun, Bagikan, dan Hasil', asyn
   }
 });
 
+test('judul panjang dapat dibaca dan diedit dalam beberapa baris di kepala ruang kerja dan kartu Susun', async (t) => {
+  const title = 'ANGKET KEPUASAN LAYANAN PERPUSTAKAAN';
+  await hydrate(t.mock, {
+    surveys: [survey('s_judul_panjang', { title, status: 'draft' })],
+    versions: [version('v_judul_panjang', 's_judul_panjang', { status: 'draft', published_at: null })],
+  });
+  const html = render(createElement(SusunPage, { id: 's_judul_panjang' }), '/creator/surveys/s_judul_panjang/susun');
+  const titles = inputTags(html, 'Judul survei');
+  assert.equal(titles.length, 2);
+  for (const tag of titles) {
+    assert.match(tag, /^<textarea\b/, 'judul harus dapat membungkus teks, bukan menggeser input satu baris');
+    assert.match(tag, new RegExp(`maxLength="${CLIENT_SURVEY_FIELD_LIMIT.title}"`));
+  }
+  assert.equal([...html.matchAll(new RegExp(`>${title}</textarea>`, 'g'))].length, 2);
+});
+
 test('SUSUN-UI-02: kepala bagian responden tidak menampilkan hitungan pertanyaan creator', () => {
   const html = render(createElement(SurveySectionHeader, { index: 1, name: 'Penerimaan' }), '/creator/surveys/s_demo1/susun');
   assert.match(html, /Bagian 1/);

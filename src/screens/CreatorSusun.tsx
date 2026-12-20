@@ -22,7 +22,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
 import { MoreHorizontalLocal } from '../components/icons-local';
-import { QuestionChoiceOptions, groupQuestionsBySection, sectionDisplayName } from '../components/survey-render';
+import { QuestionChoiceOptions, SURVEY_TITLE_CLASS, groupQuestionsBySection, sectionDisplayName } from '../components/survey-render';
 import { RichTextEditor } from '../components/RichTextEditor';
 import { SurveyImageFigure } from '../components/SurveyImage';
 import { CreatorIdentityEditor } from './creator-identity-editor';
@@ -1034,8 +1034,8 @@ export function SusunPage({ id }: { id: string }) {
             </div>
           )}
           <div className="flex items-start gap-3">
-            <div className="min-w-0 flex-1">
-              <InlineInput value={draft.title} maxLength={SURVEY_FIELD_LIMIT.title} ariaLabel="Judul survei" placeholder="Judul survei" multiline onChange={(value) => mutate((current) => ({ ...current, title: value }))} className="wrap-anywhere text-h1 font-bold text-ink md:text-h1" />
+            <div className="@container min-w-0 flex-1">
+              <InlineInput value={draft.title} maxLength={SURVEY_FIELD_LIMIT.title} ariaLabel="Judul survei" placeholder="Judul survei" multiline onChange={(value) => mutate((current) => ({ ...current, title: value }))} className={cn(SURVEY_TITLE_CLASS, 'md:text-h3')} />
             </div>
             {!banner && (
               <div className="shrink-0">
