@@ -12,6 +12,8 @@ const letterMarker = /^(?:\(?[a-z][.)]|[-*\u2022])\s+/iu;
 const freeText = /(?:\[(?:jawaban (?:bebas|singkat)|teks (?:bebas|singkat)|isian|free text|short answer)\]|\b(?:jawaban (?:bebas|singkat)|isian singkat|free text|short answer)\s*:?\s*$|_{3,}|\.{4,})/iu;
 const requiredText = /\[(?:wajib|required)\]/iu;
 const unsupported = /(?:pilih (?:lebih (?:dari )?satu|semua|beberapa)|pilihan ganda kompleks|(?:centang|check) (?:semua|all)|select (?:all|multiple)|multiple answers|unggah (?:berkas|file)|urutkan (?:pilihan|jawaban)|rank (?:the|these))/iu;
+const singleSelection = /\b(?:pilih (?:tepat |salah )?satu|(?:select|choose) (?:exactly |only )?one)\b/iu;
+const checkbox = /[\u25a1\u2610]|\[\s*\]/u;
 const instructionsHeading = /^(?:petunjuk(?: pengisian)?|cara pengisian|instruksi|instructions?)\s*(?::\s*|$)/iu;
 const identityHeading = /^(?:identitas|biodata|data (?:diri|responden)|respondent (?:details|information))\b/iu;
 const identityField = /^(?:nama(?: lengkap)?|kelas|usia|umur|jenis kelamin|email|e-mail|alamat|sekolah|program keahlian)\s*:/iu;
@@ -74,13 +76,11 @@ function ratingRangeOf(text: string): ImportProposalOption[] {
   }));
 }
 
-function pdfMarkedChoices(text: string): ImportProposalOption[] {
+function markedOptions(text: string, legend: ReadonlyMap<string, ImportProposalOption>): ImportProposalOption[] {
   const markers = [...text.matchAll(pdfChoiceMarker)];
   if (!markers.length || markers[0].index !== 0) return [];
-  const options = markers.map((marker, index) => ({
-    label: text.slice(marker.index + marker[0].length, markers[index + 1]?.index).trim(),
-    value: null,
-  }));
+  const options = markers.map((marker, index) =>
+    optionOf(text.slice(marker.index + marker[0].length, markers[index + 1]?.index), legend));
   return options.every(({ label }) => label) ? options : [];
 }
 
@@ -204,12 +204,18 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
   let sharedIsScale = false;
   let sectionRange: ImportProposalOption[] = [];
   let sharedUnsupported = false;
+  let documentUnsupported = false;
+  let documentSingleSelection = false;
+  let sectionSingleSelection = false;
   let awaitingShared = false;
   let section = '';
   let sectionMarkers: readonly string[] = [];
   let nextSectionMarker = 0;
   let mode: 'identity' | 'instructions' | 'normal' = 'normal';
-  let pending: { text: string; source: ImportLocation; options: ImportProposalOption[]; unsupported: boolean; condition?: string } | undefined;
+  let pending: {
+    text: string; source: ImportLocation; options: ImportProposalOption[]; unsupported: boolean;
+    condition?: string; checkbox?: boolean; singleSelection?: boolean;
+  } | undefined;
   let criteria: { options: ImportProposalOption[]; page?: number; nextLetter: number } | undefined;
   let reviewNote: { lines: string[]; source: ImportLocation } | undefined;
   const instructions: string[] = [];
@@ -243,7 +249,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const scaleLabels = options.every(({ label: choice }) => numericLabel.test(choice)
       || /\b(?:setuju|puas|baik|buruk|agree|satisfi(?:ed|cation))\b/iu.test(choice)
       || newerDocument && /^(?:netral|sedang|ragu(?:[ -]ragu)?)$/iu.test(choice));
-    const looksLikeScale = declaredScale || suggestedScores || agreement || frequency || scaleLabels || kind !== 'pdf' && ranks !== undefined;
+    const looksLikeScale = declaredScale || suggestedScores || ranks !== undefined || frequency || scaleLabels;
     const scores = options.flatMap(({ value }) => value === null ? [] : [value]);
     const hasScale = looksLikeScale && scores.length >= 2 && scores.length === options.length && new Set(scores).size === scores.length;
     const incompleteScale = kind !== 'pdf' && looksLikeScale && scores.length > 0 && !hasScale;
@@ -277,7 +283,10 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
   function finishPending() {
     if (!pending) return;
     const isFree = freeText.test(pending.text);
-    const unsupportedShape = pending.unsupported || (sharedUnsupported && (kind === 'pdf' || !pending.options.length));
+    const single = pending.singleSelection || singleSelection.test(pending.text) || sectionSingleSelection || documentSingleSelection;
+    const unsupportedShape = pending.unsupported || (!isFree && (
+      sharedUnsupported || documentUnsupported || (Boolean(pending.checkbox) && !single)
+    ));
     const canUseRange = !pending.options.length && !isFree && !unsupportedShape && !pending.condition;
     const ownRange = canUseRange && /[?:.]\s*(?:skala|beri(?:kan)?|isi(?:kan)?)\s+/iu.test(pending.text) ? ratingRangeOf(pending.text) : [];
     const options = pending.options.length || isFree || pending.condition ? pending.options : shared;
@@ -390,7 +399,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       const line = binary ? binaryOptions(label, binary) : inlineOptions(label, legend);
       const rowOptions = byColumn ?? (line.options.length ? line.options
         : newerDocument && freeText.test(label) ? [] : options.length ? options : freeText.test(label) ? [] : shared);
-      const question = addQuestion(line.label, source, rowOptions, unsupported.test(label) || sharedUnsupported,
+      const question = addQuestion(line.label, source, rowOptions, unsupported.test(label) || sharedUnsupported || documentUnsupported,
         rowOptions === options && tableIsScale || rowOptions === shared && sharedIsScale, aspect || section);
       const directionSign = row.cells.find((cell) => cell.column === direction?.column)?.text;
       if (direction && directionSign) {
@@ -502,7 +511,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       next.location.page === block.location.page && pdfTrailingChoice.test(next.text.trim());
     const trailingChoice = kind === 'pdf' && pending ? pdfTrailingChoice.exec(unmarked) : null;
     const pdfLegend = kind === 'pdf' && !pending && addPdfLegend(text, legend);
-    const markedChoices = pending ? pdfMarkedChoices(text) : [];
+    const markedChoices = pending ? markedOptions(text, legend) : [];
     const authoredTitle = /^(?:judul|title)\s*:\s*/iu;
     const boldTitle = block.bold && !/[.:?!]$/u.test(text) && next?.kind === 'paragraph' &&
       (next.headingLevel === 2 || textSection.test(next.text.trim()));
@@ -523,9 +532,16 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       finishPending();
       if (identityTitle) mode = 'identity';
       unmapped(text, block.location, 'Identitas tidak mengubah pengaturan responden. Periksa pengaturan identitas di Susun bila diperlukan.', 'paragraph', 'identity_not_imported');
-    } else if (instructionsHeading.test(unmarked)) {
+    } else if (instructionsHeading.test(unmarked) && !(pending && (unsupported.test(text) || singleSelection.test(text)))) {
       finishPending();
       mode = 'instructions';
+      if (!section) {
+        documentUnsupported ||= unsupported.test(text);
+        documentSingleSelection ||= singleSelection.test(text);
+      } else {
+        sharedUnsupported ||= unsupported.test(text);
+        sectionSingleSelection ||= singleSelection.test(text);
+      }
       instructions.push(text);
       instructionsSource ??= { text, location: block.location };
     } else if (isEnumeratedSection || textSection.test(label.replace(letterMarker, '')) || !numbered && (block.headingLevel || /^#{1,6}\s/u.test(text))) {
@@ -535,9 +551,28 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       shared = [];
       sharedIsScale = false;
       sectionRange = kind === 'pdf' ? ratingRangeOf(text) : [];
-      sharedUnsupported = kind === 'pdf' && unsupported.test(text);
+      sharedUnsupported = unsupported.test(text);
+      sectionSingleSelection = singleSelection.test(text);
       awaitingShared = false;
       mode = 'normal';
+    } else if (!numbered && !markedChoices.length && !trailingChoice && !letterMarker.test(text)
+      && (unsupported.test(text) || singleSelection.test(text)) && !sharedHeading.test(text)
+      && /^(?:pilih|centang|select|choose|check)\b/iu.test(text.replace(instructionsHeading, '')) && !text.endsWith('?')) {
+      if (pending) {
+        pending.unsupported ||= unsupported.test(text);
+        pending.singleSelection ||= singleSelection.test(text);
+        unmapped(text, block.location, 'Petunjuk pemilihan pada butir. Cocokkan dengan sumber sebelum membuat draf.');
+      } else {
+        if (!section) {
+          documentUnsupported ||= unsupported.test(text);
+          documentSingleSelection ||= singleSelection.test(text);
+        } else {
+          sharedUnsupported ||= unsupported.test(text);
+          sectionSingleSelection ||= singleSelection.test(text);
+        }
+        instructions.push(text);
+        instructionsSource ??= { text, location: block.location };
+      }
     } else if (sharedHeading.test(text) || unsupported.test(text) && !numbered && !pending) {
       finishPending();
       const choices = text.replace(sharedHeading, '');
@@ -549,7 +584,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
         shared = [];
       }
       awaitingShared = !shared.length && choices.trim() === '';
-      sharedUnsupported = unsupported.test(text);
+      sharedUnsupported ||= unsupported.test(text);
       if (sharedHeading.test(text)) mode = 'normal';
       instructions.push(text);
       instructionsSource ??= { text, location: block.location };
@@ -559,19 +594,15 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     } else if (block.pdfScale) {
       finishPending();
       mode = 'normal';
-      addQuestion(label, block.location, block.pdfScale, sharedUnsupported || unsupported.test(label), true);
+      addQuestion(label, block.location, block.pdfScale, sharedUnsupported || documentUnsupported || unsupported.test(label), true);
     } else if (kind === 'pdf' && pdfBlank.test(text)) {
       if (pending && !pending.options.length && !freeText.test(pending.text)) pending.text += ' ____';
     } else if (pending && markedChoices.length) {
-      if (kind === 'pdf') pending.options.push(...markedChoices);
-      else {
-        pending.options.push(...markedChoices.map(({ label }) => optionOf(label, legend)));
-        pending.unsupported ||= /[\u25a1\u2610]|\[\s*\]/u.test(text) &&
-          !/\b(?:pilih (?:tepat )?satu|select (?:exactly )?one)\b/iu.test(`${section} ${pending.text}`);
-      }
+      pending.options.push(...markedChoices);
+      pending.checkbox ||= checkbox.test(text);
     } else if (pending && trailingChoice?.index) {
-      pending.options.push({ label: unmarked.slice(0, trailingChoice.index).trim(), value: null });
-      pending.unsupported ||= !/\bpilih (?:tepat )?satu\b/iu.test(`${section} ${pending.text}`);
+      pending.options.push(optionOf(unmarked.slice(0, trailingChoice.index), legend));
+      pending.checkbox = true;
     } else if ((letterMarker.test(text) || block.list && (!block.list.ordered || /^[a-z][.)]$/iu.test(block.list.label)))
       && (pending || awaitingShared)) {
       (pending?.options ?? shared).push(optionOf(unmarked, legend));

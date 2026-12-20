@@ -289,6 +289,33 @@ test('PDF mixed form keeps marked choices, but does not turn multi-select into s
   assert.ok(proposal.warnings.some(({ code, excerpt }) => code === 'identity_not_imported' && excerpt.startsWith('2. Kota asal')));
 });
 
+test('selection constraints apply between the stem and options and across a section', async () => {
+  const proposal = await proposeInstrument('text', Buffer.from([
+    '1. Perlengkapan mana?', 'Pilih beberapa.', 'a) Sapu', 'b) Pel',
+    'Bagian A: Pilih beberapa', '2. Ruang mana?', 'a) Utara', 'b) Selatan',
+    'Bagian B: Pilih satu', '3. Giliran mana?', '[ ] Pagi', '[ ] Sore',
+  ].join('\n')));
+  assert.deepEqual(proposal.questions.map(({ type }) => type), [null, null, 'single_choice']);
+  assert.ok(proposal.unmappedBlocks.some(({ text }) => text === 'Pilih beberapa.'));
+});
+
+test('PDF defers ambiguous checkboxes and preserves printed marked scores', async () => {
+  const proposal = await proposeInstrument('pdf', pdf([[
+    [50, 730, '1. Alat mana?'], [50, 714, '[ ] Sapu'], [50, 698, '[ ] Pel'],
+    [50, 675, '2. Bagaimana kondisinya?'], [50, 659, 'Pilih satu.'],
+    [50, 643, '( ) Buruk (-2,5)'], [50, 627, '( ) Netral (0)'], [50, 611, '( ) Baik (3.5)'],
+    [50, 588, '3. Bagaimana hasilnya? Pilih satu:'],
+    [50, 572, 'Kurang (-1) [ ]'], [50, 556, 'Cukup (0) [ ]'], [50, 540, 'Bagus (2) [ ]'],
+  ]]));
+  assert.deepEqual(proposal.questions.map(({ type, options }) => [type, options.map(({ label, value }) => [label, value])]), [
+    [null, [['Sapu', null], ['Pel', null]]],
+    ['likert', [['Buruk', -2.5], ['Netral', 0], ['Baik', 3.5]]],
+    ['single_choice', [['Kurang', -1], ['Cukup', 0], ['Bagus', 2]]],
+  ]);
+  assert.ok(proposal.warnings.some(({ code }) => code === 'unsupported_question_shape'));
+  assert.ok(!proposal.warnings.some(({ code }) => code === 'scores_suggested'));
+});
+
 test('PDF section rating range applies to its statements, not to the next section', async () => {
   const proposal = await proposeInstrument('pdf', pdf([[
     [50, 750, 'Angket perawatan taman'], [50, 720, 'Bagian A: Skala 1-5'],
