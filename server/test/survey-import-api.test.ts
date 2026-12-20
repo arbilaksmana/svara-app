@@ -17,6 +17,7 @@ process.env.SEED_DEMO = '1';
 let server: Server;
 let base: string;
 let release: (() => Promise<void>) | undefined;
+const sessions = new Map<string, string>();
 
 function post(path: string, cookie: string, body: string | Uint8Array<ArrayBuffer>, contentType = 'application/json', csrf = true) {
   return fetch(`${base}${path}`, {
@@ -27,9 +28,15 @@ function post(path: string, cookie: string, body: string | Uint8Array<ArrayBuffe
 }
 
 async function login(email: string) {
+  // Import scenarios share a session per role instead of spending the sign-in quota.
+  const existing = sessions.get(email);
+  if (existing) return existing;
   const response = await post('/auth/login', '', JSON.stringify({ email, password: 'SvaraDemo123!' }));
   assert.equal(response.status, 200);
-  return response.headers.get('set-cookie')!.split(';')[0];
+  const cookie = response.headers.get('set-cookie')?.split(';')[0];
+  assert.ok(cookie, `Missing session cookie for ${email}`);
+  sessions.set(email, cookie);
+  return cookie;
 }
 
 before(async () => {
