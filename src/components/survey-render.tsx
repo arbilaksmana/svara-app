@@ -137,7 +137,7 @@ export function QuestionChoiceOptions({
     const style: CSSProperties & { '--scale-columns': string } = { '--scale-columns': columns };
     return (
       <div className="@container w-full min-w-0">
-        <div className="relative">
+        <div className={cn('relative', adaptive && '@xs:mx-3')}>
           {options.length > 1 && (
             <span
               aria-hidden="true"
@@ -152,6 +152,8 @@ export function QuestionChoiceOptions({
               const inputId = `${name}-${option.id}`;
               const score = option.value ?? index + 1;
               const label = labels[index];
+              const roomyEndpoint = options.length > 2 &&
+                (index === 0 && !labels[1] || index === options.length - 1 && !labels[index - 1]);
               const scaleName = label ? `${score}, ${label}` : String(score);
               const content = (
                 <>
@@ -183,6 +185,7 @@ export function QuestionChoiceOptions({
                     <span data-likert-label className={cn(
                       'min-w-0 max-w-full wrap-break-word text-caption text-ink-muted',
                       adaptive && 'text-start @xs:mt-1 @xs:text-center',
+                      roomyEndpoint && '@xs:w-max @xs:max-w-[calc(100%_+_1.25rem)]',
                     )}>
                       {renderOptionLabel ? renderOptionLabel(option, index) : label}
                     </span>
