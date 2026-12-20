@@ -522,6 +522,7 @@ export function SusunPage({ id }: { id: string }) {
   const canManage = canManageAs(session, survey);
   const { review: importReview, failed: importReviewFailed, refresh: refreshImportReview } = useImportReview(id, canManage && !!survey);
   const [importReviewBusy, setImportReviewBusy] = useState(false);
+  const [importActionError, setImportActionError] = useState<{ change: ImportReviewAction; message: string } | null>(null);
   const editorRef = useRef<HTMLDivElement>(null);
   const [notesToDelete, setNotesToDelete] = useState<{
     change: ImportReviewAction; count: number; trigger: HTMLButtonElement; fallback: HTMLElement | null;
@@ -571,6 +572,7 @@ export function SusunPage({ id }: { id: string }) {
   async function updateImportReview(change: ImportReviewAction, focus: HTMLElement | null) {
     if (importReviewBusy) return false;
     setImportReviewBusy(true);
+    setImportActionError(null);
     try {
       await updateSurveyImportReview(id, change);
       focus?.focus({ preventScroll: true });
@@ -578,7 +580,10 @@ export function SusunPage({ id }: { id: string }) {
       notify(change.action === 'check_score' ? 'Skor ditandai sudah dicek.' : 'Catatan impor dihapus.');
       return true;
     } catch (error) {
-      notify(error instanceof ApiError ? error.message : 'Catatan belum dapat diperbarui. Coba lagi.', 'danger');
+      const fallback = change.action === 'check_score'
+        ? 'Skor belum ditandai. Coba lagi.'
+        : 'Catatan belum dihapus. Coba lagi.';
+      setImportActionError({ change, message: error instanceof ApiError && error.status < 500 && !error.code.startsWith('http_') ? error.message : fallback });
       return false;
     } finally {
       setImportReviewBusy(false);
@@ -930,10 +935,13 @@ export function SusunPage({ id }: { id: string }) {
               note?.focus({ preventScroll: true });
             }
             : undefined}
-          onDismiss={(trigger) => setNotesToDelete({
-            change: { versionId: importReview.versionId, action: 'dismiss_document' }, count: importReview.pending.length,
-            trigger, fallback: editorRef.current?.querySelector('[aria-label="Judul survei"]') ?? null,
-          })} />}
+          onDismiss={(trigger) => {
+            setImportActionError(null);
+            setNotesToDelete({
+              change: { versionId: importReview.versionId, action: 'dismiss_document' }, count: importReview.pending.length,
+              trigger, fallback: editorRef.current?.querySelector('[aria-label="Judul survei"]') ?? null,
+            });
+          }} />}
         {importReviewFailed && <div className="flex flex-wrap items-center gap-2 text-body-sm">
           Catatan impor belum dapat dimuat.
           <CreatorButton variant="secondary" onClick={() => void refreshImportReview()}>Coba lagi</CreatorButton>
@@ -1088,13 +1096,18 @@ export function SusunPage({ id }: { id: string }) {
                         {importReview && imported && (!!imported.notes.length || imported.needsScoreCheck) && (
                           <ImportedQuestionNotes
                             notes={imported.notes} source={sourceLocation ?? ''} needsScoreCheck={imported.needsScoreCheck} busy={importReviewBusy}
+                            checkError={importActionError?.change.action === 'check_score' && importActionError.change.questionCode === question.code
+                              ? importActionError.message : undefined}
                             onOpenScore={() => openImportScore(question.key)}
                             onCheck={() => void updateImportReview({ versionId: importReview.versionId, questionCode: question.code, action: 'check_score' }, editorRef.current?.querySelector(`[aria-label="Label pertanyaan ${questionIndex + 1}"]`) ?? null)}
-                            onDismiss={(trigger) => setNotesToDelete({
-                              change: { versionId: importReview.versionId, questionCode: question.code, action: 'dismiss_question' },
-                              count: imported.notes.length,
-                              trigger, fallback: editorRef.current?.querySelector(`[aria-label="Label pertanyaan ${questionIndex + 1}"]`) ?? null,
-                            })}
+                            onDismiss={(trigger) => {
+                              setImportActionError(null);
+                              setNotesToDelete({
+                                change: { versionId: importReview.versionId, questionCode: question.code, action: 'dismiss_question' },
+                                count: imported.notes.length,
+                                trigger, fallback: editorRef.current?.querySelector(`[aria-label="Label pertanyaan ${questionIndex + 1}"]`) ?? null,
+                              });
+                            }}
                           />
                         )}
                         {isSelected && sourceLocation && !imported?.notes.length && !imported?.needsScoreCheck && (
@@ -1203,6 +1216,7 @@ export function SusunPage({ id }: { id: string }) {
         busy={importReviewBusy}
         onClose={() => {
           notesReturnFocus.current = notesToDelete?.trigger ?? null;
+          setImportActionError(null);
           setNotesToDelete(null);
         }}
         onConfirm={() => {
@@ -1220,7 +1234,11 @@ export function SusunPage({ id }: { id: string }) {
           event.preventDefault();
           target.focus();
         }}
-      />
+      >
+        <p role="alert" className={importActionError && importActionError.change.action !== 'check_score' ? 'text-body-sm text-destructive' : 'sr-only'}>
+          {importActionError?.change.action !== 'check_score' && importActionError?.message}
+        </p>
+      </CreatorConfirmDialog>
 
       <CreatorConfirmDialog
         open={pendingConfirm !== null}

@@ -75,8 +75,9 @@ export function ImportedDraftNotes({ review, busy, onDismiss, onQuestionNotes }:
   );
 }
 
-export function ImportedQuestionNotes({ notes, source, needsScoreCheck, busy, onOpenScore, onCheck, onDismiss }: {
+export function ImportedQuestionNotes({ notes, source, needsScoreCheck, busy, checkError, onOpenScore, onCheck, onDismiss }: {
   notes: ImportQuestionNote[]; source: string; needsScoreCheck: boolean; busy: boolean;
+  checkError?: string;
   onOpenScore: () => void; onCheck: () => void; onDismiss: (trigger: HTMLButtonElement) => void;
 }) {
   const direction = (note: ImportQuestionNote) => typeof note === 'string'
@@ -93,8 +94,10 @@ export function ImportedQuestionNotes({ notes, source, needsScoreCheck, busy, on
           <p>Skor tidak tertulis di dokumen. Periksa skor usulan Svara dan ubah bila perlu.</p>
           <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" className="h-auto min-h-11 min-w-0 whitespace-normal" onClick={(event) => { event.stopPropagation(); onOpenScore(); }}>Buka pengaturan skor</Button>
-            <Button type="button" variant="ghost" className="h-auto min-h-11 min-w-0 whitespace-normal" disabled={busy} onClick={(event) => { event.stopPropagation(); onCheck(); }}>Tandai sudah dicek</Button>
+            <Button type="button" variant="ghost" className="h-auto min-h-11 min-w-0 whitespace-normal aria-disabled:opacity-50" aria-disabled={busy}
+              onClick={(event) => { event.stopPropagation(); if (!busy) onCheck(); }}>Tandai sudah dicek</Button>
           </div>
+          <p role="alert" className={checkError ? 'text-destructive' : 'sr-only'}>{checkError}</p>
         </div>
       )}
       {!!notes.length && <p className={needsScoreCheck ? 'mt-3 font-semibold' : 'font-semibold'}>{hasDirectionNote ? 'Skor tidak dibalik saat impor' : 'Catatan impor pertanyaan'}</p>}
