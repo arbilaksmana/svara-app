@@ -6,6 +6,7 @@ import { strToU8, zipSync } from 'fflate';
 import { decodeDocx } from '../import-instrument/docx.ts';
 import { proposeInstrument } from '../import-instrument/proposal.ts';
 import { ImportInputError } from '../import-instrument/types.ts';
+import { prepareImportedDraft } from '../../src/screens/creator-import-draft.ts';
 import { docxFixture, labels, options, p, pdf, pdfFixture, textFixture, title, word } from './survey-import-fixtures.ts';
 
 test('the event loop can serve other work before a large pasted instrument finishes interpretation', async () => {
@@ -350,9 +351,10 @@ test('PDF semantic differential rows retain the two endpoints and all seven prin
     ...[700, 680].flatMap((y) => Array.from({ length: 7 }, (_, i): [number, number, string] => [180 + 33 * i, y, String(i + 1)])),
   ]]));
   assert.deepEqual(proposal.questions.map(({ label, type, options }) => [label, type, options.map(({ label: choice, value }) => [choice, value])]), [
-    ['Gelap Terang', 'likert', [['1', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5], ['6', 6], ['7', 7]]],
-    ['Gersang Rindang', 'likert', [['1', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5], ['6', 6], ['7', 7]]],
+    ['Gelap \u2013 Terang', 'likert', [['Gelap', 1], ['', 2], ['', 3], ['', 4], ['', 5], ['', 6], ['Terang', 7]]],
+    ['Gersang \u2013 Rindang', 'likert', [['Gersang', 1], ['', 2], ['', 3], ['', 4], ['', 5], ['', 6], ['Rindang', 7]]],
   ]);
+  assert.equal(prepareImportedDraft(proposal).draft.questions.length, 2);
 });
 
 test('PDF maps a shared circle scale to both anchors without reversing printed values', async () => {
@@ -364,8 +366,8 @@ test('PDF maps a shared circle scale to both anchors without reversing printed v
     [70, 681, 'Tenang'], ...columns(681, () => 'o'), [320, 681, 'Bising'], [445, 681, '2'],
   ]]));
   assert.deepEqual(proposal.questions.map(({ label, options }) => [label, options.map(({ label, value }) => [label, value])]), [
-    ['Dingin / Hangat', [['1', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5]]],
-    ['Tenang / Bising', [['1', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5]]],
+    ['Dingin \u2013 Hangat', [['Dingin', 1], ['', 2], ['', 3], ['', 4], ['Hangat', 5]]],
+    ['Tenang \u2013 Bising', [['Tenang', 1], ['', 2], ['', 3], ['', 4], ['Bising', 5]]],
   ]);
   assert.ok(proposal.questions.every(({ type }) => type === 'likert'));
 });
@@ -447,7 +449,7 @@ test('PDF mixed form keeps marked choices, but does not turn multi-select into s
   assert.deepEqual(proposal.questions.map(({ label, type, options }) => [label, type, options.map(({ label: choice, value }) => [choice, value])]), [
     ['Jalur mana?', 'single_choice', [['Barat', null], ['Timur', null]]],
     ['Peralatan mana?', null, [['Sapu', null], ['Sekop', null]]],
-    ['Jalur terawat.', 'likert', [['1', 1], ['2', 2], ['3', 3]]],
+    ['Jalur terawat.', 'likert', [['', 1], ['', 2], ['', 3]]],
     ['Jelaskan alasan.', 'short_text', []],
   ]);
   assert.equal(proposal.warnings.find(({ code }) => code === 'unsupported_question_shape')?.questionKey, proposal.questions[1].key);
@@ -488,11 +490,12 @@ test('PDF section rating range applies to its statements, not to the next sectio
     [50, 650, 'Bagian B: Isian'], [50, 630, '3. Jelaskan alasan. ____'],
   ]]));
   assert.deepEqual(proposal.questions.map(({ section, type, options }) => [section, type, options.map(({ label, value }) => [label, value])]), [
-    ['Bagian A: Skala 1-5', 'likert', [['1', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5]]],
-    ['Bagian A: Skala 1-5', 'likert', [['1', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5]]],
+    ['Bagian A: Skala 1-5', 'likert', [['', 1], ['', 2], ['', 3], ['', 4], ['', 5]]],
+    ['Bagian A: Skala 1-5', 'likert', [['', 1], ['', 2], ['', 3], ['', 4], ['', 5]]],
     ['Bagian B: Isian', 'short_text', []],
   ]);
   assert.equal(proposal.warnings.filter(({ code }) => code === 'scale_range_expanded').length, 2);
+  assert.deepEqual(proposal.warnings.filter(({ code }) => code === 'scale_endpoint_labels_missing').map(({ questionKey }) => questionKey), ['q1', 'q2']);
 });
 
 test('an inline scale range applies only to its prompt and preserves endpoint labels', async () => {
@@ -502,12 +505,35 @@ test('an inline scale range applies only to its prompt and preserves endpoint la
     proposeInstrument('pdf', pdf([lines.map((line, index) => [50, 750 - index * 25, line])])),
   ])) {
     assert.deepEqual(proposal.questions.map(({ type, options }) => [type, options.map(({ label, value }) => [label, value])]), [
-      ['likert', [['Pengap', 1], ['2', 2], ['3', 3], ['Segar', 4]]],
+      ['likert', [['Pengap', 1], ['', 2], ['', 3], ['Segar', 4]]],
       ['short_text', []],
     ]);
     assert.deepEqual(proposal.warnings.filter(({ code }) => code === 'scale_range_expanded').map(({ questionKey }) => questionKey),
       [proposal.questions[0].key]);
   }
+});
+
+test('a printed legend labels the endpoints of a descending scale without adding intermediate labels', async () => {
+  const proposal = await proposeInstrument('pdf', pdf([[
+    [50, 750, 'Angket mutu taman'], [50, 720, 'Skor: 1 = Sangat buruk; 5 = Sangat baik.'],
+    [50, 690, '1. Mutu jalur'], [50, 665, '2. Mutu tempat duduk'],
+    ...[690, 665].flatMap((y) => Array.from({ length: 5 }, (_, i): [number, number, string] => [260 + 44 * i, y, String(5 - i)])),
+  ]]));
+  const { draft } = prepareImportedDraft(proposal);
+  assert.equal(draft.questions.length, 2);
+  assert.deepEqual(draft.questions[0].options.map(({ label, value }) => [label, value]),
+    [['Sangat baik', 5], ['', 4], ['', 3], ['', 2], ['Sangat buruk', 1]]);
+  assert.ok(!proposal.warnings.some(({ code }) => code === 'scale_endpoint_labels_missing'));
+});
+
+test('a written scale range can define its two endpoints using equals signs', async () => {
+  const proposal = await proposeInstrument('text', Buffer.from([
+    'Survei taman',
+    '1. Seberapa baik jalurnya? Skala 1 = sangat buruk ... 5 = sangat baik.',
+  ].join('\n')));
+  assert.equal(proposal.questions[0].type, 'likert');
+  assert.deepEqual(proposal.questions[0].options.map(({ label, value }) => [label, value]),
+    [['sangat buruk', 1], ['', 2], ['', 3], ['', 4], ['sangat baik', 5]]);
 });
 
 test('PDF assessment imports only indicators, inheriting aspect and retaining footer notes for review', async () => {
@@ -594,7 +620,7 @@ test('PDF shared rating instructions make each marked criterion a scale and leav
     [['Jalur masuk', 'likert'], ['Pintu keluar', 'likert'], ['Terakhir, saran apa yang ingin Anda sampaikan?', 'short_text']]);
   for (const question of proposal.questions.slice(0, 2)) {
     assert.deepEqual(question.options.map(({ label, value }) => [label, value]),
-      [['Sempit', 1], ['2', 2], ['3', 3], ['4', 4], ['5', 5], ['6', 6], ['7', 7], ['8', 8], ['9', 9], ['Luas', 10]]);
+      [['Sempit', 1], ['', 2], ['', 3], ['', 4], ['', 5], ['', 6], ['', 7], ['', 8], ['', 9], ['Luas', 10]]);
   }
   assert.ok(proposal.unmappedBlocks.some(({ text }) => text.includes('Fasilitas | Skor |')));
 });
@@ -611,4 +637,22 @@ test('blank PDFs, corrupt inputs, unsupported archives and expansion limits are 
   assert.ok(expanded.length < 5_000_000);
   await assert.rejects(proposeInstrument('docx', expanded), isCode('input_too_large'));
   await assert.rejects(proposeInstrument('text', Buffer.from('x'.repeat(200_001))), isCode('input_too_large'));
+});
+
+test('answer blanks disappear from prompts and options, but punctuation inside sentences stays', async () => {
+  const proposal = await proposeInstrument('text', Buffer.from([
+    'Survei taman',
+    '1. Nama unit ____ / KOTA .....................',
+    '2. Apa yang dipilih?',
+    'a. Lainnya: ________',
+    'b. Tunggu... sebentar',
+    '3. Apa arti "tunggu.... sebentar"? ____',
+    '4. Bidang.............(keahlian) ____',
+  ].join('\n')));
+  assert.deepEqual(proposal.questions.map(({ label, type, options }) => [label, type, options.map((option) => option.label)]), [
+    ['Nama unit / KOTA', 'short_text', []],
+    ['Apa yang dipilih?', 'single_choice', ['Lainnya:', 'Tunggu... sebentar']],
+    ['Apa arti "tunggu.... sebentar"?', 'short_text', []],
+    ['Bidang (keahlian)', 'short_text', []],
+  ]);
 });

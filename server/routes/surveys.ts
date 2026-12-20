@@ -625,7 +625,8 @@ function importedDraft(body: Record<string, unknown>) {
     if (question.type === 'short_text' ? question.options.length : question.options.length < 2) {
       fail(422, 'validation_error', `Periksa jumlah pilihan untuk pertanyaan ${index + 1}.`);
     }
-    const labels = question.options.map((option) => option.label.toLocaleLowerCase('id'));
+    const labels = question.options.map((option) => option.label.toLocaleLowerCase('id'))
+      .filter((label) => question.type !== 'likert' || label);
     if (labels.some((label) => !label) || new Set(labels).size < labels.length) {
       fail(422, 'validation_error', `Isi label pilihan yang berbeda di pertanyaan ${index + 1}.`);
     }

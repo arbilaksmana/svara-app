@@ -115,6 +115,7 @@ export type ImportWarningCode =
   | 'choice_semantics_mismatch'
   | 'scores_suggested'
   | 'scale_range_expanded'
+  | 'scale_endpoint_labels_missing'
   | 'conditional_not_applied'
   | 'unsupported_question_shape'
   | 'ambiguous_choices'

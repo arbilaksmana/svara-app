@@ -260,6 +260,24 @@ test('owners can still read and clear private import excerpts after archiving', 
   assert.deepEqual(await all('SELECT version_id FROM survey_import_reviews WHERE version_id = ?', data.versions[0].id), []);
 });
 
+test('imported scales can have multiple unnamed points without losing scores or review notes', async () => {
+  const creator = await login('creator.a@svara.local');
+  const options = [{ label: 'Baik', value: 4 }, { label: '', value: 3 }, { label: '', value: 2 }, { label: '', value: 1 }];
+  const response = await post('/surveys/import-draft', creator, JSON.stringify({
+    title: 'Skala angka', confirmed: true,
+    questions: [{ label: 'Mutu layanan', type: 'likert', options }],
+    import_review: { pending: [], documentNotes: [], questions: [
+      { source: { page: 1 }, notes: ['Label ujung skala belum ditemukan.'], needsScoreCheck: false },
+    ] },
+  }));
+  assert.equal(response.status, 201);
+  const { data } = await response.json();
+  assert.deepEqual(data.questions[0].options.map(({ label, value }: { label: string; value: number }) => ({ label, value })), options);
+  const review = await fetch(`${base}/surveys/${data.survey.id}/import-review`, { headers: { Cookie: creator } });
+  assert.equal(review.status, 200);
+  assert.deepEqual((await review.json()).data.questions[data.questions[0].code].notes, ['Label ujung skala belum ditemukan.']);
+});
+
 test('a copied question retains its unreviewed scores, even when the original is removed', async () => {
   const creator = await login('creator.a@svara.local');
   const scores = [{ label: 'STS', value: 1 }, { label: 'SS', value: 2 }];

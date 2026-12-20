@@ -15,7 +15,10 @@ const numberHeader = /^(?:no\.?|nomor|number|#)$/iu;
 const dimensionHeader = /^(?:dimensi|dimension|domain|subscale|aspek|aspect|faktor|factor)\s+[^.!?]+$/iu;
 const numberMarker = /^(?:\(?\d{1,3}[.)]|\d{1,3}\s*[-:])\s+/u;
 const letterMarker = /^(?:\(?[a-z][.)]|[-*\u2022])\s+/iu;
-const freeText = /(?:\[(?:jawaban (?:bebas|singkat)|teks (?:bebas|singkat)|isian|free text|short answer)\]|\b(?:jawaban (?:bebas|singkat)|isian singkat|free text|short answer)\s*:?\s*$|_{3,}|\.{4,})/iu;
+const answerBlank = /(?<!_)_{3,}(?![\p{L}\p{N}_])|(?<![\p{L}\p{N}_])_{3,}(?!_)|(?<!\S)[.\u2026]{4,}(?!\S)|\.{4,}(?=\s*$)|\.{5,}(?=\()/u;
+const freeTextCue = /\[(?:jawaban (?:bebas|singkat)|teks (?:bebas|singkat)|isian|free text|short answer)\]|\b(?:jawaban (?:bebas|singkat)|isian singkat|free text|short answer)\s*:?\s*$/iu;
+const freeText = new RegExp(`${freeTextCue.source}|_{3,}|\\.{4,}`, 'iu');
+const surroundedAnswerBlank = new RegExp(`\\s*(?:${answerBlank.source})\\s*`, 'gu');
 const requiredText = /\[(?:wajib|required)\]/iu;
 const unsupported = /(?:pilih (?:lebih (?:dari )?satu|semua|beberapa)|pilihan ganda kompleks|(?:centang|check) (?:semua|all)|select (?:all|multiple)|multiple answers|unggah (?:berkas|file)|urutkan (?:pilihan|jawaban)|rank (?:the|these))/iu;
 const singleSelection = /\b(?:pilih (?:tepat |salah )?satu|(?:select|choose) (?:exactly |only )?one)\b/iu;
@@ -35,6 +38,10 @@ const purposeHeading = /^(?:tujuan(?: survei)?|purpose)\s*:\s*/iu;
 const numericLabel = /^[+-]?\d+(?:[.,]\d+)?$/u;
 const pdfBlank = /^(?:_{3}|[.\u2026]{3})[_.\u2026\s]*$/u;
 const pdfChoiceMarker = /(?:^|\s)(?:[\u25a1\u25cb\u25ef\u2610]|\(\s*\)|\[\s*\])\s*/gu;
+
+function stripAnswerBlanks(text: string): string {
+  return text.replace(surroundedAnswerBlank, ' ').trim();
+}
 const pdfReviewHeading = /^(?:komentar(?: dan saran)?|kesimpulan)\b[^?]*:/iu;
 const pdfCondition = /^(?:\(?\d{0,3}[a-z][.)]\s+)?((?:jika|apabila|bila|kalau)\s+(?:pernah|belum|ya|tidak))\b(?:(\s*[,:\-\u2013\u2014]\s*)(\S.*))?/iu;
 const pdfBinary = /\?\s*(?:\(\s*)?(?:(pernah)\s*\/\s*(belum)|(ya)\s*\/\s*(tidak))\s*(?:\)\s*)?$/iu;
@@ -44,6 +51,7 @@ const pdfRatingCriterion = /^\(?([a-z])[.)]\s+(.+?)\s*\[\s*\]$/iu;
 const pdfOpenClosingPrompt = /^(?:terakhir|sebagai penutup)[,:]\s+.*\b(?:apa yang (?:ingin|akan)|saran|masukan)\b.*\?$/iu;
 const pdfSectionPrefix = /^(?:bagian|section|subbagian)\s+[\p{L}\d]+[.:]\s*/iu;
 const pdfRatingRange = /\b(?:skala|(?:beri(?:kan)?|isi(?:kan)?)\s+(?:nilai|skor))\s+(\d{1,3})(?:\s*\(([^()]+)\))?\s*(?:[-\u2013\u2014]|sampai(?:\s+dengan)?|hingga|s\.d\.)\s*(\d{1,3})(?:\s*\(([^()]+)\))?(?![\d.,]\d|\d)/iu;
+const definedRatingRange = /\b(?:skala|scale)\s*:?\s*(\d{1,3})\s*=\s*(\p{L}[^=]*?)\s*(?:\.{3}|\u2026|sampai(?:\s+dengan)?|hingga)\s*(\d{1,3})\s*=\s*(\p{L}[^=]*?)\.?\s*$/iu;
 const neutralRating = /^(?:n|netral|ragu[ -]?ragu|cukup|biasa saja|tidak yakin|neutral)$/iu;
 // Each scale lists its levels from highest to lowest, independent of source order.
 const agreementScale = [
@@ -79,15 +87,16 @@ function ordinalRanks(labels: string[], scale: RegExp[], bipolar = false): numbe
 }
 
 function ratingRangeOf(text: string): ImportProposalOption[] {
-  const match = pdfRatingRange.exec(text);
+  const match = definedRatingRange.exec(text) ?? pdfRatingRange.exec(text);
   if (!match) return [];
-  const [, low, lowLabel, high, highLabel] = match;
-  const first = Number(low);
-  const size = Number(high) - first + 1;
+  const [, start, startLabel, end, endLabel] = match;
+  const first = Number(start);
+  const step = Number(end) < first ? -1 : 1;
+  const size = Math.abs(Number(end) - first) + 1;
   if (size < 2 || size > IMPORT_MAX_OPTIONS) return [];
   return Array.from({ length: size }, (_, i) => ({
-    label: (i === 0 ? lowLabel?.trim() : i === size - 1 ? highLabel?.trim() : undefined) || String(first + i),
-    value: first + i,
+    label: (i === 0 ? startLabel?.trim() : i === size - 1 ? endLabel?.trim() : undefined) || String(first + step * i),
+    value: first + step * i,
   }));
 }
 
@@ -266,8 +275,8 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     }
     const isFree = freeText.test(text);
     const required = requiredText.test(text);
-    const label = text.replace(requiredText, '').replace(freeText, '').trim() || text;
-    const options = ownOptions.map((option) => ({ ...option }));
+    const label = stripAnswerBlanks(text.replace(requiredText, '').replace(freeTextCue, ''));
+    const options = ownOptions.map((option) => ({ ...option, label: stripAnswerBlanks(option.label) }));
     const labels = options.map(({ label }) => label.replace(/\s+/gu, ' ').trim());
     const agreement = ordinalRanks(labels, agreementScale, !declaredScale && kind !== 'pdf');
     const ranks = agreement ?? ordinalRanks(labels, frequencyScale)
@@ -282,7 +291,6 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     }
     proposalTextSize += label.length + questionSection.length + options.reduce((sum, option) => sum + option.label.length, 0);
     if (proposalTextSize > 300_000) throw importLimit();
-    const duplicate = new Set(options.map((option) => option.label.toLocaleLowerCase('id'))).size < options.length;
     const frequency = options.filter(({ label: choice }) => /^(?:selalu|sering|kadang(?:[ -]kadang)?|jarang|tidak pernah|always|often|sometimes|rarely|never)$/iu.test(choice)).length >= 2;
     const scaleLabels = options.every(({ label: choice }) => numericLabel.test(choice)
       || /\b(?:setuju|puas|baik|buruk|agree|satisfi(?:ed|cation))\b/iu.test(choice)
@@ -290,12 +298,27 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const looksLikeScale = declaredScale || suggestedScores || ranks !== undefined || frequency || scaleLabels;
     const scores = options.flatMap(({ value }) => value === null ? [] : [value]);
     const hasScale = looksLikeScale && scores.length >= 2 && scores.length === options.length && new Set(scores).size === scores.length;
+    let missingScaleEndpoints = false;
+    if (hasScale) {
+      for (const [index, option] of options.entries()) {
+        const endpoint = index === 0 || index === options.length - 1;
+        const numberOnly = numericLabel.test(option.label) && Number(option.label.replace(',', '.')) === option.value;
+        if (numberOnly) option.label = '';
+        if (endpoint && !option.label) missingScaleEndpoints = true;
+      }
+    }
+    const distinctLabels = options.map((option) => option.label.toLocaleLowerCase('id')).filter((label) => !hasScale || label);
+    const duplicate = new Set(distinctLabels).size < distinctLabels.length;
     const unknownScale = declaredScale && options.length >= 2 && !scores.length && !ranks;
     const incompleteScale = looksLikeScale && scores.length > 0 && !hasScale;
-    const type = unsupportedShape || duplicate || unknownScale || incompleteScale || (isFree && options.length > 0) || (options.length === 1)
+    const type = !label || unsupportedShape || duplicate || unknownScale || incompleteScale || (isFree && options.length > 0) ||
+      (!hasScale && options.some((option) => !option.label)) || (options.length === 1)
       ? null : options.length >= 2 ? hasScale ? 'likert' : 'single_choice' : isFree ? 'short_text' : null;
     const question: ImportProposalQuestion = { key: `q${proposal.questions.length + 1}`, type, required, section: questionSection, label, hint: '', options, source };
     proposal.questions.push(question);
+    if (type === 'likert' && missingScaleEndpoints) {
+      warn('scale_endpoint_labels_missing', 'Label ujung skala belum ditemukan. Angka dari sumber dipertahankan. Cocokkan dengan dokumen jika perlu menambahkan label.', text, source, question.key);
+    }
     if (suggestedScores) {
       warn('scores_suggested', 'Skor tidak tertulis di dokumen. Pilihan paling positif mendapat skor tertinggi.', text, source, question.key);
     }
@@ -326,7 +349,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       sharedUnsupported || documentUnsupported || (Boolean(pending.checkbox) && !single)
     ));
     const canUseRange = !pending.options.length && !isFree && !unsupportedShape && !pending.condition;
-    const ownRange = canUseRange && /[?:.]\s*(?:skala|beri(?:kan)?|isi(?:kan)?)\s+/iu.test(pending.text) ? ratingRangeOf(pending.text) : [];
+    const ownRange = canUseRange && /[?:.]\s*(?:skala|scale|beri(?:kan)?|isi(?:kan)?)(?:\s+|:)/iu.test(pending.text) ? ratingRangeOf(pending.text) : [];
     const options = pending.options.length || isFree || pending.condition ? pending.options : shared;
     const uncertainPrinted = kind === 'pdf' && options === pending.options && options.length >= 2 &&
       options.filter(({ label, value }) => value === null && scoredOptionSuffix.test(label)).length >= 2;
@@ -735,7 +758,8 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
         return mapped ? { ...option, label: mapped.label } : option;
       }) : block.pdfScale;
       const question = addQuestion(label, block.location, matched, sharedUnsupported || documentUnsupported || unsupported.test(label), true);
-      if (block.pdfScaleLabelsUnresolved && matched.some((option, i) => option === block.pdfScale?.[i])) {
+      if (block.pdfScaleLabelsUnresolved && !block.pdfScale.every(({ label }) => numericLabel.test(label))
+        && matched.some((option, i) => option === block.pdfScale?.[i])) {
         warn('pdf_scale_labels_unresolved', 'Angka tercetak dipertahankan, tetapi pemetaan label jawaban dari posisi teks belum pasti. Cocokkan dengan sumber.', text, block.location, question.key);
       }
     } else if (kind === 'pdf' && pdfBlank.test(text)) {

@@ -35,6 +35,16 @@ function sameColumns(a: PdfSegment[], b: PdfSegment[]) {
   return a.length === b.length && a.every((part, i) => part.text === b[i].text && Math.abs(center(part) - center(b[i])) <= 6);
 }
 
+function bipolarScale(left: string, right: string, marks: PdfSegment[]) {
+  return {
+    label: `${left} \u2013 ${right}`,
+    options: marks.map(({ text }, index) => ({
+      label: index === 0 ? left : index === marks.length - 1 ? right : '',
+      value: Number(text),
+    })),
+  };
+}
+
 function headerLabels(lines: PdfLine[], start: number, marks: PdfSegment[]) {
   const first = center(marks[0]);
   const halfPitch = (center(marks[1]) - first) / 2;
@@ -97,7 +107,7 @@ export function printedScales(lines: PdfLine[]) {
     if (right) {
       if (!/\p{L}/u.test(left) || !/\p{L}/u.test(right) || ![rows[start - 1], rows[start + 1]].some((other) =>
         other?.right.length && sameColumns(scale.marks, other.marks))) continue;
-      result.set(start, { label: `${left} ${right}`, options: scale.marks.map(({ text }) => ({ label: text, value: Number(text) })), last: start });
+      result.set(start, { ...bipolarScale(left, right, scale.marks), last: start });
       continue;
     }
     if (!starter(first)) continue;
@@ -134,12 +144,7 @@ export function sharedSemanticScale(lines: PdfLine[], start: number) {
     const marks = segments.slice(left.length, segments.length - right.length);
     if (!/\p{L}/u.test(textOf(left)) || !/\p{L}/u.test(textOf(right)) || marks.length !== header.segments.length ||
       !marks.every((part, j) => pdfEmptyMark.test(part.text) && Math.abs(center(part) - center(header.segments[j])) <= 8)) break;
-    const before = textOf(left);
-    const after = textOf(right);
-    rows.push({
-      row: lines[i].row, label: `${before} / ${after}`,
-      options: header.segments.map(({ text }) => ({ label: text, value: Number(text) })),
-    });
+    rows.push({ row: lines[i].row, ...bipolarScale(textOf(left), textOf(right), header.segments) });
   }
   if (rows.length >= 2) return rows;
 }

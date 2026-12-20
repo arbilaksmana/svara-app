@@ -16,8 +16,8 @@ function isReady(question: ImportProposalQuestion): boolean {
   const scores = new Set<number>();
   for (const option of options) {
     const normalized = option.label.trim().toLocaleLowerCase('id');
-    if (!normalized || option.label.length > LIMIT.optionLabel || labels.has(normalized)) return false;
-    labels.add(normalized);
+    if ((!normalized && type !== 'likert') || option.label.length > LIMIT.optionLabel || labels.has(normalized)) return false;
+    if (normalized) labels.add(normalized);
     if (option.value === null) {
       if (type === 'likert') return false;
     } else {
