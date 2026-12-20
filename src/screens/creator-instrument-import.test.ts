@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ImportProposal, ImportProposalQuestion } from '../../server/import-instrument/types';
 import type { ImportReview } from '../../server/import-review-model';
+import { importReviewInput } from '../lib/import-review';
 import { createAndOpenImportedDraft, prepareImportedDraft } from './creator-import-draft';
 import { validateInstrumentSource } from './CreatorInstrumentImport';
 import { ImportedDraftNotes, ImportedQuestionNotes } from './ImportedDraftNotes';
@@ -119,4 +120,25 @@ test('suggested scores are included in the draft without guessing an unsupported
   assert.deepEqual(draft.questions.map(({ key }) => key), ['q1', 'q3']);
   assert.deepEqual(draft.questions[1].options.map(({ value }) => value), [1, 2]);
   assert.deepEqual(pending.map(({ key }) => key), ['q2', 'u1']);
+});
+
+test('catatan panjang dipisah tanpa menghilangkan akhir cuplikan atau lokasi sumber', () => {
+  const text = `${'x'.repeat(3999)}\u{1F331}\n${'y'.repeat(4500)}\nAkhir cuplikan`;
+  const input = importReviewInput(proposal, [{ key: 'u1', text, source: { page: 3 }, reason: 'Periksa sumber.' }]);
+  assert.ok(input.pending.length > 1);
+  assert.equal(input.pending.map((item) => item.text).join(''), text);
+  assert.ok(input.pending.every((item) => item.text.length <= 4000 && !/\p{Surrogate}/u.test(item.text)));
+  assert.ok(input.pending.every((item) => item.source.page === 3));
+  assert.equal(input.omittedCount, 0);
+});
+
+test('opsi yang dipersingkat dan cuplikan yang tidak disimpan dilaporkan terpisah', () => {
+  const input = importReviewInput(proposal, [
+    { key: 'q5', text: 'Butir panjang', source: {}, reason: 'Periksa sumber.', options: [{ label: 'y'.repeat(301), value: 1 }] },
+    { key: 'u1', text: 'x'.repeat(164_000), source: {}, reason: 'Periksa sumber.' },
+  ]);
+  assert.equal(input.pending[0].truncated, true);
+  assert.equal(input.truncatedCount, 1);
+  assert.ok((input.omittedCount ?? 0) > 0);
+  assert.ok(Buffer.byteLength(JSON.stringify(input)) <= 128_000);
 });

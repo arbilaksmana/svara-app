@@ -58,16 +58,23 @@ export function parseImportReview(raw: unknown, questions: ScoredQuestion[]): St
       if (option.value !== null && (typeof option.value !== 'number' || !Number.isFinite(option.value))) invalid();
       return { label: text(option.label, SURVEY_FIELD_LIMIT.optionLabel), value: option.value };
     });
-    return { key: text(value.key, 80), text: text(value.text, LIMIT.excerpt), reason: text(value.reason, LIMIT.note), source: source(value.source), options };
+    if ((value.continuation !== undefined && value.continuation !== true) || (value.truncated !== undefined && value.truncated !== true)) invalid();
+    return {
+      key: text(value.key, 80), text: text(value.text, LIMIT.excerpt), reason: text(value.reason, LIMIT.note), source: source(value.source), options,
+      ...(value.continuation === true && { continuation: true as const }),
+      ...(value.truncated === true && { truncated: true as const }),
+    };
   });
   if (new Set(pending.map(({ key }) => key)).size !== pending.length) invalid();
   const documentNotes = list(body.documentNotes, LIMIT.documentNotes).map((note) => text(note, LIMIT.note));
   const omittedCount = body.omittedCount ?? 0;
   if (typeof omittedCount !== 'number' || !Number.isSafeInteger(omittedCount) || omittedCount < 0 || omittedCount > 10_000) invalid();
+  const truncatedCount = body.truncatedCount ?? 0;
+  if (typeof truncatedCount !== 'number' || !Number.isSafeInteger(truncatedCount) || truncatedCount < 0 || truncatedCount > 10_000) invalid();
   const questionNotes = list(body.questions, questions.length);
   if (questionNotes.length !== questions.length) invalid();
   return {
-    documentNotes, pending, omittedCount,
+    documentNotes, pending, omittedCount, ...(truncatedCount > 0 && { truncatedCount }),
     questions: Object.fromEntries(questionNotes.map((item, index) => {
       const value = record(item);
       if (typeof value.needsScoreCheck !== 'boolean' || (value.needsScoreCheck && questions[index].type !== 'likert')) invalid();
@@ -89,7 +96,7 @@ export async function importReviewForDraft(surveyId: string): Promise<ImportRevi
 }
 
 export async function saveImportReview(versionId: string, review: StoredImportReview): Promise<void> {
-  if (!review.pending.length && !review.documentNotes.length && !review.omittedCount
+  if (!review.pending.length && !review.documentNotes.length && !review.omittedCount && !review.truncatedCount
       && !Object.values(review.questions).some(({ notes, needsScoreCheck }) => notes.length || needsScoreCheck)) {
     await run('DELETE FROM survey_import_reviews WHERE version_id = ?', versionId);
   } else {
@@ -119,6 +126,7 @@ export async function applyImportReviewAction(surveyId: string, change: ImportRe
     stored.documentNotes = [];
     stored.pending = [];
     stored.omittedCount = 0;
+    stored.truncatedCount = 0;
   } else if (Object.hasOwn(stored.questions, change.questionCode)) {
     const question = stored.questions[change.questionCode];
     if (change.action === 'check_score') question.needsScoreCheck = false;

@@ -3,7 +3,7 @@ import { Button } from '../components/ui/button';
 import { importSourceLabel, isImportDirectionNote } from '../lib/import-review';
 
 export function ImportedDraftNotes({ review, busy, onDismiss }: { review: ImportReview; busy: boolean; onDismiss: () => void }) {
-  if (!review.pending.length && !review.documentNotes.length && !review.omittedCount) return null;
+  if (!review.pending.length && !review.documentNotes.length && !review.omittedCount && !review.truncatedCount) return null;
 
   return (
     <details className="min-w-0 text-body-sm">
@@ -23,6 +23,7 @@ export function ImportedDraftNotes({ review, busy, onDismiss }: { review: Import
                 return (
                   <li key={item.key} className="py-3 wrap-anywhere">
                     {location && <p className="mb-1 text-caption text-ink-muted">Sumber: {location}</p>}
+                    {item.continuation && <p className="mb-1 text-caption text-ink-muted">Lanjutan cuplikan</p>}
                     <p className="whitespace-pre-wrap font-medium">{item.text}</p>
                     {!!item.options?.length && (
                       <ul className="mt-1 list-disc ps-5">
@@ -34,6 +35,7 @@ export function ImportedDraftNotes({ review, busy, onDismiss }: { review: Import
                     <p className="mt-1 text-ink-muted">
                       {isImportDirectionNote(item.reason) ? 'Baris ini memuat tanda +/−. Cocokkan nilai jawaban dengan dokumen sebelum menambahkan pertanyaan.' : item.reason}
                     </p>
+                    {item.truncated && <p className="mt-1 text-ink-muted">Rincian cuplikan dipersingkat.</p>}
                   </li>
                 );
               })}
@@ -45,7 +47,13 @@ export function ImportedDraftNotes({ review, busy, onDismiss }: { review: Import
             {review.documentNotes.map((note) => <li className="wrap-anywhere" key={note}>{note}</li>)}
           </ul>
         )}
-        {!!review.omittedCount && <p className="text-ink-muted">Sebagian rincian tidak disimpan karena batas ukuran. Buka dokumen asli untuk memeriksanya.</p>}
+        {(!!review.omittedCount || !!review.truncatedCount) && (
+          <div className="text-ink-muted">
+            {!!review.omittedCount && <p>{review.omittedCount} rincian tidak disimpan karena batas ukuran.</p>}
+            {!!review.truncatedCount && <p>{review.truncatedCount} rincian dipersingkat karena batas ukuran.</p>}
+            <p>Buka dokumen asli untuk memeriksa isi lengkap.</p>
+          </div>
+        )}
         <div>
           <p className="mb-2 text-ink-muted">Catatan dokumen yang ditutup tidak akan tampil lagi.</p>
           <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onDismiss}>Tutup catatan impor</Button>

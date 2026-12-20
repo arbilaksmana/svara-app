@@ -10,6 +10,8 @@ export interface PendingImportItem {
   reason: string;
   source: ImportLocation;
   options?: ImportProposalOption[];
+  continuation?: true;
+  truncated?: true;
 }
 
 export interface ImportQuestionReview {
@@ -22,6 +24,7 @@ interface ImportDocumentReview {
   documentNotes: string[];
   pending: PendingImportItem[];
   omittedCount?: number;
+  truncatedCount?: number;
 }
 
 export interface ImportReviewInput extends ImportDocumentReview {
