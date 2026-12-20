@@ -12,7 +12,7 @@ export function ImportedDraftNotes({ review, busy, onDismiss, onQuestionNotes }:
     <details className="min-w-0 rounded-lg border border-n200 bg-n0 px-4 text-body-sm">
       <summary className="min-h-11 w-fit cursor-pointer rounded-sm py-3 font-semibold text-ink underline decoration-n400 underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring">
         Catatan impor
-        {review.pending.length > 0 && <span className="ms-2 font-normal">({review.pending.length} cuplikan)</span>}
+        {review.pending.length > 0 && <span className="ms-2 font-normal"> ({review.pending.length} cuplikan)</span>}
       </summary>
       <div className="grid gap-3 pb-4">
         {onQuestionNotes && <Button type="button" variant="outline" className="justify-self-start" onClick={onQuestionNotes}>Buka catatan pertanyaan</Button>}

@@ -127,6 +127,7 @@ export function CreatorInstrumentImport({ scope, disabled, router, link, onCreat
               <Label className="min-h-11"><input type="radio" name={`${id}-source`} checked={source === 'file'} onChange={() => changeSource('file')} /> Unggah berkas</Label>
               <Label className="min-h-11"><input type="radio" name={`${id}-source`} checked={source === 'text'} onChange={() => changeSource('text')} /> Tempel teks</Label>
             </div>
+            <p id={`${id}-error`} role="alert" className={error ? 'text-sm text-destructive' : 'sr-only'}>{error?.message}</p>
             {source === 'file' ? (
               <>
                 <Label htmlFor={`${id}-file`}>Berkas instrumen</Label>
@@ -149,9 +150,8 @@ export function CreatorInstrumentImport({ scope, disabled, router, link, onCreat
                   onChange={(event) => { setText(event.target.value); setError(null); }} />
               </>
             )}
-          <p className="text-sm text-muted-foreground">Berkas tidak disimpan. Cuplikan yang perlu diperiksa disimpan di draf dan hanya terlihat oleh pengelola survei. Hapus identitas atau jawaban yang tidak diperlukan sebelum mengimpor.</p>
+            <p className="text-sm text-muted-foreground">Berkas tidak disimpan. Cuplikan yang perlu diperiksa disimpan di draf dan hanya terlihat oleh pengelola survei. Hapus identitas atau jawaban yang tidak diperlukan sebelum mengimpor.</p>
           </fieldset>
-          <p id={`${id}-error`} role="alert" className={error ? 'text-sm text-destructive' : 'sr-only'}>{error?.message}</p>
           <BusyButton ref={submitRef} type="submit" className="justify-self-end aria-disabled:opacity-70" disabled={false} aria-disabled={busy} loading={busy}>
             {busy ? 'Mengimpor instrumen' : 'Impor dan buka Susun'}
           </BusyButton>
