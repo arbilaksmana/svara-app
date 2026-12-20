@@ -7,7 +7,7 @@ import type { AuthedRequest } from './security.ts';
 import { authRouter } from './routes/auth.ts';
 import { publicRouter } from './routes/public.ts';
 import { surveysRouter } from './routes/surveys.ts';
-import { surveyImportRouter } from './routes/survey-import.ts';
+import { parseImportDraftBody, surveyImportRouter } from './routes/survey-import.ts';
 import { adminRouter } from './routes/admin.ts';
 import { integrationRouter } from './routes/integration.ts';
 import { orgRouter } from './routes/org.ts';
@@ -159,11 +159,6 @@ app.use('/api/auth/sign-in/social', (_req: Request, res: Response, next: NextFun
   res.status(422).json({ error: 'Login dengan Google tidak aktif pada deployment ini.', code: 'google_signin_disabled' });
 });
 app.all('/api/auth/*splat', toNodeHandler(auth));
-// SEC-04: unggahan bukti wali (base64, maksimal 5 MB) hanya pada rute konsen publik; rute lain tetap 512 KB.
-app.post('/api/v1/public/surveys/:token/consent', express.json({ limit: '8mb' }));
-app.post('/api/v1/surveys/:id/images', express.json({ limit: '8mb' }));
-app.post('/api/v1/surveys/import-draft', express.json({ limit: '2mb', inflate: false }));
-app.use(express.json({ limit: '512kb' }));
 app.use((req, res, next) => {
   attachSession(req as AuthedRequest, res, next).catch(next);
 });
@@ -180,6 +175,14 @@ app.use((req: Request, res: Response, next: NextFunction) => {
   });
 });
 app.use('/api', csrfGuard);
+
+// The import routes authenticate and take a quota/slot before consuming their bodies.
+app.use('/api/v1', surveyImportRouter);
+app.post('/api/v1/surveys/import-draft', requireAuth, parseImportDraftBody);
+// Unggahan konsen dan gambar punya batas sendiri; rute JSON lainnya tetap 512 KB.
+app.post('/api/v1/public/surveys/:token/consent', express.json({ limit: '8mb' }));
+app.post('/api/v1/surveys/:id/images', express.json({ limit: '8mb' }));
+app.use(express.json({ limit: '512kb' }));
 
 app.get('/api/v1/health', async (_req: Request, res: Response) => {
   try {
@@ -198,7 +201,6 @@ app.use('/api/v1', exportArtifactsRouter);
 // Rute hapus akun memasang requireAuth per handler: pratinjau/konfirmasi token harus tetap
 // dapat diakses dari tautan email tanpa sesi.
 app.use('/api/v1', accountRouter);
-app.use('/api/v1', surveyImportRouter);
 app.use('/api/v1', requireAuth, orgRouter);
 app.use('/api/v1', requireAuth, surveysRouter);
 app.use('/api/v1', requireAuth, adminRouter);
@@ -223,7 +225,6 @@ app.use((error: Error & { status?: unknown; type?: unknown }, _req: Request, res
     let message = known?.message ?? 'Isi permintaan tidak dapat dibaca.';
     if (error.type === 'entity.too.large') {
       if (_req.originalUrl.includes('/org/privacy/file')) message = 'Berkas kebijakan privasi terlalu besar (maksimal 10 MB).';
-      if (_req.path === '/api/v1/surveys/import-draft') message = 'Isi draf terlalu besar (maksimal 2 MB). Kurangi pertanyaan atau panjang teks.';
     }
     res.status(error.status).json({ error: message, code: known?.code ?? 'invalid_body' });
     return;
@@ -232,4 +233,3 @@ app.use((error: Error & { status?: unknown; type?: unknown }, _req: Request, res
   if (res.headersSent) return;
   sendError(res, error);
 });
-

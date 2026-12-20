@@ -31,15 +31,16 @@ export const docxFixture = word(p(title, '<w:pStyle w:val="Title"/>') + p(legend
   row(cell('', '<w:vMerge/>'), cell('', '<w:vMerge/>'), cell('SL'), cell('SR'), cell('TP')) +
   labels.map((label, i) => row(cell(`${i + 1}.`), cell(label), cell(), cell(), cell())).join('') + '</w:tbl>');
 
-export function pdf(pages: ReadonlyArray<ReadonlyArray<[number, number, string]>>) {
+export function pdf(pages: ReadonlyArray<ReadonlyArray<[number, number, string]>>, [width, height] = [612, 792], imageOnly = false) {
   const kids = pages.map((_, index) => `${4 + index * 2} 0 R`).join(' ');
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ];
   for (const [index, page] of pages.entries()) {
-    const content = page.map(([x, y, text]) => `BT /F1 11 Tf ${x} ${y} Td (${text.replace(/[\\()]/gu, '\\$&')}) Tj ET`).join('\n');
-    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + index * 2} 0 R >>`,
+    const content = imageOnly ? 'q 50 0 0 50 36 700 cm BI /W 1 /H 1 /BPC 8 /CS /G /F /AHx ID\n00>\nEI Q'
+      : page.map(([x, y, text]) => `BT /F1 11 Tf ${x} ${y} Td (${text.replace(/[\\()]/gu, '\\$&')}) Tj ET`).join('\n');
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + index * 2} 0 R >>`,
       `<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}\nendstream`);
   }
   let output = '%PDF-1.4\n';

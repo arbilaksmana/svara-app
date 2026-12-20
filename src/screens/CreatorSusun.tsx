@@ -9,6 +9,9 @@ import { GripVertical } from 'runeicons-react/icons/GripVertical';
 import { Plus } from 'runeicons-react/icons/Plus';
 import { Trash2 } from 'runeicons-react/icons/Trash2';
 import { Shell } from '../components/Shell';
+import { useToast } from '../components/Toast';
+import type { ImportReviewAction } from '../../server/import-review-model';
+import { ImportedDraftNotes, ImportedQuestionNotes } from './ImportedDraftNotes';
 import { withIconClass } from '../components/rune-icon';
 import { CREATOR_ENTER, CREATOR_MENU_OPEN, CREATOR_PRESS, CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog, CreatorSwitch } from './creator-ui';
 import { ROUTES } from '../lib/routes';
@@ -19,14 +22,14 @@ import { Textarea } from '../components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
 import { MoreHorizontalLocal } from '../components/icons-local';
-import { QuestionChoiceOptions, groupQuestionsBySection, sectionDisplayName } from '../components/survey-render';
+import { QuestionChoiceOptions, SURVEY_TITLE_CLASS, groupQuestionsBySection, scalePointLabel, sectionDisplayName } from '../components/survey-render';
 import { RichTextEditor } from '../components/RichTextEditor';
 import { SurveyImageFigure } from '../components/SurveyImage';
 import { CreatorIdentityEditor } from './creator-identity-editor';
 import { identitySchemaFor } from '../../server/identity-schema';
 import { SurveyImageEditor } from './survey-image-editor';
 import { editorVersionFor, findSurvey, publishedVersionFor, surveyImages, versionsFor } from '../lib/fixtures/surveys';
-import { ApiError, managerSurveyImageUrl } from '../lib/api';
+import { ApiError, managerSurveyImageUrl, updateSurveyImportReview } from '../lib/api';
 import { canManageAs, saveDraftWithDetail, useStore } from '../lib/store';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../lib/editor-sync';
 import { importSourceLabel, useImportReview } from '../lib/import-review';
@@ -59,11 +62,13 @@ const DownIcon = withIconClass(ArrowDown);
 const GripIcon = withIconClass(GripVertical);
 const MoreIcon = withIconClass(MoreHorizontalLocal);
 
+type ScaleDirection = 'ascending' | 'descending';
+
 type PendingConfirm =
   | { kind: 'question'; key: string; label: string }
   | { kind: 'section'; key: string; name: string; count: number }
   | { kind: 'type'; key: string; type: QuestionType; count: number }
-  | { kind: 'scale'; key: string; count: number };
+  | { kind: 'scale'; key: string; count: number; direction: ScaleDirection };
 
 let keySequence = 0;
 function nextKey(prefix: string) {
@@ -127,12 +132,13 @@ export type PendingFocusTarget =
   | { kind: 'question'; key: string }
   | { kind: 'section'; index: number }
   | { kind: 'option-menu'; questionKey: string; optionKey: string }
-  | { kind: 'add-option'; questionKey: string };
+  | { kind: 'add-option' | 'import-score'; questionKey: string };
 
 export function focusTargetSelector(target: PendingFocusTarget): string {
   if (target.kind === 'question') return `[data-question-key="${target.key}"] textarea[aria-label^="Label pertanyaan"]`;
   if (target.kind === 'section') return `textarea[aria-label="Nama bagian ${target.index + 1}"]`;
   if (target.kind === 'option-menu') return `[data-question-key="${target.questionKey}"] [data-option-menu-key="${target.optionKey}"]`;
+  if (target.kind === 'import-score') return `[data-question-key="${target.questionKey}"] [data-import-score-control]`;
   return `[data-question-key="${target.questionKey}"] [data-add-option="${target.questionKey}"]`;
 }
 
@@ -144,59 +150,74 @@ export function nonSequentialOptionValues(question: EditQuestion): Array<number 
   return values.every((value, index) => value === index + 1) ? null : values;
 }
 
-/** Rentang skala standar editor: nilai bulat berurutan, awal 0/1, akhir 2..10, maksimal 10 titik. */
+/** Rentang standar memakai nilai berurutan antara 0/1 dan 2..10, maksimal 10 titik. */
 export function scaleRangeForOptions(options: Array<{ value: number | null }>): { kind: 'standard'; start: number; end: number } | { kind: 'nonstandard' } {
   if (options.length < 2 || options.length > 10) return { kind: 'nonstandard' };
-  const first = options[0]?.value;
-  if (first !== 0 && first !== 1) return { kind: 'nonstandard' };
-  const end = first + options.length - 1;
-  if (end < 2 || end > (first === 0 ? 9 : 10)) return { kind: 'nonstandard' };
-  const sequential = options.every((option, index) => option.value === first + index);
-  return sequential ? { kind: 'standard', start: first, end } : { kind: 'nonstandard' };
+  const start = options[0]?.value;
+  const end = options.at(-1)?.value;
+  if (start == null || end == null) return { kind: 'nonstandard' };
+  const low = Math.min(start, end);
+  const high = Math.max(start, end);
+  if ((low !== 0 && low !== 1) || high < 2 || high > low + 9) return { kind: 'nonstandard' };
+  const step = end < start ? -1 : 1;
+  const sequential = options.every((option, index) => option.value === start + step * index);
+  return sequential ? { kind: 'standard', start, end } : { kind: 'nonstandard' };
 }
 
-/** Membangun ulang titik skala. Label ujung mengikuti posisi ujung baru; label tengah lama mengikuti nilainya. */
+/** Perubahan batas mempertahankan kedua ujung; pembalikan arah hanya mengganti skor per posisi. */
 export function scaleOptionsForRange(options: EditOption[], start: number, end: number, preserveMiddle = true): EditOption[] {
-  const firstLabel = options[0]?.label ?? '';
-  const lastLabel = options.at(-1)?.label ?? '';
+  const step = end < start ? -1 : 1;
+  const previous = preserveMiddle ? scaleRangeForOptions(options) : null;
+  if (previous?.kind === 'standard' && previous.end === start && previous.start === end) {
+    return options.map((option, index) => ({ ...option, label: scalePointLabel(option), value: start + step * index }));
+  }
+  const first = options[0];
+  const last = options.length > 1 ? options.at(-1) : undefined;
   const middleByValue = new Map<number, EditOption>();
   options.slice(1, -1).forEach((option) => {
-    if (option.value !== null) middleByValue.set(option.value, option);
+    if (option.value !== null && !middleByValue.has(option.value)) middleByValue.set(option.value, option);
   });
-  const byValue = new Map<number, EditOption>();
-  options.forEach((option) => {
-    if (option.value !== null && !byValue.has(option.value)) byValue.set(option.value, option);
+  return Array.from({ length: Math.abs(end - start) + 1 }, (_, index) => {
+    const value = start + step * index;
+    const existing = value === start ? first : value === end ? last : preserveMiddle ? middleByValue.get(value) : undefined;
+    return { key: existing?.key ?? nextKey('o'), label: existing ? scalePointLabel(existing) : '', value };
   });
-  const result: EditOption[] = [];
-  for (let value = start; value <= end; value += 1) {
-    const existing = byValue.get(value);
-    const label = value === start
-      ? firstLabel
-      : value === end
-        ? lastLabel
-        : preserveMiddle ? middleByValue.get(value)?.label ?? '' : '';
-    result.push({ key: existing?.key ?? nextKey('o'), label, value });
-  }
-  return result;
 }
 
-/** Normalisasi eksplisit skala lama tanpa mengubah urutan/label; titik di luar kapasitas rentang dibuang. */
-export function normalizedScaleOptions(options: EditOption[]): { options: EditOption[]; dropped: number; start: number; end: number } {
-  let start = options[0]?.value === 0 && options.length >= 3 ? 0 : 1;
-  const capacity = 10;
-  if (start === 0 && Math.min(options.length, capacity) < 3) start = 1;
-  const kept = options.slice(0, capacity);
-  const end = start + kept.length - 1;
+function inferScaleDirection(options: EditOption[]): ScaleDirection | null {
+  let direction: ScaleDirection | null = null;
+  let previous: number | null = null;
+  for (const { value } of options) {
+    if (value === null) continue;
+    if (previous !== null && value !== previous) {
+      const step = value < previous ? 'descending' : 'ascending';
+      if (direction && direction !== step) return null;
+      direction = step;
+    }
+    previous = value;
+  }
+  return direction;
+}
+
+export function normalizedScaleOptions(options: EditOption[], direction: ScaleDirection): { options: EditOption[]; dropped: number } {
+  const descending = direction === 'descending';
+  const lowEdge = descending ? options.at(-1) : options[0];
+  const low = lowEdge?.value === 0 && options.length >= 3 ? 0 : 1;
+  // If trimming is necessary, preserve both endpoint labels.
+  const kept = options.length > 10 ? [...options.slice(0, 9), ...options.slice(-1)] : options;
+  const high = low + Math.max(2, kept.length) - 1;
+  const start = descending ? high : low;
+  const end = descending ? low : high;
   return {
-    options: kept.map((option, index) => ({ ...option, value: start + index })),
+    options: kept.length < 2
+      ? scaleOptionsForRange(kept, start, end)
+      : kept.map((option, index) => ({ ...option, label: scalePointLabel(option), value: start + (descending ? -index : index) })),
     dropped: options.length - kept.length,
-    start,
-    end,
   };
 }
 
 export function scaleHasLegacyMiddleLabels(options: EditOption[]): boolean {
-  return options.slice(1, -1).some((option) => option.label.trim() !== '');
+  return options.slice(1, -1).some((option, index) => scalePointLabel(option, index + 2) !== '');
 }
 
 /** Catatan eksplisit untuk draf lama; normalisasi hanya terjadi saat creator menekan tombolnya. */
@@ -292,7 +313,7 @@ function useAutoHeightTextarea(value: string, enabled = true) {
 }
 
 function InlineInput({ value, onChange, onBlur, placeholder, className, ariaLabel, multiline = false, invalid = false, describedBy, maxLength }: {
-  value: string; onChange: (value: string) => void; onBlur?: (value: string) => void; placeholder: string; className?: string; ariaLabel: string; multiline?: boolean; invalid?: boolean; describedBy?: string; maxLength?: number;
+  value: string; onChange: (value: string) => void; onBlur?: (value: string) => void; placeholder?: string; className?: string; ariaLabel: string; multiline?: boolean; invalid?: boolean; describedBy?: string; maxLength?: number;
 }) {
   const ref = useAutoHeightTextarea(value, multiline);
   const cls = cn('h-auto w-full min-w-0 border-0 bg-transparent p-0 text-inherit shadow-none outline-none placeholder:text-n400', className);
@@ -449,58 +470,112 @@ export function OptionEditControls({ questionIndex, optionIndex, optionKey, dire
   );
 }
 
+function scaleDirectionLabel(direction: ScaleDirection) {
+  return direction === 'descending' ? 'Turun' : 'Naik';
+}
+
+function ScaleDirectionSelect({ direction, onChange, scoreFocus = false }: {
+  direction: ScaleDirection | null;
+  onChange: (direction: ScaleDirection) => void;
+  scoreFocus?: boolean;
+}) {
+  return (
+    <>
+      <span className="text-caption font-bold text-n600">Arah skor</span>
+      <Select value={direction ?? ''} onValueChange={(value) => {
+        if (value === 'ascending' || value === 'descending') onChange(value);
+      }}>
+        <SelectTrigger aria-label="Arah skor" data-import-score-control={scoreFocus || undefined} className="w-full">
+          <SelectValue placeholder="Pilih arah skor">{direction ? scaleDirectionLabel(direction) : undefined}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="ascending">Naik</SelectItem>
+          <SelectItem value="descending">Turun</SelectItem>
+        </SelectContent>
+      </Select>
+    </>
+  );
+}
+
 export function ScaleRangeEditor({ question, questionIndex, onRangeChange, onEndpointLabelChange, onNormalize }: {
   question: Pick<EditQuestion, 'key' | 'options'>;
   questionIndex: number;
   onRangeChange: (start: number, end: number) => void;
   onEndpointLabelChange: (end: 'start' | 'end', value: string) => void;
-  onNormalize: () => void;
+  onNormalize: (direction: ScaleDirection) => void;
 }) {
+  const [chosenDirection, setChosenDirection] = useState<ScaleDirection | null>(null);
   const range = scaleRangeForOptions(question.options);
   const legacyMiddle = scaleHasLegacyMiddleLabels(question.options);
   if (range.kind === 'nonstandard') {
+    const inferredDirection = inferScaleDirection(question.options);
+    const direction = inferredDirection ?? chosenDirection;
     return (
       <div className="mt-3 rounded-lg border border-n200 bg-warning-soft p-3" onClick={(event) => event.stopPropagation()}>
         <p className="text-body-sm font-bold text-ink">Rentang tidak standar</p>
-        <p className="mt-1 text-caption text-ink">Skala lama ini tidak diubah. Nilai dan labelnya tetap apa adanya sampai kamu menyesuaikannya ke rentang.</p>
+        <p className="mt-1 text-caption text-ink">Penyesuaian mengganti skor dengan angka berurutan tanpa mengubah urutan pilihan.</p>
         {legacyMiddle && <p className="mt-2 text-caption text-ink-muted">Label titik tengah dari versi sebelumnya tetap tampil ke responden.</p>}
-        <CreatorButton type="button" variant="secondary" className="mt-3 min-h-10 px-3" onClick={onNormalize}>Sesuaikan ke rentang</CreatorButton>
+        {!inferredDirection && (
+          <div className="mt-3 flex max-w-48 flex-col gap-1">
+            <ScaleDirectionSelect direction={chosenDirection} onChange={setChosenDirection} scoreFocus />
+          </div>
+        )}
+        <CreatorButton
+          type="button"
+          variant="secondary"
+          className="mt-3 min-h-10 whitespace-normal px-3"
+          data-import-score-control={inferredDirection ? true : undefined}
+          disabled={!direction}
+          onClick={() => { if (direction) onNormalize(direction); }}
+        >
+          {inferredDirection ? `Sesuaikan ke rentang ${scaleDirectionLabel(inferredDirection).toLowerCase()}` : 'Sesuaikan ke rentang'}
+        </CreatorButton>
       </div>
     );
   }
-  const startLabel = question.options[0]?.label ?? '';
-  const endLabel = question.options.at(-1)?.label ?? '';
+  const first = question.options[0];
+  const last = question.options.at(-1);
+  const startLabel = first ? scalePointLabel(first) : '';
+  const endLabel = last ? scalePointLabel(last) : '';
+  const descending = range.start > range.end;
+  const high = Math.max(range.start, range.end);
+  const low = Math.min(range.start, range.end);
+  const lowValues = high === 10 ? [1] : [0, 1];
+  const highValues = Array.from({ length: low === 0 ? 8 : 9 }, (_, index) => index + 2);
   return (
-    <div className="mt-3 rounded-lg border border-n200 bg-n50 p-3" onClick={(event) => event.stopPropagation()}>
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="flex min-w-24 flex-col gap-1">
-          <span className="text-caption font-bold text-n600">Dari</span>
+    <div className="@container mt-3 rounded-lg border border-n200 bg-n50 p-3" onClick={(event) => event.stopPropagation()}>
+      <p role="status" className="text-body-sm font-bold text-ink">{`Dari ${range.start} sampai ${range.end}`}</p>
+      <div className="mt-2 grid grid-cols-2 gap-3 @sm:grid-cols-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="text-caption font-bold text-n600">Nilai awal</span>
           <Select value={String(range.start)} onValueChange={(value) => onRangeChange(Number(value), range.end)}>
-            <SelectTrigger aria-label="Nilai awal skala" className="w-24"><SelectValue>{range.start}</SelectValue></SelectTrigger>
+            <SelectTrigger aria-label="Nilai awal skala" data-import-score-control className="w-full"><SelectValue>{range.start}</SelectValue></SelectTrigger>
             <SelectContent>
-              {[0, 1].map((value) => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
+              {(descending ? highValues : lowValues).map((value) => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
-        <span className="pb-3 text-body-sm text-ink-muted">sampai</span>
-        <div className="flex min-w-24 flex-col gap-1">
-          <span className="text-caption font-bold text-n600">Hingga</span>
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="text-caption font-bold text-n600">Nilai akhir</span>
           <Select value={String(range.end)} onValueChange={(value) => onRangeChange(range.start, Number(value))}>
-            <SelectTrigger aria-label="Nilai akhir skala" className="w-24"><SelectValue>{range.end}</SelectValue></SelectTrigger>
+            <SelectTrigger aria-label="Nilai akhir skala" className="w-full"><SelectValue>{range.end}</SelectValue></SelectTrigger>
             <SelectContent>
-              {Array.from({ length: range.start === 0 ? 8 : 9 }, (_, index) => index + 2).map((value) => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
+              {(descending ? lowValues : highValues).map((value) => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
             </SelectContent>
           </Select>
+        </div>
+        <div className="col-span-2 flex min-w-0 flex-col gap-1 @sm:col-span-1">
+          <ScaleDirectionSelect direction={descending ? 'descending' : 'ascending'} onChange={() => onRangeChange(range.end, range.start)} />
         </div>
       </div>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
         <label className="flex flex-col gap-1 text-caption text-n600">
           <span className="font-bold">{range.start} Label (opsional)</span>
-          <Input value={startLabel} maxLength={SURVEY_FIELD_LIMIT.optionLabel} onChange={(event) => onEndpointLabelChange('start', event.target.value)} />
+          <Textarea rows={1} className="min-h-9 resize-none wrap-break-word [field-sizing:content]" value={startLabel} maxLength={SURVEY_FIELD_LIMIT.optionLabel} onChange={(event) => onEndpointLabelChange('start', event.target.value)} />
         </label>
         <label className="flex flex-col gap-1 text-caption text-n600">
           <span className="font-bold">{range.end} Label (opsional)</span>
-          <Input value={endLabel} maxLength={SURVEY_FIELD_LIMIT.optionLabel} onChange={(event) => onEndpointLabelChange('end', event.target.value)} />
+          <Textarea rows={1} className="min-h-9 resize-none wrap-break-word [field-sizing:content]" value={endLabel} maxLength={SURVEY_FIELD_LIMIT.optionLabel} onChange={(event) => onEndpointLabelChange('end', event.target.value)} />
         </label>
       </div>
       {legacyMiddle && <p className="mt-3 text-caption text-ink-muted">Label titik tengah dari versi sebelumnya tetap tampil ke responden.</p>}
@@ -511,12 +586,19 @@ export function ScaleRangeEditor({ question, questionIndex, onRangeChange, onEnd
 
 export function SusunPage({ id }: { id: string }) {
   const router = useRouter();
+  const notify = useToast();
   const { revision, session } = useStore();
   void revision;
   const survey = findSurvey(id);
   const canManage = canManageAs(session, survey);
-  const storedImportReview = useImportReview(id);
-  const importReview = survey?.status === 'draft' ? storedImportReview : null;
+  const { review: importReview, failed: importReviewFailed, refresh: refreshImportReview } = useImportReview(id, canManage && !!survey);
+  const [importReviewBusy, setImportReviewBusy] = useState(false);
+  const [importActionError, setImportActionError] = useState<{ change: ImportReviewAction; message: string } | null>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
+  const [notesToDelete, setNotesToDelete] = useState<{
+    change: ImportReviewAction; count: number; trigger: HTMLButtonElement; fallback: HTMLElement | null;
+  } | null>(null);
+  const notesReturnFocus = useRef<HTMLElement | null>(null);
   const [draft, setDraft] = useState<EditDraft>(() => loadDraft(id));
   const [saveState, setSaveState] = useState<SaveState>('idle');
   const [saveMessage, setSaveMessage] = useState<string | null>(null);
@@ -545,6 +627,7 @@ export function SusunPage({ id }: { id: string }) {
   const saver = useMemo(() => createSerialSaver<EditDraft>(async (snapshot) => {
     const payload = payloadFor(snapshot, baseUpdatedAtRef.current);
     const { detail } = await saveDraftWithDetail(id, payload);
+    if (detail.importReviewChanged) void refreshImportReview();
     baseUpdatedAtRef.current = detail.survey.updated_at ?? baseUpdatedAtRef.current;
     const targetVersion = detail.versions.find((version) => version.status === 'draft')
       ?? detail.versions.find((version) => version.id === detail.survey.current_version_id);
@@ -555,7 +638,28 @@ export function SusunPage({ id }: { id: string }) {
     if (generatedCodes.size > 0) {
       setDraftSynced((current) => ({ ...current, questions: applyGeneratedQuestionCodes(current.questions, generatedCodes) }));
     }
-  }), [id, setDraftSynced]);
+  }), [id, refreshImportReview, setDraftSynced]);
+
+  async function updateImportReview(change: ImportReviewAction, focus: HTMLElement | null) {
+    if (importReviewBusy) return false;
+    setImportReviewBusy(true);
+    setImportActionError(null);
+    try {
+      await updateSurveyImportReview(id, change);
+      focus?.focus({ preventScroll: true });
+      await refreshImportReview();
+      notify(change.action === 'check_score' ? 'Skor ditandai sudah dicek.' : 'Catatan impor dihapus.');
+      return true;
+    } catch (error) {
+      const fallback = change.action === 'check_score'
+        ? 'Skor belum ditandai. Coba lagi.'
+        : 'Catatan belum dihapus. Coba lagi.';
+      setImportActionError({ change, message: error instanceof ApiError && error.status < 500 && !error.code.startsWith('http_') ? error.message : fallback });
+      return false;
+    } finally {
+      setImportReviewBusy(false);
+    }
+  }
 
   const mutate = (recipe: (current: EditDraft) => EditDraft) => {
     saver.markDirty();
@@ -635,15 +739,28 @@ export function SusunPage({ id }: { id: string }) {
     if (!target) return;
     const questionKey = target.kind === 'question'
       ? target.key
-      : target.kind === 'option-menu' || target.kind === 'add-option'
+      : target.kind !== 'section'
         ? target.questionKey
         : null;
     if (questionKey && selectedKey !== questionKey) return;
     const element = document.querySelector<HTMLElement>(focusTargetSelector(target));
     if (!element) return;
+    if (target.kind === 'import-score') element.scrollIntoView({ block: 'center' });
     element.focus();
     pendingFocusRef.current = null;
   }, [draft, selectedKey]);
+
+  function openImportScore(questionKey: string) {
+    const target = { kind: 'import-score', questionKey } as const;
+    const control = editorRef.current?.querySelector<HTMLElement>(focusTargetSelector(target));
+    if (control) {
+      control.scrollIntoView({ block: 'center' });
+      control.focus({ preventScroll: true });
+    } else {
+      pendingFocusRef.current = target;
+      setSelectedKey(questionKey);
+    }
+  }
 
   const retrySave = useCallback(() => {
     setRetryAttempt(0);
@@ -742,7 +859,10 @@ export function SusunPage({ id }: { id: string }) {
       const index = current.questions.findIndex((question) => question.key === key);
       const source = current.questions[index];
       if (!source) return current;
-      const copy = { ...source, key: copyKey, code: '', options: source.options.map((option) => ({ ...option, key: nextKey('o') })) };
+      const copy = {
+        ...source, key: copyKey, code: '', copiedFromCode: source.code || source.copiedFromCode,
+        options: source.options.map((option) => ({ ...option, key: nextKey('o') })),
+      };
       const questions = [...current.questions];
       questions.splice(index + 1, 0, copy);
       return { ...current, questions };
@@ -801,12 +921,13 @@ export function SusunPage({ id }: { id: string }) {
     });
   }
 
-  function normalizeScale(question: EditQuestion) {
-    const normalized = normalizedScaleOptions(question.options);
+  function normalizeScale(question: EditQuestion, direction: ScaleDirection) {
+    const normalized = normalizedScaleOptions(question.options, direction);
     if (normalized.dropped > 0) {
-      setPendingConfirm({ kind: 'scale', key: question.key, count: normalized.dropped });
+      setPendingConfirm({ kind: 'scale', key: question.key, count: normalized.dropped, direction });
       return;
     }
+    pendingFocusRef.current = { kind: 'import-score', questionKey: question.key };
     updateQuestion(question.key, { options: normalized.options });
   }
 
@@ -827,11 +948,12 @@ export function SusunPage({ id }: { id: string }) {
       return;
     }
     if (pendingConfirm.kind === 'scale') {
-      const { key } = pendingConfirm;
+      const { key, direction } = pendingConfirm;
+      pendingFocusRef.current = { kind: 'import-score', questionKey: key };
       mutate((current) => ({
         ...current,
         questions: current.questions.map((question) => question.key === key
-          ? { ...question, options: normalizedScaleOptions(question.options).options }
+          ? { ...question, options: normalizedScaleOptions(question.options, direction).options }
           : question),
       }));
       setPendingConfirm(null);
@@ -870,24 +992,33 @@ export function SusunPage({ id }: { id: string }) {
         </div>
       )}
 
-      <main className="mx-auto mt-5 flex w-full max-w-[720px] flex-col gap-5 pb-6" onClick={(event) => {
+      <div ref={editorRef} data-survey-workspace="editor" className="mx-auto mt-5 flex w-full max-w-[720px] flex-col gap-5 pb-6" onClick={(event) => {
         // Klik di luar kartu pertanyaan menutup panel pengaturan yang terbuka; klik di dalam kartu
         // (termasuk kontrolnya) tidak mengubah seleksi karena artikel menangani sendiri.
         if (!(event.target as Element).closest('article[data-question-key]')) setSelectedKey(null);
       }}>
         {versionChips.length > 0 && (
-          <div className="pointer-events-none sticky top-28 z-10 flex justify-end">
-            <VersionChipPills chips={versionChips} className="pointer-events-auto rounded-full bg-n0/90 p-1 shadow-raised backdrop-blur" />
-          </div>
+          <VersionChipPills chips={versionChips} className="flex-wrap justify-end self-end" />
         )}
-        {!!importReview?.documentNotes.length && (
-          <details className="rounded-lg border border-n200 bg-n0 px-4 text-body-sm">
-            <summary className="cursor-pointer py-3 font-semibold">Catatan sumber impor</summary>
-            <ul className="list-disc space-y-1 pb-3 ps-5">
-              {importReview.documentNotes.map((note) => <li className="wrap-anywhere" key={note}>{note}</li>)}
-            </ul>
-          </details>
-        )}
+        {importReview && <ImportedDraftNotes review={importReview} busy={importReviewBusy}
+          onQuestionNotes={Object.values(importReview.questions).some((note) => note.notes.length || note.needsScoreCheck)
+            ? () => {
+              const note = editorRef.current?.querySelector<HTMLElement>('[data-import-question-notes]');
+              note?.scrollIntoView({ block: 'start' });
+              note?.focus({ preventScroll: true });
+            }
+            : undefined}
+          onDismiss={(trigger) => {
+            setImportActionError(null);
+            setNotesToDelete({
+              change: { versionId: importReview.versionId, action: 'dismiss_document' }, count: importReview.pending.length,
+              trigger, fallback: editorRef.current?.querySelector('[aria-label="Judul survei"]') ?? null,
+            });
+          }} />}
+        {importReviewFailed && <div className="flex flex-wrap items-center gap-2 text-body-sm">
+          Catatan impor belum dapat dimuat.
+          <CreatorButton variant="secondary" onClick={() => void refreshImportReview()}>Coba lagi</CreatorButton>
+        </div>}
         <section className="rounded-lg border border-n200 bg-n0 p-5 sm:p-6">
           {banner && (
             <div className="mb-4">
@@ -905,8 +1036,8 @@ export function SusunPage({ id }: { id: string }) {
             </div>
           )}
           <div className="flex items-start gap-3">
-            <div className="min-w-0 flex-1">
-              <InlineInput value={draft.title} maxLength={SURVEY_FIELD_LIMIT.title} ariaLabel="Judul survei" placeholder="Judul survei" multiline onChange={(value) => mutate((current) => ({ ...current, title: value }))} className="wrap-anywhere text-h1 font-bold text-ink md:text-h1" />
+            <div className="@container min-w-0 flex-1">
+              <InlineInput value={draft.title} maxLength={SURVEY_FIELD_LIMIT.title} ariaLabel="Judul survei" placeholder="Judul survei" multiline onChange={(value) => mutate((current) => ({ ...current, title: value }))} className={cn(SURVEY_TITLE_CLASS, 'md:text-h3')} />
             </div>
             {!banner && (
               <div className="shrink-0">
@@ -939,38 +1070,41 @@ export function SusunPage({ id }: { id: string }) {
             <div className="flex items-center gap-1">
               <span draggable aria-hidden="true" onDragStart={() => setDragSectionKey(section.key)} onDragEnd={() => { setDragSectionKey(null); setDragOverSectionKey(null); }} className="hidden cursor-grab text-n400 sm:block"><GripIcon className="size-4" /></span>
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-2 border-b-2 border-ink px-1 pb-2">
-                  <span className="shrink-0 text-caption font-bold uppercase tracking-wide text-action">Bagian {sectionIndex + 1}</span>
-                  <InlineInput
-                    value={sectionNameDrafts[section.key] ?? sectionDisplayName(section.key)}
-                    ariaLabel={`Nama bagian ${sectionIndex + 1}`}
-                    placeholder="Nama bagian"
-                    multiline
-                    maxLength={SURVEY_FIELD_LIMIT.section}
-                    invalid={sectionNameDrafts[section.key] !== undefined && sectionNameConflict(sectionNameDrafts[section.key], section.key, sectionKeys) !== null}
-                    describedBy={sectionNameDrafts[section.key] !== undefined && sectionNameConflict(sectionNameDrafts[section.key], section.key, sectionKeys) !== null ? `nama-bagian-galat-${sectionIndex + 1}` : undefined}
-                    onChange={(value) => {
-                      const result = sectionNameChangeFor(value, section.key, sectionKeys, sectionIndex + 1);
-                      if (result.draft !== null) {
-                        setSectionNameDrafts((current) => ({ ...current, [section.key]: result.draft ?? value }));
-                        return;
-                      }
-                      setSectionNameDrafts((current) => { const next = { ...current }; delete next[section.key]; return next; });
-                      if (result.renameTo !== null && result.renameTo !== section.key) renameSection(section.key, result.renameTo);
-                    }}
-                    onBlur={(value) => {
-                      if (sectionNameDrafts[section.key] === undefined) return;
-                      const result = sectionNameCommitFor(value, section.key, sectionKeys, sectionIndex + 1);
-                      if (result.conflictIndex !== null) return;
-                      setSectionNameDrafts((current) => { const next = { ...current }; delete next[section.key]; return next; });
-                      if (result.renameTo !== null && result.renameTo !== section.key) renameSection(section.key, result.renameTo);
-                    }}
-                    className="min-w-0 flex-1 text-h3 font-bold text-ink md:text-h3"
-                  />
-                  <span className="hidden shrink-0 text-caption text-ink-muted sm:inline">{section.questions.length} pertanyaan</span>
-                  <IconButton label={`Naikkan bagian ${sectionIndex + 1}`} icon={UpIcon} disabled={sectionIndex === 0} onClick={() => moveSection(section.key, -1)} />
-                  <IconButton label={`Turunkan bagian ${sectionIndex + 1}`} icon={DownIcon} disabled={sectionIndex === sections.length - 1} onClick={() => moveSection(section.key, 1)} />
-                  <IconButton label={`Hapus bagian ${sectionIndex + 1}`} icon={TrashIcon} danger onClick={() => deleteSection(section.key)} />
+                <div className="flex flex-col gap-1 border-b-2 border-ink px-1 pb-2 sm:flex-row sm:items-center sm:gap-2">
+                  <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <span className="shrink-0 text-caption font-bold uppercase tracking-wide text-action">Bagian {sectionIndex + 1}</span>
+                    <InlineInput
+                      value={sectionNameDrafts[section.key] ?? sectionDisplayName(section.key)}
+                      ariaLabel={`Nama bagian ${sectionIndex + 1}`}
+                      multiline
+                      maxLength={SURVEY_FIELD_LIMIT.section}
+                      invalid={sectionNameDrafts[section.key] !== undefined && sectionNameConflict(sectionNameDrafts[section.key], section.key, sectionKeys) !== null}
+                      describedBy={sectionNameDrafts[section.key] !== undefined && sectionNameConflict(sectionNameDrafts[section.key], section.key, sectionKeys) !== null ? `nama-bagian-galat-${sectionIndex + 1}` : undefined}
+                      onChange={(value) => {
+                        const result = sectionNameChangeFor(value, section.key, sectionKeys, sectionIndex + 1);
+                        if (result.draft !== null) {
+                          setSectionNameDrafts((current) => ({ ...current, [section.key]: result.draft ?? value }));
+                          return;
+                        }
+                        setSectionNameDrafts((current) => { const next = { ...current }; delete next[section.key]; return next; });
+                        if (result.renameTo !== null && result.renameTo !== section.key) renameSection(section.key, result.renameTo);
+                      }}
+                      onBlur={(value) => {
+                        if (sectionNameDrafts[section.key] === undefined) return;
+                        const result = sectionNameCommitFor(value, section.key, sectionKeys, sectionIndex + 1);
+                        if (result.conflictIndex !== null) return;
+                        setSectionNameDrafts((current) => { const next = { ...current }; delete next[section.key]; return next; });
+                        if (result.renameTo !== null && result.renameTo !== section.key) renameSection(section.key, result.renameTo);
+                      }}
+                      className="flex-1 wrap-break-word text-h3 font-bold text-ink md:text-h3"
+                    />
+                  </div>
+                  <div className="flex shrink-0 items-center justify-end gap-1">
+                    <span className="me-1 hidden text-caption text-ink-muted sm:inline">{section.questions.length} pertanyaan</span>
+                    <IconButton label={`Naikkan bagian ${sectionIndex + 1}`} icon={UpIcon} disabled={sectionIndex === 0} onClick={() => moveSection(section.key, -1)} />
+                    <IconButton label={`Turunkan bagian ${sectionIndex + 1}`} icon={DownIcon} disabled={sectionIndex === sections.length - 1} onClick={() => moveSection(section.key, 1)} />
+                    <IconButton label={`Hapus bagian ${sectionIndex + 1}`} icon={TrashIcon} danger onClick={() => deleteSection(section.key)} />
+                  </div>
                 </div>
                 {sectionNameDrafts[section.key] !== undefined && (() => {
                   const conflict = sectionNameConflict(sectionNameDrafts[section.key], section.key, sectionKeys);
@@ -1001,7 +1135,9 @@ export function SusunPage({ id }: { id: string }) {
               const sourceLocation = imported && importSourceLabel(imported.source);
               const questionShift = dragKey && dragOverKey ? dragShiftDirection(draft.questions.map((item) => item.key), dragKey, dragOverKey, question.key) : null;
               return (
-                <article key={question.key} data-question-key={question.key} onClick={() => setSelectedKey(question.key)} onFocusCapture={() => setSelectedKey(question.key)} onDragOver={(event) => { if (!dragKey) return; event.preventDefault(); setDragOverKey(question.key); }} onDrop={() => {
+                <article key={question.key} data-question-key={question.key} onClick={() => setSelectedKey(question.key)} onFocusCapture={(event) => {
+                  if (event.target instanceof HTMLElement && !event.target.closest('[data-import-question-notes]')) setSelectedKey(question.key);
+                }} onDragOver={(event) => { if (!dragKey) return; event.preventDefault(); setDragOverKey(question.key); }} onDrop={() => {
                   if (!dragKey || dragKey === question.key) return;
                   mutate((current) => {
                     const from = current.questions.findIndex((item) => item.key === dragKey);
@@ -1029,16 +1165,24 @@ export function SusunPage({ id }: { id: string }) {
                       <div className={cn('grid', dragKey ? '[grid-template-rows:0fr]' : '[grid-template-rows:1fr]', 'motion-safe:transition-[grid-template-rows] motion-safe:duration-200 motion-safe:ease-out')}>
                         <div className="min-h-0 overflow-hidden">
                         <div className="mb-3 mt-1"><RichTextEditor value={question.hint} ariaLabel={`Petunjuk pertanyaan ${questionIndex + 1}`} placeholder="Tambahkan petunjuk untuk responden (opsional)" onChange={(value) => updateQuestion(question.key, { hint: value })} textClassName="text-caption text-ink-muted md:text-caption" /></div>
-                        {!!imported?.notes.length && (
-                          <div className="mb-3 rounded-md border border-n200 bg-n50 p-3 text-body-sm">
-                            <p className="font-semibold">Perlu dicek</p>
-                            <ul className="mt-1 space-y-1">
-                              {[...new Set(imported.notes)].map((note) => <li key={note}>{note}</li>)}
-                            </ul>
-                            {sourceLocation && <p className="mt-1 text-ink-muted">Sumber: {sourceLocation}</p>}
-                          </div>
+                        {importReview && imported && (!!imported.notes.length || imported.needsScoreCheck) && (
+                          <ImportedQuestionNotes
+                            notes={imported.notes} source={sourceLocation ?? ''} needsScoreCheck={imported.needsScoreCheck} busy={importReviewBusy}
+                            checkError={importActionError?.change.action === 'check_score' && importActionError.change.questionCode === question.code
+                              ? importActionError.message : undefined}
+                            onOpenScore={() => openImportScore(question.key)}
+                            onCheck={() => void updateImportReview({ versionId: importReview.versionId, questionCode: question.code, action: 'check_score' }, editorRef.current?.querySelector(`[aria-label="Label pertanyaan ${questionIndex + 1}"]`) ?? null)}
+                            onDismiss={(trigger) => {
+                              setImportActionError(null);
+                              setNotesToDelete({
+                                change: { versionId: importReview.versionId, questionCode: question.code, action: 'dismiss_question' },
+                                count: imported.notes.length,
+                                trigger, fallback: editorRef.current?.querySelector(`[aria-label="Label pertanyaan ${questionIndex + 1}"]`) ?? null,
+                              });
+                            }}
+                          />
                         )}
-                        {isSelected && sourceLocation && !imported?.notes.length && (
+                        {isSelected && sourceLocation && !imported?.notes.length && !imported?.needsScoreCheck && (
                           <p className="mb-3 text-caption text-ink-muted">Sumber impor: {sourceLocation}</p>
                         )}
                         {questionImage && (
@@ -1070,7 +1214,7 @@ export function SusunPage({ id }: { id: string }) {
                             questionIndex={questionIndex}
                             onRangeChange={(start, end) => changeScaleRange(question, start, end)}
                             onEndpointLabelChange={(end, value) => changeScaleEndpointLabel(question, end, value)}
-                            onNormalize={() => normalizeScale(question)}
+                            onNormalize={(direction) => normalizeScale(question, direction)}
                           />
                         )}
                         {isSelected && question.type === 'single_choice' && <div className="mt-2"><CreatorButton variant="ghost" className="min-h-10 px-3" data-add-option={question.key} onClick={() => mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues([...item.options, { key: nextKey('o'), label: `Opsi ${item.options.length + 1}`, value: 0 }]) } : item) }))}><PlusIcon className="size-4" /> Tambah opsi</CreatorButton></div>}
@@ -1132,7 +1276,41 @@ export function SusunPage({ id }: { id: string }) {
             </div>
           </div>
         ) : <div className="flex justify-center"><CreatorButton variant="secondary" onClick={addSection}><PlusIcon className="size-4" /> Tambah bagian</CreatorButton></div>}
-      </main>
+      </div>
+
+      <CreatorConfirmDialog
+        open={notesToDelete !== null}
+        title={notesToDelete?.change.action === 'dismiss_question' ? 'Hapus catatan pertanyaan?' : 'Hapus catatan impor?'}
+        detail={notesToDelete?.change.action === 'dismiss_question'
+          ? `${notesToDelete.count} catatan akan dihapus permanen. Pertanyaan dan tanda Cek skor tidak diubah.`
+          : `Catatan dokumen dan ${notesToDelete?.count ?? 0} cuplikan akan dihapus permanen. Tinjau dulu isi yang masih diperlukan. Pertanyaan dan catatannya tidak diubah.`}
+        confirmLabel={notesToDelete?.change.action === 'dismiss_question' ? 'Hapus catatan pertanyaan' : 'Hapus catatan impor'}
+        busy={importReviewBusy}
+        onClose={() => {
+          notesReturnFocus.current = notesToDelete?.trigger ?? null;
+          setImportActionError(null);
+          setNotesToDelete(null);
+        }}
+        onConfirm={() => {
+          if (!notesToDelete) return;
+          void updateImportReview(notesToDelete.change, null).then((removed) => {
+            if (!removed) return;
+            notesReturnFocus.current = notesToDelete.fallback;
+            setNotesToDelete(null);
+          });
+        }}
+        onCloseAutoFocus={(event) => {
+          const target = notesReturnFocus.current;
+          notesReturnFocus.current = null;
+          if (!target?.isConnected) return;
+          event.preventDefault();
+          target.focus();
+        }}
+      >
+        <p role="alert" className={importActionError && importActionError.change.action !== 'check_score' ? 'text-body-sm text-destructive' : 'sr-only'}>
+          {importActionError?.change.action !== 'check_score' && importActionError?.message}
+        </p>
+      </CreatorConfirmDialog>
 
       <CreatorConfirmDialog
         open={pendingConfirm !== null}
@@ -1148,7 +1326,7 @@ export function SusunPage({ id }: { id: string }) {
           : pendingConfirm?.kind === 'type'
             ? `${pendingConfirm.count} opsi jawaban akan dihapus dari draf. Perubahan tersimpan otomatis.`
             : pendingConfirm?.kind === 'scale'
-              ? `${pendingConfirm.count} titik skala akan dihapus agar rentang valid. Perubahan tersimpan otomatis.`
+              ? `${pendingConfirm.count} titik tengah akan dihapus. Skor disesuaikan ke rentang ${scaleDirectionLabel(pendingConfirm.direction).toLowerCase()}. Perubahan tersimpan otomatis.`
               : `${pendingConfirm?.count ?? 0} pertanyaan di bagian ini akan dihapus dari draf. Perubahan tersimpan otomatis.`}
         confirmLabel={pendingConfirm?.kind === 'question' ? 'Hapus pertanyaan' : pendingConfirm?.kind === 'type' ? `Ganti ke ${QUESTION_TYPE_CONFIG[pendingConfirm.type].label.toLowerCase()}` : pendingConfirm?.kind === 'scale' ? 'Sesuaikan ke rentang' : 'Hapus bagian'}
         onClose={() => setPendingConfirm(null)}

@@ -1,5 +1,6 @@
 import { XMLParser } from 'fast-xml-parser';
-import { unzipSync } from 'fflate';
+import { checkXml } from './document-xml.ts';
+import { officeFormatMismatch, officeKinds, unzipDocument } from './office-package.ts';
 import type {
   DecodedInstrument,
   ImportBlock,
@@ -142,8 +143,9 @@ function formattedNumber(value: number, format: string): string {
 
 class NumberingState {
   private readonly counters = new Map<string, number>();
+  private readonly numbering: Map<string, Map<number, NumberingLevel>>;
 
-  constructor(private readonly numbering: Map<string, Map<number, NumberingLevel>>) {}
+  constructor(numbering: Map<string, Map<number, NumberingLevel>>) { this.numbering = numbering; }
 
   marker(numId: string | null, level: number): ImportListMarker | null {
     if (!numId) return null;
@@ -175,16 +177,19 @@ function paragraphBlock(
   const numId = attribute(firstChild(numberingProperties, 'numId'), 'val');
   const levelValue = Number.parseInt(attribute(firstChild(numberingProperties, 'ilvl'), 'val') ?? '0', 10);
   const level = Number.isInteger(levelValue) && levelValue >= 0 && levelValue <= 8 ? levelValue : 0;
-  const indentation = firstChild(properties, 'ind');
-  const left = Number.parseInt(attribute(indentation, 'left') ?? '0', 10) || 0;
   const styleName = attribute(firstChild(properties, 'pStyle'), 'val') ?? undefined;
   const headingMatch = styleName?.match(/^(?:Heading|heading|Judul)\s*([1-6])$/u);
   const marker = numbering.marker(numId, level);
+  const text = paragraphText(paragraph);
+  const runs = childElements(paragraph, 'r').map((run) => {
+    const bold = firstChild(firstChild(run, 'rPr'), 'b');
+    return { text: paragraphText(run), bold: bold !== null && !/^(?:0|off|false)$/iu.test(attribute(bold, 'val') ?? '') };
+  });
   return {
     kind: 'paragraph',
     index: blockIndex,
-    text: paragraphText(paragraph),
-    indent: Math.floor(left / 240),
+    text,
+    bold: Boolean(text.trim()) && text === runs.map((run) => run.text).join('') && runs.every((run) => !run.text.trim() || run.bold),
     styleName,
     headingLevel: headingMatch ? Number(headingMatch[1]) : undefined,
     list: marker ?? undefined,
@@ -246,16 +251,14 @@ function xmlParser(): XMLParser {
   });
 }
 
-function xmlText(bytes: Uint8Array | undefined, name: string): string | null {
+function xmlText(bytes: Uint8Array | undefined): string | null {
   if (!bytes) return null;
   const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
-  if (/<!DOCTYPE/iu.test(text)) {
-    throw new ImportInputError(422, 'unsupported_file', `Berkas ${name} memakai deklarasi XML yang tidak didukung importer.`);
-  }
+  checkXml(text);
   return text;
 }
 
-/** DOCX dibuka sebagai ZIP lokal. Hanya document.xml/numbering.xml yang didekompresi, dengan batas ekspansi kumulatif. */
+/** DOCX dibuka sebagai ZIP lokal; lampiran dan media tidak didekompresi. */
 export function decodeDocx(data: Uint8Array): DecodedInstrument {
   if ([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1].every((byte, index) => data[index] === byte)) {
     throw new ImportInputError(422, 'encrypted_docx', 'Berkas ini mungkin DOCX terkunci atau dokumen Word lama. Simpan sebagai DOCX tanpa kata sandi atau tempelkan teksnya.');
@@ -263,32 +266,22 @@ export function decodeDocx(data: Uint8Array): DecodedInstrument {
   if (data.length < 4 || data[0] !== 0x50 || data[1] !== 0x4b) {
     throw new ImportInputError(422, 'corrupt_file', 'Berkas DOCX tidak memiliki tanda ZIP yang valid.');
   }
-  const needed = new Set(['word/document.xml', 'word/numbering.xml']);
+  const needed = new Set(['[Content_Types].xml', 'mimetype', 'word/document.xml', 'word/numbering.xml']);
   let acceptedBytes = 0;
-  let entryCount = 0;
-  let entries: Record<string, Uint8Array>;
-  try {
-    entries = unzipSync(data, {
-      filter(file) {
-        if (++entryCount > 1024) throw importLimit();
-        if (!needed.has(file.name)) return false;
-        needed.delete(file.name);
-        const size = file.compression === 0 ? file.size : file.originalSize;
-        if (size > IMPORT_DOCX_XML_MAX_BYTES) throw importLimit('Isi XML DOCX melampaui batas ekspansi importer. Gunakan berkas yang lebih kecil.');
-        acceptedBytes += size;
-        if (acceptedBytes > IMPORT_DOCX_EXPANDED_MAX_BYTES) throw importLimit('Isi XML DOCX melampaui batas ekspansi importer. Gunakan berkas yang lebih kecil.');
-        return true;
-      },
-    });
-  } catch (error) {
-    if (error instanceof ImportInputError) throw error;
-    throw new ImportInputError(422, 'corrupt_file', 'Berkas DOCX tidak dapat dibuka atau rusak.');
-  }
-  const documentXml = xmlText(entries['word/document.xml'], 'document.xml');
-  if (!documentXml) {
+  const entries = unzipDocument(data, (name, size) => {
+    if (!needed.has(name)) return false;
+    acceptedBytes += size;
+    if (size > IMPORT_DOCX_XML_MAX_BYTES || acceptedBytes > IMPORT_DOCX_EXPANDED_MAX_BYTES) throw importLimit();
+    return true;
+  });
+  const kinds = officeKinds(entries);
+  if (!kinds.length && !Object.hasOwn(entries, 'word/document.xml')) {
     throw new ImportInputError(422, 'unsupported_file', 'ZIP ini tidak berisi dokumen WordprocessingML yang dikenali.');
   }
-  const numberingXml = xmlText(entries['word/numbering.xml'], 'numbering.xml');
+  if (kinds.length !== 1 || kinds[0] !== 'docx') throw officeFormatMismatch();
+  const documentXml = xmlText(entries['word/document.xml']);
+  if (!documentXml) throw new ImportInputError(422, 'corrupt_file', 'Dokumen DOCX tidak memiliki isi utama.');
+  const numberingXml = xmlText(entries['word/numbering.xml']);
   let parsed: XmlElement[];
   try {
     parsed = xmlParser().parse(documentXml, true) as XmlElement[];
@@ -308,14 +301,21 @@ export function decodeDocx(data: Uint8Array): DecodedInstrument {
   const blocks: ImportBlock[] = [];
   let paragraphNumber = 0;
   let tableNumber = 0;
+  function addTable(table: XmlElement) {
+    blocks.push(tableBlock(table, blocks.length, ++tableNumber));
+    for (const row of childElements(table, 'tr')) {
+      for (const cell of childElements(row, 'tc')) {
+        for (const nested of childElements(cell, 'tbl')) addTable(nested);
+      }
+    }
+  }
   for (const element of elementChildren(body)) {
     const tag = tagName(element);
     if (tag === 'p') {
       paragraphNumber += 1;
       blocks.push(paragraphBlock(element, blocks.length, paragraphNumber, numbering));
     } else if (tag === 'tbl') {
-      tableNumber += 1;
-      blocks.push(tableBlock(element, blocks.length, tableNumber));
+      addTable(element);
     }
   }
   let textSize = 0;

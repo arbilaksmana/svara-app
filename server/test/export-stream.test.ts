@@ -23,7 +23,10 @@ const TEXTS = [
   '@cmd',
   '\tdiawali tab',
   '\rdiawali CR',
+  '\ndiawali LF',
+  '\uFF1Dtanda ukuran penuh',
   'koma, di tengah',
+  'titik; koma',
   'kutip "ganda"',
   'baris\r\nbaru',
   'Unicode é ñ 漢字 😀',
@@ -171,13 +174,15 @@ async function insertResponses(from: number, to: number): Promise<void> {
 /**
  * Aturan sel acuan ditulis eksplisit, bukan memanggil csvCell yang sedang diuji.
  * L-03: number berhingga (negatif, desimal, eksponen) ditulis apa adanya; hanya teks berawalan
- * = + - @ tab CR yang diberi apostrof. Sebelum L-03 angka negatif juga diberi apostrof.
+ * berprefiks seperti rumus yang diberi apostrof (L-03, SEC-06).
  */
 function referenceCell(value: unknown): string {
   const raw = value === null || value === undefined ? '' : String(value);
   const numeric = typeof value === 'number' && Number.isFinite(value);
-  const text = !numeric && /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  const control = ['\t', '\r', '\n', '\0'].includes(raw.charAt(0));
+  const formula = ['=', '+', '-', '@', '\uFF1D', '\uFF0B', '\uFF0D', '\uFF20'].includes(raw.trimStart().charAt(0));
+  const text = !numeric && (control || formula) ? `'${raw}` : raw;
+  return /[",;\t\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 /** Salinan perilaku ekspor sebelum PERF-04: seluruh respons + seluruh jawaban versi dibangun menjadi satu string. */

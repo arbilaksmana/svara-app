@@ -36,7 +36,7 @@ import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
 import { useToast } from '../components/Toast';
 import { GuardianEvidenceSummary } from '../components/GuardianEvidence';
 import { formatBytes, formatWIB } from '../lib/summary';
-import { QuestionChoiceOptions, QuestionHeading, QuestionHint, SurveySectionHeader, groupQuestionsBySection } from '../components/survey-render';
+import { QuestionChoiceOptions, QuestionHeading, QuestionHint, SURVEY_TITLE_CLASS, SurveySectionHeader, groupQuestionsBySection } from '../components/survey-render';
 import { RichText } from '../components/RichText';
 import { SURVEY_BANNER_CLASS, SurveyImageFigure } from '../components/SurveyImage';
 import { RespondentIdentity } from '../components/RespondentIdentity';
@@ -631,8 +631,8 @@ export function RespondentIntroPreview({
 }) {
   return (
     <div className="flex flex-col gap-5 sm:gap-6">
-      <section aria-label="Kartu pengantar" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
-        <p className="wrap-break-word text-h1 font-bold text-ink">{title}</p>
+      <section aria-label="Kartu pengantar" className="@container rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
+        <p className={SURVEY_TITLE_CLASS}>{title}</p>
         {purpose.trim() && <RichText value={purpose} className="mt-3 max-w-[58ch] text-body text-ink-muted" />}
         <dl className="mt-5 grid gap-x-6 gap-y-3 border-t border-n200 pt-4 text-body-sm sm:grid-cols-3">
           {organizer && (
@@ -759,8 +759,8 @@ export function IntroView({
             Ini adalah simulasi alur responden Svara. Jawaban hanya diproses sementara di peramban ini dan tidak disimpan ke server.
           </Banner>
         )}
-        <section aria-labelledby="survey-intro-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
-          <h1 id="survey-intro-title" className="wrap-break-word text-h1 font-bold text-ink">{survey.title}</h1>
+        <section aria-labelledby="survey-intro-title" className="@container rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
+          <h1 id="survey-intro-title" className={SURVEY_TITLE_CLASS}>{survey.title}</h1>
           {survey.purpose.trim() && <RichText value={survey.purpose} className="mt-3 max-w-[58ch] text-body text-ink-muted" />}
           <dl className="mt-5 grid gap-x-6 gap-y-3 border-t border-n200 pt-4 text-body-sm sm:grid-cols-3">
             {organizer && (
@@ -1134,8 +1134,8 @@ export function ShortTextAnswer({
 
 export function RespondentFormHeading({ title, instructions }: { title: string; instructions: string }) {
   return (
-    <section aria-labelledby="form-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
-      <h1 id="form-title" className="wrap-break-word text-h1 font-bold text-ink">{title}</h1>
+    <section aria-labelledby="form-title" className="@container rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
+      <h1 id="form-title" className={SURVEY_TITLE_CLASS}>{title}</h1>
       <div className="mt-4 border-t border-n200 pt-4">
         <h2 className="text-body-sm font-semibold text-ink">Petunjuk pengisian</h2>
         <RichText value={instructions.trim() || 'Jawab setiap pertanyaan sesuai petunjuk. Pertanyaan bertanda * wajib dijawab.'} className="mt-1 text-body-sm text-ink-muted" />
