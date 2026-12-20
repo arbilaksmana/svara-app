@@ -45,7 +45,9 @@ export function importReviewInput(proposal: ImportProposal, pending: PendingImpo
   const questionNotes = new Map<string, Set<string>>();
   const scoreChecks = new Set<string>();
   for (const warning of proposal.warnings) {
-    if (warning.code === 'identity_not_imported') {
+    if (warning.code === 'title_missing') {
+      continue;
+    } else if (warning.code === 'identity_not_imported') {
       documentNotes.add('Identitas responden tidak ikut diimpor. Atur isian identitas responden di editor jika diperlukan.');
     } else if (warning.questionKey) {
       if (warning.code === 'scores_suggested') {
@@ -57,7 +59,7 @@ export function importReviewInput(proposal: ImportProposal, pending: PendingImpo
         ? 'Pertanyaan dari sumber meminta persetujuan, tetapi pilihan jawabannya menunjukkan frekuensi. Sesuaikan pertanyaan atau pilihannya.'
         : warning.message);
       questionNotes.set(warning.questionKey, notes);
-    } else if (warning.code !== 'title_missing' && warning.code !== 'field_too_long' && warning.code !== 'unclassified_block') {
+    } else if (warning.code !== 'field_too_long' && warning.code !== 'unclassified_block') {
       const location = importSourceLabel(warning.location);
       documentNotes.add(location ? `${warning.message} (${location})` : warning.message);
     }
@@ -78,6 +80,9 @@ export function importReviewInput(proposal: ImportProposal, pending: PendingImpo
     items.push(item);
     remaining -= length;
     if (truncated) result.truncatedCount = (result.truncatedCount ?? 0) + 1;
+  }
+  if (proposal.warnings.some(({ code }) => code === 'title_missing')) {
+    append(result.documentNotes, 'Judul tidak dikenali. Ganti judul sementara "Survei baru" sebelum menerbitkan survei.', LIMIT.documentNotes);
   }
   proposal.questions.forEach(({ key }, index) => {
     for (const note of questionNotes.get(key) ?? []) {

@@ -130,6 +130,21 @@ test('import with no complete questions can start an empty draft without guessin
   assert.deepEqual(pending.map(({ key }) => key), ['q2', 'u1', 'u2']);
 });
 
+test('judul yang tidak dikenali dijelaskan di Susun setelah draf dibuat', () => {
+  const { draft, pending } = prepareImportedDraft({
+    ...proposal,
+    title: '',
+    warnings: [{ id: 'w1', code: 'title_missing', message: 'Isi judul sebelum membuat draf.', excerpt: '', location: {} }],
+  });
+  const { documentNotes } = importReviewInput(draft, pending);
+  const html = renderToStaticMarkup(createElement(ImportedDraftNotes, {
+    review: { versionId: 'v1', questions: {}, pending: [], documentNotes }, busy: false, onDismiss: () => {},
+  }));
+  assert.equal(draft.title, 'Survei baru');
+  assert.match(html, /Judul tidak dikenali.*Ganti judul.*Survei baru/s);
+  assert.doesNotMatch(html, /sebelum membuat draf/);
+});
+
 test('suggested scores are included in the draft without guessing an unsupported question type', () => {
   const { draft, pending } = prepareImportedDraft(proposal);
   assert.deepEqual(draft.questions.map(({ key }) => key), ['q1', 'q3']);
