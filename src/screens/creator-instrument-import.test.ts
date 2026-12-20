@@ -118,12 +118,13 @@ test('catatan dokumen dan pertanyaan dibedakan di Susun', () => {
   assert.match(renderDraft, /Hapus catatan impor/);
   assert.doesNotMatch(renderDraft, /Tutup catatan impor/);
   const renderQuestion = renderToStaticMarkup(createElement(ImportedQuestionNotes, {
-    notes: [directionNote], source: 'halaman 2', needsScoreCheck: true, busy: false, onCheck: () => {}, onDismiss: () => {},
+    notes: [directionNote], source: 'halaman 2', needsScoreCheck: true, busy: false, onOpenScore: () => {}, onCheck: () => {}, onDismiss: () => {},
   }));
   assert.match(renderQuestion, /Skor tidak dibalik saat impor/);
   assert.match(renderQuestion, /Pertanyaan ini sudah masuk ke draf/);
   assert.doesNotMatch(renderQuestion, /Kolom arah/);
   assert.match(renderQuestion, /Cek skor.*Skor tidak tertulis di dokumen/s);
+  assert.match(renderQuestion, /Buka pengaturan skor.*Tandai sudah dicek/s);
 });
 
 test('catatan berupa skor saja tetap memiliki jalan menuju pertanyaan tanpa aksi hapus dokumen', () => {
@@ -143,7 +144,7 @@ test('Susun menyajikan arah dan sel tambahan menurut kode catatan, bukan redaksi
   const { draft, pending } = prepareImportedDraft(proposal);
   const input = importReviewInput(draft, pending);
   const renderQuestion = renderToStaticMarkup(createElement(ImportedQuestionNotes, {
-    notes: input.questions[0].notes, source: 'halaman 2', needsScoreCheck: false, busy: false, onCheck: () => {}, onDismiss: () => {},
+    notes: input.questions[0].notes, source: 'halaman 2', needsScoreCheck: false, busy: false, onOpenScore: () => {}, onCheck: () => {}, onDismiss: () => {},
   }));
   assert.match(renderQuestion, /Skor tidak dibalik saat impor/);
   assert.match(renderQuestion, /Sel tambahan tidak ikut diimpor.*akhir rincian/s);

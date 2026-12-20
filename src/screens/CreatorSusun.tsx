@@ -130,12 +130,13 @@ export type PendingFocusTarget =
   | { kind: 'question'; key: string }
   | { kind: 'section'; index: number }
   | { kind: 'option-menu'; questionKey: string; optionKey: string }
-  | { kind: 'add-option'; questionKey: string };
+  | { kind: 'add-option' | 'import-score'; questionKey: string };
 
 export function focusTargetSelector(target: PendingFocusTarget): string {
   if (target.kind === 'question') return `[data-question-key="${target.key}"] textarea[aria-label^="Label pertanyaan"]`;
   if (target.kind === 'section') return `textarea[aria-label="Nama bagian ${target.index + 1}"]`;
   if (target.kind === 'option-menu') return `[data-question-key="${target.questionKey}"] [data-option-menu-key="${target.optionKey}"]`;
+  if (target.kind === 'import-score') return `[data-question-key="${target.questionKey}"] [data-import-score-control]`;
   return `[data-question-key="${target.questionKey}"] [data-add-option="${target.questionKey}"]`;
 }
 
@@ -467,7 +468,7 @@ export function ScaleRangeEditor({ question, questionIndex, onRangeChange, onEnd
         <p className="text-body-sm font-bold text-ink">Rentang tidak standar</p>
         <p className="mt-1 text-caption text-ink">Skala lama ini tidak diubah. Nilai dan labelnya tetap apa adanya sampai kamu menyesuaikannya ke rentang.</p>
         {legacyMiddle && <p className="mt-2 text-caption text-ink-muted">Label titik tengah dari versi sebelumnya tetap tampil ke responden.</p>}
-        <CreatorButton type="button" variant="secondary" className="mt-3 min-h-10 px-3" onClick={onNormalize}>Sesuaikan ke rentang</CreatorButton>
+        <CreatorButton type="button" variant="secondary" className="mt-3 min-h-10 px-3" data-import-score-control onClick={onNormalize}>Sesuaikan ke rentang</CreatorButton>
       </div>
     );
   }
@@ -479,7 +480,7 @@ export function ScaleRangeEditor({ question, questionIndex, onRangeChange, onEnd
         <div className="flex min-w-24 flex-col gap-1">
           <span className="text-caption font-bold text-n600">Dari</span>
           <Select value={String(range.start)} onValueChange={(value) => onRangeChange(Number(value), range.end)}>
-            <SelectTrigger aria-label="Nilai awal skala" className="w-24"><SelectValue>{range.start}</SelectValue></SelectTrigger>
+            <SelectTrigger aria-label="Nilai awal skala" data-import-score-control className="w-24"><SelectValue>{range.start}</SelectValue></SelectTrigger>
             <SelectContent>
               {[0, 1].map((value) => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
             </SelectContent>
@@ -662,15 +663,28 @@ export function SusunPage({ id }: { id: string }) {
     if (!target) return;
     const questionKey = target.kind === 'question'
       ? target.key
-      : target.kind === 'option-menu' || target.kind === 'add-option'
+      : target.kind !== 'section'
         ? target.questionKey
         : null;
     if (questionKey && selectedKey !== questionKey) return;
     const element = document.querySelector<HTMLElement>(focusTargetSelector(target));
     if (!element) return;
+    if (target.kind === 'import-score') element.scrollIntoView({ block: 'center' });
     element.focus();
     pendingFocusRef.current = null;
   }, [draft, selectedKey]);
+
+  function openImportScore(questionKey: string) {
+    const target = { kind: 'import-score', questionKey } as const;
+    const control = editorRef.current?.querySelector<HTMLElement>(focusTargetSelector(target));
+    if (control) {
+      control.scrollIntoView({ block: 'center' });
+      control.focus({ preventScroll: true });
+    } else {
+      pendingFocusRef.current = target;
+      setSelectedKey(questionKey);
+    }
+  }
 
   const retrySave = useCallback(() => {
     setRetryAttempt(0);
@@ -910,7 +924,11 @@ export function SusunPage({ id }: { id: string }) {
         )}
         {importReview && <ImportedDraftNotes review={importReview} busy={importReviewBusy}
           onQuestionNotes={Object.values(importReview.questions).some((note) => note.notes.length || note.needsScoreCheck)
-            ? () => editorRef.current?.querySelector<HTMLElement>('[data-import-question-notes]')?.focus()
+            ? () => {
+              const note = editorRef.current?.querySelector<HTMLElement>('[data-import-question-notes]');
+              note?.scrollIntoView({ block: 'start' });
+              note?.focus({ preventScroll: true });
+            }
             : undefined}
           onDismiss={(trigger) => setNotesToDelete({
             change: { versionId: importReview.versionId, action: 'dismiss_document' }, count: importReview.pending.length,
@@ -1070,6 +1088,7 @@ export function SusunPage({ id }: { id: string }) {
                         {importReview && imported && (!!imported.notes.length || imported.needsScoreCheck) && (
                           <ImportedQuestionNotes
                             notes={imported.notes} source={sourceLocation ?? ''} needsScoreCheck={imported.needsScoreCheck} busy={importReviewBusy}
+                            onOpenScore={() => openImportScore(question.key)}
                             onCheck={() => void updateImportReview({ versionId: importReview.versionId, questionCode: question.code, action: 'check_score' }, editorRef.current?.querySelector(`[aria-label="Label pertanyaan ${questionIndex + 1}"]`) ?? null)}
                             onDismiss={(trigger) => setNotesToDelete({
                               change: { versionId: importReview.versionId, questionCode: question.code, action: 'dismiss_question' },

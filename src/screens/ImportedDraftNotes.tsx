@@ -75,9 +75,9 @@ export function ImportedDraftNotes({ review, busy, onDismiss, onQuestionNotes }:
   );
 }
 
-export function ImportedQuestionNotes({ notes, source, needsScoreCheck, busy, onCheck, onDismiss }: {
+export function ImportedQuestionNotes({ notes, source, needsScoreCheck, busy, onOpenScore, onCheck, onDismiss }: {
   notes: ImportQuestionNote[]; source: string; needsScoreCheck: boolean; busy: boolean;
-  onCheck: () => void; onDismiss: (trigger: HTMLButtonElement) => void;
+  onOpenScore: () => void; onCheck: () => void; onDismiss: (trigger: HTMLButtonElement) => void;
 }) {
   const direction = (note: ImportQuestionNote) => typeof note === 'string'
     ? isDirectionNote(undefined, note)
@@ -86,12 +86,15 @@ export function ImportedQuestionNotes({ notes, source, needsScoreCheck, busy, on
   const otherNotes = [...new Set(notes.filter((note) => !direction(note)))];
 
   return (
-    <div data-import-question-notes tabIndex={-1} className="mb-3 scroll-mt-32 rounded-md border border-n200 bg-n50 p-3 text-body-sm focus:outline-2 focus:outline-ring">
+    <div data-import-question-notes tabIndex={-1} className="mb-3 rounded-md border border-n200 bg-n50 p-3 text-body-sm focus:outline-2 focus:-outline-offset-2 focus:outline-ring">
       {needsScoreCheck && (
         <div className="space-y-1">
           <p className="font-semibold">Cek skor</p>
           <p>Skor tidak tertulis di dokumen. Periksa skor usulan Svara dan ubah bila perlu.</p>
-          <Button type="button" variant="outline" disabled={busy} onClick={(event) => { event.stopPropagation(); onCheck(); }}>Tandai sudah dicek</Button>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" className="h-auto min-h-11 min-w-0 whitespace-normal" onClick={(event) => { event.stopPropagation(); onOpenScore(); }}>Buka pengaturan skor</Button>
+            <Button type="button" variant="ghost" className="h-auto min-h-11 min-w-0 whitespace-normal" disabled={busy} onClick={(event) => { event.stopPropagation(); onCheck(); }}>Tandai sudah dicek</Button>
+          </div>
         </div>
       )}
       {!!notes.length && <p className={needsScoreCheck ? 'mt-3 font-semibold' : 'font-semibold'}>{hasDirectionNote ? 'Skor tidak dibalik saat impor' : 'Catatan impor pertanyaan'}</p>}
