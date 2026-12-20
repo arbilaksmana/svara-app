@@ -62,11 +62,13 @@ const DownIcon = withIconClass(ArrowDown);
 const GripIcon = withIconClass(GripVertical);
 const MoreIcon = withIconClass(MoreHorizontalLocal);
 
+type ScaleDirection = 'ascending' | 'descending';
+
 type PendingConfirm =
   | { kind: 'question'; key: string; label: string }
   | { kind: 'section'; key: string; name: string; count: number }
   | { kind: 'type'; key: string; type: QuestionType; count: number }
-  | { kind: 'scale'; key: string; count: number };
+  | { kind: 'scale'; key: string; count: number; direction: ScaleDirection };
 
 let keySequence = 0;
 function nextKey(prefix: string) {
@@ -148,54 +150,69 @@ export function nonSequentialOptionValues(question: EditQuestion): Array<number 
   return values.every((value, index) => value === index + 1) ? null : values;
 }
 
-/** Rentang skala standar editor: nilai bulat berurutan, awal 0/1, akhir 2..10, maksimal 10 titik. */
+/** Rentang standar memakai nilai berurutan antara 0/1 dan 2..10, maksimal 10 titik. */
 export function scaleRangeForOptions(options: Array<{ value: number | null }>): { kind: 'standard'; start: number; end: number } | { kind: 'nonstandard' } {
   if (options.length < 2 || options.length > 10) return { kind: 'nonstandard' };
-  const first = options[0]?.value;
-  if (first !== 0 && first !== 1) return { kind: 'nonstandard' };
-  const end = first + options.length - 1;
-  if (end < 2 || end > (first === 0 ? 9 : 10)) return { kind: 'nonstandard' };
-  const sequential = options.every((option, index) => option.value === first + index);
-  return sequential ? { kind: 'standard', start: first, end } : { kind: 'nonstandard' };
+  const start = options[0]?.value;
+  const end = options.at(-1)?.value;
+  if (start == null || end == null) return { kind: 'nonstandard' };
+  const low = Math.min(start, end);
+  const high = Math.max(start, end);
+  if ((low !== 0 && low !== 1) || high < 2 || high > low + 9) return { kind: 'nonstandard' };
+  const step = end < start ? -1 : 1;
+  const sequential = options.every((option, index) => option.value === start + step * index);
+  return sequential ? { kind: 'standard', start, end } : { kind: 'nonstandard' };
 }
 
-/** Membangun ulang titik skala. Label ujung mengikuti posisi ujung baru; label tengah lama mengikuti nilainya. */
+/** Perubahan batas mempertahankan kedua ujung; pembalikan arah hanya mengganti skor per posisi. */
 export function scaleOptionsForRange(options: EditOption[], start: number, end: number, preserveMiddle = true): EditOption[] {
-  const firstLabel = options[0]?.label ?? '';
-  const lastLabel = options.at(-1)?.label ?? '';
+  const step = end < start ? -1 : 1;
+  const previous = preserveMiddle ? scaleRangeForOptions(options) : null;
+  if (previous?.kind === 'standard' && previous.end === start && previous.start === end) {
+    return options.map((option, index) => ({ ...option, value: start + step * index }));
+  }
+  const first = options[0];
+  const last = options.length > 1 ? options.at(-1) : undefined;
   const middleByValue = new Map<number, EditOption>();
   options.slice(1, -1).forEach((option) => {
-    if (option.value !== null) middleByValue.set(option.value, option);
+    if (option.value !== null && !middleByValue.has(option.value)) middleByValue.set(option.value, option);
   });
-  const byValue = new Map<number, EditOption>();
-  options.forEach((option) => {
-    if (option.value !== null && !byValue.has(option.value)) byValue.set(option.value, option);
+  return Array.from({ length: Math.abs(end - start) + 1 }, (_, index) => {
+    const value = start + step * index;
+    const existing = value === start ? first : value === end ? last : preserveMiddle ? middleByValue.get(value) : undefined;
+    return { key: existing?.key ?? nextKey('o'), label: existing?.label ?? '', value };
   });
-  const result: EditOption[] = [];
-  for (let value = start; value <= end; value += 1) {
-    const existing = byValue.get(value);
-    const label = value === start
-      ? firstLabel
-      : value === end
-        ? lastLabel
-        : preserveMiddle ? middleByValue.get(value)?.label ?? '' : '';
-    result.push({ key: existing?.key ?? nextKey('o'), label, value });
-  }
-  return result;
 }
 
-/** Normalisasi eksplisit skala lama tanpa mengubah urutan/label; titik di luar kapasitas rentang dibuang. */
-export function normalizedScaleOptions(options: EditOption[]): { options: EditOption[]; dropped: number; start: number; end: number } {
-  let start = options[0]?.value === 0 && options.length >= 3 ? 0 : 1;
-  const capacity = 10;
-  if (start === 0 && Math.min(options.length, capacity) < 3) start = 1;
-  const kept = options.slice(0, capacity);
-  const end = start + kept.length - 1;
+function inferScaleDirection(options: EditOption[]): ScaleDirection | null {
+  let direction: ScaleDirection | null = null;
+  let previous: number | null = null;
+  for (const { value } of options) {
+    if (value === null) continue;
+    if (previous !== null && value !== previous) {
+      const step = value < previous ? 'descending' : 'ascending';
+      if (direction && direction !== step) return null;
+      direction = step;
+    }
+    previous = value;
+  }
+  return direction;
+}
+
+export function normalizedScaleOptions(options: EditOption[], direction: ScaleDirection): { options: EditOption[]; dropped: number } {
+  const descending = direction === 'descending';
+  const lowEdge = descending ? options.at(-1) : options[0];
+  const low = lowEdge?.value === 0 && options.length >= 3 ? 0 : 1;
+  // If trimming is necessary, preserve both endpoint labels.
+  const kept = options.length > 10 ? [...options.slice(0, 9), ...options.slice(-1)] : options;
+  const high = low + Math.max(2, kept.length) - 1;
+  const start = descending ? high : low;
+  const end = descending ? low : high;
   return {
-    options: kept.map((option, index) => ({ ...option, value: start + index })),
+    options: kept.length < 2
+      ? scaleOptionsForRange(kept, start, end)
+      : kept.map((option, index) => ({ ...option, value: start + (descending ? -index : index) })),
     dropped: options.length - kept.length,
-    start,
-    end,
   };
 }
 
@@ -453,48 +470,100 @@ export function OptionEditControls({ questionIndex, optionIndex, optionKey, dire
   );
 }
 
+function scaleDirectionLabel(direction: ScaleDirection) {
+  return direction === 'descending' ? 'Turun' : 'Naik';
+}
+
+function ScaleDirectionSelect({ direction, onChange, scoreFocus = false }: {
+  direction: ScaleDirection | null;
+  onChange: (direction: ScaleDirection) => void;
+  scoreFocus?: boolean;
+}) {
+  return (
+    <>
+      <span className="text-caption font-bold text-n600">Arah skor</span>
+      <Select value={direction ?? ''} onValueChange={(value) => {
+        if (value === 'ascending' || value === 'descending') onChange(value);
+      }}>
+        <SelectTrigger aria-label="Arah skor" data-import-score-control={scoreFocus || undefined} className="w-full">
+          <SelectValue placeholder="Pilih arah skor">{direction ? scaleDirectionLabel(direction) : undefined}</SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value="ascending">Naik</SelectItem>
+          <SelectItem value="descending">Turun</SelectItem>
+        </SelectContent>
+      </Select>
+    </>
+  );
+}
+
 export function ScaleRangeEditor({ question, questionIndex, onRangeChange, onEndpointLabelChange, onNormalize }: {
   question: Pick<EditQuestion, 'key' | 'options'>;
   questionIndex: number;
   onRangeChange: (start: number, end: number) => void;
   onEndpointLabelChange: (end: 'start' | 'end', value: string) => void;
-  onNormalize: () => void;
+  onNormalize: (direction: ScaleDirection) => void;
 }) {
+  const [chosenDirection, setChosenDirection] = useState<ScaleDirection | null>(null);
   const range = scaleRangeForOptions(question.options);
   const legacyMiddle = scaleHasLegacyMiddleLabels(question.options);
   if (range.kind === 'nonstandard') {
+    const inferredDirection = inferScaleDirection(question.options);
+    const direction = inferredDirection ?? chosenDirection;
     return (
       <div className="mt-3 rounded-lg border border-n200 bg-warning-soft p-3" onClick={(event) => event.stopPropagation()}>
         <p className="text-body-sm font-bold text-ink">Rentang tidak standar</p>
-        <p className="mt-1 text-caption text-ink">Skala lama ini tidak diubah. Nilai dan labelnya tetap apa adanya sampai kamu menyesuaikannya ke rentang.</p>
+        <p className="mt-1 text-caption text-ink">Penyesuaian mengganti skor dengan angka berurutan tanpa mengubah urutan pilihan.</p>
         {legacyMiddle && <p className="mt-2 text-caption text-ink-muted">Label titik tengah dari versi sebelumnya tetap tampil ke responden.</p>}
-        <CreatorButton type="button" variant="secondary" className="mt-3 min-h-10 px-3" data-import-score-control onClick={onNormalize}>Sesuaikan ke rentang</CreatorButton>
+        {!inferredDirection && (
+          <div className="mt-3 flex max-w-48 flex-col gap-1">
+            <ScaleDirectionSelect direction={chosenDirection} onChange={setChosenDirection} scoreFocus />
+          </div>
+        )}
+        <CreatorButton
+          type="button"
+          variant="secondary"
+          className="mt-3 min-h-10 whitespace-normal px-3"
+          data-import-score-control={inferredDirection ? true : undefined}
+          disabled={!direction}
+          onClick={() => { if (direction) onNormalize(direction); }}
+        >
+          {inferredDirection ? `Sesuaikan ke rentang ${scaleDirectionLabel(inferredDirection).toLowerCase()}` : 'Sesuaikan ke rentang'}
+        </CreatorButton>
       </div>
     );
   }
   const startLabel = question.options[0]?.label ?? '';
   const endLabel = question.options.at(-1)?.label ?? '';
+  const descending = range.start > range.end;
+  const high = Math.max(range.start, range.end);
+  const low = Math.min(range.start, range.end);
+  const lowValues = high === 10 ? [1] : [0, 1];
+  const highValues = Array.from({ length: low === 0 ? 8 : 9 }, (_, index) => index + 2);
   return (
-    <div className="mt-3 rounded-lg border border-n200 bg-n50 p-3" onClick={(event) => event.stopPropagation()}>
-      <div className="flex flex-wrap items-end gap-3">
-        <div className="flex min-w-24 flex-col gap-1">
-          <span className="text-caption font-bold text-n600">Dari</span>
+    <div className="@container mt-3 rounded-lg border border-n200 bg-n50 p-3" onClick={(event) => event.stopPropagation()}>
+      <p role="status" className="text-body-sm font-bold text-ink">{`Dari ${range.start} sampai ${range.end}`}</p>
+      <div className="mt-2 grid grid-cols-2 gap-3 @sm:grid-cols-3">
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="text-caption font-bold text-n600">Nilai awal</span>
           <Select value={String(range.start)} onValueChange={(value) => onRangeChange(Number(value), range.end)}>
-            <SelectTrigger aria-label="Nilai awal skala" data-import-score-control className="w-24"><SelectValue>{range.start}</SelectValue></SelectTrigger>
+            <SelectTrigger aria-label="Nilai awal skala" data-import-score-control className="w-full"><SelectValue>{range.start}</SelectValue></SelectTrigger>
             <SelectContent>
-              {[0, 1].map((value) => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
+              {(descending ? highValues : lowValues).map((value) => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
             </SelectContent>
           </Select>
         </div>
-        <span className="pb-3 text-body-sm text-ink-muted">sampai</span>
-        <div className="flex min-w-24 flex-col gap-1">
-          <span className="text-caption font-bold text-n600">Hingga</span>
+        <div className="flex min-w-0 flex-col gap-1">
+          <span className="text-caption font-bold text-n600">Nilai akhir</span>
           <Select value={String(range.end)} onValueChange={(value) => onRangeChange(range.start, Number(value))}>
-            <SelectTrigger aria-label="Nilai akhir skala" className="w-24"><SelectValue>{range.end}</SelectValue></SelectTrigger>
+            <SelectTrigger aria-label="Nilai akhir skala" className="w-full"><SelectValue>{range.end}</SelectValue></SelectTrigger>
             <SelectContent>
-              {Array.from({ length: range.start === 0 ? 8 : 9 }, (_, index) => index + 2).map((value) => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
+              {(descending ? lowValues : highValues).map((value) => <SelectItem key={value} value={String(value)}>{value}</SelectItem>)}
             </SelectContent>
           </Select>
+        </div>
+        <div className="col-span-2 flex min-w-0 flex-col gap-1 @sm:col-span-1">
+          <ScaleDirectionSelect direction={descending ? 'descending' : 'ascending'} onChange={() => onRangeChange(range.end, range.start)} />
         </div>
       </div>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
@@ -850,12 +919,13 @@ export function SusunPage({ id }: { id: string }) {
     });
   }
 
-  function normalizeScale(question: EditQuestion) {
-    const normalized = normalizedScaleOptions(question.options);
+  function normalizeScale(question: EditQuestion, direction: ScaleDirection) {
+    const normalized = normalizedScaleOptions(question.options, direction);
     if (normalized.dropped > 0) {
-      setPendingConfirm({ kind: 'scale', key: question.key, count: normalized.dropped });
+      setPendingConfirm({ kind: 'scale', key: question.key, count: normalized.dropped, direction });
       return;
     }
+    pendingFocusRef.current = { kind: 'import-score', questionKey: question.key };
     updateQuestion(question.key, { options: normalized.options });
   }
 
@@ -876,11 +946,12 @@ export function SusunPage({ id }: { id: string }) {
       return;
     }
     if (pendingConfirm.kind === 'scale') {
-      const { key } = pendingConfirm;
+      const { key, direction } = pendingConfirm;
+      pendingFocusRef.current = { kind: 'import-score', questionKey: key };
       mutate((current) => ({
         ...current,
         questions: current.questions.map((question) => question.key === key
-          ? { ...question, options: normalizedScaleOptions(question.options).options }
+          ? { ...question, options: normalizedScaleOptions(question.options, direction).options }
           : question),
       }));
       setPendingConfirm(null);
@@ -1142,7 +1213,7 @@ export function SusunPage({ id }: { id: string }) {
                             questionIndex={questionIndex}
                             onRangeChange={(start, end) => changeScaleRange(question, start, end)}
                             onEndpointLabelChange={(end, value) => changeScaleEndpointLabel(question, end, value)}
-                            onNormalize={() => normalizeScale(question)}
+                            onNormalize={(direction) => normalizeScale(question, direction)}
                           />
                         )}
                         {isSelected && question.type === 'single_choice' && <div className="mt-2"><CreatorButton variant="ghost" className="min-h-10 px-3" data-add-option={question.key} onClick={() => mutate((current) => ({ ...current, questions: current.questions.map((item) => item.key === question.key ? { ...item, options: withPositionalValues([...item.options, { key: nextKey('o'), label: `Opsi ${item.options.length + 1}`, value: 0 }]) } : item) }))}><PlusIcon className="size-4" /> Tambah opsi</CreatorButton></div>}
@@ -1254,7 +1325,7 @@ export function SusunPage({ id }: { id: string }) {
           : pendingConfirm?.kind === 'type'
             ? `${pendingConfirm.count} opsi jawaban akan dihapus dari draf. Perubahan tersimpan otomatis.`
             : pendingConfirm?.kind === 'scale'
-              ? `${pendingConfirm.count} titik skala akan dihapus agar rentang valid. Perubahan tersimpan otomatis.`
+              ? `${pendingConfirm.count} titik tengah akan dihapus. Skor disesuaikan ke rentang ${scaleDirectionLabel(pendingConfirm.direction).toLowerCase()}. Perubahan tersimpan otomatis.`
               : `${pendingConfirm?.count ?? 0} pertanyaan di bagian ini akan dihapus dari draf. Perubahan tersimpan otomatis.`}
         confirmLabel={pendingConfirm?.kind === 'question' ? 'Hapus pertanyaan' : pendingConfirm?.kind === 'type' ? `Ganti ke ${QUESTION_TYPE_CONFIG[pendingConfirm.type].label.toLowerCase()}` : pendingConfirm?.kind === 'scale' ? 'Sesuaikan ke rentang' : 'Hapus bagian'}
         onClose={() => setPendingConfirm(null)}

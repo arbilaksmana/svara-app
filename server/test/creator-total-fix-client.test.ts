@@ -419,7 +419,7 @@ test('CTF-16A: drag handle dekoratif dan pertanyaan tetap punya alternatif tombo
 test('CTF-23: rentang skala dibangun ulang tanpa kehilangan label ujung dan label tengah lama', () => {
   const rangeFor = member<(options: Array<{ value: number | null }>) => { kind: 'standard'; start: number; end: number } | { kind: 'nonstandard' }>(SusunModule, 'scaleRangeForOptions');
   const rebuild = member<(options: Array<{ key: string; label: string; value: number | null }>, start: number, end: number) => Array<{ key: string; label: string; value: number | null }>>(SusunModule, 'scaleOptionsForRange');
-  const normalize = member<(options: Array<{ key: string; label: string; value: number | null }>) => { options: Array<{ label: string; value: number | null }>; dropped: number }>(SusunModule, 'normalizedScaleOptions');
+  const normalize = SusunModule.normalizedScaleOptions;
   assert.equal(typeof rangeFor, 'function', 'deteksi rentang skala harus tersedia');
   assert.equal(typeof rebuild, 'function', 'pembangun ulang rentang skala harus tersedia');
   if (typeof rangeFor !== 'function' || typeof rebuild !== 'function' || typeof normalize !== 'function') return;
@@ -434,13 +434,93 @@ test('CTF-23: rentang skala dibangun ulang tanpa kehilangan label ujung dan labe
   assert.equal(rangeFor([{ value: 1 }, { value: 3 }]).kind, 'nonstandard');
   assert.equal(rangeFor([{ value: 5 }, { value: 6 }]).kind, 'nonstandard');
   assert.equal(rangeFor(Array.from({ length: 12 }, (_, index) => ({ value: index + 1 }))).kind, 'nonstandard');
-  const normalized = normalize([{ key: 'a', label: 'Rendah', value: 3 }, { key: 'b', label: '', value: 7 }, { key: 'c', label: 'Tinggi', value: 9 }]);
+  const normalized = normalize([{ key: 'a', label: 'Rendah', value: 3 }, { key: 'b', label: '', value: 7 }, { key: 'c', label: 'Tinggi', value: 9 }], 'ascending');
   assert.deepEqual(normalized.options.map((option) => [option.label, option.value]), [['Rendah', 1], ['', 2], ['Tinggi', 3]]);
   assert.equal(normalized.dropped, 0);
-  const tooLong = normalize(Array.from({ length: 12 }, (_, index) => ({ key: `x${index}`, label: `L${index}`, value: index })));
+  const tooLong = normalize(Array.from({ length: 12 }, (_, index) => ({ key: `x${index}`, label: `L${index}`, value: index })), 'ascending');
   assert.equal(tooLong.options.length, 10, 'rentang 0 sampai 9 memuat maksimal 10 titik');
   assert.deepEqual([tooLong.options[0]?.value, tooLong.options.at(-1)?.value], [0, 9]);
   assert.equal(tooLong.dropped, 2);
+});
+
+test('editor menerima skala turun 5 sampai 1, 4 sampai 0, dan 10 sampai 1', () => {
+  for (const [start, end] of [[5, 1], [4, 0], [10, 1]] as const) {
+    const options = Array.from({ length: start - end + 1 }, (_, index) => ({
+      key: `o${index}`, value: start - index, label: index === 0 ? 'Sangat setuju' : '',
+    }));
+    const html = render(createElement(SusunModule.ScaleRangeEditor, {
+      question: { key: 'q-turun', options },
+      questionIndex: 0,
+      onRangeChange: () => undefined,
+      onEndpointLabelChange: () => undefined,
+      onNormalize: () => undefined,
+    }), '/creator/surveys/s_demo1/susun');
+    assert.doesNotMatch(html, /Rentang tidak standar/);
+    assert.match(html, new RegExp(`Dari ${start} sampai ${end}`));
+    assert.match(html, /aria-label="Arah skor"[\s\S]*?>Turun</);
+    assert.match(html, new RegExp(`${start} Label \\(opsional\\)[\\s\\S]*?value="Sangat setuju"`));
+  }
+});
+
+test('mengubah arah atau jumlah titik tidak memindahkan label ujung skala', () => {
+  const original = [
+    { key: 'first', label: 'Sangat setuju', value: 5 },
+    { key: 'o4', label: 'Setuju', value: 4 },
+    { key: 'o3', label: 'Netral', value: 3 },
+    { key: 'o2', label: '', value: 2 },
+    { key: 'last', label: 'Sangat tidak setuju', value: 1 },
+  ];
+  const rebuild = SusunModule.scaleOptionsForRange;
+  assert.deepEqual(rebuild(original, 1, 5), [
+    { key: 'first', label: 'Sangat setuju', value: 1 },
+    { key: 'o4', label: 'Setuju', value: 2 },
+    { key: 'o3', label: 'Netral', value: 3 },
+    { key: 'o2', label: '', value: 4 },
+    { key: 'last', label: 'Sangat tidak setuju', value: 5 },
+  ]);
+  const expanded = rebuild(original, 6, 1);
+  assert.deepEqual(expanded.map(({ value }) => value), [6, 5, 4, 3, 2, 1]);
+  const shortened = rebuild(expanded, 6, 0);
+  assert.deepEqual(shortened.map(({ value }) => value), [6, 5, 4, 3, 2, 1, 0]);
+  const reduced = rebuild(shortened, 4, 0);
+  assert.deepEqual(reduced.map(({ value, label }) => [value, label]), [
+    [4, 'Sangat setuju'], [3, 'Netral'], [2, ''], [1, ''], [0, 'Sangat tidak setuju'],
+  ]);
+  assert.deepEqual([reduced[0]?.key, reduced.at(-1)?.key], ['first', 'last']);
+});
+
+test('normalisasi skala lama menyarankan arah yang jelas dan meminta pilihan bila skornya bercampur', () => {
+  const question = (values: number[]) => ({
+    key: 'q-lama', options: values.map((value, index) => ({
+      key: `o${index}`, label: ['Pilihan pertama', 'Pilihan tengah', 'Pilihan terakhir'][index] ?? '', value,
+    })),
+  });
+  const panel = (values: number[]) => render(createElement(SusunModule.ScaleRangeEditor, {
+    question: question(values),
+    questionIndex: 0,
+    onRangeChange: () => undefined,
+    onEndpointLabelChange: () => undefined,
+    onNormalize: () => undefined,
+  }), '/creator/surveys/s_demo1/susun');
+  assert.match(panel([8, 4, 0]), /Sesuaikan ke rentang turun/);
+  assert.match(panel([0, 4, 8]), /Sesuaikan ke rentang naik/);
+  for (const values of [[8, 1, 4], [5, 5, 5]]) {
+    const html = panel(values);
+    assert.match(html, /Pilih arah skor/);
+    assert.match(html, /<button[^>]*disabled=""[^>]*>Sesuaikan ke rentang<\/button>/);
+  }
+  const options = question([8, 4, 0]).options;
+  assert.deepEqual(SusunModule.normalizedScaleOptions(options, 'descending').options, [
+    { key: 'o0', label: 'Pilihan pertama', value: 2 },
+    { key: 'o1', label: 'Pilihan tengah', value: 1 },
+    { key: 'o2', label: 'Pilihan terakhir', value: 0 },
+  ]);
+  const oversized = question([15, 14, 13, 12, 11, 10, 9, 8, 7, 6, 5, 0]);
+  oversized.options[11]!.label = 'Ujung kanan';
+  const normalized = SusunModule.normalizedScaleOptions(oversized.options, 'descending');
+  assert.deepEqual(normalized.options.map(({ value }) => value), [9, 8, 7, 6, 5, 4, 3, 2, 1, 0]);
+  assert.equal(normalized.options.at(-1)?.label, 'Ujung kanan');
+  assert.equal(normalized.dropped, 2);
 });
 
 test('CTF-24: panel rentang skala memakai select, label ujung, dan tidak menawarkan edit per titik', () => {
@@ -845,14 +925,14 @@ test('CFB-02: skala tampil sebagai satu deret titik bergaris dengan angka dan la
 
 test('CFB-02: editor skala membatasi rentang standar maksimal sepuluh titik', () => {
   const rangeFor = member<(options: Array<{ value: number | null }>) => { kind: 'standard'; start: number; end: number } | { kind: 'nonstandard' }>(SusunModule, 'scaleRangeForOptions');
-  const normalize = member<(options: Array<{ key: string; label: string; value: number | null }>) => { options: Array<{ value: number | null }>; dropped: number }>(SusunModule, 'normalizedScaleOptions');
+  const normalize = SusunModule.normalizedScaleOptions;
   assert.equal(typeof rangeFor, 'function');
   assert.equal(typeof normalize, 'function');
   if (typeof rangeFor !== 'function' || typeof normalize !== 'function') return;
   assert.deepEqual(rangeFor(Array.from({ length: 10 }, (_, index) => ({ value: index + 1 }))), { kind: 'standard', start: 1, end: 10 });
   assert.deepEqual(rangeFor(Array.from({ length: 10 }, (_, index) => ({ value: index }))), { kind: 'standard', start: 0, end: 9 });
   assert.equal(rangeFor(Array.from({ length: 11 }, (_, index) => ({ value: index }))).kind, 'nonstandard', '0 sampai 10 adalah skala lama tidak standar');
-  const normalized = normalize(Array.from({ length: 12 }, (_, index) => ({ key: `x${index}`, label: '', value: index })));
+  const normalized = normalize(Array.from({ length: 12 }, (_, index) => ({ key: `x${index}`, label: '', value: index })), 'ascending');
   assert.equal(normalized.options.length, 10, 'normalisasi maksimal sepuluh titik');
   assert.deepEqual([normalized.options[0]?.value, normalized.options.at(-1)?.value], [0, 9]);
   assert.equal(normalized.dropped, 2);

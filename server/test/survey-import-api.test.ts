@@ -304,6 +304,119 @@ test('a copied question retains its unreviewed scores, even when the original is
   assert.equal(review.questions[questions[2].code], undefined);
 });
 
+test('saving score direction or range clears only the edited import score checks', async () => {
+  const creator = await login('creator.a@svara.local');
+  const scores = [
+    { label: 'Setuju', value: 3 },
+    { label: 'Netral', value: 2 },
+    { label: 'Tidak setuju', value: 1 },
+  ];
+  const labels = ['Ubah arah', 'Ubah rentang', 'Tetap periksa', 'Skor tercetak'];
+  const created = await post('/surveys/import-draft', creator, JSON.stringify({
+    title: 'Draf skor turun', confirmed: true,
+    questions: labels.map((label) => ({ label, type: 'likert', options: scores })),
+    import_review: {
+      pending: [], documentNotes: [],
+      questions: labels.map((label) => ({ source: {}, notes: [], needsScoreCheck: label !== 'Skor tercetak' })),
+    },
+  }));
+  assert.equal(created.status, 201, await created.clone().text());
+  const { data } = await created.json();
+  const path = `/surveys/${data.survey.id}`;
+  const codes: string[] = data.questions.map((question: { code: string }) => question.code);
+  const review = async () => {
+    const response = await fetch(`${base}${path}/import-review`, { headers: { Cookie: creator } });
+    assert.equal(response.status, 200);
+    return (await response.json()).data.questions;
+  };
+  assert.deepEqual(data.questions.map(({ options }: { options: Array<{ value: number }> }) => options.map(({ value }) => value)), [
+    [3, 2, 1], [3, 2, 1], [3, 2, 1], [3, 2, 1],
+  ]);
+  const before = await review();
+  assert.deepEqual(codes.map((code) => before[code]?.needsScoreCheck ?? false), [true, true, true, false]);
+
+  const saved = await fetch(`${base}${path}`, {
+    method: 'PUT', headers: { Cookie: creator, 'X-Svara-Client': 'web', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: 'Draf skor turun',
+      questions: labels.map((label, index) => ({
+        label, code: codes[index], type: 'likert',
+        options: index === 0
+          ? [{ label: 'Setuju', value: 1 }, { label: 'Netral', value: 2 }, { label: 'Tidak setuju', value: 3 }]
+          : index === 1 ? [...scores.slice(0, 2), { label: '', value: 1 }, { label: 'Tidak setuju', value: 0 }] : scores,
+      })),
+    }),
+  });
+  assert.equal(saved.status, 200, await saved.clone().text());
+  assert.equal((await saved.json()).data.importReviewChanged, true);
+  const after = await review();
+  assert.deepEqual(codes.map((code) => after[code]?.needsScoreCheck ?? false), [false, false, true, false]);
+});
+
+test('a published descending scale keeps option order and scores in the form, results, CSV and codebook', async () => {
+  const creator = await login('creator.a@svara.local');
+  const expected = [['Setuju', 2], ['Netral', 1], ['Tidak setuju', 0]];
+  const created = await post('/surveys/import-draft', creator, JSON.stringify({
+    title: 'Uji skala turun', purpose: 'Menguji skor dari formulir sampai ekspor.', confirmed: true,
+    questions: [{
+      code: 'SKOR', label: 'Materi jelas.', type: 'likert', required: true,
+      options: [{ label: 'Setuju', value: 2 }, { label: 'Netral', value: 1 }, { label: 'Tidak setuju', value: 0 }],
+    }],
+  }));
+  assert.equal(created.status, 201, await created.clone().text());
+  const { data } = await created.json();
+  const path = `/surveys/${data.survey.id}`;
+  const code: string = data.questions[0].code;
+  const publish = await post(`${path}/publish`, creator, '{}');
+  assert.equal(publish.status, 200, await publish.clone().text());
+  const { data: published } = await publish.json();
+  const publicPath = `/public/surveys/${published.publicLink.token}`;
+  const intro = await fetch(`${base}${publicPath}`);
+  assert.equal(intro.status, 200);
+  const consent = await post(`${publicPath}/consent`, '', JSON.stringify({
+    version_id: (await intro.json()).data.consent_version, respondent_click: true, eligibility: true,
+  }));
+  assert.equal(consent.status, 201, await consent.clone().text());
+  const respondent = consent.headers.get('set-cookie')?.split(';')[0];
+  assert.ok(respondent);
+  const consentId = (await consent.json()).data.consent_id;
+  const formResponse = await fetch(`${base}${publicPath}/form?consent_id=${consentId}`, { headers: { Cookie: respondent } });
+  assert.equal(formResponse.status, 200, await formResponse.clone().text());
+  const { data: form } = await formResponse.json();
+  const formOptions: Array<{ id: string; label: string; value: number }> = form.options;
+  assert.deepEqual(formOptions.map(({ label, value }) => [label, value]), expected);
+  assert.deepEqual(form.questions[0].option_ids, formOptions.map(({ id }) => id));
+
+  const submission = await fetch(`${base}${publicPath}/responses`, {
+    method: 'POST',
+    headers: { Cookie: respondent, 'X-Svara-Client': 'web', 'Content-Type': 'application/json', 'Idempotency-Key': 'regresi-skala-turun' },
+    body: JSON.stringify({
+      consent_id: consentId, respondent_name: 'Peserta Uji', respondent_email: 'skala@example.test',
+      answers: [{ question_code: code, option_id: formOptions[2]?.id }],
+    }),
+  });
+  assert.equal(submission.status, 201, await submission.clone().text());
+  const read = (suffix: string) => fetch(`${base}${path}${suffix}`, { headers: { Cookie: creator } });
+  const summary = await read('/summary');
+  assert.equal(summary.status, 200);
+  const { data: results } = await summary.json();
+  assert.deepEqual(results.items[0].options.map(({ label, value, count }: { label: string; value: number; count: number }) => [label, value, count]), [
+    ['Setuju', 2, 0], ['Netral', 1, 0], ['Tidak setuju', 0, 1],
+  ]);
+
+  const version = published.version.id;
+  const csv = await read(`/export?version=${version}&recipient=Uji&purpose=Verifikasi%20skor`);
+  assert.equal(csv.status, 200, await csv.clone().text());
+  const [header, response] = (await csv.text()).replace(/^\uFEFF/, '').trimEnd().split(/\r?\n/);
+  const column = header?.split(',').indexOf(code) ?? -1;
+  assert.ok(column >= 0);
+  assert.equal(response?.split(',')[column], '0');
+  const codebook = await read(`/export?format=codebook&version=${version}`);
+  assert.equal(codebook.status, 200);
+  const rows = (await codebook.text()).split(/\r?\n/).map((line) => line.split(',')).filter((row) => row[1] === code);
+  assert.deepEqual(rows.map((row) => [row[10], Number(row[9])]), expected);
+});
+
 test('oversized import notes cannot create a draft or store their source snippets', async () => {
   const creator = await login('creator.a@svara.local');
   const before = await all('SELECT id FROM surveys ORDER BY id');
