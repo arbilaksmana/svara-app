@@ -495,12 +495,13 @@ export function csvCell(value: unknown, neutralizeFormula = true): string {
   // hanya teks (termasuk teks "-1") dan nilai non-berhingga yang dinetralisasi.
   const numeric = typeof value === 'number' && Number.isFinite(value);
   let text = value === null || value === undefined ? '' : String(value);
-  if (neutralizeFormula && !numeric && /^[=+\-@\t\r]/.test(text)) {
-    // Prefix apostrof agar spreadsheet memperlakukan nilai sebagai teks.
-    // Nilai asli di basis data tidak diubah.
+  if (neutralizeFormula && !numeric &&
+    (text.startsWith('\0') || /^[\t\r\n]/u.test(text) || /^\s*[=+\-@\uFF1D\uFF0B\uFF0D\uFF20]/u.test(text))) {
+    // The apostrophe is export-only. It does not change the stored value.
     text = `'${text}`;
   }
-  return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+  // Keep the field together even when the spreadsheet expects semicolons or tabs.
+  return /[",;\t\r\n]/u.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
 export const CSV_BOM = '\uFEFF';

@@ -214,9 +214,11 @@ test('oversized import notes cannot create a draft or store their source snippet
 test('publishing an imported draft does not pass private snippets into public forms or the codebook', async () => {
   const creator = await login('creator.a@svara.local');
   const excerpt = 'CUPLIKAN_KHUSUS_PENGELOLA';
+  const label = '\uFF1DLabel, "teks"';
+  const optionLabel = '\uFF20Opsi';
   const created = await post('/surveys/import-draft', creator, JSON.stringify({
     title: 'Draf uji sumber privat', purpose: 'Memeriksa alur impor dan publikasi.', confirmed: true,
-    questions: [{ label: 'Apa saran Anda?', type: 'short_text', options: [] }],
+    questions: [{ label, type: 'single_choice', options: [{ label: optionLabel }, { label: 'Lainnya' }] }],
     import_review: {
       pending: [{ key: 'example', text: excerpt, reason: 'Perlu diperiksa.', source: {} }],
       questions: [{ source: {}, notes: [], needsScoreCheck: false }], documentNotes: [],
@@ -224,6 +226,8 @@ test('publishing an imported draft does not pass private snippets into public fo
   }));
   assert.equal(created.status, 201);
   const { data } = await created.json();
+  assert.equal(data.questions[0].label, label);
+  assert.equal(data.questions[0].options[0].label, optionLabel);
   const path = `/surveys/${data.survey.id}`;
   const draft = await fetch(`${base}${path}/import-review`, { headers: { Cookie: creator } });
   assert.equal(draft.status, 200);
@@ -237,7 +241,10 @@ test('publishing an imported draft does not pass private snippets into public fo
   assert.equal(publicForm.status, 200);
   assert.equal(exportResult.status, 200);
   assert.equal((await publicForm.text()).includes(excerpt), false);
-  assert.equal((await exportResult.text()).includes(excerpt), false);
+  const codebook = await exportResult.text();
+  assert.equal(codebook.includes(excerpt), false);
+  assert.ok(codebook.includes(`"'\uFF1DLabel, ""teks"""`));
+  assert.ok(codebook.includes(`,'${optionLabel},`));
   const closed = await fetch(`${base}${path}/import-review`, { headers: { Cookie: creator } });
   assert.equal((await closed.json()).data, null);
 });
