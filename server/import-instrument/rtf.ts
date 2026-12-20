@@ -11,6 +11,12 @@ const destinations = new Set([
   'listtext', 'pntext', 'fldinst', 'header', 'headerl', 'headerr', 'headerf', 'footer', 'footerl', 'footerr',
   'footerf', 'footnote', 'annotation', 'shp', 'shpinst', 'shppict', 'nonshppict', 'datastore', 'themedata',
 ]);
+const textControls = new Map([
+  ['endash', '\u2013'], ['emdash', '\u2014'], ['bullet', '\u2022'],
+  ['lquote', '\u2018'], ['rquote', '\u2019'], ['ldblquote', '\u201c'], ['rdblquote', '\u201d'],
+  ['enspace', '\u2002'], ['emspace', '\u2003'], ['qmspace', '\u2005'],
+  ['ltrmark', '\u200e'], ['rtlmark', '\u200f'], ['zwj', '\u200d'], ['zwnj', '\u200c'],
+]);
 
 export function decodeRtf(input: string) {
   const source = input.trim();
@@ -87,6 +93,8 @@ export function decodeRtf(input: string) {
     if (word === 'object' || word === 'objdata' || word === 'objclass') throw unsafeDocument();
     if (destinations.has(word)) { group.skip = true; return; }
     if (group.skip) return;
+    const text = textControls.get(word);
+    if (text !== undefined) { append(text); return; }
     if (word === 'uc' && number !== undefined) {
       if (number < 0 || number > 16) throw corruptDocument();
       group.uc = number;
@@ -153,6 +161,7 @@ export function decodeRtf(input: string) {
     else if (symbol && '{}\\'.includes(symbol)) append(symbol);
     else if (symbol === '~') append('\u00a0');
     else if (symbol === '_') append('\u2011');
+    else if (symbol === '-') append('\u00ad');
     else if (literal && literal !== '\r' && literal !== '\n') {
       append(literal.charCodeAt(0) >= 128 ? decoder.decode(Uint8Array.of(literal.charCodeAt(0))) : literal);
     }

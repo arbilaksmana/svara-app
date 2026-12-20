@@ -257,6 +257,18 @@ test('RTF imports text, paragraph outlines, and a simple table with a merged hea
   assert.deepEqual(proposal.questions.map(({ section, label, type, options }) => [section, label, type, options]), expected);
 });
 
+test('RTF standard punctuation keeps ranges, quoted words and bullet choices readable', async () => {
+  const proposal = await proposeInstrument('rtf', Buffer.from(String.raw`{\rtf1\ansi
+Judul: Survei Ruang\par
+1. Suhu \endash 5\emdash apakah \ldblquote dingin\rdblquote\~?\par
+\bullet\tab \lquote Ya\rquote\par
+\bullet\tab Tidak\par
+}`));
+  assert.deepEqual(proposal.questions.map(({ label, options }) => [label, options.map((option) => option.label)]), [
+    ['Suhu \u20135\u2014apakah \u201cdingin\u201d\u00a0?', ['\u2018Ya\u2019', 'Tidak']],
+  ]);
+});
+
 test('XLSX template preserves the declared type, literal labels, choice order, scores and required flags', async () => {
   const header = ['Bagian', 'Pertanyaan', 'Tipe', 'Pilihan', 'Skor', 'Wajib'];
   const bytes = workbook(sheet([
