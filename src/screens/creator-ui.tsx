@@ -114,7 +114,7 @@ export function CreatorConfirmDialog({
   return (
     <CreatorFormDialog open={open} title={title} description={detail} onClose={() => { if (!busy) onClose(); }} onCloseAutoFocus={onCloseAutoFocus}>
       {children}
-      <DialogFooter>
+      <DialogFooter className="flex-col">
         <BusyButton type="button" variant="outline" className={CREATOR_PRESS} onClick={onClose} disabled={busy}>
           {cancelLabel}
         </BusyButton>
