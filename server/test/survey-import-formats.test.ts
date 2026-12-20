@@ -337,5 +337,5 @@ test('upload size, compression ratio and archive entry count have independent ca
 
 test('PDF with a raster image and no text recommends the original source rather than OCR', async () => {
   await assert.rejects(proposeInstrument('pdf', pdf([[]], [612, 792], true)),
-    errorCode('no_readable_text', /unggah dokumen Word atau PDF aslinya/u));
+    errorCode('no_readable_text', /PDF yang teksnya bisa disalin, atau tempelkan teks/u));
 });
