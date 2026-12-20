@@ -122,6 +122,25 @@ test('creator review writes nothing; only confirmation creates a populated, unpu
   assert.deepEqual(emptyDraft.publicLinks, []);
 });
 
+test('expanded HTML entities in imported instructions and hints stay literal and fit the draft', async () => {
+  const creator = await login('creator.a@svara.local');
+  const source = '&'.repeat(899) + '&lt;';
+  const created = await post('/surveys/import-draft', creator, JSON.stringify({
+    title: 'Petunjuk dengan simbol', confirmed: true, instructions: source,
+    questions: [{ label: 'Apakah petunjuk jelas?', type: 'short_text', hint: source }],
+  }));
+  assert.equal(created.status, 201);
+  const { data } = await created.json();
+  const stored = '&amp;'.repeat(899) + '&amp;lt;';
+  assert.equal(data.survey.instructions, stored);
+  assert.equal(data.questions[0].hint, stored);
+
+  const tooLong = await post('/surveys/import-draft', creator, JSON.stringify({
+    title: 'Petunjuk yang terlalu panjang', confirmed: true, instructions: '&'.repeat(2001), questions: [],
+  }));
+  assert.equal(tooLong.status, 422);
+});
+
 test('import notes survive a fresh read, stay manager-only, and can be closed', async () => {
   const creator = await login('creator.a@svara.local');
   const wrongOrganization = await login('creator.b@svara.local');
@@ -193,6 +212,79 @@ test('import notes survive a fresh read, stay manager-only, and can be closed', 
   assert.equal((await request(`/surveys/${orgData.survey.id}`, creator, 'DELETE')).status, 204);
   assert.deepEqual(await all('SELECT version_id FROM survey_import_reviews WHERE version_id = ?', orgData.versions[0].id), []);
   assert.equal((await request(orgPath, creator)).status, 404);
+});
+
+test('owners can still read and clear private import excerpts after archiving', async () => {
+  const creator = await login('creator.a@svara.local');
+  const other = await login('creator.b@svara.local');
+  const created = await post('/surveys/import-draft', creator, JSON.stringify({
+    title: 'Draf arsip', confirmed: true, questions: [],
+    import_review: {
+      pending: [{ key: 'u1', text: 'Cuplikan sintetis', reason: 'Periksa.', source: { page: 1 } }],
+      documentNotes: [], questions: [],
+    },
+  }));
+  assert.equal(created.status, 201);
+  const { data } = await created.json();
+  const path = `/surveys/${data.survey.id}`;
+  const archived = await post(`${path}/archive`, creator, '{}');
+  assert.equal(archived.status, 200);
+  assert.equal((await archived.json()).data.versions[0].id, data.versions[0].id);
+  const review = await fetch(`${base}${path}/import-review`, { headers: { Cookie: creator } });
+  assert.equal(review.status, 200);
+  assert.equal((await review.json()).data?.pending[0].text, 'Cuplikan sintetis');
+  assert.equal((await fetch(`${base}${path}/import-review`, { headers: { Cookie: other } })).status, 403);
+  const closed = await fetch(`${base}${path}/import-review`, {
+    method: 'PATCH', headers: { Cookie: creator, 'X-Svara-Client': 'web', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ action: 'dismiss_document', versionId: data.versions[0].id }),
+  });
+  assert.equal(closed.status, 200);
+  assert.equal((await closed.json()).data, null);
+  assert.deepEqual(await all('SELECT version_id FROM survey_import_reviews WHERE version_id = ?', data.versions[0].id), []);
+});
+
+test('a copied question retains its unreviewed scores, even when the original is removed', async () => {
+  const creator = await login('creator.a@svara.local');
+  const scores = [{ label: 'STS', value: 1 }, { label: 'SS', value: 2 }];
+  const original = { label: 'Sarana nyaman.', type: 'likert', options: scores };
+  const created = await post('/surveys/import-draft', creator, JSON.stringify({
+    title: 'Draf skala', confirmed: true,
+    questions: [original, { ...original, label: 'Skala tercetak.' }],
+    import_review: {
+      pending: [], documentNotes: [],
+      questions: [
+        { source: { page: 2 }, notes: ['Catatan sumber pada pertanyaan asli.'], needsScoreCheck: true },
+        { source: {}, notes: [], needsScoreCheck: false },
+      ],
+    },
+  }));
+  assert.equal(created.status, 201);
+  const { data } = await created.json();
+  const path = `/surveys/${data.survey.id}`;
+  const code = data.questions[0].code;
+  assert.equal((await post(`${path}/archive`, creator, '{}')).status, 200);
+  const copy = (label: string, copied_from_code?: string) => ({ ...original, label, copied_from_code });
+  const saved = await fetch(`${base}${path}`, {
+    method: 'PUT', headers: { Cookie: creator, 'X-Svara-Client': 'web', 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      title: 'Draf skala',
+      questions: [
+        copy('Soal baru dengan angka sama.'),
+        copy('Salinan dari usulan.', code),
+        copy('Salinan dari skor tercetak.', data.questions[1].code),
+      ],
+    }),
+  });
+  assert.equal(saved.status, 200);
+  const { data: edited } = await saved.json();
+  const draft = edited.versions.find((version: {status: string}) => version.status === 'draft');
+  const questions = edited.questions.filter((question: {version_id: string}) => question.version_id === draft.id);
+  const response = await fetch(`${base}${path}/import-review`, { headers: { Cookie: creator } });
+  const { data: review } = await response.json();
+  assert.equal(review?.versionId, draft.id);
+  assert.equal(review.questions[questions[0].code], undefined);
+  assert.deepEqual(review.questions[questions[1].code], { source: { page: 2 }, notes: [], needsScoreCheck: true });
+  assert.equal(review.questions[questions[2].code], undefined);
 });
 
 test('oversized import notes cannot create a draft or store their source snippets', async () => {

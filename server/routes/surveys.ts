@@ -42,7 +42,7 @@ import { allocateQuestionCodes } from '../question-codes.ts';
 import { CONTINUABLE_CLOSE_REASONS, requirePublishableNotice, respondentQuestionSignature } from './public.ts';
 import { encryptLinkToken } from '../link-token-crypto.ts';
 import { SURVEY_FIELD_LIMIT } from '../survey-field-limits.ts';
-import { applyImportReviewAction, importReviewForDraft, parseImportReview, parseImportReviewAction, reconcileImportScores, saveImportReview } from '../survey-import-review.ts';
+import { applyImportReviewAction, importReviewForDraft, moveImportReview, parseImportReview, parseImportReviewAction, reconcileImportScores, saveImportReview } from '../survey-import-review.ts';
 import { identitySettingsInput, RESPONDENT_GENDER_LABELS } from '../respondent-identity.ts';
 import { identitySchemaFor, type CustomIdentityKey, type IdentityFields, type IdentityValues } from '../identity-schema.ts';
 import { sanitizeRichTextInput, sanitizeRichTextOrNull, stripRichText } from '../rich-text.ts';
@@ -772,7 +772,10 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
       const draft = versions.find((version) => version.status === 'draft');
       // Versi yang sudah ditutup tetap menjadi acuan bila survei pernah terbit.
       const published = versions.findLast((version) => version.published_at !== null);
-      const draftQuestions = draft ? await questionInputsFor(draft.id) : undefined;
+      const archivedReview = !draft && !published ? await importReviewForDraft(survey.id) : null;
+      const reviewSource = archivedReview ? versions.find((version) => version.id === archivedReview.versionId) : undefined;
+      const editableVersion = draft ?? reviewSource;
+      const draftQuestions = editableVersion ? await questionInputsFor(editableVersion.id) : undefined;
       const baseline = published ? await questionInputsFor(published.id) : draftQuestions ?? [];
       const signature = instrumentSignature(questions);
       const changed = signature !== instrumentSignature(baseline);
@@ -790,26 +793,36 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
         }
       }
       const change = { changed, affectedResponses };
-      const source = draft ?? published;
+      const source = editableVersion ?? published;
       const currentFields = source ?? DEFAULT_IDENTITY_FIELDS;
       const fields = identitySettingsInput(req.body ?? {}, currentFields);
       if (preview) return change;
       const identityChanged = stableStringify(identitySchemaFor(fields)) !== stableStringify(identitySchemaFor(currentFields));
       const questionsChanged = JSON.stringify(questions) !== JSON.stringify(draftQuestions ?? baseline);
       let target = source;
+      const retainedCodes = new Set<string>();
+      const copiedFrom = new Map<string, string>();
+      if (Array.isArray(rawQuestions)) for (const [index, item] of rawQuestions.entries()) {
+        const code = typeof item.code === 'string' ? item.code.trim().toUpperCase() : '';
+        const origin = typeof item.copied_from_code === 'string' ? item.copied_from_code.trim().toUpperCase() : '';
+        if (code) retainedCodes.add(code);
+        else if (origin) copiedFrom.set(questions[index].code, origin);
+      }
       if (draft) {
         if (identityChanged) await updateDraftIdentity(draft.id, fields);
         if (questionsChanged) {
-          const retainedCodes = new Set(Array.isArray(rawQuestions) ? rawQuestions.flatMap((item: unknown) =>
-            item && typeof item === 'object' && 'code' in item && typeof item.code === 'string' ? [item.code.trim().toUpperCase()] : [],
-          ) : []);
-          importReviewChanged = await reconcileImportScores(draft.id, draftQuestions ?? [], questions, retainedCodes);
+          importReviewChanged = await reconcileImportScores(draft.id, draftQuestions ?? [], questions, retainedCodes, copiedFrom);
           await writeDraftQuestions(draft.id, questions);
         }
       } else if (questionsChanged || identityChanged) {
         target = await createDraft(survey.id, notice.notice_version, identityChanged ? fields : currentFields);
         await writeDraftQuestions(target.id, questions);
         if (source) await copySurveyImages(source.id, target.id, survey.id);
+        if (reviewSource) {
+          await moveImportReview(reviewSource.id, target.id);
+          await reconcileImportScores(target.id, draftQuestions ?? [], questions, retainedCodes, copiedFrom);
+          importReviewChanged = true;
+        }
       }
       const status = survey.status === 'published' || survey.status === 'closed' ? survey.status : target?.status === 'draft' ? 'draft' : survey.status;
       await run(

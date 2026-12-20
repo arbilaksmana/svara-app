@@ -64,6 +64,7 @@ export interface EditOption { key: string; label: string; value: number | null }
 export interface EditQuestion {
   key: string;
   code: string;
+  copiedFromCode?: string;
   type: QuestionType;
   required: boolean;
   section: string;
@@ -143,6 +144,7 @@ export function payloadFor(draft: EditDraft, baseUpdatedAt: string | null): Surv
     base_updated_at: baseUpdatedAt,
     questions: draft.questions.map((question) => ({
       code: question.code,
+      ...(!question.code && question.copiedFromCode && { copied_from_code: question.copiedFromCode }),
       type: question.type,
       required: question.required,
       section: question.section || 'Bagian 1',

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { IMPORT_REVIEW_LIMIT as LIMIT, type ImportReview, type ImportReviewInput, type PendingImportItem } from '../../server/import-review-model';
-import type { ImportLocation, ImportProposal } from '../../server/import-instrument/types';
+import { IMPORT_MAX_OPTIONS, type ImportLocation, type ImportProposal } from '../../server/import-instrument/types';
 import { SURVEY_FIELD_LIMIT } from './survey-field-limits';
 import { getSurveyImportReview } from './api';
 
@@ -18,10 +18,26 @@ export function importSourceLabel(source: ImportLocation): string {
   ].filter(Boolean).join(', ');
 }
 
+export function hasDocumentImportNotes(review: Pick<ImportReview, 'pending' | 'documentNotes' | 'omittedCount' | 'truncatedCount'>): boolean {
+  return !!(review.pending.length || review.documentNotes.length || review.omittedCount || review.truncatedCount);
+}
+
 function boundedText(value: string, limit: number): string {
   const text = value.replace(/[\0\p{Surrogate}]/gu, '\uFFFD');
   if (text.length <= limit) return text;
   return `${text.slice(0, limit - 1).replace(/\p{Surrogate}$/u, '')}\u2026`;
+}
+
+function* excerptChunks(value: string) {
+  let text = value.replace(/[\0\p{Surrogate}]/gu, '\uFFFD');
+  while (text.length > LIMIT.excerpt) {
+    const lineEnd = text.lastIndexOf('\n', LIMIT.excerpt - 1) + 1;
+    const end = lineEnd > LIMIT.excerpt / 2 ? lineEnd : LIMIT.excerpt;
+    const chunk = text.slice(0, end).replace(/\p{Surrogate}$/u, '');
+    yield chunk;
+    text = text.slice(chunk.length);
+  }
+  yield text;
 }
 
 export function importReviewInput(proposal: ImportProposal, pending: PendingImportItem[]): ImportReviewInput {
@@ -51,9 +67,9 @@ export function importReviewInput(proposal: ImportProposal, pending: PendingImpo
     documentNotes: [], pending: [], omittedCount: 0,
   };
   const encoder = new TextEncoder();
-  let remaining = LIMIT.bytes - encoder.encode(JSON.stringify(result)).length - 16;
+  let remaining = LIMIT.bytes - encoder.encode(JSON.stringify(result)).length - 48;
   // Reserve space for every score flag first. Charge each appended entry plus its array separator.
-  function append<T>(items: T[], item: T, max: number) {
+  function append<T>(items: T[], item: T, max: number, truncated = false) {
     const length = encoder.encode(JSON.stringify(item)).length + 1;
     if (items.length >= max || length > remaining) {
       result.omittedCount = (result.omittedCount ?? 0) + 1;
@@ -61,17 +77,32 @@ export function importReviewInput(proposal: ImportProposal, pending: PendingImpo
     }
     items.push(item);
     remaining -= length;
+    if (truncated) result.truncatedCount = (result.truncatedCount ?? 0) + 1;
   }
   proposal.questions.forEach(({ key }, index) => {
-    for (const note of questionNotes.get(key) ?? []) append(result.questions[index].notes, boundedText(note, LIMIT.note), LIMIT.notesPerQuestion);
+    for (const note of questionNotes.get(key) ?? []) {
+      append(result.questions[index].notes, boundedText(note, LIMIT.note), LIMIT.notesPerQuestion, note.length > LIMIT.note);
+    }
   });
-  for (const note of documentNotes) append(result.documentNotes, boundedText(note, LIMIT.note), LIMIT.documentNotes);
-  for (const item of pending) append(result.pending, {
-    ...item,
-    text: boundedText(item.text, LIMIT.excerpt),
-    reason: boundedText(item.reason, LIMIT.note),
-    options: item.options?.map(({ label, value }) => ({ label: boundedText(label, SURVEY_FIELD_LIMIT.optionLabel), value })),
-  }, LIMIT.pending);
+  for (const note of documentNotes) append(result.documentNotes, boundedText(note, LIMIT.note), LIMIT.documentNotes, note.length > LIMIT.note);
+  for (const item of pending) {
+    const truncated = item.reason.length > LIMIT.note
+      || (item.options?.length ?? 0) > IMPORT_MAX_OPTIONS
+      || !!item.options?.some(({ label }) => label.length > SURVEY_FIELD_LIMIT.optionLabel);
+    const reason = boundedText(item.reason, LIMIT.note);
+    const options = item.options?.slice(0, IMPORT_MAX_OPTIONS)
+      .map(({ label, value }) => ({ label: boundedText(label, SURVEY_FIELD_LIMIT.optionLabel), value }));
+    let part = 0;
+    for (const text of excerptChunks(item.text)) {
+      part++;
+      const continuation = part > 1;
+      append(result.pending, {
+        key: continuation ? `${item.key}:${part}` : item.key,
+        text, source: item.source, reason,
+        ...(continuation ? { continuation: true } : { options, ...(truncated && { truncated: true }) }),
+      }, LIMIT.pending, truncated && !continuation);
+    }
+  }
   return result;
 }
 

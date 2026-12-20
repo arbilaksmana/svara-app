@@ -279,13 +279,14 @@ export function CreatorListPage() {
                   {canCreate ? 'Buat draf baru' : 'Hanya creator dapat membuat survei'}
                 </BusyButton>
                 {canCreate && state !== 'closed' && (
-                  <CreatorInstrumentImport scope={scope} disabled={busy} onCreated={(id, pendingCount) => {
+                  <CreatorInstrumentImport scope={scope} disabled={busy} router={router} link={link} onCreated={(pendingCount, hasNotes) => {
                     if (pendingCount) {
-                      notify(`Draf dibuat. ${pendingCount} bagian tidak masuk. Lihat Catatan impor di bawah editor.`, 'info');
+                      notify(`Draf dibuat. Tinjau ${pendingCount} cuplikan di Catatan impor.`, 'info');
+                    } else if (hasNotes) {
+                      notify('Draf dibuat. Tinjau Catatan impor di halaman Susun.', 'info');
                     } else {
                       notify('Draf baru dibuat dari instrumen.');
                     }
-                    router.push(link(ROUTES.creatorSusun(id)));
                   }} />
                 )}
               </div>

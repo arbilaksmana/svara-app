@@ -128,7 +128,7 @@ export function officeKinds(parts: Record<string, Uint8Array>) {
 }
 
 export function officeFormatMismatch(): ImportInputError {
-  return new ImportInputError(415, 'format_mismatch', 'Isi berkas tidak cocok dengan format yang dipilih. Ekspor ulang dokumen, lalu unggah lagi.');
+  return new ImportInputError(415, 'format_mismatch', 'Isi berkas tidak cocok dengan ekstensinya. Ekspor ulang dokumen, lalu unggah lagi.');
 }
 
 interface Relationship { target: string; type: string }

@@ -870,7 +870,8 @@ test('SUSUN-CHROME-01: chrome workspace sama di Susun, Bagikan, dan Hasil', asyn
       'data-survey-workspace="tabs"',
     ].map((needle) => page.html.indexOf(needle));
     if (page.key === 'susun') {
-      assert.match(page.html, /<main tabindex="-1"[^>]*><div [^>]*data-survey-workspace="version-chips"/u,
+      assert.equal([...page.html.matchAll(/<main\b/gu)].length, 1, 'Susun memakai satu landmark utama dari Shell');
+      assert.match(page.html, /<div data-survey-workspace="editor"[^>]*><div [^>]*data-survey-workspace="version-chips"/u,
         'chip versi Susun mendapat baris sendiri di awal kanvas editor');
     }
     assert.ok(positions.every((position) => position >= 0), `${page.label} memuat seluruh slot chrome`);

@@ -1,6 +1,6 @@
 import { get, run } from './db.ts';
 import { fail } from './http.ts';
-import { IMPORT_REVIEW_LIMIT as LIMIT, type ImportReview, type ImportReviewAction, type StoredImportReview } from './import-review-model.ts';
+import { IMPORT_REVIEW_LIMIT as LIMIT, type ImportQuestionReview, type ImportReview, type ImportReviewAction, type StoredImportReview } from './import-review-model.ts';
 import { IMPORT_MAX_OPTIONS, type ImportLocation } from './import-instrument/types.ts';
 import { SURVEY_FIELD_LIMIT } from './survey-field-limits.ts';
 
@@ -58,16 +58,23 @@ export function parseImportReview(raw: unknown, questions: ScoredQuestion[]): St
       if (option.value !== null && (typeof option.value !== 'number' || !Number.isFinite(option.value))) invalid();
       return { label: text(option.label, SURVEY_FIELD_LIMIT.optionLabel), value: option.value };
     });
-    return { key: text(value.key, 80), text: text(value.text, LIMIT.excerpt), reason: text(value.reason, LIMIT.note), source: source(value.source), options };
+    if ((value.continuation !== undefined && value.continuation !== true) || (value.truncated !== undefined && value.truncated !== true)) invalid();
+    return {
+      key: text(value.key, 80), text: text(value.text, LIMIT.excerpt), reason: text(value.reason, LIMIT.note), source: source(value.source), options,
+      ...(value.continuation === true && { continuation: true as const }),
+      ...(value.truncated === true && { truncated: true as const }),
+    };
   });
   if (new Set(pending.map(({ key }) => key)).size !== pending.length) invalid();
   const documentNotes = list(body.documentNotes, LIMIT.documentNotes).map((note) => text(note, LIMIT.note));
   const omittedCount = body.omittedCount ?? 0;
   if (typeof omittedCount !== 'number' || !Number.isSafeInteger(omittedCount) || omittedCount < 0 || omittedCount > 10_000) invalid();
+  const truncatedCount = body.truncatedCount ?? 0;
+  if (typeof truncatedCount !== 'number' || !Number.isSafeInteger(truncatedCount) || truncatedCount < 0 || truncatedCount > 10_000) invalid();
   const questionNotes = list(body.questions, questions.length);
   if (questionNotes.length !== questions.length) invalid();
   return {
-    documentNotes, pending, omittedCount,
+    documentNotes, pending, omittedCount, ...(truncatedCount > 0 && { truncatedCount }),
     questions: Object.fromEntries(questionNotes.map((item, index) => {
       const value = record(item);
       if (typeof value.needsScoreCheck !== 'boolean' || (value.needsScoreCheck && questions[index].type !== 'likert')) invalid();
@@ -80,16 +87,25 @@ export function parseImportReview(raw: unknown, questions: ScoredQuestion[]): St
   };
 }
 
-export async function importReviewForDraft(surveyId: string): Promise<ImportReview | null> {
-  const row = await get<{ version_id: string; review: StoredImportReview }>(
-    `SELECT r.version_id, r.review FROM survey_import_reviews r JOIN survey_versions v ON v.id = r.version_id
-     WHERE v.survey_id = ? AND v.status = 'draft' ORDER BY v.number DESC LIMIT 1`, surveyId,
+async function editableReviewRow(surveyId: string) {
+  return get<{ version_id: string; review: StoredImportReview | null }>(
+    `SELECT v.id AS version_id, r.review FROM survey_versions v LEFT JOIN survey_import_reviews r ON r.version_id = v.id
+     WHERE v.survey_id = ? AND v.published_at IS NULL AND v.status IN ('draft', 'closed')
+     ORDER BY (v.status = 'draft') DESC, v.number DESC LIMIT 1`, surveyId,
   );
-  return row ? { ...row.review, versionId: row.version_id } : null;
+}
+
+export async function importReviewForDraft(surveyId: string): Promise<ImportReview | null> {
+  const row = await editableReviewRow(surveyId);
+  return row?.review ? { ...row.review, versionId: row.version_id } : null;
+}
+
+export async function moveImportReview(fromVersionId: string, toVersionId: string): Promise<void> {
+  await run('UPDATE survey_import_reviews SET version_id = ? WHERE version_id = ?', toVersionId, fromVersionId);
 }
 
 export async function saveImportReview(versionId: string, review: StoredImportReview): Promise<void> {
-  if (!review.pending.length && !review.documentNotes.length && !review.omittedCount
+  if (!review.pending.length && !review.documentNotes.length && !review.omittedCount && !review.truncatedCount
       && !Object.values(review.questions).some(({ notes, needsScoreCheck }) => notes.length || needsScoreCheck)) {
     await run('DELETE FROM survey_import_reviews WHERE version_id = ?', versionId);
   } else {
@@ -110,15 +126,15 @@ export function parseImportReviewAction(raw: unknown): ImportReviewAction {
 }
 
 export async function applyImportReviewAction(surveyId: string, change: ImportReviewAction): Promise<ImportReview | null> {
-  const draft = await get<{ id: string }>("SELECT id FROM survey_versions WHERE survey_id = ? AND status = 'draft' ORDER BY number DESC LIMIT 1", surveyId);
-  if (draft?.id !== change.versionId) fail(409, 'import_review_changed', 'Draf sudah berubah. Muat ulang untuk melihat catatan terbaru.');
-  const review = await importReviewForDraft(surveyId);
-  if (!review) return null;
-  const { versionId, ...stored } = review;
+  const row = await editableReviewRow(surveyId);
+  if (row?.version_id !== change.versionId) fail(409, 'import_review_changed', 'Draf sudah berubah. Muat ulang untuk melihat catatan terbaru.');
+  if (!row.review) return null;
+  const { version_id: versionId, review: stored } = row;
   if (change.action === 'dismiss_document') {
     stored.documentNotes = [];
     stored.pending = [];
     stored.omittedCount = 0;
+    stored.truncatedCount = 0;
   } else if (Object.hasOwn(stored.questions, change.questionCode)) {
     const question = stored.questions[change.questionCode];
     if (change.action === 'check_score') question.needsScoreCheck = false;
@@ -129,11 +145,26 @@ export async function applyImportReviewAction(surveyId: string, change: ImportRe
   return importReviewForDraft(surveyId);
 }
 
-export async function reconcileImportScores(versionId: string, before: ScoredQuestion[], after: ScoredQuestion[], retainedCodes: Set<string>): Promise<boolean> {
+function sameLikertScores(before: ScoredQuestion | undefined, after: ScoredQuestion): boolean {
+  return before?.type === 'likert' && after.type === 'likert' && before.options.length === after.options.length
+    && after.options.every(({ value }, index) => value === before.options[index].value);
+}
+
+export async function reconcileImportScores(
+  versionId: string, before: ScoredQuestion[], after: ScoredQuestion[], retainedCodes: Set<string>, copiedFrom: ReadonlyMap<string, string>,
+): Promise<boolean> {
   const row = await get<{ review: StoredImportReview }>('SELECT review FROM survey_import_reviews WHERE version_id = ?', versionId);
   if (!row) return false;
   const previous = new Map(before.map((question) => [question.code, question]));
   const current = new Map(after.map((question) => [question.code, question]));
+  // Read provenance before removing notes from deleted codes, which may be reused in this save.
+  const copiedReviews = after.flatMap<[string, ImportQuestionReview]>((question) => {
+    const origin = copiedFrom.get(question.code);
+    const note = origin && Object.hasOwn(row.review.questions, origin) ? row.review.questions[origin] : undefined;
+    return origin && note?.needsScoreCheck && sameLikertScores(previous.get(origin), question)
+      ? [[question.code, { source: note.source, notes: [], needsScoreCheck: true }]]
+      : [];
+  });
   let changed = false;
   for (const [code, note] of Object.entries(row.review.questions)) {
     const updated = current.get(code);
@@ -141,14 +172,14 @@ export async function reconcileImportScores(versionId: string, before: ScoredQue
     if (!updated || !retainedCodes.has(code)) {
       delete row.review.questions[code];
       changed = true;
-    } else if (note.needsScoreCheck) {
-      const values = previous.get(code)?.options.map(({ value }) => value);
-      if (updated.type !== 'likert' || values?.length !== updated.options.length
-          || updated.options.some(({ value }, i) => value !== values[i])) {
-        note.needsScoreCheck = false;
-        changed = true;
-      }
+    } else if (note.needsScoreCheck && !sameLikertScores(previous.get(code), updated)) {
+      note.needsScoreCheck = false;
+      changed = true;
     }
+  }
+  for (const [code, note] of copiedReviews) {
+    row.review.questions[code] = note;
+    changed = true;
   }
   if (changed) await saveImportReview(versionId, row.review);
   return changed;
