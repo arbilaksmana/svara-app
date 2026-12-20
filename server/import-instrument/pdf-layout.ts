@@ -1,19 +1,16 @@
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
 import type { ImportBlock, ImportParagraphBlock, ImportTableRow } from './types.ts';
 import { IMPORT_MAX_QUESTIONS, IMPORT_MAX_OPTIONS, importLimit } from './types.ts';
-
-interface Segment { x: number; end: number; text: string }
-interface Line { y: number; segments: Segment[] }
+import { blankScaleLegend, center, pdfEmptyMark, pdfItemPrefix, pdfScoringField, printedScales, sharedSemanticScale, textOf } from './pdf-scales.ts';
+import type { PdfLine as Line, PdfSegment as Segment } from './pdf-scales.ts';
 
 const nameOfNumberColumn = /^(?:no\.?|nomor|number|#)$/iu;
 export const pdfQuestionHeader = /^(?:butir(?: (?:pertanyaan|pernyataan))?|indikator|pertanyaan|pernyataan|question|statement|item)$/iu;
 export const pdfDirection = /^(?:arah|\+\s*\/\s*[-\u2212\u2013])$/iu;
 const sectionMarker = /^[A-Z]\d*[.)]\s+\S/u;
-const itemNumber = /^\d{1,3}[.)]?$/u;
+const itemNumber = /^\d{1,3}\s*[.)]?$/u;
 const legendDefinition = /(?:^|[\s;:])(?:[A-Z]{1,5}|\d{1,2})\s*=/u;
 const answerGroup = /^(?:jawaban|pilihan(?: jawaban)?|answer|response)$/iu;
-const center = (part: Segment) => (part.x + part.end) / 2;
-const textOf = (parts: Segment[]) => parts.map(({ text }) => text).join(' ').trim();
 
 function positionedLines(items: TextItem[]): Line[] {
   const sorted = items.filter((item) => item.str.trim() && Number.isFinite(item.width) && item.transform.slice(4, 6).every(Number.isFinite))
@@ -23,7 +20,7 @@ function positionedLines(items: TextItem[]): Line[] {
     const [, , , , x, y] = item.transform;
     let line = lines.at(-1);
     if (!line || line.y - y > 2.5) {
-      line = { y, segments: [] };
+      line = { y, row: lines.length + 1, segments: [] };
       lines.push(line);
     }
     line.segments.push({ x, end: x + item.width, text: item.str });
@@ -61,11 +58,18 @@ function matrixHeader(lines: Line[], index: number) {
   if (grouped && subheader.some(({ x }) => x <= question.x + 18)) return;
   if (staggeredGroup && (!subheader.length || center(previous.segments[0]) < subheader[0].x ||
     center(previous.segments[0]) > subheader[subheader.length - 1].end)) return;
-  const answers = grouped ? subheader : right;
+  const grid = grouped ? subheader : right;
+  const below = lines[index + 1];
+  const numericLabels = !grouped && grid.length >= 3 && grid.every(({ text }) => /^\d{1,2}$/u.test(text)) && below &&
+    lines[index].y - below.y <= 20 && below.segments.length === grid.length && below.segments.every((part, i) =>
+      /^\p{L}{1,8}$/u.test(part.text) && Math.abs(center(part) - center(grid[i])) <= 10);
+  const answers = numericLabels
+    ? grid.map((part, i) => ({ ...part, text: `${part.text} = ${below.segments[i].text}` }))
+    : grid;
   const choiceCount = answers.filter(({ text }) => !pdfDirection.test(text)).length;
   if (choiceCount < 2 || answers.length > choiceCount + 1) return;
   if (choiceCount > IMPORT_MAX_OPTIONS) throw importLimit();
-  return { columns: [...left, question, ...answers], question, number, aspect, staggeredGroup, firstRow: index + (grouped ? 2 : 1) };
+  return { columns: [...left, question, ...answers], question, number, aspect, staggeredGroup, firstRow: index + (grouped || numericLabels ? 2 : 1) };
 }
 
 function readMatrix(lines: Line[], start: number, header: NonNullable<ReturnType<typeof matrixHeader>>) {
@@ -89,6 +93,9 @@ function readMatrix(lines: Line[], start: number, header: NonNullable<ReturnType
     const line = lines[end];
     if (lines[end - 1].y - line.y > 34 || matrixHeader(lines, end)) break;
     const text = textOf(line.segments);
+    if (pdfScoringField.test(text)) break;
+    if (questionCount > 0 && line.segments.length >= 2 &&
+      line.segments.every((part) => pdfEmptyMark.test(part.text) && center(part) >= answerEdge)) continue;
     if (number && line.segments[0].x < leftEdge && sectionMarker.test(text)) {
       if (!line.segments.every((part) => part.end < answerEdge) || matrixHeader(lines, end + 1)) break;
       rows.push({ index: end + 1, cells: [], section: text });
@@ -131,32 +138,33 @@ function readMatrix(lines: Line[], start: number, header: NonNullable<ReturnType
 }
 
 function columnSplit(lines: Line[], width: number) {
-  const split = width / 2;
-  const number = /^\d+[.)]\s/u;
-  const aligned = lines.flatMap(({ segments }, i) =>
-    segments.some((part) => part.end <= split && number.test(part.text)) &&
-    segments.some((part) => part.x >= split && number.test(part.text)) ? [i] : []);
-  if (aligned.length < 2) return;
-  const first = aligned[0];
-  let end = aligned[aligned.length - 1] + 1;
+  const number = /^(\d{1,3})\s*[.)](?:\s|$)/u;
+  const pairs = lines.flatMap(({ segments }, i) => {
+    const left = number.exec(segments[0].text);
+    if (!left) return [];
+    const offset = segments.findIndex((part, j) => j > 0 && part.x - segments[0].x > width * 0.28
+      && part.x - segments[j - 1].end >= 9 && number.test(part.text));
+    if (offset < 0) return [];
+    return [{ i, x: segments[offset].x, left: Number(left[1]), right: Number(number.exec(segments[offset].text)?.[1]) }];
+  });
+  const aligned = pairs.filter((pair, i) => [pairs[i - 1], pairs[i + 1]].some((other) =>
+    other && Math.abs(other.x - pair.x) <= 10 && (other.left - pair.left) * (other.right - pair.right) > 0));
+  if (!aligned.length && pairs.length === 1) {
+    const pair = pairs[0];
+    const mirrored = lines.slice(pair.i + 1, pair.i + 7).filter(({ segments }) => {
+      const left = segments.filter((part) => part.x < pair.x - 4);
+      const right = segments.filter((part) => part.x >= pair.x - 4);
+      return positionedOption(left) && positionedOption(right);
+    });
+    if (mirrored.length >= 2) aligned.push(pair);
+  }
+  if (!aligned.length) return;
+  const first = aligned[0].i;
+  const split = Math.min(...aligned.map(({ x }) => x)) - 3;
+  let end = aligned[aligned.length - 1].i + 1;
   while (end < lines.length && !lines[end].segments.some((part) => part.x < split && part.end > split)
-    && lines[end - 1].y - lines[end].y <= 34) end++;
+    && lines[end - 1].y - lines[end].y <= 34 && !pdfScoringField.test(textOf(lines[end].segments))) end++;
   return { first, end, split };
-}
-
-function printedScale({ segments }: Line) {
-  const digit = /^\d{1,2}$/u;
-  const first = segments.findIndex(({ text }) => digit.test(text));
-  if (first < 1) return;
-  let end = first;
-  while (end < segments.length && digit.test(segments[end].text)) end++;
-  const marks = segments.slice(first, end);
-  const origin = Number(marks[0].text);
-  if (marks.length < 3 || !marks.every(({ text }, i) => Number(text) === origin + i)) return;
-  const left = textOf(segments.slice(0, first));
-  const right = textOf(segments.slice(end));
-  if (right ? !/\p{L}/u.test(left) || !/\p{L}/u.test(right) : !/^\d+[.)]\s+\S/u.test(left)) return;
-  return { left, right, marks };
 }
 
 function wrappedOpenPrompt(lines: Line[], start: number, text: string, headers: ReturnType<typeof matrixHeader>[]) {
@@ -174,63 +182,145 @@ function wrappedOpenPrompt(lines: Line[], start: number, text: string, headers: 
   }
 }
 
+const optionLetter = /^([a-z])\s*[.)]\s+(.+)$/iu;
+const printedValue = /^[+-]?\d+(?:[.,]\d+)?$/u;
+
+function positionedOption(segments: Segment[]) {
+  if (segments.length < 2) return;
+  const last = segments.at(-1)!;
+  const choice = optionLetter.exec(textOf(segments.slice(0, -1)));
+  if (choice && printedValue.test(last.text) && last.x - segments.at(-2)!.end >= 6) {
+    return { letter: choice[1].toLowerCase(), label: choice[2], value: Number(last.text.replace(',', '.')), x: last.x };
+  }
+}
+
+function positionedChoices(lines: Line[], start: number) {
+  const intro = textOf(lines[start].segments);
+  if (!pdfItemPrefix.test(intro)) return;
+  const parts = [intro];
+  const firstX = lines[start].segments[0].x;
+  const choices = [];
+  let i = start + 1;
+  let choiceX: number | undefined;
+  let scoreX: number | undefined;
+  for (; i < lines.length && i - start <= 56 && lines[i - 1].y - lines[i].y <= 29; i++) {
+    const { segments } = lines[i];
+    const text = textOf(segments);
+    if (pdfItemPrefix.test(text) || pdfScoringField.test(text)) break;
+    const choice = positionedOption(segments);
+    if (choice && choice.letter.charCodeAt(0) === 97 + choices.length
+      && Math.abs(segments[0].x - (choiceX ?? segments[0].x)) <= 8
+      && Math.abs(choice.x - (scoreX ?? choice.x)) <= 10) {
+      choices.push({ label: choice.label, value: choice.value });
+      choiceX ??= segments[0].x;
+      scoreX ??= choice.x;
+    } else if (!choices.length && parts.length < 6 && segments[0].x >= firstX - 3 && segments[0].x < firstX + 42
+      && !/[?:]$/u.test(parts.at(-1) ?? '') && /^\p{L}/u.test(text) && !optionLetter.test(text)) {
+      parts.push(text);
+    } else break;
+  }
+  if (choices.length < 2) return;
+  const next = lines[i];
+  if (next && lines[i - 1].y - next.y <= 29 && optionLetter.test(textOf(next.segments))) return;
+  return { label: parts.join(' '), options: choices, last: i - 1 };
+}
+
+function wrappedChoicePrompt(lines: Line[], start: number) {
+  const initial = textOf(lines[start].segments);
+  if (!pdfItemPrefix.test(initial) || /[?:]$/u.test(initial) || positionedOption(lines[start].segments)) return;
+  const parts = [initial];
+  const x = lines[start].segments[0].x;
+  for (let i = start + 1; i < lines.length - 1 && i <= start + 6; i++) {
+    const line = lines[i];
+    const text = textOf(line.segments);
+    if (lines[i - 1].y - line.y > 20 || line.segments[0].x < x - 3 || line.segments[0].x > x + 25 ||
+      !/^\p{Ll}/u.test(text) || optionLetter.test(text) || pdfScoringField.test(text)) break;
+    parts.push(text);
+    if (/[?:]$/u.test(text) && /^\s*(?:\[\s*\]|\(\s*\)|[\u25a1\u25cb\u2610]|a[.)]\s)/iu.test(textOf(lines[i + 1].segments))) {
+      return { text: parts.join(' '), end: i };
+    }
+  }
+}
+
 export function pdfPageBlocks(items: TextItem[], width: number, page: number, blocks: ImportBlock[]): void {
   const lines = positionedLines(items);
-  const paragraph = (text: string, row: number, fields: Pick<ImportParagraphBlock, 'headingLevel' | 'pdfScale'> = {}) => {
+  const paragraph = (text: string, row: number, fields: Pick<ImportParagraphBlock,
+    'headingLevel' | 'pdfScale' | 'pdfScaleLabelsUnresolved' | 'pdfLayoutUnresolved' | 'pdfResponseLegend'> = {}) => {
     blocks.push({ index: blocks.length, kind: 'paragraph', text, location: { page, row }, ...fields });
   };
   if (!lines.length) {
     blocks.push({ kind: 'paragraph', index: blocks.length, text: '', location: { page } });
     return;
   }
-  const headers = lines.map((_, index) => matrixHeader(lines, index));
-  const scales = lines.map(printedScale);
-  const columns = headers.some(Boolean) ? undefined : columnSplit(lines, width);
-  for (let i = 0; i < lines.length; i++) {
-    if (i === columns?.first) {
-      for (const right of [false, true]) {
-        for (let j = columns.first; j < columns.end; j++) {
-          const text = textOf(lines[j].segments.filter((part) => (part.x >= columns.split) === right));
-          if (text) paragraph(text, j + 1);
-        }
+  const responseLegends = new Map(lines.flatMap((line, index) => {
+    const legend = blankScaleLegend(lines, index);
+    return legend ? [[line.row, legend] as const] : [];
+  }));
+  const columns = lines.some((_, index) => matrixHeader(lines, index)) ? undefined : columnSplit(lines, width);
+  const regions = !columns ? [lines] : [
+    lines.slice(0, columns.first),
+    ...[false, true].map((right) => lines.slice(columns.first, columns.end).flatMap((line) => {
+      const segments = line.segments.filter((part) => (part.x >= columns.split) === right);
+      return segments.length ? [{ ...line, segments }] : [];
+    })),
+    lines.slice(columns.end),
+  ];
+  for (const region of regions) readRegion(region);
+
+  function readRegion(lines: Line[]) {
+    const headers = lines.map((_, index) => matrixHeader(lines, index));
+    const scales = printedScales(lines);
+    for (let i = 0; i < lines.length; i++) {
+      const line = lines[i];
+      const row = line.row;
+      const tableStart = headers[i + 1]?.staggeredGroup ? i + 1 : i;
+      const header = headers[tableStart];
+      const table = header && readMatrix(lines, tableStart, header);
+      if (table) {
+        const rows = table.rows.map((entry) => ({ ...entry, index: lines[entry.index - 1].row }));
+        blocks.push({ kind: 'table', index: blocks.length, location: { page, row }, rows });
+        i = table.end - 1;
+        continue;
       }
-      i = columns.end - 1;
-      continue;
-    }
-    const tableStart = headers[i + 1]?.staggeredGroup ? i + 1 : i;
-    const header = headers[tableStart];
-    const table = header && readMatrix(lines, tableStart, header);
-    if (table) {
-      blocks.push({ kind: 'table', index: blocks.length, location: { page, row: i + 1 }, rows: table.rows });
-      i = table.end - 1;
-      continue;
-    }
-    const line = lines[i];
-    const text = textOf(line.segments);
-    const next = lines[i + 1];
-    const scale = scales[i];
-    if (scale && (!scale.right || [scales[i - 1], scales[i + 1]].some((other) => other?.right &&
-      scale.marks.length === other.marks.length && scale.marks.every((part, index) =>
-        part.text === other.marks[index].text && Math.abs(part.x - other.marks[index].x) <= 4)))) {
-      paragraph(scale.right ? `${scale.left} ${scale.right}` : scale.left, i + 1, {
-        pdfScale: scale.marks.map(({ text }) => ({
-          label: text,
-          value: Number(text),
-        })),
+      const text = textOf(line.segments).replace(/^(\d{1,3})\s+([.)])(?=\s)/u, '$1$2');
+      const next = lines[i + 1];
+      const responseLegend = responseLegends.get(row);
+      if (responseLegend) {
+        paragraph(text, row, { pdfResponseLegend: responseLegend });
+        i++;
+        continue;
+      }
+      const shared = sharedSemanticScale(lines, i);
+      if (shared) {
+        for (const { row, label, options } of shared) paragraph(label, row, { pdfScale: options });
+        i += shared.length;
+        continue;
+      }
+      const scale = scales.get(i) ?? positionedChoices(lines, i);
+      if (scale) {
+        paragraph(scale.label.replace(/^(\d{1,3})\s+([.)])(?=\s)/u, '$1$2'), row, {
+          pdfScale: scale.options,
+          pdfScaleLabelsUnresolved: 'missingLabels' in scale && scale.missingLabels === true,
+        });
+        i = scale.last;
+        continue;
+      }
+      const wrapped = wrappedOpenPrompt(lines, i, text, headers) ?? wrappedChoicePrompt(lines, i);
+      if (wrapped) {
+        paragraph(wrapped.text, row);
+        i = wrapped.end;
+        continue;
+      }
+      const followsLegend = legendDefinition.test(text) && next && !headers[i + 1] &&
+        line.y - next.y <= 19 && Math.abs(line.segments[0].x - next.segments[0].x) <= 6 &&
+        !/^(?:[A-Z]\d*[.)]|\d+[.)]|bagian\b)/iu.test(textOf(next.segments));
+      const multipleNumbers = line.segments.slice(1).some((part, offset) =>
+        part.x - line.segments[offset].end > 14 && /^\d{1,3}\s*[.)](?:\s|$)/u.test(part.text));
+      paragraph(followsLegend ? `${text} ${textOf(next.segments)}` : text, row, {
+        headingLevel: headers[i + 1] && sectionMarker.test(text) ? 2 : undefined,
+        pdfLayoutUnresolved: pdfItemPrefix.test(text) && multipleNumbers,
       });
-      continue;
+      if (followsLegend) i++;
     }
-    const wrapped = wrappedOpenPrompt(lines, i, text, headers);
-    if (wrapped) {
-      paragraph(wrapped.text, i + 1);
-      i = wrapped.end;
-      continue;
-    }
-    const followsLegend = legendDefinition.test(text) && next && !headers[i + 1] &&
-      line.y - next.y <= 19 && Math.abs(line.segments[0].x - next.segments[0].x) <= 6 &&
-      !/^(?:[A-Z]\d*[.)]|\d+[.)]|bagian\b)/iu.test(textOf(next.segments));
-    paragraph(followsLegend ? `${text} ${textOf(next.segments)}` : text, i + 1,
-      headers[i + 1] && sectionMarker.test(text) ? { headingLevel: 2 } : {});
-    if (followsLegend) i++;
   }
 }

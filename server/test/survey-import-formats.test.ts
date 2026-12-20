@@ -78,8 +78,8 @@ test('a signed direction column is not an option and its sign remains in the que
   assert.deepEqual(proposal.questions.map(({ key }) => (
     proposal.warnings.find(({ questionKey }) => questionKey === key)?.message
   )), [
-    'Kolom arah (Arah: +) tidak diterapkan ke skor. Periksa arah butir sebelum memakai skornya.',
-    'Kolom arah (Arah: -) tidak diterapkan ke skor. Periksa arah butir sebelum memakai skornya.',
+    'Kolom arah (Arah: +) di sumber tidak diterapkan ke skor. Periksa arah butir sebelum memakai skornya.',
+    'Kolom arah (Arah: -) di sumber tidak diterapkan ke skor. Periksa arah butir sebelum memakai skornya.',
   ]);
 });
 
@@ -107,6 +107,19 @@ test('a free spreadsheet pairs choices and printed scores by position and saves 
   ]);
   assert.ok(proposal.unmappedBlocks.some(({ text, location }) =>
     text === '2 | Tekanan air? | Rendah; Sedang; Tinggi | 0; 4' && location.row === 4));
+});
+
+test('free spreadsheet metadata is not a response option and duplicate role columns are deferred', async () => {
+  const proposal = await proposeInstrument('csv', Buffer.from([
+    'Pertanyaan,Keterangan,Skor,Pilihan', 'Kondisi pintu?,Periksa engsel,-2;5,Buruk;Baik',
+    'Pertanyaan,Pilihan,Skor,Skor', 'Kondisi lantai?,Buruk;Baik,0;2,0;3',
+  ].join('\n')));
+  assert.deepEqual(proposal.questions.map(({ options }) => options), [
+    [{ label: 'Buruk', value: -2 }, { label: 'Baik', value: 5 }],
+  ]);
+  assert.ok(proposal.warnings.some(({ code, questionKey, message }) =>
+    code === 'question_extra_cells' && questionKey === proposal.questions[0].key && message.includes('Keterangan: Periksa engsel')));
+  assert.ok(proposal.unmappedBlocks.some(({ text, location }) => text.includes('Kondisi lantai?') && location.row === 4));
 });
 
 test('Markdown imports headings, pipe table, links as labels and list choices', async () => {
@@ -243,6 +256,18 @@ test('RTF imports text, paragraph outlines, and a simple table with a merged hea
   const proposal = await proposeInstrument('rtf', Buffer.from(rtf));
   assert.equal(proposal.title, title);
   assert.deepEqual(proposal.questions.map(({ section, label, type, options }) => [section, label, type, options]), expected);
+});
+
+test('RTF standard punctuation keeps ranges, quoted words and bullet choices readable', async () => {
+  const proposal = await proposeInstrument('rtf', Buffer.from(String.raw`{\rtf1\ansi
+Judul: Survei Ruang\par
+1. Suhu \endash 5\emdash apakah \ldblquote dingin\rdblquote\~?\par
+\bullet\tab \lquote Ya\rquote\par
+\bullet\tab Tidak\par
+}`));
+  assert.deepEqual(proposal.questions.map(({ label, options }) => [label, options.map((option) => option.label)]), [
+    ['Suhu \u20135\u2014apakah \u201cdingin\u201d\u00a0?', ['\u2018Ya\u2019', 'Tidak']],
+  ]);
 });
 
 test('XLSX template preserves the declared type, literal labels, choice order, scores and required flags', async () => {

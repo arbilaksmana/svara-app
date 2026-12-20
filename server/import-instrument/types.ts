@@ -49,9 +49,11 @@ export interface ImportParagraphBlock {
   styleName?: string;
   headingLevel?: number;
   bold?: boolean;
-  indent?: number;
   list?: ImportListMarker;
   pdfScale?: ImportProposalOption[];
+  pdfScaleLabelsUnresolved?: boolean;
+  pdfLayoutUnresolved?: boolean;
+  pdfResponseLegend?: ImportProposalOption[];
 }
 
 export interface ImportTableCell {
@@ -110,10 +112,14 @@ export type ImportWarningCode =
   | 'conditional_not_applied'
   | 'unsupported_question_shape'
   | 'ambiguous_choices'
+  | 'question_direction'
+  | 'question_extra_cells'
+  | 'pdf_layout_review'
   | 'identity_not_imported'
   | 'unclassified_block'
   | 'field_too_long'
   | 'pdf_table_approximated'
+  | 'pdf_scale_labels_unresolved'
   | 'hidden_sheet'
   | 'invalid_template_row'
   | 'blank_pdf_page';
@@ -125,6 +131,7 @@ export interface ImportWarning {
   excerpt: string;
   location: ImportLocation;
   questionKey?: string;
+  direction?: { heading: string; sign: string };
 }
 
 export interface ImportUnmappedBlock {
@@ -133,6 +140,8 @@ export interface ImportUnmappedBlock {
   text: string;
   location: ImportLocation;
   reason: string;
+  noteCode?: 'question_direction' | 'question_extra_cells';
+  questionKey?: string;
 }
 
 export interface ImportProposal {

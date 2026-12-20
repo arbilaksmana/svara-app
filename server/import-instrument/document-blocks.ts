@@ -47,7 +47,6 @@ export class TableGrid {
   row(index: number, inputs: Iterable<GridCell>): ImportTableRow {
     const cells: ImportTableCell[] = [];
     let column = 0;
-    let coveredUntil = 0;
     const occupied = (col: number) => (this.occupiedUntil.get(col) ?? 0) > index;
     for (const input of inputs) {
       if (++this.size > IMPORT_MAX_BLOCKS) throw importLimit();
@@ -66,8 +65,7 @@ export class TableGrid {
       if (entry.rowSpan > 1) {
         for (let i = column; i < column + entry.colSpan; i++) this.occupiedUntil.set(i, index + entry.rowSpan);
       }
-      coveredUntil = column + entry.colSpan;
-      column = input.explicitCoverage ? column + 1 : coveredUntil;
+      column += input.explicitCoverage ? 1 : entry.colSpan;
     }
     return { index, cells };
   }

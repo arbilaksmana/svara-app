@@ -111,7 +111,7 @@ export function decodeHtml(input: string): DecodedInstrument {
 }
 
 // Markdown has no merged cell syntax; pipes only encode the individual columns.
-export function markdownCells(row: string): string[] {
+function markdownCells(row: string): string[] {
   return row.trim().replace(/^\||(?<!\\)\|$/gu, '').split(/(?<!\\)\|/u).map((value) => value.replaceAll('\\|', '|').trim());
 }
 
