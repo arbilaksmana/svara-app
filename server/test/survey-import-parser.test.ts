@@ -372,7 +372,7 @@ test('landscape PDF repeats headers without losing section, score or per-item di
   const proposal = await proposeInstrument('pdf', pdf([[
     [200, 530, 'Survei Taman Terbuka'], [50, 510, 'Skor: STS = 1 TS = 2 S = 3 SS = 4. +/- arah butir.'],
     [50, 485, 'X1. Pepohonan'], ...header(468), [58, 450, '1'], [83, 450, 'Pohon cukup teduh.'], [620, 450, '+'],
-    [50, 420, 'Y. Kebersihan'], ...header(403), [58, 385, '2'], [83, 385, 'Jalur masih kotor.'], [620, 385, '-'],
+    [50, 420, 'Y. Kebersihan'], ...header(403), [58, 385, '2'], [83, 385, 'Jalur masih kotor.'], [620, 385, '-'], [725, 385, 'Rubrik A'],
   ], [
     ...header(530), [58, 512, '3'], [83, 512, 'Tempat sampah tersedia.'], [620, 512, '+'],
   ]], [842, 595]));
@@ -383,9 +383,12 @@ test('landscape PDF repeats headers without losing section, score or per-item di
     assert.deepEqual(question.options.map(({ label, value }) => [label, value]), [['STS', 1], ['TS', 2], ['S', 3], ['SS', 4]]);
   }
   const reversed = proposal.questions[1];
-  assert.ok(proposal.unmappedBlocks.some(({ text, location }) => text.includes('Jalur masih kotor.') && text.endsWith(' | -') &&
+  assert.ok(proposal.unmappedBlocks.some(({ text, location }) => text.includes('Jalur masih kotor.') && text.includes(' | -') &&
     location.page === reversed.source.page && location.row === reversed.source.row));
-  assert.ok(proposal.warnings.some(({ questionKey, message }) => questionKey === reversed.key && /arah/iu.test(message)));
+  assert.ok(proposal.warnings.some(({ questionKey, code, direction }) =>
+    questionKey === reversed.key && code === 'question_direction' && direction?.sign === '-'));
+  assert.ok(proposal.warnings.some(({ questionKey, code, message }) =>
+    questionKey === reversed.key && code === 'question_extra_cells' && message.includes('Rubrik A')));
 });
 
 test('PDF imports branch prompts as ordinary questions with source conditions and no branching', async () => {

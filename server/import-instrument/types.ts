@@ -110,6 +110,8 @@ export type ImportWarningCode =
   | 'conditional_not_applied'
   | 'unsupported_question_shape'
   | 'ambiguous_choices'
+  | 'question_direction'
+  | 'question_extra_cells'
   | 'identity_not_imported'
   | 'unclassified_block'
   | 'field_too_long'
@@ -125,6 +127,7 @@ export interface ImportWarning {
   excerpt: string;
   location: ImportLocation;
   questionKey?: string;
+  direction?: { heading: string; sign: string };
 }
 
 export interface ImportUnmappedBlock {
