@@ -1,4 +1,5 @@
 import { strToU8, zipSync } from 'fflate';
+import { buildSmallWorkbook } from '../technostress-xlsx.ts';
 
 export const title = 'Survei Kebun Uji';
 export const labels = ['Seberapa sering kebun dirawat?', 'Apakah Anda setuju kebun diperluas?'];
@@ -9,6 +10,23 @@ export const options = [
 ];
 const legend = 'SL = Selalu (7) SR = Sering (4) TP = Tidak Pernah (0)';
 export const textFixture = [title, 'Bagian A', 'Pilihan bersama: Selalu (7); Sering (4); Tidak Pernah (0)', ...labels.map((label, i) => `${i + 1}. ${label}`)].join('\n');
+
+export function largeXlsxFixture(count = 200) {
+  // Use multibyte text so the saved JSON crosses 512 KiB without exceeding the import character budget.
+  const detail = '\u56de\u7b54\u306e\u8a73\u7d30\u3092\u3054\u8a18\u5165\u304f\u3060\u3055\u3044\u3002';
+  const choices = Array.from({ length: 8 }, (_, i) => `Pilihan ${i + 1}: ${detail.repeat(6)}`);
+  return buildSmallWorkbook([{
+    name: 'Instrumen',
+    widths: [24, 48, 21, 36, 18, 12],
+    rows: [
+      ['Bagian', 'Pertanyaan', 'Tipe', 'Pilihan', 'Skor', 'Wajib'],
+      ...Array.from({ length: count }, (_, i) => [
+        `Bagian ${Math.floor(i / 25) + 1}`, `Pertanyaan ${i + 1}: ${detail.repeat(10)}`,
+        'skala', choices.join(';'), '0;1;2;3;4;5;6;7', i % 2 === 0 ? 'ya' : 'tidak',
+      ]),
+    ],
+  }]);
+}
 
 export function p(text: string, properties = '') {
   return `<w:p>${properties ? `<w:pPr>${properties}</w:pPr>` : ''}<w:r><w:t>${text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</w:t></w:r></w:p>`;

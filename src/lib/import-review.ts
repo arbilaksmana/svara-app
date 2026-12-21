@@ -24,6 +24,7 @@ export function hasDocumentImportNotes(review: Pick<ImportReview, 'pending' | 'd
 }
 
 export const MISSING_IMPORT_TITLE_NOTE = 'Judul tidak dikenali. Ganti judul sementara "Survei baru" sebelum menerbitkan survei.';
+export const IMPORT_IDENTITY_NOTE = 'Sumber memuat bagian identitas. Periksa data yang akan diminta dari responden.';
 
 export function appendImportedInstructions(currentHtml: string, sourceText: string): string | null {
   const current = richTextPlainText(currentHtml);
@@ -65,7 +66,7 @@ export function importReviewInput(proposal: ImportProposal, pending: PendingImpo
     if (warning.code === 'title_missing') {
       continue;
     } else if (warning.code === 'identity_not_imported') {
-      documentNotes.add('Identitas responden tidak ikut diimpor. Atur isian identitas responden di editor jika diperlukan.');
+      documentNotes.add(IMPORT_IDENTITY_NOTE);
     } else if (warning.questionKey) {
       if (warning.code === 'scores_suggested') {
         scoreChecks.add(warning.questionKey);
