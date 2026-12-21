@@ -175,7 +175,7 @@ deploy/scripts/generate-secrets.sh
 nano deploy/.env
 ```
 
-`generate-secrets.sh` mengisi nilai acak untuk password Postgres, Better Auth, public link key, password bootstrap, dan pasangan kunci age backup. Nilai tidak ditampilkan di terminal. Simpan terutama `BACKUP_AGE_SECRET_KEY` juga di password manager/offline; kunci itu wajib untuk restore.
+`generate-secrets.sh` mengisi nilai acak untuk password Postgres, Better Auth, public link key, password bootstrap, dan pasangan kunci age backup. Nilai tidak ditampilkan di terminal. Pindahkan `BACKUP_AGE_SECRET_KEY` ke password manager/offline dan kosongkan nilainya pada `.env` serta environment deploy sebelum membuat container: job backup hanya perlu `BACKUP_AGE_PUBLIC_KEY`. Jika identity sudah pernah dipasang pada container berjalan, jadwalkan recreate setelah memastikan salinan offline cocok dan bisa memulihkan backup lama. Jangan tampilkan nilainya saat memeriksa konfigurasi.
 
 Lengkapi minimal:
 
@@ -295,13 +295,11 @@ docker compose --env-file deploy/.env -f deploy/compose.prod.yml exec backup sva
 docker compose --env-file deploy/.env -f deploy/compose.prod.yml logs --tail=50 backup
 ```
 
-Log sukses memuat ukuran, hash SHA-256, key objek, dan jumlah objek retensi yang dihapus. Log tidak memuat isi database atau rahasia.
+Log sukses memuat ukuran, hash SHA-256, key objek, dan jumlah objek retensi yang dihapus. Log tidak memuat isi database atau rahasia. `head-object` membuktikan objek ada, bukan bahwa isinya bisa dipulihkan. Untuk menyiapkan rollback, catat URI objek **pra-update**, waktu snapshot, ukuran, hash, dan SHA aplikasi yang memakai skema tersebut. Di esalab gunakan project dan kedua file Compose di bagian 17.3 juga untuk backup manual.
 
 ## 11. Latihan restore wajib sebelum data nyata
 
-Prinsip latihan: backup dikembalikan ke database kosong, aplikasi dinyalakan lagi, health 200, dan data cocok.
-
-> **Peringatan:** mengosongkan schema bersifat destruktif. Lakukan pada database latihan/staging atau sebelum data produksi nyata ada. Jangan jalankan pada produksi berisi data kecuali itu keputusan disaster recovery yang disetujui.
+Gunakan PostgreSQL yang kompatibel dan database baru yang kosong, terisolasi dari layanan aktif. Jangan mengosongkan skema atau volume yang sedang dipakai. Gunakan data sintetis untuk latihan rutin; penggunaan backup produksi untuk latihan membutuhkan persetujuan dan lingkungan dengan perlindungan data produksi.
 
 ### 11.1 Siapkan data uji
 
@@ -311,42 +309,34 @@ Login sebagai admin/creator, buat survei uji dan/atau satu respons, lalu jalanka
 postgres-backups/2026/12/08/svara-postgres-20261208T030000Z.dump.age
 ```
 
-### 11.2 Matikan aplikasi dan kosongkan database latihan
+### 11.2 Siapkan target baru
 
-```bash
-cd /opt/svara-app
-docker compose --env-file deploy/.env -f deploy/compose.prod.yml stop proxy web api retention
-docker compose --env-file deploy/.env -f deploy/compose.prod.yml exec db psql -U postgres -d svara
-```
-
-Di prompt psql:
-
-```sql
-DROP SCHEMA public CASCADE;
-CREATE SCHEMA public;
-GRANT USAGE, CREATE ON SCHEMA public TO svara;
-\q
-```
+Provision database kosong dari `template0` dan role aplikasi non-superuser sesuai `docker/postgres/init/01-app-role.sh` (termasuk izin pada skema `public`). Tahan semua writer sampai restore selesai. Dari host restore tepercaya, periksa host, nama database, role, dan bahwa target benar-benar kosong, bukan sekadar berbeda namanya dari database aktif. Jangan buka port database ke internet untuk latihan atau pemulihan.
 
 ### 11.3 Restore dari R2
 
-Pastikan `BACKUP_AGE_SECRET_KEY` terisi sementara di `deploy/.env` bila sebelumnya dikosongkan, lalu:
+Di mesin restore tepercaya, gunakan kredensial pembaca terbatas pada bucket backup privat. Ambil objek `.dump.age` yang tepat, lalu cocokkan `ContentLength` dan metadata `sha256` dari `head-object` dengan ukuran dan hash pada log backup. Verifikasi juga hash file yang diunduh. Bila objek, ukuran, atau hash tidak cocok, jangan lanjut.
+
+Jalankan `restore.sh` dari checkout tooling yang sudah diverifikasi, dengan `age` dan klien PostgreSQL yang kompatibel. Isi `BACKUP_FILE` (path absolut unduhan terenkripsi) dan `BACKUP_SHA256` (hash dari catatan backup yang telah dicocokkan dengan metadata). Gunakan ruang sementara privat untuk plaintext yang dibuat script; periksa kapasitas untuk dump terenkripsi dan hasil dekripsi.
 
 ```bash
-docker compose --env-file deploy/.env -f deploy/compose.prod.yml up -d backup
-deploy/scripts/restore-backup.sh s3://svara-backups/postgres-backups/2026/12/08/svara-postgres-20261208T030000Z.dump.age
+(
+  set +x
+  set -euo pipefail
+  umask 077
+  printf '%s  %s\n' "$BACKUP_SHA256" "$BACKUP_FILE" | sha256sum -c -
+  read -rsp 'DATABASE_URL target kosong: ' DATABASE_URL; printf '\n'
+  read -rsp 'Identity age dari penyimpanan rahasia: ' BACKUP_AGE_SECRET_KEY; printf '\n'
+  export DATABASE_URL BACKUP_AGE_SECRET_KEY
+  sh deploy/scripts/restore.sh "$BACKUP_FILE"
+)
 ```
 
-Ganti URI dengan key dari log backup. Script menolak restore bila database masih berisi tabel, sehingga instalasi aktif tidak tertimpa.
+Jangan simpan identity age di `deploy/.env`, container backup harian, VPS esalab, atau log. Jangan ubah izin bucket, retensi, enkripsi, atau pemeriksaan target kosong demi restore. Script menolak target yang sudah berisi tabel `public`, mendekripsi dan memeriksa arsip custom sebelum write, dan berhenti jika `pg_restore` gagal. Bila restore parsial, pertahankan database sumber dan mulai dengan target kosong lain setelah penyebabnya diketahui; jangan meneruskan atau menimpa target parsial.
 
 ### 11.4 Nyalakan dan cocokkan data
 
-```bash
-docker compose --env-file deploy/.env -f deploy/compose.prod.yml up -d
-curl -fsS https://DOMAIN-ANDA/api/v1/health
-```
-
-Login lagi, buka survei uji, dan pastikan data yang dibuat sebelum backup ada. Catat tanggal latihan, objek backup, durasi, dan hasil. Ulangi latihan minimal setiap perubahan besar backup/restore.
+Arahkan **stack latihan** versi yang cocok ke database hasil restore, lalu cek health HTTP 200, login, survei, respons contoh, dan riwayat `schema_migrations`. Health saja bukan bukti data pulih. Backup ini hanya mencakup PostgreSQL: cek juga sampel objek yang dirujuk database (misalnya bukti persetujuan), tanpa mengubah bucket aplikasi. Catat waktu snapshot, waktu pemulihan, hasil cek data, serta RPO/RTO aktual latihan. Ulangi setelah perubahan besar backup/restore.
 
 ## 12. Job retensi data
 
@@ -416,7 +406,7 @@ Push ke `main` yang lulus CI otomatis terdeploy ke produksi; push ke branch `sta
 - Kegagalan deploy tidak lagi terlihat sebagai silang merah di GitHub — pantau `/var/log/svara-deploy-watch.log` di VPS.
 - Peninggalan jalur darurat: kunci SSH forced-command (`/opt/deploy-dispatch.sh`) tetap terpasang di VPS dan bisa memicu deploy manual dari luar bila watcher bermasalah.
 
-Prosedur manual di bawah tetap berlaku sebagai cadangan bila auto-deploy tidak tersedia (mis. GitHub Actions down) atau untuk deploy darurat.
+Prosedur manual di bawah tetap berlaku sebagai cadangan bila auto-deploy tidak tersedia (mis. GitHub Actions down). Untuk rollback produksi esalab gunakan bagian 15; jangan gunakan `git pull` dari `main` untuk memilih versi pemulihan.
 
 ### Update manual (cadangan)
 
@@ -439,16 +429,85 @@ Migrasi berjalan otomatis saat API start. Periksa log `api` setelah update sebel
 
 ## 15. Rollback
 
-Rollback aplikasi:
+Bagian ini untuk produksi esalab (`/opt/svara`, project `svara-prod`, Caddy sistem). **Jangan hanya checkout SHA lama**: watcher membandingkan `origin/deploy/production` dengan `/var/lib/svara-deployed-production`, bukan dengan `HEAD` atau image live. Jika ref masih menunjuk kandidat gagal, watcher akan mencoba lagi begitu cooldown 15 menit habis. Bahkan marker yang masih menunjuk SHA lama belum membuktikan layanan lama masih berjalan.
+
+### 15.1 Tahan semua pemicu deploy
+
+1. Tetapkan PIC insiden. Simpan lalu nonaktifkan entri cron/timer watcher yang benar (cek akun pemilik, termasuk root dan crontab sistem). Pause ini harus bertahan jika sesi operator putus atau host reboot. Watcher ini juga menangani staging; beri tahu operator staging. Jangan menonaktifkan scheduler backup sebagai pengganti menahan watcher.
+2. Tahan juga jalur SSH `/opt/deploy-dispatch.sh` dan deploy manual lain. Nonaktifkan publisher GitHub Actions **Deploy** dan batalkan/drain run yang antre atau berjalan sebelum menyentuh ref. Jangan rerun CI/Deploy untuk kandidat gagal. Publisher dapat menimpa ref meskipun watcher sedang ditahan.
+3. Di shell rollback pada VPS, dengan akun yang berwenang, ambil **lock yang sama** setelah jadwal dinonaktifkan. Tunggu watcher yang sedang jalan selesai; jangan membunuh deploy yang sedang build atau migrasi. Jika lock tidak didapat, berhenti. Tahan lock hingga sinkronisasi selesai; jangan hapus file lock.
 
 ```bash
-cd /opt/svara-app
-git checkout <commit-release-sebelumnya>
-docker compose --env-file deploy/.env -f deploy/compose.prod.yml build
-docker compose --env-file deploy/.env -f deploy/compose.prod.yml up -d
+exec 9>>/var/run/svara-deploy-watch.lock
+flock -x -w 600 9 || exit 1
+cd /opt/svara
+DC=(docker compose -p svara-prod --env-file deploy/.env
+    -f deploy/compose.prod.yml -f deploy/compose.esalab.yaml)
+"${DC[@]}" ps
 ```
 
-Bila migrasi versi baru sudah mengubah skema, rollback kode saja bisa gagal start karena checksum/skema tidak cocok. Jalur aman adalah restore backup pra-update ke database kosong mengikuti bagian 11, lalu menjalankan versi aplikasi lama yang cocok dengan backup itu. Jangan menghapus volume database sebagai cara rollback tanpa restore teruji.
+Catat SHA penuh kandidat, SHA penuh rilis yang diketahui sehat, nilai ref remote **saat dibekukan**, marker, image yang berjalan, status Compose, dan log insiden. Cocokkan rilis sehat dengan bukti deploy sebelumnya; jangan menebak dari `HEAD~1` atau marker saja. Set variabel shell `GOOD_SHA` ke SHA penuh rilis sehat tersebut. Pastikan checkout bersih dan commit tersedia lokal (clone dangkal mungkin perlu fetch SHA yang disetujui). Cek project, override, port loopback, serta konfigurasi rilis lama sebelum build.
+
+### 15.2 Tentukan apakah data juga harus dipulihkan
+
+- **Kode saja:** pastikan skema, checksum/riwayat `schema_migrations`, dan data yang sudah ditulis kandidat masih kompatibel dengan rilis lama. Keberadaan migrasi baru tidak selalu membuat API menolak start; jangan mengandalkan health untuk menilai kompatibilitas. Pertahankan database dan backup aktif.
+- **Rollback data:** jika kompatibilitas tidak bisa dipastikan, jangan nyalakan rilis lama pada skema kandidat. Tahan trafik dan writer (`web`, `api`, `retention`, serta writer eksternal). Pertahankan database/volume sumber dan, bila layak, simpan backup insiden terenkripsi terpisah; itu bukan pengganti backup pra-update. Cocokkan bukti backup pra-update dengan rilis sehat, uji restore menurut bagian 11, dan dapatkan persetujuan cutover/RPO untuk perubahan yang terjadi setelah snapshot. Cek dampak pada objek R2 dan penghapusan/permintaan data yang harus direkonsiliasi.
+- Restore ke **database baru yang kosong** dari mesin tepercaya, bukan dengan `DROP`, `down -v`, atau menimpa database aktif. Gunakan jalur privat yang disetujui; jika akses privat, backup yang valid, atau identity age belum tersedia, eskalasi dan tetap tahan watcher. Setelah restore tervalidasi, arahkan konfigurasi `DATABASE_URL` yang sama untuk API, retensi, dan backup ke database pulih. Koordinasikan job backup saat ganti target dan pastikan scheduler tidak lagi membaca database lama. Jangan pindahkan identity age ke host atau ubah akses bucket untuk memudahkan cutover.
+
+### 15.3 Jalankan dan verifikasi rilis pulih
+
+Masih dalam shell ber-lock, checkout **SHA sehat yang sudah diverifikasi**. Perintah berikut tidak memakai deploy script kandidat atau menarik `main`. Jika salah satu gagal, pertahankan hold dan jangan tulis marker. Gunakan image rilis yang tervalidasi bila rebuild rilis lama tidak dapat direproduksi.
+
+```bash
+git checkout --detach "$GOOD_SHA" &&
+  "${DC[@]}" build api web &&
+  "${DC[@]}" up -d --no-build --wait --wait-timeout 180 db api web &&
+  "${DC[@]}" ps
+```
+
+Verifikasi image/container sesuai rilis, API dan web sehat, serta log migrasi tidak menunjukkan kegagalan. Cek health lewat loopback pada port web yang benar dan lewat domain publik, lalu uji login dan alur yang memicu insiden. Untuk rollback data, cocokkan data/migrasi dan pastikan backup dan retensi memakai target pulih sebelum menjalankannya kembali. Pastikan `backup` dan `retention` berjalan sehat dengan konfigurasi yang benar; verifikasi cadence dan objek backup berikutnya. Jangan aktifkan container `proxy` pada jalur esalab.
+
+### 15.4 Selaraskan ref dan status sebelum melepas watcher
+
+Setelah verifikasi rilis, pemilik repo yang berwenang harus mengarahkan **hanya** `refs/heads/deploy/production` ke `GOOD_SHA`, dengan persetujuan insiden dan lease terhadap SHA remote yang dicatat saat freeze. Jangan ubah `main`, hapus branch sebagai jalan pintas, atau gunakan force tanpa lease. Jika lease gagal, ref tidak bisa diubah, atau publisher tidak bisa dipastikan diam, tetap tahan watcher dan eskalasi.
+
+Masih dengan lock dipegang dan publisher tetap nonaktif, jalankan blok berikut. Sukses hanya jika SHA penuh rilis, `HEAD`, ref lokal hasil fetch, dan ref remote sama. Catat status deploy dengan penulisan atomik dan hapus **hanya** penanda gagal produksi setelah semua pemeriksaan lolos. Jalankan sebagai pemilik marker watcher atau pastikan marker baru dapat dibaca dan ditulis oleh akun watcher.
+
+<!-- rollback-resume-gate -->
+```bash
+(
+  set -euo pipefail
+  cd /opt/svara
+  ref=refs/heads/deploy/production
+  tracking=refs/remotes/origin/deploy/production
+  [[ "$(git rev-parse --verify "$GOOD_SHA^{commit}")" == "$GOOD_SHA" ]]
+  [[ "$(git rev-parse HEAD)" == "$GOOD_SHA" ]]
+  git fetch --no-tags origin "+$ref:$tracking"
+  if [[ "$(git rev-parse "$tracking")" != "$GOOD_SHA" ||
+        "$(git ls-remote --exit-code origin "$ref")" != "$GOOD_SHA"$'\t'"$ref" ]]; then
+    echo 'STOP: ref deploy/production tidak cocok dengan SHA pulih' >&2
+    exit 1
+  fi
+  marker=/var/lib/svara-deployed-production
+  tmp_marker=$(mktemp "${marker}.XXXXXX")
+  trap 'rm -f -- "$tmp_marker"' EXIT
+  printf '%s\n' "$GOOD_SHA" > "$tmp_marker"
+  chmod 0644 "$tmp_marker"
+  mv -fT -- "$tmp_marker" "$marker"
+  [[ "$(cat "$marker")" == "$GOOD_SHA" ]]
+  rm -f -- /var/run/svara-deploy-fail-production
+)
+```
+
+Hanya jika gate sukses: lepas lock (`exec 9>&-`), pulihkan jadwal watcher, lalu periksa minimal dua siklus cron, ref, marker, health, dan log. Kandidat gagal tidak boleh muncul sebagai deploy baru. Bila ref drift atau deploy tak terduga muncul, tahan watcher lagi. **Biarkan publisher nonaktif** sampai ada keputusan rilis untuk SHA pengganti yang lulus CI; periksa antrean/rerun agar kandidat lama tidak dipromosikan lagi. Jalur manual tetap melalui PIC insiden.
+
+### 15.5 Bukti lokal dan cek operator
+
+`bash deploy/tests/rollback-watch.sh` memakai Git lokal, `flock`, watcher asli dengan path sementara, dan deploy tiruan. Simulasi membuktikan rollback kode saja memasang ulang kandidat setelah cooldown, lock menahan watcher, gate menolak ref yang salah, dan dua siklus sesudah penyelarasan tidak memasang ulang kandidat. Simulasi tidak mengeksekusi Docker deploy atau menyentuh remote/produksi.
+
+Latihan backup lokal yang terpisah memakai PostgreSQL 17, age, dan S3Mock dalam jaringan Docker terisolasi: ukuran dan checksum unduhan cocok, target berisi tabel ditolak, dan satu respons sintetis kembali setelah restore ke target kosong. Ini bukan pengujian R2, kredensial, atau backup produksi.
+
+Operator masih harus mengonfirmasi instalasi cron/lock dan akun pemilik yang sebenarnya, status workflow dan izin ref, SHA dan image rilis nyata, akses baca dan hasil restore objek R2 yang dipilih, kompatibilitas skema/data, downtime serta RPO/RTO, dan health/topologi proxy sesudah pemulihan. Bila satu syarat belum terverifikasi, jangan lanjutkan watcher.
 
 ## 16. Uji lokal tanpa Cloudflare
 
@@ -529,7 +588,8 @@ HTTPS_BIND=127.0.0.1
 `HTTP_PORT`/`HTTPS_PORT` (8080/8443) hanya relevan bila container `proxy` ikut dijalankan; pada jalur
 override ini `web` dipublikasi di `127.0.0.1:3000` dan container `proxy` tidak dijalankan, sehingga port
 80/443 tetap milik Caddy sistem. Nilai acak `BETTER_AUTH_SECRET`, `PUBLIC_LINK_TOKEN_KEY`, password
-Postgres, dan kunci age sudah diisi generator; lengkapi `SMTP_*`, `S3_*`, `BACKUP_S3_BUCKET`,
+Postgres, dan kunci age sudah diisi generator; pindahkan identity age ke penyimpanan offline seperti
+bagian 6 dan jangan simpan di VPS. Lengkapi `SMTP_*`, `S3_*`, `BACKUP_S3_BUCKET`,
 `BOOTSTRAP_ADMIN_EMAIL`, dan `GOOGLE_*` sesuai bagian 3-5.
 
 ### 17.3 Jalankan service tanpa container proxy
@@ -605,7 +665,7 @@ internet untuk validasi ACME.
 ### 17.6 Batasan jalur ini
 
 - Backup berjalan dan tersimpan di R2, tetapi **tidak ada pembaca backup di VPS**. Restore dilakukan dari
-  mesin lokal dengan `BACKUP_AGE_SECRET_KEY` (bagian 11), bukan dari container di VPS.
+  mesin restore tepercaya dengan `BACKUP_AGE_SECRET_KEY` (bagian 11), bukan dari container di VPS.
 - Firewall hanya membuka 22/80/443; port 3000 terikat ke loopback sehingga tidak bisa diakses dari luar VPS.
 - `TRUST_PROXY=uniquelocal` di `deploy/.env` ditulis untuk topologi container `proxy`. Pada jalur ini
   `api` hanya menerima koneksi dari `web` di network privat Compose, sehingga header `X-Forwarded-*` dari
