@@ -6,6 +6,7 @@ import { IMPORT_MAX_OPTIONS, IMPORT_MAX_QUESTIONS, excerptOf, importLimit } from
 import { SURVEY_FIELD_LIMIT } from '../survey-field-limits.ts';
 import { pdfDirection, pdfQuestionHeader } from './pdf-layout.ts';
 import { numberedResponseBlank, pdfScoringField } from './pdf-scales.ts';
+import { instructionScaleRange, looksLikeInstructions } from './instructions.ts';
 
 const questionHeader = /^(?:pertanyaan|pernyataan|butir|question|statement|item)(?:\s*\/\s*(?:pertanyaan|pernyataan))*$/iu;
 const optionsHeader = /^(?:pilihan(?: jawaban)?|options?|choices?)$/iu;
@@ -563,6 +564,14 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       instructionsSource ??= { text, location: block.location };
       continue;
     }
+    if (block.pdfInstructionChoiceRange) {
+      const range = instructionScaleRange(text);
+      const reason = range
+        ? `Petunjuk menyebut ${range.join('\u2013')}, tetapi pilihan jawaban memakai ${block.pdfInstructionChoiceRange.join('\u2013')}.`
+        : 'Rentang di petunjuk tidak sesuai dengan pilihan jawaban.';
+      unmapped(text, block.location, reason, 'paragraph', 'instruction_scale_conflict').choiceRange = block.pdfInstructionChoiceRange;
+      continue;
+    }
     if (kind === 'pdf' && block.pdfResponseLegend) {
       finishPending();
       pdfBlankLegend = { options: block.pdfResponseLegend, page: block.location.page };
@@ -803,7 +812,8 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       instructions.push(block.list ? `${block.list.label} ${text}` : text);
     } else {
       const source = block.list ? `${block.list.label} ${text}` : text;
-      unmapped(source, block.location, 'Teks ini belum dikenali. Cocokkan dengan dokumen asli.').instructionCandidate = true;
+      const excerpt = unmapped(source, block.location, 'Teks ini belum dikenali. Cocokkan dengan dokumen asli.');
+      if (looksLikeInstructions(source)) excerpt.instructionCandidate = true;
     }
   }
   finishPending();

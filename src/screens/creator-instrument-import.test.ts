@@ -9,6 +9,7 @@ import { PreviewCanvas } from './creator-workspace';
 import { createAndOpenImportedDraft, prepareImportedDraft } from './creator-import-draft';
 import { validateInstrumentSource } from './CreatorInstrumentImport';
 import { ImportedDraftNotes, ImportedQuestionNotes } from './ImportedDraftNotes';
+import type { EditQuestion } from './creator-workspace';
 
 const question: ImportProposalQuestion = {
   key: 'q1', type: 'single_choice', required: true, section: 'Kebun', label: 'Apakah kebun terbuka?',
@@ -112,7 +113,7 @@ test('catatan dokumen dan pertanyaan dibedakan di Susun', () => {
   };
   const renderDraft = renderToStaticMarkup(createElement(ImportedDraftNotes, { review, busy: false, onDismiss: () => {} }));
   assert.match(renderDraft, /<details[^>]*><summary[^>]*>Catatan impor/);
-  assert.match(renderDraft, /1 cuplikan dari bagian yang tidak masuk ke draf/);
+  assert.match(renderDraft, /Perlu ditinjau.*Periksa sumber.*Teks sumber yang tidak diimpor.*Teks butir ambigu/s);
   assert.match(renderDraft, /Teks butir ambigu/);
   assert.match(renderDraft, /Cocokkan nilai jawaban/);
   assert.match(renderDraft, /Periksa sumber/);
@@ -203,16 +204,56 @@ test('judul yang tidak dikenali dijelaskan di Susun setelah draf dibuat', () => 
     ...proposal,
     title: '',
     warnings: [{ id: 'w1', code: 'title_missing', message: 'Isi judul sebelum membuat draf.', excerpt: '', location: {} }],
+    unmappedBlocks: [{
+      id: 'u1', kind: 'paragraph', text: 'Naskah pembuka sumber', location: { page: 1, row: 1 },
+      reason: 'Teks ini belum dikenali.', instructionCandidate: true,
+    }],
   });
   const review = importReviewInput(draft, pending);
   const html = renderToStaticMarkup(createElement(ImportedDraftNotes, {
-    review: { ...review, versionId: 'v1', questions: {}, pending: review.pending ?? [], documentNotes: review.documentNotes ?? [] },
-    busy: false, onDismiss: () => {},
+    review: { ...review, versionId: 'v1', questions: {} },
+    busy: false, onDismiss: () => {}, onEditTitle: () => {}, onEditInstructions: () => {}, onUseInstructions: () => {},
   }));
   assert.equal(draft.title, 'Survei baru');
-  assert.match(html, /Judul tidak dikenali.*Ganti judul.*Survei baru/s);
-  assert.match(html, /Judul tidak dikenali.*cuplikan dari bagian yang tidak masuk ke draf/s);
-  assert.doesNotMatch(html, /sebelum membuat draf/);
+  assert.match(html, /Perlu ditinjau.*Judul tidak dikenali.*Edit judul survei.*Teks sumber yang tidak diimpor/s);
+  assert.match(html, /Sumber: halaman 1, baris 1.*Naskah pembuka sumber/s);
+  assert.doesNotMatch(html, /sebelum membuat draf|Edit petunjuk pengisian|Gunakan sebagai petunjuk/);
+});
+
+test('Susun explains conflicting ranges, keeps the source, and offers only manual editing', () => {
+  const conflict = {
+    key: 'u1', text: 'Lingkari angka 1-8. Semakin dekat angka, semakin sesuai dengan penilaian Anda.',
+    source: { page: 1, row: 2 }, reason: 'Periksa sumber.', choiceRange: [1, 7] as [number, number],
+  };
+  const oldConflict = { ...conflict, choiceRange: undefined, instructionCandidate: true as const };
+  const scale: EditQuestion = {
+    ...question, key: 'scale', code: 'Q01', type: 'likert', dimension_code: '', direction: null,
+    options: Array.from({ length: 7 }, (_, i) => ({ key: `o${i}`, label: i === 0 ? 'Lambat' : i === 6 ? 'Cepat' : '', value: i + 1 })),
+  };
+  for (const item of [conflict, oldConflict]) {
+    const html = renderToStaticMarkup(createElement(ImportedDraftNotes, {
+      review: {
+        versionId: 'v1', documentNotes: [], pending: [item],
+        questions: { Q01: { source: { page: 1, row: 4 }, notes: [], needsScoreCheck: false } },
+      },
+      questions: [scale],
+      busy: false, onDismiss: () => {}, onEditInstructions: () => {}, onUseInstructions: () => {},
+    }));
+    assert.match(html, /Perlu ditinjau.*Edit petunjuk pengisian/s);
+    assert.match(html, /Sumber: halaman 1, baris 2.*Lingkari angka 1-8\. Semakin dekat angka, semakin sesuai dengan penilaian Anda\./s);
+    assert.doesNotMatch(html, /Gunakan sebagai petunjuk/);
+    assert.match(html, /Petunjuk menyebut 1–8, tetapi pilihan jawaban (di draf saat ini )?memakai 1–7/);
+  }
+  const matchingLegacyItem = { ...oldConflict, text: oldConflict.text.replace('1-8', '1-7') };
+  const html = renderToStaticMarkup(createElement(ImportedDraftNotes, {
+    review: {
+      versionId: 'v1', documentNotes: [], pending: [matchingLegacyItem],
+      questions: { Q01: { source: { page: 1, row: 4 }, notes: [], needsScoreCheck: false } },
+    },
+    questions: [scale], busy: false, onDismiss: () => {}, onEditInstructions: () => {}, onUseInstructions: () => {},
+  }));
+  assert.match(html, /Gunakan sebagai petunjuk/);
+  assert.doesNotMatch(html, /Edit petunjuk pengisian/);
 });
 
 test('suggested scores are included in the draft without guessing an unsupported question type', () => {

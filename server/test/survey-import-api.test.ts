@@ -150,7 +150,7 @@ test('expanded HTML entities in imported instructions and hints stay literal and
   assert.equal(tooLong.status, 422);
 });
 
-test('the full uncertain PDF scale preamble survives the draft write as a private instruction candidate', async () => {
+test('the full conflicting PDF instruction and printed range survive the draft write as a private review note', async () => {
   const creator = await login('creator.a@svara.local');
   const proposed = await post('/survey-import/proposal/pdf', creator, new Uint8Array(pdf05Fixture('Lingkari angka 1-8.')), 'application/octet-stream');
   assert.equal(proposed.status, 200);
@@ -167,7 +167,7 @@ test('the full uncertain PDF scale preamble survives the draft write as a privat
   const { data: savedReview } = await review.json();
   assert.deepEqual(savedReview.pending, [{
     key: 'u1', text: `Lingkari angka 1-8. ${pdf05InstructionTail} Anda.`, source: { page: 1, row: 2 },
-    reason: proposal.unmappedBlocks[0].reason, instructionCandidate: true,
+    reason: proposal.unmappedBlocks[0].reason, choiceRange: [1, 7],
   }]);
 });
 

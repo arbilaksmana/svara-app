@@ -1,72 +1,148 @@
-import type { ImportQuestionNote, ImportReview } from '../../server/import-review-model';
+import type { ImportQuestionNote, ImportReview, PendingImportItem } from '../../server/import-review-model';
 import type { ImportQuestionNoteCode } from '../../server/import-instrument/types';
+import { instructionScaleRange, looksLikeInstructions } from '../../server/import-instrument/instructions';
 import { Button } from '../components/ui/button';
-import { hasDocumentImportNotes, importSourceLabel } from '../lib/import-review';
+import { hasDocumentImportNotes, importSourceLabel, MISSING_IMPORT_TITLE_NOTE } from '../lib/import-review';
+import type { EditQuestion } from './creator-workspace';
 
 function isDirectionNote(noteCode: ImportQuestionNoteCode | undefined, message: string): boolean {
   // Old saved reviews carry only the original message.
   return noteCode === 'question_direction' || (noteCode === undefined && /^Kolom arah \(.+\)(?: di sumber)? tidak diterapkan ke skor\./u.test(message));
 }
 
-export function ImportedDraftNotes({ review, busy, onDismiss, onQuestionNotes, onUseInstructions }: {
+const noteButton = 'h-auto min-h-11 max-w-full whitespace-normal text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action';
+
+function editorReviewMessage(item: PendingImportItem, review: ImportReview, questions: EditQuestion[]): string | undefined {
+  if (item.key === 'title' || item.key === 'instructions') return item.reason;
+  if (!item.choiceRange && !item.instructionCandidate) return;
+  const range = instructionScaleRange(item.text);
+  if (item.choiceRange) {
+    return range
+      ? `Petunjuk menyebut ${range.join('\u2013')}, tetapi pilihan jawaban memakai ${item.choiceRange.join('\u2013')}.`
+      : item.reason;
+  }
+  if (!range) return;
+  // Legacy reviews kept only the instruction candidate. The nearby scale may have since been edited.
+  const { page, row } = item.source;
+  if (page === undefined || row === undefined) return 'Cocokkan rentang di petunjuk dengan pilihan jawaban di draf.';
+  const nearby = questions.flatMap((question) => {
+    const source = review.questions[question.code]?.source;
+    const values = question.options.flatMap(({ value }) => value === null ? [] : [value]);
+    return question.type === 'likert' && source?.page === page && source.row !== undefined
+      && source.row > row && source.row - row <= 8 && values.length > 2 && values.length === question.options.length
+      && question.options[0].label && question.options.at(-1)?.label && question.options.slice(1, -1).every(({ label }) => !label)
+      ? [{ row: source.row, min: Math.min(...values), max: Math.max(...values) }] : [];
+  }).sort((a, b) => a.row - b.row)[0];
+  if (!nearby) {
+    return `Petunjuk menyebut ${range.join('\u2013')}. Cocokkan rentang ini dengan pilihan jawaban sebelum menyalinnya.`;
+  }
+  if (Math.min(...range) === nearby.min && Math.max(...range) === nearby.max) return;
+  return `Petunjuk menyebut ${range.join('\u2013')}, tetapi pilihan jawaban di draf saat ini memakai ${nearby.min}\u2013${nearby.max}.`;
+}
+
+function SourceExcerpt({ item }: { item: PendingImportItem }) {
+  const location = importSourceLabel(item.source);
+  return (
+    <div className="space-y-1 wrap-anywhere">
+      {location && <p className="text-caption">{`Sumber: ${location}`}</p>}
+      {item.continuation && <p className="text-caption">Lanjutan cuplikan</p>}
+      <p className="whitespace-pre-wrap">{item.text}</p>
+      {!!item.options?.length && (
+        <ul className="list-disc ps-5">
+          {item.options.map(({ label, value }, index) => (
+            <li key={index}>{label}{value === null ? '' : ` (${value})`}</li>
+          ))}
+        </ul>
+      )}
+      {item.truncated && <p className="text-caption">Rincian cuplikan dipersingkat.</p>}
+    </div>
+  );
+}
+
+export function ImportedDraftNotes({ review, busy, questions = [], onDismiss, onQuestionNotes, onEditTitle, onEditInstructions, onUseInstructions }: {
   review: ImportReview; busy: boolean; onDismiss: (trigger: HTMLButtonElement) => void; onQuestionNotes?: () => void;
-  onUseInstructions?: (text: string) => void;
+  questions?: EditQuestion[]; onEditTitle?: () => void; onEditInstructions?: () => void; onUseInstructions?: (text: string) => void;
 }) {
   const hasDocumentNotes = hasDocumentImportNotes(review);
   if (!hasDocumentNotes && !onQuestionNotes) return null;
+  const editorNotes: { item: PendingImportItem; message: string }[] = [];
+  const sourceNotes: PendingImportItem[] = [];
+  for (const item of review.pending) {
+    const message = editorReviewMessage(item, review, questions);
+    if (message !== undefined) editorNotes.push({ item, message });
+    else sourceNotes.push(item);
+  }
+  const missingTitle = review.documentNotes.includes(MISSING_IMPORT_TITLE_NOTE);
+  const otherWarnings = review.documentNotes.filter((note) => note !== MISSING_IMPORT_TITLE_NOTE);
+  const needsReview = missingTitle || otherWarnings.length > 0 || editorNotes.length > 0 || !!onQuestionNotes;
 
   return (
     <details className="min-w-0 rounded-lg border border-n200 bg-n0 px-4 text-body-sm">
-      <summary className="min-h-11 w-fit cursor-pointer rounded-sm py-3 font-semibold text-ink underline decoration-n400 underline-offset-4 focus-visible:outline-2 focus-visible:outline-ring">
+      <summary className="min-h-11 w-fit cursor-pointer rounded-sm py-3 font-semibold text-ink underline decoration-n400 underline-offset-4 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action">
         Catatan impor
-        {review.pending.length > 0 && <span className="ms-2 font-normal"> ({review.pending.length} cuplikan)</span>}
+        {needsReview && <span className="ms-1 text-caption font-normal"> (perlu ditinjau)</span>}
       </summary>
-      <div className="grid gap-3 pb-4">
-        {!!review.documentNotes.length && (
-          <ul className="list-disc space-y-1 ps-5">
-            {review.documentNotes.map((note) => <li className="wrap-anywhere" key={note}>{note}</li>)}
-          </ul>
+      <div className="grid gap-5 pb-4">
+        {needsReview && (
+          <section className="grid gap-4 rounded-md bg-warning-soft p-3 sm:p-4">
+            <h2 className="text-body font-semibold text-ink">Perlu ditinjau</h2>
+            {missingTitle && (
+              <div className="space-y-2">
+                <p><strong>Judul tidak dikenali.</strong> Periksa judul draf dan ubah jika perlu.</p>
+                {onEditTitle && <Button type="button" variant="outline" className={noteButton} onClick={onEditTitle}>Edit judul survei</Button>}
+              </div>
+            )}
+            {editorNotes.map(({ item, message }) => {
+              const isTitle = item.key === 'title';
+              const action = isTitle ? onEditTitle : onEditInstructions;
+              return (
+                <div key={item.key} className="space-y-2">
+                  {!item.continuation && <p className="font-semibold wrap-anywhere">{message}</p>}
+                  <SourceExcerpt item={item} />
+                  {!item.continuation && action && (
+                    <Button type="button" variant="outline" className={noteButton} onClick={action}>
+                      {isTitle ? 'Edit judul survei' : 'Edit petunjuk pengisian'}
+                    </Button>
+                  )}
+                </div>
+              );
+            })}
+            {otherWarnings.length > 0 && (
+              <ul className="list-disc space-y-1 ps-5">
+                {otherWarnings.map((note) => <li className="wrap-anywhere" key={note}>{note}</li>)}
+              </ul>
+            )}
+            {onQuestionNotes && <Button type="button" variant="outline" className={`${noteButton} justify-self-start`} onClick={onQuestionNotes}>Buka catatan pertanyaan</Button>}
+          </section>
         )}
-        {onQuestionNotes && <Button type="button" variant="outline" className="justify-self-start" onClick={onQuestionNotes}>Buka catatan pertanyaan</Button>}
-        {review.pending.length > 0 && (
-          <>
-            <p className="font-semibold">{review.pending.length} cuplikan dari bagian yang tidak masuk ke draf</p>
-            <p className="text-ink-muted">
-              Daftar ini bisa berisi pertanyaan, petunjuk, atau catatan. Untuk menambahkan pertanyaan yang belum ada, pilih jenis pertanyaan di bagian yang sesuai, lalu salin teksnya.
-            </p>
-            <ul className="divide-y divide-n200 border-y border-n200">
-              {review.pending.map((item) => {
-                const location = importSourceLabel(item.source);
-                const applyInstructions = item.instructionCandidate && onUseInstructions;
+        {sourceNotes.length > 0 && (
+          <section>
+            <h2 className="text-body font-semibold text-ink">Teks sumber yang tidak diimpor</h2>
+            <p className="mt-1 text-ink">Salin teks yang diperlukan.</p>
+            <ul className="mt-3 space-y-2">
+              {sourceNotes.map((item) => {
+                const applyInstructions = item.instructionCandidate && looksLikeInstructions(item.text) && onUseInstructions;
+                const reason = isDirectionNote(item.noteCode, item.reason)
+                  ? 'Baris ini memuat tanda +/−. Cocokkan nilai jawaban dengan dokumen sebelum menambahkan pertanyaan.'
+                  : item.reason;
                 return (
-                  <li key={item.key} className="py-3 wrap-anywhere">
-                    {location && <p className="mb-1 text-caption text-ink-muted">Sumber: {location}</p>}
-                    {item.continuation && <p className="mb-1 text-caption text-ink-muted">Lanjutan cuplikan</p>}
-                    <p className="whitespace-pre-wrap font-medium">{item.text}</p>
-                    {!!item.options?.length && (
-                      <ul className="mt-1 list-disc ps-5">
-                        {item.options.map(({ label, value }, index) => (
-                          <li key={index}>{label}{value === null ? '' : ` (${value})`}</li>
-                        ))}
-                      </ul>
+                  <li key={item.key} className="rounded-md bg-n50 p-3 wrap-anywhere">
+                    <SourceExcerpt item={item} />
+                    {!item.continuation && reason !== 'Teks ini belum dikenali. Cocokkan dengan dokumen asli.' && (
+                      <p className="mt-1 text-caption">{reason}</p>
                     )}
-                    <p className="mt-1 text-ink-muted">
-                      {isDirectionNote(item.noteCode, item.reason) ? 'Baris ini memuat tanda +/−. Cocokkan nilai jawaban dengan dokumen sebelum menambahkan pertanyaan.' : item.reason}
-                    </p>
-                    {item.truncated && <p className="mt-1 text-ink-muted">Rincian cuplikan dipersingkat.</p>}
                     {applyInstructions && (
                       <div className="mt-2 space-y-1">
-                        <Button type="button" variant="outline" disabled={busy}
-                          className="h-auto min-h-11 max-w-full whitespace-normal"
+                        <Button type="button" variant="outline" disabled={busy} className={noteButton}
                           onClick={() => applyInstructions(item.text)}>Gunakan sebagai petunjuk</Button>
-                        <p className="text-caption text-ink-muted">Teks ditambahkan di akhir petunjuk tanpa mengganti isinya.</p>
+                        <p className="text-caption">Teks ditambahkan di akhir petunjuk yang ada.</p>
                       </div>
                     )}
                   </li>
                 );
               })}
             </ul>
-          </>
+          </section>
         )}
         {(!!review.omittedCount || !!review.truncatedCount) && (
           <div className="text-ink-muted">
@@ -77,7 +153,7 @@ export function ImportedDraftNotes({ review, busy, onDismiss, onQuestionNotes, o
         )}
         {hasDocumentNotes && (
           <div>
-            <Button type="button" variant="outline" disabled={busy} onClick={(event) => onDismiss(event.currentTarget)}>Hapus catatan impor</Button>
+            <Button type="button" variant="outline" className={noteButton} disabled={busy} onClick={(event) => onDismiss(event.currentTarget)}>Hapus catatan impor</Button>
           </div>
         )}
       </div>
