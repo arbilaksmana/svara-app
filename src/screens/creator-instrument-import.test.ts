@@ -4,6 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ImportProposal, ImportProposalQuestion } from '../../server/import-instrument/types';
 import type { ImportReview } from '../../server/import-review-model';
+import type { IdentitySchema } from '../../server/identity-schema';
 import { appendImportedInstructions, importReviewInput } from '../lib/import-review';
 import { PreviewCanvas } from './creator-workspace';
 import { createAndOpenImportedDraft, prepareImportedDraft } from './creator-import-draft';
@@ -63,7 +64,6 @@ test('impor menyimpan satu draf dan meminta router membuka Susun dari ID respons
   assert.deepEqual(history, ['dialog selesai: 3 cuplikan', '/creator/surveys/draft-import/susun?state=default']);
   assert.deepEqual(writes, [{
     title: 'Survei kebun', purpose: '', object_label: '', instructions: '', owner_scope: 'organization', confirmed: true,
-    identity_schema: { builtins: { name: 'required', age: 'hidden', email: 'hidden', gender: 'hidden' }, custom: [] },
     questions: [
       { type: 'single_choice', label: question.label, section: question.section, hint: '', required: true, options: question.options },
       { type: 'likert', label: proposal.questions[2].label, section: question.section, hint: '', required: true, options: proposal.questions[2].options },
@@ -86,12 +86,45 @@ test('impor menyimpan satu draf dan meminta router membuka Susun dari ID respons
   }]);
 });
 
+test('Susun opens the imported draft with the name mode suggested by the source', async (t) => {
+  const names: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (path: string, init: RequestInit) => {
+    if (path === '/api/v1/surveys/import-draft') {
+      names.push(JSON.parse(String(init.body)).identity_schema.builtins.name);
+      return Response.json({ data: { survey: { id: 'draft-import' } } }, { status: 201 });
+    }
+    return new Response(null, { status: 503 });
+  });
+  for (const identityName of ['optional', 'required'] as const) {
+    await createAndOpenImportedDraft({ ...proposal, identityName }, 'individual', {
+      router: { push: () => {} }, link: (path) => path, onCreated: () => {},
+    });
+  }
+  assert.deepEqual(names, ['optional', 'required']);
+});
+
 test('draf yang ditolak tidak memicu navigasi', async (t) => {
   t.mock.method(globalThis, 'fetch', async () => Response.json({ error: 'Draf tidak dapat dibuat.' }, { status: 422 }));
   const notCalled = () => assert.fail('Tidak boleh melanjutkan jika draf tidak dibuat');
   await assert.rejects(createAndOpenImportedDraft(proposal, 'organization', {
     router: { push: notCalled }, link: notCalled, onCreated: notCalled,
   }), /Draf tidak dapat dibuat/);
+});
+
+test('Pratinjau follows the draft identity mode without exposing hidden fields', () => {
+  const render = (name: IdentitySchema['builtins']['name']) => renderToStaticMarkup(createElement(PreviewCanvas, {
+    initialStep: 'form',
+    draft: {
+      title: 'Survei Kebun', purpose: '', instructions: '', object_label: '', questions: [],
+      identity_gender_enabled: false, identity_age_enabled: false,
+      identity_schema: { builtins: { name, email: 'hidden', gender: 'hidden', age: 'hidden' }, custom: [] },
+    },
+  }));
+  assert.doesNotMatch(render('hidden'), /id="preview-respondent-name"/);
+  const optional = render('optional').match(/<input\b[^>]*id="preview-respondent-name"[^>]*>/)?.[0];
+  assert.ok(optional);
+  assert.doesNotMatch(optional, /\brequired=/);
+  assert.match(render('required').match(/<input\b[^>]*id="preview-respondent-name"[^>]*>/)?.[0] ?? '', /\brequired=/);
 });
 
 test('teks di batas ukuran diterima utuh; teks lebih panjang diminta dibagi', () => {
@@ -254,6 +287,23 @@ test('Susun explains conflicting ranges, keeps the source, and offers only manua
   }));
   assert.match(html, /Gunakan sebagai petunjuk/);
   assert.doesNotMatch(html, /Edit petunjuk pengisian/);
+});
+
+test('Susun keeps corrected scale instructions as source notes without hiding other issues', () => {
+  const pending = [
+    { key: 'u1', text: 'Lingkari angka 1-8. Teks asli.', source: { page: 1, row: 2 },
+      reason: 'Petunjuk menyebut 1–8, tetapi pilihan jawaban memakai 1–7.', choiceRange: [1, 7] as const },
+    { key: 'u2', text: 'Lingkari angka 1-6. Konflik kedua.', source: { page: 2, row: 2 },
+      reason: 'Rentang kedua berbeda.', choiceRange: [1, 5] as const },
+  ];
+  const render = (instructions: string) => renderToStaticMarkup(createElement(ImportedDraftNotes, {
+    review: { versionId: 'v1', pending, questions: {}, documentNotes: ['Periksa baris yang belum diimpor.'] },
+    instructions, busy: false, onDismiss: () => {}, onEditInstructions: () => {}, onUseInstructions: () => {},
+  }));
+  const html = render('<p>Lingkari angka 1–7.</p>');
+  assert.match(html, /Perlu ditinjau.*Konflik kedua.*Periksa baris yang belum diimpor.*Teks sumber yang tidak diimpor.*Teks asli/s);
+  assert.doesNotMatch(html, /Petunjuk menyebut 1–8|Gunakan sebagai petunjuk/);
+  assert.match(render('<p>Lingkari angka 1-8.</p>'), /Perlu ditinjau.*Petunjuk menyebut 1–8.*Teks asli/s);
 });
 
 test('suggested scores are included in the draft without guessing an unsupported question type', () => {

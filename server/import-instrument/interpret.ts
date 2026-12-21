@@ -28,6 +28,7 @@ const instructionsHeading = /^(?:petunjuk(?: pengisian)?|cara pengisian|instruks
 const identityHeading = /^(?:identitas|biodata|data (?:diri|responden)|respondent (?:details|information))\b/iu;
 const identityField = /^(?:nama(?: lengkap)?|kelas|usia|umur|jenis kelamin|email|e-mail|alamat|sekolah|program keahlian)\s*:/iu;
 const pdfIdentityField = /^(?:nama (?:responden|validator)|tanggal(?: pengisian)?)\s*:/iu;
+const respondentNameField = /^(?:nama(?: lengkap)?(?: responden)?|(?:full |respondent )?name)\s*(?:[[(]\s*(wajib|required|opsional|optional|tidak wajib)\s*[\])]\s*)?[:\uFF1A]\s*[_.\u2026\s]*$/iu;
 const textSection = /^(?:bagian|section|subbagian|aspek|dimensi)\s+\S/iu;
 const enumeratedSection = /^([A-Z]|[IVX]{2,5})[.)]\s+\p{Lu}[^?!_:;]{0,119}$/u;
 const romanSections = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X'];
@@ -622,6 +623,8 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     const label = text.replace(numberMarker, '').trim();
     const identityTitle = identityHeading.test(unmarked) || kind === 'pdf' && identityHeading.test(unmarked.replace(pdfSectionPrefix, ''));
     const fieldLabel = kind === 'pdf' ? label : text;
+    const nameField = (mode === 'identity' || !numbered && !pending && proposal.questions.length === 0)
+      ? respondentNameField.exec(label.replace(letterMarker, '')) : null;
     const next = lines[index + 1];
     const sectionMarker = kind !== 'pdf' && next?.kind === 'paragraph' && numberMarker.test(next.text.trim()) &&
       !awaitingShared && (!pending || freeText.test(pending.text)) ? enumeratedSection.exec(text)?.[1] : undefined;
@@ -700,13 +703,16 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
       finishPending();
       proposal.purpose = text.replace(purposeHeading, '');
       if (proposal.purpose.length > SURVEY_FIELD_LIMIT.purpose) warn('field_too_long', 'Tujuan survei terlalu panjang. Persingkat sebelum membuat draf.', text, block.location);
-    } else if (identityTitle || identityField.test(fieldLabel) || kind === 'pdf' && pdfIdentityField.test(fieldLabel) ||
+    } else if (nameField || identityTitle || identityField.test(fieldLabel) || kind === 'pdf' && pdfIdentityField.test(fieldLabel) ||
       (mode === 'identity' && !instructionsHeading.test(unmarked)
       && !block.headingLevel && !pdfLegend
       && !textSection.test(label.replace(letterMarker, '')) && !label.includes('?') && !sharedHeading.test(text))) {
       finishPending();
       if (identityTitle) mode = 'identity';
-      unmapped(text, block.location, 'Identitas tidak mengubah pengaturan responden. Periksa pengaturan identitas di Susun bila diperlukan.', 'paragraph', 'identity_not_imported');
+      if (nameField && proposal.identityName !== 'optional') {
+        proposal.identityName = /^(?:wajib|required)$/iu.test(nameField[1] ?? '') ? 'required' : 'optional';
+      }
+      unmapped(text, block.location, 'Cocokkan pengaturan identitas responden di Susun dengan sumber.', 'paragraph', 'identity_not_imported');
     } else if (instructionsHeading.test(unmarked) && !(pending && (unsupported.test(text) || singleSelection.test(text)))) {
       finishPending();
       mode = 'instructions';

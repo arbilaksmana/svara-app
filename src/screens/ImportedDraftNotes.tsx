@@ -1,8 +1,9 @@
 import type { ImportQuestionNote, ImportReview, PendingImportItem } from '../../server/import-review-model';
 import type { ImportQuestionNoteCode } from '../../server/import-instrument/types';
-import { instructionScaleRange, looksLikeInstructions } from '../../server/import-instrument/instructions';
+import { instructionScaleRange, looksLikeInstructions, type ScaleRange } from '../../server/import-instrument/instructions';
 import { Button } from '../components/ui/button';
-import { hasDocumentImportNotes, importSourceLabel, MISSING_IMPORT_TITLE_NOTE } from '../lib/import-review';
+import { hasDocumentImportNotes, importSourceLabel, IMPORT_IDENTITY_NOTE, MISSING_IMPORT_TITLE_NOTE } from '../lib/import-review';
+import { richTextPlainText } from '../lib/rich-text';
 import type { EditQuestion } from './creator-workspace';
 
 function isDirectionNote(noteCode: ImportQuestionNoteCode | undefined, message: string): boolean {
@@ -12,19 +13,13 @@ function isDirectionNote(noteCode: ImportQuestionNoteCode | undefined, message: 
 
 const noteButton = 'h-auto min-h-11 max-w-full whitespace-normal text-start focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action';
 
-function editorReviewMessage(item: PendingImportItem, review: ImportReview, questions: EditQuestion[]): string | undefined {
-  if (item.key === 'title' || item.key === 'instructions') return item.reason;
-  if (!item.choiceRange && !item.instructionCandidate) return;
-  const range = instructionScaleRange(item.text);
-  if (item.choiceRange) {
-    return range
-      ? `Petunjuk menyebut ${range.join('\u2013')}, tetapi pilihan jawaban memakai ${item.choiceRange.join('\u2013')}.`
-      : item.reason;
-  }
-  if (!range) return;
-  // Legacy reviews kept only the instruction candidate. The nearby scale may have since been edited.
+function sameRange(a: ScaleRange, b: ScaleRange) {
+  return Math.min(...a) === Math.min(...b) && Math.max(...a) === Math.max(...b);
+}
+
+function nearbyScaleRange(item: PendingImportItem, review: ImportReview, questions: EditQuestion[]): ScaleRange | undefined {
   const { page, row } = item.source;
-  if (page === undefined || row === undefined) return 'Cocokkan rentang di petunjuk dengan pilihan jawaban di draf.';
+  if (page === undefined || row === undefined) return;
   const nearby = questions.flatMap((question) => {
     const source = review.questions[question.code]?.source;
     const values = question.options.flatMap(({ value }) => value === null ? [] : [value]);
@@ -33,11 +28,22 @@ function editorReviewMessage(item: PendingImportItem, review: ImportReview, ques
       && question.options[0].label && question.options.at(-1)?.label && question.options.slice(1, -1).every(({ label }) => !label)
       ? [{ row: source.row, min: Math.min(...values), max: Math.max(...values) }] : [];
   }).sort((a, b) => a.row - b.row)[0];
-  if (!nearby) {
-    return `Petunjuk menyebut ${range.join('\u2013')}. Cocokkan rentang ini dengan pilihan jawaban sebelum menyalinnya.`;
-  }
-  if (Math.min(...range) === nearby.min && Math.max(...range) === nearby.max) return;
-  return `Petunjuk menyebut ${range.join('\u2013')}, tetapi pilihan jawaban di draf saat ini memakai ${nearby.min}\u2013${nearby.max}.`;
+  return nearby && [nearby.min, nearby.max];
+}
+
+function editorReviewMessage(item: PendingImportItem, review: ImportReview, questions: EditQuestion[], currentRanges: ScaleRange[]): string | undefined {
+  if (item.key === 'title' || item.key === 'instructions') return item.reason;
+  if (!item.choiceRange && !item.instructionCandidate) return;
+  const range = instructionScaleRange(item.text);
+  if (!range) return item.choiceRange ? item.reason : undefined;
+  const expected = nearbyScaleRange(item, review, questions) ?? item.choiceRange;
+  if (!expected) return `Petunjuk sumber menyebut ${range.join('\u2013')}. Cocokkan rentang ini dengan pilihan jawaban sebelum menyalinnya.`;
+  const sourceMatches = sameRange(range, expected);
+  const currentMatches = currentRanges.some((current) => sameRange(current, expected));
+  const conflicting = currentRanges.find((current) => !sourceMatches && sameRange(current, range));
+  if ((currentMatches && !conflicting) || (sourceMatches && !currentRanges.length)) return;
+  const reported = conflicting ?? (currentRanges.length === 1 ? currentRanges[0] : range);
+  return `Petunjuk menyebut ${reported.join('\u2013')}, tetapi pilihan jawaban di draf saat ini memakai ${expected.join('\u2013')}.`;
 }
 
 function SourceExcerpt({ item }: { item: PendingImportItem }) {
@@ -59,22 +65,33 @@ function SourceExcerpt({ item }: { item: PendingImportItem }) {
   );
 }
 
-export function ImportedDraftNotes({ review, busy, questions = [], onDismiss, onQuestionNotes, onEditTitle, onEditInstructions, onUseInstructions }: {
+export function ImportedDraftNotes({ review, busy, questions = [], instructions = '', onDismiss, onQuestionNotes, onEditTitle, onEditInstructions, onEditIdentity, onUseInstructions }: {
   review: ImportReview; busy: boolean; onDismiss: (trigger: HTMLButtonElement) => void; onQuestionNotes?: () => void;
-  questions?: EditQuestion[]; onEditTitle?: () => void; onEditInstructions?: () => void; onUseInstructions?: (text: string) => void;
+  questions?: EditQuestion[]; instructions?: string; onEditTitle?: () => void; onEditInstructions?: () => void;
+  onEditIdentity?: () => void; onUseInstructions?: (text: string) => void;
 }) {
   const hasDocumentNotes = hasDocumentImportNotes(review);
   if (!hasDocumentNotes && !onQuestionNotes) return null;
   const editorNotes: { item: PendingImportItem; message: string }[] = [];
   const sourceNotes: PendingImportItem[] = [];
+  const currentRanges = richTextPlainText(instructions).split('\n').map(instructionScaleRange)
+    .filter((range) => range !== undefined);
+  const resolvedScaleKeys = new Set<string>();
   for (const item of review.pending) {
-    const message = editorReviewMessage(item, review, questions);
+    const parentKey = item.key.replace(/:\d+$/u, '');
+    const message = item.continuation && resolvedScaleKeys.has(parentKey)
+      ? undefined : editorReviewMessage(item, review, questions, currentRanges);
     if (message !== undefined) editorNotes.push({ item, message });
-    else sourceNotes.push(item);
+    else {
+      sourceNotes.push(item);
+      if (item.choiceRange) resolvedScaleKeys.add(parentKey);
+    }
   }
   const missingTitle = review.documentNotes.includes(MISSING_IMPORT_TITLE_NOTE);
-  const otherWarnings = review.documentNotes.filter((note) => note !== MISSING_IMPORT_TITLE_NOTE);
-  const needsReview = missingTitle || otherWarnings.length > 0 || editorNotes.length > 0 || !!onQuestionNotes;
+  const identityNote = (note: string) => note === IMPORT_IDENTITY_NOTE || note.startsWith('Identitas responden tidak ikut diimpor.');
+  const checkIdentity = review.documentNotes.some(identityNote);
+  const otherWarnings = review.documentNotes.filter((note) => note !== MISSING_IMPORT_TITLE_NOTE && !identityNote(note));
+  const needsReview = missingTitle || checkIdentity || otherWarnings.length > 0 || editorNotes.length > 0 || !!onQuestionNotes;
 
   return (
     <details className="min-w-0 rounded-lg border border-n200 bg-n0 px-4 text-body-sm">
@@ -90,6 +107,12 @@ export function ImportedDraftNotes({ review, busy, questions = [], onDismiss, on
               <div className="space-y-2">
                 <p><strong>Judul tidak dikenali.</strong> Periksa judul draf dan ubah jika perlu.</p>
                 {onEditTitle && <Button type="button" variant="outline" className={noteButton} onClick={onEditTitle}>Edit judul survei</Button>}
+              </div>
+            )}
+            {checkIdentity && (
+              <div className="space-y-2">
+                <p>{IMPORT_IDENTITY_NOTE}</p>
+                {onEditIdentity && <Button type="button" variant="outline" className={noteButton} onClick={onEditIdentity}>Edit identitas responden</Button>}
               </div>
             )}
             {editorNotes.map(({ item, message }) => {
@@ -121,10 +144,14 @@ export function ImportedDraftNotes({ review, busy, questions = [], onDismiss, on
             <p className="mt-1 text-ink">Salin teks yang diperlukan.</p>
             <ul className="mt-3 space-y-2">
               {sourceNotes.map((item) => {
-                const applyInstructions = item.instructionCandidate && looksLikeInstructions(item.text) && onUseInstructions;
-                const reason = isDirectionNote(item.noteCode, item.reason)
-                  ? 'Baris ini memuat tanda +/−. Cocokkan nilai jawaban dengan dokumen sebelum menambahkan pertanyaan.'
-                  : item.reason;
+                const scale = instructionScaleRange(item.text);
+                const safeToCopy = !scale || currentRanges.length === 0 ||
+                  currentRanges.some((range) => sameRange(range, scale));
+                const applyInstructions = item.instructionCandidate && safeToCopy && looksLikeInstructions(item.text) && onUseInstructions;
+                const reason = item.choiceRange ? 'Cuplikan petunjuk di dokumen asli.'
+                  : isDirectionNote(item.noteCode, item.reason)
+                    ? 'Baris ini memuat tanda +/−. Cocokkan nilai jawaban dengan dokumen sebelum menambahkan pertanyaan.'
+                    : item.reason;
                 return (
                   <li key={item.key} className="rounded-md bg-n50 p-3 wrap-anywhere">
                     <SourceExcerpt item={item} />

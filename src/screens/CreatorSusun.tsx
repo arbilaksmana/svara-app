@@ -667,7 +667,7 @@ export function SusunPage({ id }: { id: string }) {
     setSaveState('dirty');
     setSaveMessage(null);
   };
-  const focusImportField = (label: 'Judul survei' | 'Petunjuk pengisian') => {
+  const focusImportField = (label: 'Judul survei' | 'Petunjuk pengisian' | 'Tambah kolom identitas') => {
     const field = editorRef.current?.querySelector<HTMLElement>(`[aria-label="${label}"]`);
     field?.scrollIntoView({ block: 'center' });
     field?.focus({ preventScroll: true });
@@ -1016,9 +1016,10 @@ export function SusunPage({ id }: { id: string }) {
         {versionChips.length > 0 && (
           <VersionChipPills chips={versionChips} className="flex-wrap justify-end self-end" />
         )}
-        {importReview && <ImportedDraftNotes review={importReview} busy={importReviewBusy} questions={draft.questions}
+        {importReview && <ImportedDraftNotes review={importReview} busy={importReviewBusy} questions={draft.questions} instructions={draft.instructions}
           onEditTitle={() => focusImportField('Judul survei')}
           onEditInstructions={() => focusImportField('Petunjuk pengisian')}
+          onEditIdentity={() => focusImportField('Tambah kolom identitas')}
           onUseInstructions={addImportedInstructions}
           onQuestionNotes={Object.values(importReview.questions).some((note) => note.notes.length || note.needsScoreCheck)
             ? () => {

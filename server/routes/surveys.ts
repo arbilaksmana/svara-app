@@ -432,6 +432,10 @@ async function writeDraftQuestions(versionId: string, questions: QuestionInput[]
 }
 
 const DEFAULT_IDENTITY_FIELDS: IdentityFields = { identity_gender_enabled: false, identity_age_enabled: false };
+const IMPORT_IDENTITY_FIELDS: IdentityFields = {
+  ...DEFAULT_IDENTITY_FIELDS,
+  identity_schema: { builtins: { name: 'hidden', email: 'hidden', age: 'hidden', gender: 'hidden' }, custom: [] },
+};
 
 async function updateDraftIdentity(versionId: string, fields: IdentityFields): Promise<void> {
   await run(
@@ -653,7 +657,7 @@ async function respondCreateDraft(req: AuthedRequest, res: Response, fromImport:
     if (fromImport && !titleInput) fail(422, 'validation_error', 'Isi judul survei sebelum membuat draf.');
     const instrument = fromImport ? importedDraft(req.body) : null;
     const importReview = instrument ? parseImportReview(req.body?.import_review, instrument.questions) : null;
-    const identity = identitySettingsInput({ identity_schema: req.body?.identity_schema }, DEFAULT_IDENTITY_FIELDS);
+    const identity = identitySettingsInput({ identity_schema: req.body?.identity_schema }, fromImport ? IMPORT_IDENTITY_FIELDS : DEFAULT_IDENTITY_FIELDS);
     const title = titleInput || 'Survei baru';
     // owner_scope menentukan siapa pemilik lingkup survei, bukan sekadar label.
     const rawScope = req.body?.owner_scope;
