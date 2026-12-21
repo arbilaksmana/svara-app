@@ -408,13 +408,16 @@ export function proposeSurveyImport(kind: ImportUploadKind, source: Blob | strin
 }
 
 export function createImportedDraft(ownerScope: SurveyScope, proposal: ImportProposal, importReview: ImportReviewInput): Promise<SurveyDetail> {
-  const { title, purpose, object_label, instructions } = proposal;
+  const { title, purpose, object_label, instructions, identityName } = proposal;
   const questions = proposal.questions.map(({ label, hint, required, section, type, options }) => ({
     label, hint, required, section, type, options: type === 'short_text' ? [] : options,
   }));
   return call('/surveys/import-draft', {
     method: 'POST',
-    body: { title, purpose, object_label, instructions, questions, owner_scope: ownerScope, confirmed: true, identity_schema: NEW_DRAFT_IDENTITY, import_review: importReview },
+    body: {
+      title, purpose, object_label, instructions, questions, owner_scope: ownerScope, confirmed: true, import_review: importReview,
+      ...(identityName && { identity_schema: { builtins: { name: identityName, email: 'hidden', age: 'hidden', gender: 'hidden' }, custom: [] } }),
+    },
   });
 }
 

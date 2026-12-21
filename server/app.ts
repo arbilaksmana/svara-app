@@ -179,7 +179,18 @@ app.use('/api', csrfGuard);
 // The import routes authenticate and take a quota/slot before consuming their bodies.
 app.use('/api/v1', surveyImportRouter);
 app.post('/api/v1/surveys/import-draft', requireAuth, parseImportDraftBody);
-// Unggahan konsen dan gambar punya batas sendiri; rute JSON lainnya tetap 512 KB.
+// Susun mengirim seluruh instrumen, termasuk saat memeriksa perubahan sebelum simpan.
+const parseSurveySave = express.json({ limit: '4mb' });
+app.put('/api/v1/surveys/:id', requireAuth, (req, res, next) => {
+  parseSurveySave(req, res, (error?: Error & { type?: string }) => {
+    if (error?.type === 'entity.too.large') {
+      res.status(413).json({ code: 'payload_too_large', error: 'Isi draf terlalu besar untuk disimpan (maksimal 4 MB).' });
+      return;
+    }
+    next(error);
+  });
+});
+// Unggahan konsen dan gambar juga punya batas sendiri; rute JSON lainnya tetap 512 KB.
 app.post('/api/v1/public/surveys/:token/consent', express.json({ limit: '8mb' }));
 app.post('/api/v1/surveys/:id/images', express.json({ limit: '8mb' }));
 app.use(express.json({ limit: '512kb' }));

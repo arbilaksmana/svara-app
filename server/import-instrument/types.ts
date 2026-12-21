@@ -162,6 +162,7 @@ export interface ImportProposal {
   purpose: string;
   object_label: string;
   instructions: string;
+  identityName?: 'optional' | 'required';
   questions: ImportProposalQuestion[];
   warnings: ImportWarning[];
   unmappedBlocks: ImportUnmappedBlock[];

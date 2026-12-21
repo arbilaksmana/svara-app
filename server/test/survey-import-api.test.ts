@@ -7,11 +7,13 @@ import { Worker } from 'node:worker_threads';
 import { closeTestDatabase, lockTestDatabase, resetTestDatabase } from './test-db.ts';
 import { app } from '../app.ts';
 import { all } from '../db.ts';
+import { identitySchemaFor } from '../identity-schema.ts';
 import type { ImportProposal } from '../import-instrument/types.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
+import type { SurveyDetail } from '../../src/lib/api.ts';
 import { importReviewInput } from '../../src/lib/import-review.ts';
 import { prepareImportedDraft } from '../../src/screens/creator-import-draft.ts';
-import { docxFixture, labels, options, pdf, pdf05Fixture, pdf05InstructionTail } from './survey-import-fixtures.ts';
+import { docxFixture, labels, largeXlsxFixture, options, pdf, pdf05Fixture, pdf05InstructionTail } from './survey-import-fixtures.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
@@ -129,6 +131,84 @@ test('creator review writes nothing; only confirmation creates a populated, unpu
   assert.equal(emptyDraft.versions[0].published_at, null);
   assert.deepEqual(emptyDraft.questions, []);
   assert.deepEqual(emptyDraft.publicLinks, []);
+});
+
+test('a 200-question XLSX draft can preview and save edits above 512 KB without losing data on reload', async (t) => {
+  const creator = await login('creator.a@svara.local');
+  const proposed = await post('/survey-import/proposal/xlsx', creator, new Uint8Array(largeXlsxFixture()), 'application/octet-stream');
+  assert.equal(proposed.status, 200, proposed.ok ? '' : await proposed.text());
+  const { data: proposal } = await proposed.json() as { data: ImportProposal };
+  assert.equal(proposal.questions.length, 200);
+  const { draft, pending } = prepareImportedDraft(proposal);
+  const created = await post('/surveys/import-draft', creator, JSON.stringify({
+    ...draft, confirmed: true, import_review: importReviewInput(draft, pending),
+  }));
+  assert.equal(created.status, 201, created.ok ? '' : await created.text());
+  const { data: original } = await created.json() as { data: SurveyDetail };
+  const path = `${base}/surveys/${original.survey.id}`;
+  const headers = { Cookie: creator, 'X-Svara-Client': 'web', 'Content-Type': 'application/json' };
+  const editable = ({ code, type, label, section, section_key, required, hint, group_code, dimension_code, direction, options }: typeof original.questions[number]) => ({
+    code, type, label, section, section_key, required,
+    hint, group_code, dimension_code, direction, options: options.map(({ label, value }) => ({ label, value })),
+  });
+  const questions = original.questions.map((question, index) => ({
+    ...editable(question), label: index === 0 ? 'Pertanyaan pertama sudah diedit.' : question.label,
+  }));
+  const title = 'Judul XLSX sudah diedit';
+  const body = JSON.stringify({ title, purpose: '<p>Tujuan yang diedit.</p>', instructions: '<p>Petunjuk baru.</p>',
+    object_label: '', base_updated_at: original.survey.updated_at, questions });
+  const bodySize = Buffer.byteLength(body);
+  assert.ok(bodySize > 512 * 1024, `Fixture only sent ${bodySize} bytes`);
+  t.diagnostic(`Preview and save send ${bodySize} bytes for ${questions.length} questions`);
+
+  const preview = await fetch(`${path}?preview=true`, { method: 'PUT', headers, body });
+  assert.equal(preview.status, 200, preview.ok ? '' : await preview.text());
+  const { data: previewed } = await preview.json();
+  assert.equal(previewed.instrumentChange.changed, true);
+  assert.equal(previewed.survey.title, original.survey.title, 'Preview must not save changes');
+
+  const saved = await fetch(path, { method: 'PUT', headers, body });
+  assert.equal(saved.status, 200, saved.ok ? '' : await saved.text());
+  const reloaded = await fetch(path, { headers });
+  assert.equal(reloaded.status, 200);
+  const { data } = await reloaded.json() as { data: typeof original };
+  assert.equal(data.survey.title, title);
+  assert.equal(data.survey.purpose, '<p>Tujuan yang diedit.</p>');
+  assert.equal(data.survey.instructions, '<p>Petunjuk baru.</p>');
+  assert.equal(data.questions.length, 200);
+  data.questions.forEach((question, index) =>
+    assert.deepEqual(editable(question), questions[index], `Question ${index + 1} must survive reload`));
+});
+
+test('new imports do not require identity by default; manual and existing drafts keep their settings', async () => {
+  const creator = await login('creator.a@svara.local');
+  const request = async (path: string, body?: object) => {
+    const response = body ? await post(path, creator, JSON.stringify(body)) : await fetch(`${base}${path}`, { headers: { Cookie: creator } });
+    assert.equal(response.status, body ? 201 : 200);
+    return (await response.json()).data as SurveyDetail;
+  };
+  const existing = identitySchemaFor((await request('/surveys/s_demo1')).versions[0]);
+  const imported = await request('/surveys/import-draft', { title: 'Impor tanpa identitas', confirmed: true, questions: [] });
+  const fresh = await request(`/surveys/${imported.survey.id}`);
+  assert.deepEqual(identitySchemaFor(fresh.versions[0]), {
+    builtins: { name: 'hidden', email: 'hidden', age: 'hidden', gender: 'hidden' }, custom: [],
+  });
+  const manual = await request('/surveys', { title: 'Draf manual tidak berubah' });
+  assert.equal(identitySchemaFor(manual.versions[0]).builtins.name, 'required');
+  assert.deepEqual(identitySchemaFor((await request('/surveys/s_demo1')).versions[0]), existing);
+});
+
+test('proposal only asks for a name when the source includes a clear respondent name field', async () => {
+  const creator = await login('creator.a@svara.local');
+  const propose = async (field: string) => {
+    const source = `Survei Kebun\nIdentitas responden\n${field}\nBagian Saran\n1. Apa saran Anda? ____`;
+    const response = await post('/survey-import/proposal/text', creator, source, 'application/octet-stream');
+    assert.equal(response.status, 200);
+    return (await response.json()).data as ImportProposal;
+  };
+  assert.equal((await propose('Nama sekolah: ____')).identityName, undefined);
+  assert.equal((await propose('Nama responden: ____')).identityName, 'optional');
+  assert.equal((await propose('Nama lengkap [wajib]: ____')).identityName, 'required');
 });
 
 test('expanded HTML entities in imported instructions and hints stay literal and fit the draft', async () => {
