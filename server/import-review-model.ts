@@ -1,4 +1,5 @@
 import type { ImportLocation, ImportProposalOption, ImportQuestionNoteCode } from './import-instrument/types.ts';
+import type { ScaleRange } from './import-instrument/instructions.ts';
 
 export const IMPORT_REVIEW_LIMIT = {
   bytes: 128_000, excerpt: 4000, note: 500, documentNotes: 200, notesPerQuestion: 6, pending: 500,
@@ -14,6 +15,7 @@ export interface PendingImportItem {
   continuation?: true;
   truncated?: true;
   instructionCandidate?: true;
+  choiceRange?: ScaleRange;
 }
 
 export type ImportQuestionNote = string | {

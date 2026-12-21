@@ -667,6 +667,11 @@ export function SusunPage({ id }: { id: string }) {
     setSaveState('dirty');
     setSaveMessage(null);
   };
+  const focusImportField = (label: 'Judul survei' | 'Petunjuk pengisian') => {
+    const field = editorRef.current?.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+    field?.scrollIntoView({ block: 'center' });
+    field?.focus({ preventScroll: true });
+  };
   const addImportedInstructions = (text: string) => {
     const current = draftRef.current.instructions;
     const next = appendImportedInstructions(current, text);
@@ -676,9 +681,7 @@ export function SusunPage({ id }: { id: string }) {
     }
     if (next !== current) mutate((draft) => ({ ...draft, instructions: next }));
     notify(next === current ? 'Teks ini sudah ada di petunjuk pengisian.' : 'Teks ditambahkan ke petunjuk pengisian.', next === current ? 'info' : 'success');
-    const field = editorRef.current?.querySelector<HTMLElement>('[aria-label="Petunjuk pengisian"]');
-    field?.scrollIntoView({ block: 'center' });
-    field?.focus({ preventScroll: true });
+    focusImportField('Petunjuk pengisian');
   };
   const updateQuestion = (key: string, patch: Partial<EditQuestion>) => mutate((current) => ({
     ...current,
@@ -1013,7 +1016,9 @@ export function SusunPage({ id }: { id: string }) {
         {versionChips.length > 0 && (
           <VersionChipPills chips={versionChips} className="flex-wrap justify-end self-end" />
         )}
-        {importReview && <ImportedDraftNotes review={importReview} busy={importReviewBusy}
+        {importReview && <ImportedDraftNotes review={importReview} busy={importReviewBusy} questions={draft.questions}
+          onEditTitle={() => focusImportField('Judul survei')}
+          onEditInstructions={() => focusImportField('Petunjuk pengisian')}
           onUseInstructions={addImportedInstructions}
           onQuestionNotes={Object.values(importReview.questions).some((note) => note.notes.length || note.needsScoreCheck)
             ? () => {

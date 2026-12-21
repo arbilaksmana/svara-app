@@ -65,7 +65,7 @@ export function prepareImportedDraft(proposal: ImportProposal): { draft: ImportP
   const attachedNotes = new Set(proposal.warnings.flatMap(({ questionKey, code }) =>
     questionKey && importedKeys.has(questionKey) && isImportQuestionNoteCode(code) ? [importQuestionNoteKey(questionKey, code)] : []));
   for (const block of proposal.unmappedBlocks) {
-    const { noteCode, questionKey, instructionCandidate } = block;
+    const { noteCode, questionKey, instructionCandidate, choiceRange } = block;
     if (noteCode && questionKey && attachedNotes.has(importQuestionNoteKey(questionKey, noteCode))) {
       // Keep the source excerpt with its question rather than in the document's pending list.
       draft.unmappedBlocks.push(block);
@@ -73,7 +73,7 @@ export function prepareImportedDraft(proposal: ImportProposal): { draft: ImportP
     }
     pending.push({
       key: block.id, text: block.text, reason: block.reason, source: block.location,
-      ...(noteCode && { noteCode }), ...(instructionCandidate && { instructionCandidate }),
+      ...(noteCode && { noteCode }), ...(instructionCandidate && { instructionCandidate }), ...(choiceRange && { choiceRange }),
     });
   }
   return { draft, pending };

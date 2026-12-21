@@ -1,3 +1,5 @@
+import type { ScaleRange } from './instructions.ts';
+
 export type ImportSourceKind = 'docx' | 'pdf' | 'text' | 'xlsx' | 'ods' | 'csv' | 'odt' | 'pptx' | 'rtf' | 'html' | 'md';
 export type ImportUploadKind = ImportSourceKind | 'doc' | 'xls' | 'ppt';
 
@@ -55,6 +57,7 @@ export interface ImportParagraphBlock {
   pdfLayoutUnresolved?: boolean;
   pdfResponseLegend?: ImportProposalOption[];
   pdfScaleInstructions?: true;
+  pdfInstructionChoiceRange?: ScaleRange;
 }
 
 export interface ImportTableCell {
@@ -123,6 +126,7 @@ export type ImportWarningCode =
   | ImportQuestionNoteCode
   | 'pdf_layout_review'
   | 'identity_not_imported'
+  | 'instruction_scale_conflict'
   | 'unclassified_block'
   | 'field_too_long'
   | 'pdf_table_approximated'
@@ -150,6 +154,7 @@ export interface ImportUnmappedBlock {
   noteCode?: ImportQuestionNoteCode;
   questionKey?: string;
   instructionCandidate?: true;
+  choiceRange?: ScaleRange;
 }
 
 export interface ImportProposal {

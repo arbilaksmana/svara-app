@@ -1,4 +1,5 @@
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
+import { instructionScaleRange, type ScaleRange } from './instructions.ts';
 import type { ImportBlock, ImportParagraphBlock, ImportProposalOption, ImportTableRow } from './types.ts';
 import { IMPORT_MAX_QUESTIONS, IMPORT_MAX_OPTIONS, importLimit } from './types.ts';
 import { blankScaleLegend, center, pdfEmptyMark, pdfItemPrefix, pdfScoringField, printedScales, sharedSemanticScale, textOf } from './pdf-scales.ts';
@@ -11,7 +12,6 @@ const sectionMarker = /^[A-Z]\d*[.)]\s+\S/u;
 const itemNumber = /^\d{1,3}\s*[.)]?$/u;
 const legendDefinition = /(?:^|[\s;:])(?:[A-Z]{1,5}|\d{1,2})\s*=/u;
 const answerGroup = /^(?:jawaban|pilihan(?: jawaban)?|answer|response)$/iu;
-const numericScaleInstruction = /^(?:lingkari|pilih|tandai|centang)(?:lah)?\s+(?:salah satu\s+)?(?:angka|nilai|skor)\s+(\d{1,2})(?:\s*[-\u2013\u2014]\s*|\s+(?:sampai|hingga)\s+)(\d{1,2})\b(?![.,]\d)/iu;
 const otherPreamble = /^(?:[a-z]\d*[.)]\s|\d|(?:bagian|section|subbagian|aspek|dimensi|nama|tanggal|identitas|biodata|judul|tujuan|petunjuk|instruksi)\b|\p{L}+(?:\s+\p{L}+){0,3}\s*:)/iu;
 
 function positionedLines(items: TextItem[]): Line[] {
@@ -204,10 +204,14 @@ function bipolarPreamble(lines: Line[], scaleIndex: number, options: ImportPropo
     start = i;
   }
   const text = lines.slice(start, end + 1).map(({ segments }) => textOf(segments)).join(' ');
-  const range = numericScaleInstruction.exec(text);
-  const values = options.map(({ value }) => value ?? NaN);
-  const instruction = !!range && Number(range[1]) === Math.min(...values) && Number(range[2]) === Math.max(...values);
-  if (instruction || start < end) return { start, end, text, instruction };
+  const range = instructionScaleRange(text);
+  const values = options.flatMap(({ value }) => value === null ? [] : [value]);
+  if (range && values.length === options.length) {
+    const choiceRange: ScaleRange = [Math.min(...values), Math.max(...values)];
+    const instruction = Math.min(...range) === choiceRange[0] && Math.max(...range) === choiceRange[1];
+    return { start, end, text, instruction, choiceRange: instruction ? undefined : choiceRange };
+  }
+  if (start < end) return { start, end, text, instruction: false };
 }
 
 const optionLetter = /^([a-z])\s*[.)]\s+(.+)$/iu;
@@ -273,7 +277,7 @@ function wrappedChoicePrompt(lines: Line[], start: number) {
 export function pdfPageBlocks(items: TextItem[], width: number, page: number, blocks: ImportBlock[]): void {
   const lines = positionedLines(items);
   const paragraph = (text: string, row: number, fields: Pick<ImportParagraphBlock,
-    'headingLevel' | 'pdfScale' | 'pdfScaleLabelsUnresolved' | 'pdfLayoutUnresolved' | 'pdfResponseLegend' | 'pdfScaleInstructions'> = {}) => {
+    'headingLevel' | 'pdfScale' | 'pdfScaleLabelsUnresolved' | 'pdfLayoutUnresolved' | 'pdfResponseLegend' | 'pdfScaleInstructions' | 'pdfInstructionChoiceRange'> = {}) => {
     blocks.push({ index: blocks.length, kind: 'paragraph', text, location: { page, row }, ...fields });
   };
   if (!lines.length) {
@@ -347,7 +351,8 @@ export function pdfPageBlocks(items: TextItem[], width: number, page: number, bl
       }
       const preamble = preambles.get(i);
       if (preamble) {
-        paragraph(preamble.text, row, preamble.instruction ? { pdfScaleInstructions: true } : {});
+        paragraph(preamble.text, row, preamble.instruction ? { pdfScaleInstructions: true }
+          : preamble.choiceRange ? { pdfInstructionChoiceRange: preamble.choiceRange } : {});
         i = preamble.end;
         continue;
       }

@@ -368,17 +368,25 @@ test('PDF 05 keeps the whole wrapped scale instruction and leaves all eight scor
   assert.equal(prepareImportedDraft(proposal).draft.instructions, proposal.instructions);
 });
 
-test('PDF keeps an uncertain wrapped scale preamble together for the creator, not the respondent', async () => {
+test('PDF does not report a conflict when the instruction lists the same endpoints in reverse', async () => {
+  const proposal = await proposeInstrument('pdf', pdf05Fixture('Lingkari angka 7-1.'));
+  assert.equal(proposal.instructions, `Lingkari angka 7-1. ${pdf05InstructionTail} Anda.`);
+  assert.deepEqual(proposal.unmappedBlocks, []);
+  assert.ok(proposal.questions.every(({ options }) => options.map(({ value }) => value).join() === '1,2,3,4,5,6,7'));
+});
+
+test('PDF 05 records a conflicting instruction separately without changing the printed choice values', async () => {
   const proposal = await proposeInstrument('pdf', pdf05Fixture('Lingkari angka 1-8.'));
   const text = `Lingkari angka 1-8. ${pdf05InstructionTail} Anda.`;
   assert.equal(proposal.instructions, '');
   assert.equal(proposal.questions.length, pdf05Anchors.length);
-  assert.deepEqual(proposal.unmappedBlocks.map(({ text, location, instructionCandidate }) => ({ text, location, instructionCandidate })), [
-    { text, location: { page: 1, row: 2 }, instructionCandidate: true },
+  assert.deepEqual(proposal.unmappedBlocks.map(({ text, location, instructionCandidate, choiceRange }) => ({ text, location, instructionCandidate, choiceRange })), [
+    { text, location: { page: 1, row: 2 }, instructionCandidate: undefined, choiceRange: [1, 7] },
   ]);
   const { draft, pending } = prepareImportedDraft(proposal);
   assert.equal(draft.instructions, '');
-  assert.deepEqual(pending.map(({ text, instructionCandidate }) => [text, instructionCandidate]), [[text, true]]);
+  assert.deepEqual(pending.map(({ text, choiceRange }) => [text, choiceRange]), [[text, [1, 7]]]);
+  assert.ok(draft.questions.every(({ options }) => options.map(({ value }) => value).join() === '1,2,3,4,5,6,7'));
 });
 
 test('PDF maps a shared circle scale to both anchors without reversing printed values', async () => {

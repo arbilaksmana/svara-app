@@ -2,6 +2,7 @@ import { get, run } from './db.ts';
 import { fail } from './http.ts';
 import { IMPORT_REVIEW_LIMIT as LIMIT, type ImportQuestionNote, type ImportQuestionReview, type ImportReview, type ImportReviewAction, type StoredImportReview } from './import-review-model.ts';
 import { IMPORT_MAX_OPTIONS, isImportQuestionNoteCode, type ImportLocation } from './import-instrument/types.ts';
+import type { ScaleRange } from './import-instrument/instructions.ts';
 import { SURVEY_FIELD_LIMIT } from './survey-field-limits.ts';
 
 function invalid(): never {
@@ -48,6 +49,14 @@ function source(raw: unknown): ImportLocation {
   return location;
 }
 
+function scaleRange(raw: unknown): ScaleRange {
+  const range = list(raw, 2);
+  const [min, max] = range;
+  if (range.length !== 2 || typeof min !== 'number' || typeof max !== 'number'
+    || !Number.isFinite(min) || !Number.isFinite(max) || min >= max) invalid();
+  return [min, max];
+}
+
 interface ScoredQuestion {
   code: string;
   type: string;
@@ -68,13 +77,14 @@ export function parseImportReview(raw: unknown, questions: ScoredQuestion[]): St
       return { label: text(option.label, SURVEY_FIELD_LIMIT.optionLabel), value: option.value };
     });
     if ((value.continuation !== undefined && value.continuation !== true) || (value.truncated !== undefined && value.truncated !== true)
-      || (value.instructionCandidate !== undefined && (value.instructionCandidate !== true || value.continuation || value.truncated || options || noteCode))) invalid();
+      || (value.instructionCandidate !== undefined && (value.instructionCandidate !== true || value.continuation || value.truncated || options || noteCode || value.choiceRange !== undefined))) invalid();
     return {
       key: text(value.key, 80), text: text(value.text, LIMIT.excerpt), reason: text(value.reason, LIMIT.note), source: source(value.source), options,
       ...(noteCode !== undefined && { noteCode }),
       ...(value.continuation === true && { continuation: true as const }),
       ...(value.truncated === true && { truncated: true as const }),
       ...(value.instructionCandidate === true && { instructionCandidate: true as const }),
+      ...(value.choiceRange !== undefined && { choiceRange: scaleRange(value.choiceRange) }),
     };
   });
   if (new Set(pending.map(({ key }) => key)).size !== pending.length) invalid();

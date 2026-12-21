@@ -23,6 +23,8 @@ export function hasDocumentImportNotes(review: Pick<ImportReview, 'pending' | 'd
   return !!(review.pending.length || review.documentNotes.length || review.omittedCount || review.truncatedCount);
 }
 
+export const MISSING_IMPORT_TITLE_NOTE = 'Judul tidak dikenali. Ganti judul sementara "Survei baru" sebelum menerbitkan survei.';
+
 export function appendImportedInstructions(currentHtml: string, sourceText: string): string | null {
   const current = richTextPlainText(currentHtml);
   const source = sourceText.replace(/\r\n?/gu, '\n').trim();
@@ -81,7 +83,7 @@ export function importReviewInput(proposal: ImportProposal, pending: PendingImpo
         notes.set(message, message);
       }
       questionNotes.set(warning.questionKey, notes);
-    } else if (warning.code !== 'field_too_long' && warning.code !== 'unclassified_block') {
+    } else if (warning.code !== 'field_too_long' && warning.code !== 'unclassified_block' && warning.code !== 'instruction_scale_conflict') {
       const location = importSourceLabel(warning.location);
       documentNotes.add(location ? `${warning.message} (${location})` : warning.message);
     }
@@ -104,7 +106,7 @@ export function importReviewInput(proposal: ImportProposal, pending: PendingImpo
     if (truncated) result.truncatedCount = (result.truncatedCount ?? 0) + 1;
   }
   if (proposal.warnings.some(({ code }) => code === 'title_missing')) {
-    append(result.documentNotes, 'Judul tidak dikenali. Ganti judul sementara "Survei baru" sebelum menerbitkan survei.', LIMIT.documentNotes);
+    append(result.documentNotes, MISSING_IMPORT_TITLE_NOTE, LIMIT.documentNotes);
   }
   proposal.questions.forEach(({ key }, index) => {
     for (const note of questionNotes.get(key)?.values() ?? []) {
@@ -134,7 +136,8 @@ export function importReviewInput(proposal: ImportProposal, pending: PendingImpo
       append(result.pending, {
         key: continuation ? `${item.key}:${part}` : item.key,
         text, source: item.source, reason, ...(item.noteCode && { noteCode: item.noteCode }),
-        ...(item.instructionCandidate && !truncated && item.text.length <= LIMIT.excerpt && { instructionCandidate: true as const }),
+        ...(item.instructionCandidate && !item.choiceRange && !truncated && item.text.length <= LIMIT.excerpt && { instructionCandidate: true as const }),
+        ...(item.choiceRange && { choiceRange: item.choiceRange }),
         ...(continuation ? { continuation: true } : { options, ...(truncated && { truncated: true }) }),
       }, LIMIT.pending, truncated && !continuation);
     }
