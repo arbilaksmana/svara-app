@@ -1,4 +1,4 @@
-import { Zip, ZipDeflate, strToU8 } from 'fflate';
+import { Zip, ZipDeflate, strToU8, zipSync } from 'fflate';
 
 export type WorkbookCell = string | number | null;
 export type WorkbookFormat = 'xlsx' | 'xlsx_general';
@@ -340,7 +340,7 @@ function rootRelsXml(): string {
 }
 
 function workbookXml(sheets: string[]): string {
-  const entries = sheets.map((name, idx) => `<sheet name="${name}" sheetId="${idx + 1}" state="visible" r:id="rId${idx + 1}" />`).join('');
+  const entries = sheets.map((name, idx) => `<sheet name="${xmlEscapeText(name).replaceAll('"', '&quot;')}" sheetId="${idx + 1}" state="visible" r:id="rId${idx + 1}" />`).join('');
   return `<workbook xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><workbookPr /><workbookProtection /><bookViews><workbookView visibility="visible" minimized="0" showHorizontalScroll="1" showVerticalScroll="1" showSheetTabs="1" tabRatio="600" firstSheet="0" activeTab="0" autoFilterDateGrouping="1" /></bookViews><sheets>${entries}</sheets><definedNames /><calcPr calcId="124519" fullCalcOnLoad="1" /></workbook>`;
 }
 
@@ -355,6 +355,26 @@ function coreXml(now: string): string {
 
 function appXml(): string {
   return '<Properties xmlns="http://schemas.openxmlformats.org/officeDocument/2006/extended-properties"><Application>Svara</Application><AppVersion>1.0</AppVersion></Properties>';
+}
+
+/** Same OOXML parts as the export writer, for fixed-size workbooks such as the import template. */
+export function buildSmallWorkbook(sheets: Array<{ name: string; widths: number[]; rows: WorkbookCell[][] }>): Uint8Array {
+  const names = sheets.map(({ name }) => name);
+  const parts: Record<string, string> = {
+    '[Content_Types].xml': contentTypesXml(names),
+    '_rels/.rels': rootRelsXml(),
+    'xl/workbook.xml': workbookXml(names),
+    'xl/_rels/workbook.xml.rels': workbookRelsXml(names),
+    'xl/styles.xml': stylesXml(),
+    'docProps/core.xml': coreXml('2000-01-01T00:00:00Z'),
+    'docProps/app.xml': appXml(),
+  };
+  sheets.forEach(({ widths, rows }, index) => {
+    parts[`xl/worksheets/sheet${index + 1}.xml`] = worksheetPrefix(widths, `A1:${columnLetter(widths.length)}${rows.length}`) +
+      rows.map((row, i) => rowXml(i + 1, row, i === 0 ? 1 : undefined)).join('') + worksheetSuffix;
+  });
+  return zipSync(Object.fromEntries(Object.entries(parts).map(([name, xml]) => [name, strToU8(xml)])),
+    { level: 3, mtime: new Date(2000, 0, 1) });
 }
 
 /** Writes the sheets and returns the finalizer, which must wait for a durable success audit. */

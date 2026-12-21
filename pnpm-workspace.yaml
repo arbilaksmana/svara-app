@@ -3,3 +3,5 @@ allowBuilds:
 onlyBuiltDependencies:
   - esbuild
   - '@tailwindcss/oxide'
+overrides:
+  eslint>cross-spawn: 7.1.2

@@ -830,6 +830,12 @@ test('SUSUN-UI-01: kanvas Susun menampilkan status simpan, ghost petunjuk, dan l
     'tanda wajib harus berada di akhir label, bukan sebagai kontrol terpisah di ujung kartu',
   );
   assert.doesNotMatch(html, /Versi draf baru, belum diterbitkan\./, 'teks status draf tidak boleh menjadi petunjuk item');
+  const sectionName = html.indexOf('aria-label="Nama bagian 1"');
+  assert.ok(sectionName >= 0, 'judul bagian dapat diedit dengan nama aksesibel');
+  for (const action of ['Naikkan', 'Turunkan', 'Hapus']) {
+    const button = html.indexOf(`aria-label="${action} bagian 1"`);
+    assert.ok(button > sectionName, `${action} bagian tetap dapat dikenali setelah judul bagian`);
+  }
 });
 
 test('SUSUN-CHROME-01: chrome workspace sama di Susun, Bagikan, dan Hasil', async (t) => {
@@ -854,8 +860,7 @@ test('SUSUN-CHROME-01: chrome workspace sama di Susun, Bagikan, dan Hasil', asyn
     assert.match(page.html, /Tersimpan/, `${page.label} menyimpan ruang indikator autosave`);
     assert.match(page.html, /Pratinjau tampilan responden/, `${page.label} menampilkan aksi pratinjau`);
     assert.match(page.html, /Menu survei/, `${page.label} menampilkan menu survei`);
-    // Keputusan QA staging: pill versi pindah ke kanvas editor Susun (kanan, sticky),
-    // jadi chrome Susun tidak lagi memuat slot version-chips; Bagikan/Hasil tetap di kepala.
+    // Chip Susun berada di awal kanvas editor, sedangkan Bagikan/Hasil tetap di kepala.
     const positions = [
       'data-survey-workspace="title"',
       ...(page.key === 'susun' ? [] : ['data-survey-workspace="version-chips"']),
@@ -865,10 +870,9 @@ test('SUSUN-CHROME-01: chrome workspace sama di Susun, Bagikan, dan Hasil', asyn
       'data-survey-workspace="tabs"',
     ].map((needle) => page.html.indexOf(needle));
     if (page.key === 'susun') {
-      assert.ok(
-        page.html.indexOf('data-survey-workspace="version-chips"') > page.html.indexOf('data-survey-workspace="tabs"'),
-        'pill versi Susun berada di kanvas editor, sesudah chrome',
-      );
+      assert.equal([...page.html.matchAll(/<main\b/gu)].length, 1, 'Susun memakai satu landmark utama dari Shell');
+      assert.match(page.html, /<div data-survey-workspace="editor"[^>]*><div [^>]*data-survey-workspace="version-chips"/u,
+        'chip versi Susun mendapat baris sendiri di awal kanvas editor');
     }
     assert.ok(positions.every((position) => position >= 0), `${page.label} memuat seluruh slot chrome`);
     assert.deepEqual([...positions].sort((a, b) => a - b), positions, `${page.label} memakai urutan slot chrome yang sama`);
@@ -877,11 +881,40 @@ test('SUSUN-CHROME-01: chrome workspace sama di Susun, Bagikan, dan Hasil', asyn
   }
 });
 
+test('judul panjang dapat dibaca dan diedit dalam beberapa baris di kepala ruang kerja dan kartu Susun', async (t) => {
+  const title = 'ANGKET KEPUASAN LAYANAN PERPUSTAKAAN';
+  await hydrate(t.mock, {
+    surveys: [survey('s_judul_panjang', { title, status: 'draft' })],
+    versions: [version('v_judul_panjang', 's_judul_panjang', { status: 'draft', published_at: null })],
+  });
+  const html = render(createElement(SusunPage, { id: 's_judul_panjang' }), '/creator/surveys/s_judul_panjang/susun');
+  const titles = inputTags(html, 'Judul survei');
+  assert.equal(titles.length, 2);
+  for (const tag of titles) {
+    assert.match(tag, /^<textarea\b/, 'judul harus dapat membungkus teks, bukan menggeser input satu baris');
+    assert.match(tag, new RegExp(`maxLength="${CLIENT_SURVEY_FIELD_LIMIT.title}"`));
+  }
+  assert.equal([...html.matchAll(new RegExp(`>${title}</textarea>`, 'g'))].length, 2);
+});
+
 test('SUSUN-UI-02: kepala bagian responden tidak menampilkan hitungan pertanyaan creator', () => {
   const html = render(createElement(SurveySectionHeader, { index: 1, name: 'Penerimaan' }), '/creator/surveys/s_demo1/susun');
   assert.match(html, /Bagian 1/);
   assert.match(html, /Penerimaan/);
   assert.doesNotMatch(html, /pertanyaan/, 'hitungan hanya boleh tampil di kepala bagian creator');
+});
+
+test('bagian tanpa nama tidak menampilkan placeholder tetapi masih dapat diberi nama', async (t) => {
+  await hydrate(t.mock, {
+    surveys: [{ ...susunFixture.survey, owner_id: OWNER.id }],
+    versions: susunFixture.versions.map((item) => ({ ...item, question_ids: [...item.question_ids] })),
+    questions: susunFixture.questions.map((item) => ({ ...item, option_ids: [...item.option_ids], section: '' })),
+    options: susunFixture.options.map((item) => ({ ...item })),
+  });
+  const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
+  const [section] = inputTags(html, 'Nama bagian 1');
+  assert.ok(section, 'nama bagian tetap bisa diedit');
+  assert.doesNotMatch(section, /placeholder="Nama bagian"/);
 });
 
 test('SUSUN-UI-03: bagian tanpa nama tidak memakai nama tiruan "Umum"', () => {

@@ -1,7 +1,13 @@
-export type ImportSourceKind = 'docx' | 'pdf' | 'text';
+import type { ScaleRange } from './instructions.ts';
+
+export type ImportSourceKind = 'docx' | 'pdf' | 'text' | 'xlsx' | 'ods' | 'csv' | 'odt' | 'pptx' | 'rtf' | 'html' | 'md';
+export type ImportUploadKind = ImportSourceKind | 'doc' | 'xls' | 'ppt';
 
 export type ImportErrorCode =
   | 'unsupported_file'
+  | 'legacy_office_format'
+  | 'format_mismatch'
+  | 'unsafe_document'
   | 'encrypted_pdf'
   | 'encrypted_docx'
   | 'corrupt_file'
@@ -44,8 +50,14 @@ export interface ImportParagraphBlock {
   location: ImportLocation;
   styleName?: string;
   headingLevel?: number;
-  indent?: number;
+  bold?: boolean;
   list?: ImportListMarker;
+  pdfScale?: ImportProposalOption[];
+  pdfScaleLabelsUnresolved?: boolean;
+  pdfLayoutUnresolved?: boolean;
+  pdfResponseLegend?: ImportProposalOption[];
+  pdfScaleInstructions?: true;
+  pdfInstructionChoiceRange?: ScaleRange;
 }
 
 export interface ImportTableCell {
@@ -59,6 +71,7 @@ export interface ImportTableCell {
 export interface ImportTableRow {
   index: number;
   cells: ImportTableCell[];
+  section?: string;
 }
 
 export interface ImportTableBlock {
@@ -72,6 +85,8 @@ export type ImportBlock = ImportParagraphBlock | ImportTableBlock;
 
 export interface DecodedInstrument {
   blocks: ImportBlock[];
+  warnings?: Omit<ImportWarning, 'id'>[];
+  template?: { title: string; questions: ImportProposalQuestion[]; unmappedRows: Omit<ImportUnmappedBlock, 'id' | 'kind'>[] };
 }
 
 export type ImportQuestionType = 'likert' | 'short_text' | 'single_choice';
@@ -92,16 +107,32 @@ export interface ImportProposalQuestion {
   source: ImportLocation;
 }
 
+export type ImportQuestionNoteCode = 'question_direction' | 'question_extra_cells';
+
+export function isImportQuestionNoteCode(value: unknown): value is ImportQuestionNoteCode {
+  return value === 'question_direction' || value === 'question_extra_cells';
+}
+
 export type ImportWarningCode =
   | 'title_missing'
   | 'questions_missing'
   | 'choice_semantics_mismatch'
+  | 'scores_suggested'
+  | 'scale_range_expanded'
+  | 'scale_endpoint_labels_missing'
+  | 'conditional_not_applied'
   | 'unsupported_question_shape'
   | 'ambiguous_choices'
+  | ImportQuestionNoteCode
+  | 'pdf_layout_review'
   | 'identity_not_imported'
+  | 'instruction_scale_conflict'
   | 'unclassified_block'
   | 'field_too_long'
   | 'pdf_table_approximated'
+  | 'pdf_scale_labels_unresolved'
+  | 'hidden_sheet'
+  | 'invalid_template_row'
   | 'blank_pdf_page';
 
 export interface ImportWarning {
@@ -111,6 +142,7 @@ export interface ImportWarning {
   excerpt: string;
   location: ImportLocation;
   questionKey?: string;
+  direction?: { heading: string; sign: string };
 }
 
 export interface ImportUnmappedBlock {
@@ -119,6 +151,10 @@ export interface ImportUnmappedBlock {
   text: string;
   location: ImportLocation;
   reason: string;
+  noteCode?: ImportQuestionNoteCode;
+  questionKey?: string;
+  instructionCandidate?: true;
+  choiceRange?: ScaleRange;
 }
 
 export interface ImportProposal {
@@ -138,6 +174,8 @@ export interface ImportProposal {
 export const IMPORT_FILE_MAX_BYTES = 5_000_000;
 export const IMPORT_TEXT_MAX_CHARS = 200_000;
 export const IMPORT_MAX_BLOCKS = 3000;
+export const IMPORT_MAX_QUESTIONS = 300;
+export const IMPORT_MAX_OPTIONS = 50;
 export const IMPORT_DOCX_XML_MAX_BYTES = 4_000_000;
 export const IMPORT_DOCX_EXPANDED_MAX_BYTES = 6_000_000;
 export const IMPORT_PDF_MAX_PAGES = 80;

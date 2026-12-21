@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import {
   flexRender,
   getCoreRowModel,
@@ -47,6 +47,8 @@ import {
 } from "./ui/table";
 
 const PAGE_SIZES = [5, 10, 20];
+// Radix locks page scrolling until the select's exit animation ends.
+const PAGE_SIZE_MENU_CLASS = "data-[state=closed]:animate-none!";
 
 const ArrowDownIcon = withIconClass(ArrowDown);
 const ArrowUpIcon = withIconClass(ArrowUp);
@@ -74,6 +76,8 @@ export function DataTable<TData, TValue>({
   filter: filterProp,
   onFilterChange,
   cellClassName,
+  fixedLayout = false,
+  focusOnPageChange = false,
 }: {
   columns: ColumnDef<TData, TValue>[];
   data: TData[];
@@ -100,10 +104,16 @@ export function DataTable<TData, TValue>({
   onFilterChange?: (value: string) => void;
   /** Padding horizontal tambahan untuk sel dan tajuk, mis. "px-3" pada tabel padat 6 kolom. */
   cellClassName?: string;
+  /** Pakai ukuran kolom yang terlihat sebagai lebar minimum; kolom pertama mengisi sisa ruang. */
+  fixedLayout?: boolean;
+  /** Kembalikan fokus ke awal tabel setelah navigasi halaman. */
+  focusOnPageChange?: boolean;
 }) {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
   const [pagination, setPagination] = useState({ pageIndex: 0, pageSize: 5 });
+  const tableStartRef = useRef<HTMLDivElement>(null);
+  const focusAfterPagination = useRef(false);
   const [innerFilter, setInnerFilter] = useState("");
   const filter = filterProp ?? innerFilter;
   const updateFilter = (value: string | ((old: string) => string)) => {
@@ -139,12 +149,26 @@ export function DataTable<TData, TValue>({
     .filter((column) => column.getCanHide());
   // Ambang lebar minimum dihitung dari kolom yang terlihat: menyembunyikan kolom lewat menu
   // "Kolom" mengubah kebutuhan min-w.
-  const visibleCount = table.getVisibleLeafColumns().length;
+  const visibleColumns = table.getVisibleLeafColumns();
+  const visibleCount = visibleColumns.length;
   // 4 kolom (mis. antrean bukti) harus muat di 390px tanpa menggeser kolom aksi; mulai 5 kolom
   // tabel diberi lebar minimum dan digulir di dalam kontainernya.
   const minWidth = visibleCount >= 6 ? "min-w-[44rem]" : visibleCount >= 5 ? "min-w-[36rem]" : "";
   const { pageIndex, pageSize } = table.getState().pagination;
   const pageCount = table.getPageCount();
+  useLayoutEffect(() => {
+    if (!focusAfterPagination.current) return;
+    focusAfterPagination.current = false;
+    const start = tableStartRef.current;
+    start?.focus({ preventScroll: true });
+    start?.scrollIntoView({ block: "start", inline: "nearest" });
+  }, [pageIndex]);
+
+  function movePage(direction: "previous" | "next") {
+    focusAfterPagination.current = focusOnPageChange;
+    if (direction === "previous") table.previousPage();
+    else table.nextPage();
+  }
   // Pagination boleh terkunci ke halaman kosong setelah pemanggil mengganti `data` (mis. filter status
   // baru). Tarik halaman ke halaman terakhir yang ada agar baris dengan aksi tidak tersembunyi.
   useEffect(() => {
@@ -188,7 +212,7 @@ export function DataTable<TData, TValue>({
               <SelectTrigger aria-label="Baris per halaman" className="h-11 w-full">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className={PAGE_SIZE_MENU_CLASS}>
                 {PAGE_SIZES.map((size) => (
                   <SelectItem key={size} value={String(size)}>
                     {size} baris
@@ -207,7 +231,7 @@ export function DataTable<TData, TValue>({
               <SelectTrigger aria-label="Baris per halaman" className="h-11 w-20">
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent className={PAGE_SIZE_MENU_CLASS}>
                 {PAGE_SIZES.map((size) => (
                   <SelectItem key={size} value={String(size)}>
                     {size}
@@ -247,9 +271,26 @@ export function DataTable<TData, TValue>({
         <p className="text-caption text-muted-foreground">{subtitle}</p>
       ) : null}
 
-      <div className="rounded-md border border-border">
-        <Table className={minWidth} scrollRegionLabel={minWidth ? caption : undefined}>
+      <div
+        ref={tableStartRef}
+        tabIndex={focusOnPageChange ? -1 : undefined}
+        role={focusOnPageChange ? "group" : undefined}
+        aria-label={focusOnPageChange ? caption : undefined}
+        className="scroll-mt-4 rounded-md border border-border"
+      >
+        <Table
+          className={fixedLayout ? "table-fixed" : minWidth}
+          style={fixedLayout ? { minWidth: table.getTotalSize() } : undefined}
+          scrollRegionLabel={minWidth || fixedLayout ? caption : undefined}
+        >
           <TableCaption className="sr-only">{caption}</TableCaption>
+          {fixedLayout && (
+            <colgroup>
+              {visibleColumns.map((column, index) => (
+                <col key={column.id} style={index === 0 ? undefined : { width: column.getSize() }} />
+              ))}
+            </colgroup>
+          )}
           <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (
               <TableRow key={headerGroup.id} className="hover:bg-transparent">
@@ -355,7 +396,7 @@ export function DataTable<TData, TValue>({
         <div className="flex items-center gap-2">
           <Button
             variant="outline"
-            onClick={() => table.previousPage()}
+            onClick={() => movePage("previous")}
             disabled={!table.getCanPreviousPage()}
             aria-label="Halaman sebelumnya"
           >
@@ -364,7 +405,7 @@ export function DataTable<TData, TValue>({
           </Button>
           <Button
             variant="outline"
-            onClick={() => table.nextPage()}
+            onClick={() => movePage("next")}
             disabled={!table.getCanNextPage()}
             aria-label="Halaman berikutnya"
           >

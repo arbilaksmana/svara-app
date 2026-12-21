@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowLeft } from 'runeicons-react/icons/ArrowLeft';
 import { Check } from 'runeicons-react/icons/Check';
@@ -11,6 +11,7 @@ import { Checkbox } from '../components/ui/checkbox';
 import { DialogFooter } from '../components/ui/dialog';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
 import { Input } from '../components/ui/input';
+import { Textarea } from '../components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
 import { withIconClass } from '../components/rune-icon';
 import { useToast } from '../components/Toast';
@@ -64,6 +65,7 @@ export interface EditOption { key: string; label: string; value: number | null }
 export interface EditQuestion {
   key: string;
   code: string;
+  copiedFromCode?: string;
   type: QuestionType;
   required: boolean;
   section: string;
@@ -143,6 +145,7 @@ export function payloadFor(draft: EditDraft, baseUpdatedAt: string | null): Surv
     base_updated_at: baseUpdatedAt,
     questions: draft.questions.map((question) => ({
       code: question.code,
+      ...(!question.code && question.copiedFromCode && { copied_from_code: question.copiedFromCode }),
       type: question.type,
       required: question.required,
       section: question.section || 'Bagian 1',
@@ -368,6 +371,7 @@ export function SurveyWorkspaceChrome({
   const problems = draftProblems(effectiveDraft);
   const indicator = saveIndicator(saveState);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const previewTriggerRef = useRef<HTMLButtonElement>(null);
   const [publishOpen, setPublishOpen] = useState(false);
   const [publishing, setPublishing] = useState(false);
   const [acknowledged, setAcknowledged] = useState(false);
@@ -472,22 +476,23 @@ export function SurveyWorkspaceChrome({
         <div className="w-full">
           <div data-survey-workspace="header" className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2">
             <IconActionLink to={ROUTES.creator} label="Kembali ke daftar survei" icon={BackIcon} className="-ms-2 shrink-0" />
-            <div className="min-w-28 flex-1 sm:max-w-sm" data-survey-workspace="title">
+            <div className="min-w-28 flex-1 sm:max-w-md" data-survey-workspace="title">
               {onTitleChange ? (
-                <Input
+                <Textarea
+                  rows={1}
                   value={effectiveDraft.title}
                   maxLength={SURVEY_FIELD_LIMIT.title}
                   aria-label="Judul survei"
                   onChange={(event) => onTitleChange(event.target.value)}
-                  className="h-10 border-transparent bg-transparent px-2 text-body font-bold shadow-none focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-body"
+                  className="block min-h-10 resize-none wrap-break-word border-transparent bg-transparent px-2 text-body font-bold shadow-none [field-sizing:content] focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-body"
                 />
               ) : (
-                <span title={effectiveDraft.title || 'Tanpa judul'} className="flex h-10 items-center truncate px-2 text-body font-bold text-ink">{effectiveDraft.title || 'Tanpa judul'}</span>
+                <span title={effectiveDraft.title || 'Tanpa judul'} className="block min-h-10 wrap-break-word px-2 py-2 text-body font-bold text-ink">{effectiveDraft.title || 'Tanpa judul'}</span>
               )}
             </div>
             {activeTab !== 'susun' ? <VersionChipPills chips={versionChips} className="h-10" /> : null}
-            <div className="ms-auto flex min-h-10 items-center gap-1.5" data-survey-workspace="actions">
-              <div role="status" aria-live="polite" data-survey-workspace="save-indicator" className="flex w-28 items-center gap-1.5 whitespace-nowrap text-caption text-ink-muted">
+            <div className="ms-auto flex min-h-10 min-w-0 max-w-full items-center gap-1.5" data-survey-workspace="actions">
+              <div role="status" aria-live="polite" data-survey-workspace="save-indicator" className="flex w-28 min-w-0 items-center gap-1.5 whitespace-nowrap text-caption text-ink-muted">
                 <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', indicator.dotClass)} />
                 <span className="truncate">{indicator.text}</span>
               </div>
@@ -495,7 +500,7 @@ export function SurveyWorkspaceChrome({
                 <>
                   <Tooltip>
                     <TooltipTrigger asChild>
-                      <Button variant="outline" size="icon" className={CREATOR_PRESS} aria-label="Pratinjau tampilan responden" onClick={() => setPreviewOpen(true)}>
+                    <Button ref={previewTriggerRef} variant="outline" size="icon" className={CREATOR_PRESS} aria-label="Pratinjau tampilan responden" onClick={() => setPreviewOpen(true)}>
                         <EyeIcon className="size-4" />
                       </Button>
                     </TooltipTrigger>
@@ -551,8 +556,21 @@ export function SurveyWorkspaceChrome({
         onConfirm={() => void confirmSurveyAction()}
       />
 
-      <CreatorFormDialog open={previewOpen} title="Pratinjau responden" description="Tampilan ini memakai struktur yang sama dengan formulir responden." onClose={() => setPreviewOpen(false)} className="sm:max-w-3xl">
-        <PreviewCanvas draft={effectiveDraft} surveyId={id} />
+      <CreatorFormDialog
+        open={previewOpen}
+        title="Pratinjau responden"
+        description="Tampilan ini memakai struktur yang sama dengan formulir responden."
+        onClose={() => setPreviewOpen(false)}
+        onCloseAutoFocus={(event) => {
+          if (!previewTriggerRef.current) return;
+          event.preventDefault();
+          previewTriggerRef.current.focus();
+        }}
+        className="w-[calc(100%-2rem)] grid-cols-1 grid-rows-[auto_minmax(0,1fr)] overflow-visible sm:max-w-3xl"
+      >
+        <div className="min-w-0 overflow-y-auto overscroll-contain">
+          <PreviewCanvas draft={effectiveDraft} surveyId={id} />
+        </div>
       </CreatorFormDialog>
 
       <CreatorFormDialog open={publishOpen} title={publishToken !== null ? 'Versi baru terbit' : published ? 'Terbitkan perubahan' : 'Terbitkan survei'} description={publishToken !== null ? 'Survei siap menerima jawaban.' : 'Penerbitan membuat versi baru yang dapat dibagikan kepada responden.'} onClose={() => setPublishOpen(false)} className="sm:max-w-xl">

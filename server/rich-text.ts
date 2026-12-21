@@ -28,7 +28,11 @@ export function stripRichText(html: string): string {
     .replace(/<br\s*\/?>/giu, '\n')
     .replace(/<\/(?:p|li|ul|ol)>/giu, '\n')
     .replace(/<(?:ul|ol)[^>]*>/giu, '\n');
-  return sanitizeHtml(withBreaks, { allowedTags: [], allowedAttributes: {} }).replace(/\n{3,}/gu, '\n\n').trim();
+  // The sanitizer serializes text as HTML again. Decode only that final layer, not literal entities in the source.
+  const escapeValues: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>' };
+  return sanitizeHtml(withBreaks, { allowedTags: [], allowedAttributes: {} })
+    .replace(/&(?:amp|lt|gt);/gu, (entity) => escapeValues[entity])
+    .replace(/\n{3,}/gu, '\n\n').trim();
 }
 
 function normalizeWhitespaceOutsidePre(html: string): string {
