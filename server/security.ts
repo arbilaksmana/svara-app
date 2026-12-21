@@ -320,6 +320,10 @@ export function rateLimit(options: { key: string; limit: number; windowMs: numbe
   return true;
 }
 
+export function allowSurveyCreate(accountId: string): boolean {
+  return rateLimit({ key: `survey-create:${accountId}`, limit: 30, windowMs: 60 * 60 * 1000 });
+}
+
 /** Kembalikan satu hitungan pada bucket yang masih berlaku, mis. percobaan yang ternyata tidak perlu dihitung. */
 export function rateLimitRefund(key: string): void {
   const [space, id] = bucketSlot(key);

@@ -1,4 +1,5 @@
 import { strToU8, zipSync } from 'fflate';
+import { buildSmallWorkbook } from '../technostress-xlsx.ts';
 
 export const title = 'Survei Kebun Uji';
 export const labels = ['Seberapa sering kebun dirawat?', 'Apakah Anda setuju kebun diperluas?'];
@@ -9,6 +10,23 @@ export const options = [
 ];
 const legend = 'SL = Selalu (7) SR = Sering (4) TP = Tidak Pernah (0)';
 export const textFixture = [title, 'Bagian A', 'Pilihan bersama: Selalu (7); Sering (4); Tidak Pernah (0)', ...labels.map((label, i) => `${i + 1}. ${label}`)].join('\n');
+
+export function largeXlsxFixture(count = 200) {
+  // Use multibyte text so the saved JSON crosses 512 KiB without exceeding the import character budget.
+  const detail = '\u56de\u7b54\u306e\u8a73\u7d30\u3092\u3054\u8a18\u5165\u304f\u3060\u3055\u3044\u3002';
+  const choices = Array.from({ length: 8 }, (_, i) => `Pilihan ${i + 1}: ${detail.repeat(6)}`);
+  return buildSmallWorkbook([{
+    name: 'Instrumen',
+    widths: [24, 48, 21, 36, 18, 12],
+    rows: [
+      ['Bagian', 'Pertanyaan', 'Tipe', 'Pilihan', 'Skor', 'Wajib'],
+      ...Array.from({ length: count }, (_, i) => [
+        `Bagian ${Math.floor(i / 25) + 1}`, `Pertanyaan ${i + 1}: ${detail.repeat(10)}`,
+        'skala', choices.join(';'), '0;1;2;3;4;5;6;7', i % 2 === 0 ? 'ya' : 'tidak',
+      ]),
+    ],
+  }]);
+}
 
 export function p(text: string, properties = '') {
   return `<w:p>${properties ? `<w:pPr>${properties}</w:pPr>` : ''}<w:r><w:t>${text.replaceAll('&', '&amp;').replaceAll('<', '&lt;')}</w:t></w:r></w:p>`;
@@ -31,15 +49,16 @@ export const docxFixture = word(p(title, '<w:pStyle w:val="Title"/>') + p(legend
   row(cell('', '<w:vMerge/>'), cell('', '<w:vMerge/>'), cell('SL'), cell('SR'), cell('TP')) +
   labels.map((label, i) => row(cell(`${i + 1}.`), cell(label), cell(), cell(), cell())).join('') + '</w:tbl>');
 
-export function pdf(pages: ReadonlyArray<ReadonlyArray<[number, number, string]>>) {
+export function pdf(pages: ReadonlyArray<ReadonlyArray<[number, number, string]>>, [width, height] = [612, 792], imageOnly = false) {
   const kids = pages.map((_, index) => `${4 + index * 2} 0 R`).join(' ');
   const objects = [
     '<< /Type /Catalog /Pages 2 0 R >>', `<< /Type /Pages /Kids [${kids}] /Count ${pages.length} >>`,
     '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>',
   ];
   for (const [index, page] of pages.entries()) {
-    const content = page.map(([x, y, text]) => `BT /F1 11 Tf ${x} ${y} Td (${text.replace(/[\\()]/gu, '\\$&')}) Tj ET`).join('\n');
-    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + index * 2} 0 R >>`,
+    const content = imageOnly ? 'q 50 0 0 50 36 700 cm BI /W 1 /H 1 /BPC 8 /CS /G /F /AHx ID\n00>\nEI Q'
+      : page.map(([x, y, text]) => `BT /F1 11 Tf ${x} ${y} Td (${text.replace(/[\\()]/gu, '\\$&')}) Tj ET`).join('\n');
+    objects.push(`<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${width} ${height}] /Resources << /Font << /F1 3 0 R >> >> /Contents ${5 + index * 2} 0 R >>`,
       `<< /Length ${Buffer.byteLength(content)} >>\nstream\n${content}\nendstream`);
   }
   let output = '%PDF-1.4\n';
@@ -59,3 +78,21 @@ export const pdfFixture = pdf([[
   [405, 652, 'SL'], [460, 652, 'SR'], [515, 652, 'TP'],
   ...labels.flatMap((label, index): Array<[number, number, string]> => [[36, 630 - index * 22, `${index + 1}.`], [82, 630 - index * 22, label]]),
 ]]);
+
+export const pdf05Anchors = [
+  ['Membingungkan', 'Jelas'], ['Lambat', 'Cepat'], ['Membosankan', 'Menarik'], ['Rumit', 'Sederhana'],
+  ['Kuno', 'Modern'], ['Sulit dipelajari', 'Mudah dipelajari'], ['Tidak dapat diandalkan', 'Dapat diandalkan'], ['Tidak berguna', 'Berguna'],
+];
+export const pdf05InstructionTail = 'Semakin dekat angka ke salah satu kata, semakin sesuai kata tersebut dengan penilaian';
+
+// Reproduce the text positions from 05.pdf without checking the original document in.
+export function pdf05Fixture(firstSentence = 'Lingkari angka 1-7.') {
+  return pdf([[
+    [189, 749, 'PENILAIAN TAMPILAN APLIKASI MOBILE'],
+    [56, 732, `${firstSentence} ${pdf05InstructionTail}`], [56, 717, 'Anda.'],
+    ...pdf05Anchors.flatMap(([left, right], i): Array<[number, number, string]> => {
+      const y = 698 - 14 * i;
+      return [[56, y, left], ...Array.from({ length: 7 }, (_, j): [number, number, string] => [186 + 34 * j, y, String(j + 1)]), [415, y, right]];
+    }),
+  ]], [595, 842]);
+}

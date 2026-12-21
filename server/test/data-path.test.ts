@@ -152,12 +152,22 @@ test('L-03: csvCell hanya membebaskan number berhingga; string dan nilai non-ber
   assert.equal(csvCell('=1+2'), "'=1+2");
   assert.equal(csvCell('+62 812'), "'+62 812");
   assert.equal(csvCell('@SUM(A1)'), "'@SUM(A1)");
-  assert.equal(csvCell('\tx'), "'\tx");
+  assert.equal(csvCell('\tx'), `"'\tx"`);
   assert.equal(csvCell('\rx'), `"'\rx"`);
   assert.equal(csvCell('=HYPERLINK("x")'), `"'=HYPERLINK(""x"")"`);
   assert.equal(csvCell(-Infinity), "'-Infinity", 'number non-berhingga diperlakukan seperti teks');
   assert.equal(csvCell(-1, false), '-1');
   assert.equal(csvCell('-1', false), '-1', 'neutralizeFormula=false tetap menonaktifkan prefiks');
+});
+
+test('SEC-06: CSV treats OWASP prefixes and localized delimiter characters as literal text', () => {
+  for (const prefix of ['\uFF1D', '\uFF0B', '\uFF0D', '\uFF20', '\0']) {
+    assert.equal(csvCell(`${prefix}label`), `'${prefix}label`);
+  }
+  assert.equal(csvCell('\nlabel'), `"'\nlabel"`);
+  assert.equal(csvCell(' \uFF1Dlabel'), "' \uFF1Dlabel");
+  assert.equal(csvCell('Kutip "ganda", koma; titik koma\ttab'), '"Kutip ""ganda"", koma; titik koma\ttab"');
+  assert.equal(csvCell('label; lanjutan'), '"label; lanjutan"');
 });
 
 /** Indeks 017 beserta definisi kanonis Postgres; kolom dan urutan harus cocok dengan query jalur panas. */

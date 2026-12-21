@@ -15,7 +15,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/tooltip';
 import { cn } from '../lib/utils';
 import {
-  BUILTIN_IDENTITY_KEYS, IDENTITY_LABELS, IDENTITY_LIMITS, visibleIdentityFields,
+  BUILTIN_IDENTITY_KEYS, IDENTITY_LABELS, IDENTITY_LIMITS, IDENTITY_MODES, visibleIdentityFields,
   type CustomIdentityField, type IdentityKey, type IdentityMode, type IdentitySchema,
 } from '../../server/identity-schema';
 import { CREATOR_ENTER, CREATOR_MENU_OPEN, CREATOR_PRESS, CreatorButton, CreatorFormDialog, CreatorSwitch } from './creator-ui';
@@ -85,15 +85,18 @@ export function CreatorIdentityEditor({ schema, onChange }: { schema: IdentitySc
 
   return (
     <section aria-labelledby="editor-identity-title" className="rounded-lg border border-n200 bg-n0 p-4 sm:p-5">
-      <div className="flex items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
           <h2 id="editor-identity-title" className="text-h3 font-bold text-ink">Identitas responden</h2>
-          <p className="mt-1 text-body-sm text-ink-muted">Pilih data yang ingin Anda minta di awal formulir, seperti nama atau email.</p>
+          <p className="mt-1 text-body-sm text-ink-muted">
+            {visible.length === 0 ? 'Formulir tidak meminta identitas responden.' : `Nama: ${IDENTITY_MODES[schema.builtins.name].toLocaleLowerCase('id')}.`}
+          </p>
         </div>
         <DropdownMenu modal={false}>
           <DropdownMenuTrigger asChild>
-            <Button ref={addButton} type="button" size="icon" variant="outline" className={cn('size-11', CREATOR_MENU_OPEN, CREATOR_PRESS)} aria-label="Tambah kolom identitas" title="Tambah kolom identitas">
+            <Button ref={addButton} type="button" variant="outline" className={cn('min-h-11 max-w-full whitespace-normal', CREATOR_MENU_OPEN, CREATOR_PRESS)} aria-label="Tambah kolom identitas">
               <PlusIcon aria-hidden="true" className="size-5" />
+              Tambah kolom identitas
             </Button>
           </DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="min-w-44" onCloseAutoFocus={(event) => {
@@ -155,8 +158,8 @@ export function CreatorIdentityEditor({ schema, onChange }: { schema: IdentitySc
           })}
         </ul>
       )}
-      <p role="status" className={visible.length > 0 ? 'sr-only' : 'mt-3 text-body-sm text-ink-muted'}>
-        {visible.length ? `${visible.length} kolom ditampilkan kepada responden.` : 'Belum ada kolom identitas. Pilih + untuk menambahkannya jika perlu.'}
+      <p role="status" className="sr-only">
+        {`${visible.length} kolom identitas ditampilkan kepada responden.`}
       </p>
 
       <CreatorFormDialog open={editing !== null} title={existing ? 'Edit kolom identitas' : 'Tambah kolom identitas'} description="Kolom ini hanya mengubah draf, bukan versi yang sudah terbit." onClose={() => setEditing(null)} onCloseAutoFocus={(event) => {

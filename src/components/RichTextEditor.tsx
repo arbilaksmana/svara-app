@@ -70,7 +70,9 @@ export function RichTextEditor({
     editorProps: {
       attributes: {
         'aria-label': ariaLabel,
-        class: cn('rich-text min-h-[1.5em] w-full outline-none', textClassName),
+        role: 'textbox',
+        'aria-multiline': 'true',
+        class: cn('rich-text min-h-[1.5em] w-full rounded-sm focus:outline-2 focus:outline-offset-2 focus:outline-action', textClassName),
       },
     },
   });
