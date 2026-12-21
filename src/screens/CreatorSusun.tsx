@@ -32,7 +32,7 @@ import { editorVersionFor, findSurvey, publishedVersionFor, surveyImages, versio
 import { ApiError, managerSurveyImageUrl, updateSurveyImportReview } from '../lib/api';
 import { canManageAs, saveDraftWithDetail, useStore } from '../lib/store';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../lib/editor-sync';
-import { importSourceLabel, useImportReview } from '../lib/import-review';
+import { appendImportedInstructions, importSourceLabel, useImportReview } from '../lib/import-review';
 import { createSerialSaver } from '../lib/serial-saver';
 import { NavigationGuardProvider } from '../lib/navigation-guard';
 import { SURVEY_FIELD_LIMIT } from '../lib/survey-field-limits';
@@ -667,6 +667,19 @@ export function SusunPage({ id }: { id: string }) {
     setSaveState('dirty');
     setSaveMessage(null);
   };
+  const addImportedInstructions = (text: string) => {
+    const current = draftRef.current.instructions;
+    const next = appendImportedInstructions(current, text);
+    if (next === null) {
+      notify(`Petunjuk maksimal ${SURVEY_FIELD_LIMIT.instructions.toLocaleString('id-ID')} karakter. Persingkat petunjuk atau salin bagian cuplikan yang diperlukan.`, 'danger');
+      return;
+    }
+    if (next !== current) mutate((draft) => ({ ...draft, instructions: next }));
+    notify(next === current ? 'Teks ini sudah ada di petunjuk pengisian.' : 'Teks ditambahkan ke petunjuk pengisian.', next === current ? 'info' : 'success');
+    const field = editorRef.current?.querySelector<HTMLElement>('[aria-label="Petunjuk pengisian"]');
+    field?.scrollIntoView({ block: 'center' });
+    field?.focus({ preventScroll: true });
+  };
   const updateQuestion = (key: string, patch: Partial<EditQuestion>) => mutate((current) => ({
     ...current,
     questions: current.questions.map((question) => question.key === key ? { ...question, ...patch } : question),
@@ -1001,6 +1014,7 @@ export function SusunPage({ id }: { id: string }) {
           <VersionChipPills chips={versionChips} className="flex-wrap justify-end self-end" />
         )}
         {importReview && <ImportedDraftNotes review={importReview} busy={importReviewBusy}
+          onUseInstructions={addImportedInstructions}
           onQuestionNotes={Object.values(importReview.questions).some((note) => note.notes.length || note.needsScoreCheck)
             ? () => {
               const note = editorRef.current?.querySelector<HTMLElement>('[data-import-question-notes]');

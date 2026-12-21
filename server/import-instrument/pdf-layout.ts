@@ -1,5 +1,5 @@
 import type { TextItem } from 'pdfjs-dist/types/src/display/api';
-import type { ImportBlock, ImportParagraphBlock, ImportTableRow } from './types.ts';
+import type { ImportBlock, ImportParagraphBlock, ImportProposalOption, ImportTableRow } from './types.ts';
 import { IMPORT_MAX_QUESTIONS, IMPORT_MAX_OPTIONS, importLimit } from './types.ts';
 import { blankScaleLegend, center, pdfEmptyMark, pdfItemPrefix, pdfScoringField, printedScales, sharedSemanticScale, textOf } from './pdf-scales.ts';
 import type { PdfLine as Line, PdfSegment as Segment } from './pdf-scales.ts';
@@ -11,6 +11,8 @@ const sectionMarker = /^[A-Z]\d*[.)]\s+\S/u;
 const itemNumber = /^\d{1,3}\s*[.)]?$/u;
 const legendDefinition = /(?:^|[\s;:])(?:[A-Z]{1,5}|\d{1,2})\s*=/u;
 const answerGroup = /^(?:jawaban|pilihan(?: jawaban)?|answer|response)$/iu;
+const numericScaleInstruction = /^(?:lingkari|pilih|tandai|centang)(?:lah)?\s+(?:salah satu\s+)?(?:angka|nilai|skor)\s+(\d{1,2})(?:\s*[-\u2013\u2014]\s*|\s+(?:sampai|hingga)\s+)(\d{1,2})\b(?![.,]\d)/iu;
+const otherPreamble = /^(?:[a-z]\d*[.)]\s|\d|(?:bagian|section|subbagian|aspek|dimensi|nama|tanggal|identitas|biodata|judul|tujuan|petunjuk|instruksi)\b|\p{L}+(?:\s+\p{L}+){0,3}\s*:)/iu;
 
 function positionedLines(items: TextItem[]): Line[] {
   const sorted = items.filter((item) => item.str.trim() && Number.isFinite(item.width) && item.transform.slice(4, 6).every(Number.isFinite))
@@ -182,6 +184,32 @@ function wrappedOpenPrompt(lines: Line[], start: number, text: string, headers: 
   }
 }
 
+function bipolarPreamble(lines: Line[], scaleIndex: number, options: ImportProposalOption[], width: number) {
+  if (options.length < 3 || !options[0].label || !options.at(-1)?.label || options.slice(1, -1).some(({ label }) => label)) return;
+  const end = scaleIndex - 1;
+  function prose(index: number) {
+    const line = lines[index];
+    const part = line?.segments.length === 1 ? line.segments[0] : undefined;
+    return part && /^\p{L}/u.test(part.text) && /\p{Ll}/u.test(part.text) && !/[?_|]/u.test(part.text)
+      && !otherPreamble.test(part.text) && !pdfScoringField.test(part.text) ? part : undefined;
+  }
+  const last = prose(end);
+  if (!last || lines[end].y - lines[scaleIndex].y > 32) return;
+  let start = end;
+  for (let i = end - 1; i >= 0; i--) {
+    const part = prose(i);
+    if (!part || Math.abs(part.x - last.x) > 8 || lines[i].y - lines[i + 1].y > 19 || /[.!:;]$/u.test(part.text)) break;
+    // An uppercase continuation is safe to join only if the preceding line fills the text width.
+    if (part.end < width - part.x - 40 && !/^\p{Ll}/u.test(lines[i + 1].segments[0].text)) break;
+    start = i;
+  }
+  const text = lines.slice(start, end + 1).map(({ segments }) => textOf(segments)).join(' ');
+  const range = numericScaleInstruction.exec(text);
+  const values = options.map(({ value }) => value ?? NaN);
+  const instruction = !!range && Number(range[1]) === Math.min(...values) && Number(range[2]) === Math.max(...values);
+  if (instruction || start < end) return { start, end, text, instruction };
+}
+
 const optionLetter = /^([a-z])\s*[.)]\s+(.+)$/iu;
 const printedValue = /^[+-]?\d+(?:[.,]\d+)?$/u;
 
@@ -245,7 +273,7 @@ function wrappedChoicePrompt(lines: Line[], start: number) {
 export function pdfPageBlocks(items: TextItem[], width: number, page: number, blocks: ImportBlock[]): void {
   const lines = positionedLines(items);
   const paragraph = (text: string, row: number, fields: Pick<ImportParagraphBlock,
-    'headingLevel' | 'pdfScale' | 'pdfScaleLabelsUnresolved' | 'pdfLayoutUnresolved' | 'pdfResponseLegend'> = {}) => {
+    'headingLevel' | 'pdfScale' | 'pdfScaleLabelsUnresolved' | 'pdfLayoutUnresolved' | 'pdfResponseLegend' | 'pdfScaleInstructions'> = {}) => {
     blocks.push({ index: blocks.length, kind: 'paragraph', text, location: { page, row }, ...fields });
   };
   if (!lines.length) {
@@ -270,6 +298,12 @@ export function pdfPageBlocks(items: TextItem[], width: number, page: number, bl
   function readRegion(lines: Line[]) {
     const headers = lines.map((_, index) => matrixHeader(lines, index));
     const scales = printedScales(lines);
+    const sharedScales = lines.map((_, index) => sharedSemanticScale(lines, index));
+    const preambles = new Map(lines.flatMap((_, index) => {
+      const options = sharedScales[index]?.[0].options ?? (!scales.has(index - 1) ? scales.get(index)?.options : undefined);
+      const preamble = options && bipolarPreamble(lines, index, options, width);
+      return preamble ? [[preamble.start, preamble] as const] : [];
+    }));
     for (let i = 0; i < lines.length; i++) {
       const line = lines[i];
       const row = line.row;
@@ -290,7 +324,7 @@ export function pdfPageBlocks(items: TextItem[], width: number, page: number, bl
         i++;
         continue;
       }
-      const shared = sharedSemanticScale(lines, i);
+      const shared = sharedScales[i];
       if (shared) {
         for (const { row, label, options } of shared) paragraph(label, row, { pdfScale: options });
         i += shared.length;
@@ -309,6 +343,12 @@ export function pdfPageBlocks(items: TextItem[], width: number, page: number, bl
       if (wrapped) {
         paragraph(wrapped.text, row);
         i = wrapped.end;
+        continue;
+      }
+      const preamble = preambles.get(i);
+      if (preamble) {
+        paragraph(preamble.text, row, preamble.instruction ? { pdfScaleInstructions: true } : {});
+        i = preamble.end;
         continue;
       }
       const followsLegend = legendDefinition.test(text) && next && !headers[i + 1] &&

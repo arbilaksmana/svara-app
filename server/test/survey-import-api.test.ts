@@ -9,7 +9,9 @@ import { app } from '../app.ts';
 import { all } from '../db.ts';
 import type { ImportProposal } from '../import-instrument/types.ts';
 import { seedDemoIfEmpty } from '../seed-data.ts';
-import { docxFixture, labels, options, pdf } from './survey-import-fixtures.ts';
+import { importReviewInput } from '../../src/lib/import-review.ts';
+import { prepareImportedDraft } from '../../src/screens/creator-import-draft.ts';
+import { docxFixture, labels, options, pdf, pdf05Fixture, pdf05InstructionTail } from './survey-import-fixtures.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
@@ -146,6 +148,27 @@ test('expanded HTML entities in imported instructions and hints stay literal and
     title: 'Petunjuk yang terlalu panjang', confirmed: true, instructions: '&'.repeat(2001), questions: [],
   }));
   assert.equal(tooLong.status, 422);
+});
+
+test('the full uncertain PDF scale preamble survives the draft write as a private instruction candidate', async () => {
+  const creator = await login('creator.a@svara.local');
+  const proposed = await post('/survey-import/proposal/pdf', creator, new Uint8Array(pdf05Fixture('Lingkari angka 1-8.')), 'application/octet-stream');
+  assert.equal(proposed.status, 200);
+  const { data: proposal } = await proposed.json() as { data: ImportProposal };
+  const { draft, pending } = prepareImportedDraft(proposal);
+  const created = await post('/surveys/import-draft', creator, JSON.stringify({
+    ...draft, confirmed: true, import_review: importReviewInput(draft, pending),
+  }));
+  assert.equal(created.status, 201);
+  const { data } = await created.json();
+  assert.equal(data.survey.instructions, '');
+  const review = await fetch(`${base}/surveys/${data.survey.id}/import-review`, { headers: { Cookie: creator } });
+  assert.equal(review.status, 200);
+  const { data: savedReview } = await review.json();
+  assert.deepEqual(savedReview.pending, [{
+    key: 'u1', text: `Lingkari angka 1-8. ${pdf05InstructionTail} Anda.`, source: { page: 1, row: 2 },
+    reason: proposal.unmappedBlocks[0].reason, instructionCandidate: true,
+  }]);
 });
 
 test('import notes survive a fresh read, stay manager-only, and can be closed', async () => {

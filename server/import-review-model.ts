@@ -13,6 +13,7 @@ export interface PendingImportItem {
   options?: ImportProposalOption[];
   continuation?: true;
   truncated?: true;
+  instructionCandidate?: true;
 }
 
 export type ImportQuestionNote = string | {

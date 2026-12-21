@@ -1,6 +1,6 @@
 import type {
   DecodedInstrument, ImportLocation, ImportParagraphBlock, ImportProposal, ImportProposalOption,
-  ImportProposalQuestion, ImportSourceKind, ImportTableBlock, ImportWarning, ImportWarningCode,
+  ImportProposalQuestion, ImportSourceKind, ImportTableBlock, ImportUnmappedBlock, ImportWarning, ImportWarningCode,
 } from './types.ts';
 import { IMPORT_MAX_OPTIONS, IMPORT_MAX_QUESTIONS, excerptOf, importLimit } from './types.ts';
 import { SURVEY_FIELD_LIMIT } from '../survey-field-limits.ts';
@@ -236,12 +236,14 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
   const newerDocument = kind !== 'pdf' && kind !== 'docx' && kind !== 'text';
   const spreadsheet = kind === 'xlsx' || kind === 'ods' || kind === 'csv';
   const unmapped = (text: string, location: ImportLocation, reason: string, blockKind: 'paragraph' | 'table' = 'paragraph',
-    code: ImportWarningCode = 'unclassified_block', questionKey?: string, details?: Pick<ImportWarning, 'direction'>) => {
-    proposal.unmappedBlocks.push({
+    code: ImportWarningCode = 'unclassified_block', questionKey?: string, details?: Pick<ImportWarning, 'direction'>): ImportUnmappedBlock => {
+    const block: ImportUnmappedBlock = {
       id: `u${proposal.unmappedBlocks.length + 1}`, kind: blockKind, text, location, reason,
       ...(code === 'question_direction' || code === 'question_extra_cells' ? { noteCode: code, questionKey } : {}),
-    });
+    };
+    proposal.unmappedBlocks.push(block);
     warn(code, reason, text, location, questionKey, details);
+    return block;
   };
   const legend = new Map<string, ImportProposalOption>();
   let numberedLegend: ImportProposalOption[] = [];
@@ -556,6 +558,11 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     }
     const first = firstSource === undefined && proposal.questions.length === 0;
     firstSource ??= { text, location: block.location };
+    if (block.pdfScaleInstructions) {
+      instructions.push(text);
+      instructionsSource ??= { text, location: block.location };
+      continue;
+    }
     if (kind === 'pdf' && block.pdfResponseLegend) {
       finishPending();
       pdfBlankLegend = { options: block.pdfResponseLegend, page: block.location.page };
@@ -795,7 +802,8 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     } else if (mode === 'instructions') {
       instructions.push(block.list ? `${block.list.label} ${text}` : text);
     } else {
-      unmapped(text, block.location, 'Teks ini belum dikenali. Gunakan sebagai judul, petunjuk, atau butir bila sesuai.');
+      const source = block.list ? `${block.list.label} ${text}` : text;
+      unmapped(source, block.location, 'Teks ini belum dikenali. Cocokkan dengan dokumen asli.').instructionCandidate = true;
     }
   }
   finishPending();

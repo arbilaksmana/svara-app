@@ -4,7 +4,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { ImportProposal, ImportProposalQuestion } from '../../server/import-instrument/types';
 import type { ImportReview } from '../../server/import-review-model';
-import { importReviewInput } from '../lib/import-review';
+import { appendImportedInstructions, importReviewInput } from '../lib/import-review';
+import { PreviewCanvas } from './creator-workspace';
 import { createAndOpenImportedDraft, prepareImportedDraft } from './creator-import-draft';
 import { validateInstrumentSource } from './CreatorInstrumentImport';
 import { ImportedDraftNotes, ImportedQuestionNotes } from './ImportedDraftNotes';
@@ -138,6 +139,41 @@ test('catatan berupa skor saja tetap memiliki jalan menuju pertanyaan tanpa aksi
   assert.match(html, /Catatan impor/);
   assert.match(html, /Buka catatan pertanyaan/);
   assert.doesNotMatch(html, /Hapus catatan impor/);
+});
+
+test('Susun offers the full uncertain text as instructions without replacing creator formatting', () => {
+  const text = 'Pilih yang paling sesuai & periksa <skala>.\nTeks lengkap tetap tersedia.';
+  const imported = {
+    ...proposal, unmappedBlocks: [{ id: 'u1', kind: 'paragraph' as const, text, reason: 'Periksa sumber.', location: { page: 1, row: 2 }, instructionCandidate: true as const }],
+  };
+  const { draft, pending } = prepareImportedDraft(imported);
+  const input = importReviewInput(draft, pending);
+  const review: ImportReview = { ...input, questions: {}, versionId: 'v1' };
+  const html = renderToStaticMarkup(createElement(ImportedDraftNotes, {
+    review, busy: false, onDismiss: () => {}, onUseInstructions: () => {},
+  }));
+  assert.match(html, /Sumber: halaman 1, baris 2/);
+  assert.match(html, /Pilih yang paling sesuai &amp; periksa &lt;skala&gt;\.\nTeks lengkap tetap tersedia\./);
+  assert.equal(html.match(/>Gunakan sebagai petunjuk<\/button>/g)?.length, 1, 'unfinished questions do not offer this action');
+  assert.equal(draft.instructions, '', 'unconfirmed text stays out of the instructions');
+
+  const current = '<p><strong>Petunjuk kreator</strong> tetap ada.</p>';
+  const instructions = appendImportedInstructions(current, text);
+  assert.ok(instructions);
+  assert.equal(instructions, `${current}<p>Pilih yang paling sesuai &amp; periksa &lt;skala&gt;.<br>Teks lengkap tetap tersedia.</p>`);
+  assert.equal(appendImportedInstructions(instructions, text), instructions);
+  const legacy = appendImportedInstructions('Petunjuk lama', text);
+  assert.ok(legacy);
+  assert.equal(appendImportedInstructions(legacy, text), legacy);
+  assert.equal(appendImportedInstructions('x'.repeat(1999), 'Terakhir'), null);
+
+  const preview = renderToStaticMarkup(createElement(PreviewCanvas, {
+    initialStep: 'form', draft: {
+      ...draft, instructions, identity_gender_enabled: false, identity_age_enabled: false, questions: [],
+    },
+  }));
+  assert.match(preview, /Petunjuk pengisian.*<strong>Petunjuk kreator<\/strong> tetap ada\..*Pilih yang paling sesuai &amp; periksa &lt;skala&gt;\..*Teks lengkap tetap tersedia/s);
+  assert.match(preview, /<input\b[^>]*\brequired=""[^>]*id="preview-respondent-name"|<input\b[^>]*id="preview-respondent-name"[^>]*\brequired=""/);
 });
 
 test('Susun menyajikan arah dan sel tambahan menurut kode catatan, bukan redaksi parser', () => {

@@ -67,12 +67,14 @@ export function parseImportReview(raw: unknown, questions: ScoredQuestion[]): St
       if (option.value !== null && (typeof option.value !== 'number' || !Number.isFinite(option.value))) invalid();
       return { label: text(option.label, SURVEY_FIELD_LIMIT.optionLabel), value: option.value };
     });
-    if ((value.continuation !== undefined && value.continuation !== true) || (value.truncated !== undefined && value.truncated !== true)) invalid();
+    if ((value.continuation !== undefined && value.continuation !== true) || (value.truncated !== undefined && value.truncated !== true)
+      || (value.instructionCandidate !== undefined && (value.instructionCandidate !== true || value.continuation || value.truncated || options || noteCode))) invalid();
     return {
       key: text(value.key, 80), text: text(value.text, LIMIT.excerpt), reason: text(value.reason, LIMIT.note), source: source(value.source), options,
       ...(noteCode !== undefined && { noteCode }),
       ...(value.continuation === true && { continuation: true as const }),
       ...(value.truncated === true && { truncated: true as const }),
+      ...(value.instructionCandidate === true && { instructionCandidate: true as const }),
     };
   });
   if (new Set(pending.map(({ key }) => key)).size !== pending.length) invalid();
