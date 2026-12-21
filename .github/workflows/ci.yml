@@ -90,6 +90,8 @@ jobs:
           sh -n deploy/scripts/backup-entrypoint.sh
           sh -n deploy/scripts/generate-secrets.sh
           bash -n deploy/scripts/restore-backup.sh
+      - name: Simulate rollback against the pull watcher
+        run: bash deploy/tests/rollback-watch.sh
 
   # Job 3: build image bersih + gerbang supply-chain + smoke — berjalan paralel dengan job test.
   # Layer cache type=gha per image: dependensi jarang berubah sehingga build biasanya hit besar.
