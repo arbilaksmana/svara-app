@@ -8,8 +8,9 @@ function isDirectionNote(noteCode: ImportQuestionNoteCode | undefined, message: 
   return noteCode === 'question_direction' || (noteCode === undefined && /^Kolom arah \(.+\)(?: di sumber)? tidak diterapkan ke skor\./u.test(message));
 }
 
-export function ImportedDraftNotes({ review, busy, onDismiss, onQuestionNotes }: {
+export function ImportedDraftNotes({ review, busy, onDismiss, onQuestionNotes, onUseInstructions }: {
   review: ImportReview; busy: boolean; onDismiss: (trigger: HTMLButtonElement) => void; onQuestionNotes?: () => void;
+  onUseInstructions?: (text: string) => void;
 }) {
   const hasDocumentNotes = hasDocumentImportNotes(review);
   if (!hasDocumentNotes && !onQuestionNotes) return null;
@@ -36,6 +37,7 @@ export function ImportedDraftNotes({ review, busy, onDismiss, onQuestionNotes }:
             <ul className="divide-y divide-n200 border-y border-n200">
               {review.pending.map((item) => {
                 const location = importSourceLabel(item.source);
+                const applyInstructions = item.instructionCandidate && onUseInstructions;
                 return (
                   <li key={item.key} className="py-3 wrap-anywhere">
                     {location && <p className="mb-1 text-caption text-ink-muted">Sumber: {location}</p>}
@@ -52,6 +54,14 @@ export function ImportedDraftNotes({ review, busy, onDismiss, onQuestionNotes }:
                       {isDirectionNote(item.noteCode, item.reason) ? 'Baris ini memuat tanda +/−. Cocokkan nilai jawaban dengan dokumen sebelum menambahkan pertanyaan.' : item.reason}
                     </p>
                     {item.truncated && <p className="mt-1 text-ink-muted">Rincian cuplikan dipersingkat.</p>}
+                    {applyInstructions && (
+                      <div className="mt-2 space-y-1">
+                        <Button type="button" variant="outline" disabled={busy}
+                          className="h-auto min-h-11 max-w-full whitespace-normal"
+                          onClick={() => applyInstructions(item.text)}>Gunakan sebagai petunjuk</Button>
+                        <p className="text-caption text-ink-muted">Teks ditambahkan di akhir petunjuk tanpa mengganti isinya.</p>
+                      </div>
+                    )}
                   </li>
                 );
               })}

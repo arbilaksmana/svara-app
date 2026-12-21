@@ -54,6 +54,7 @@ export interface ImportParagraphBlock {
   pdfScaleLabelsUnresolved?: boolean;
   pdfLayoutUnresolved?: boolean;
   pdfResponseLegend?: ImportProposalOption[];
+  pdfScaleInstructions?: true;
 }
 
 export interface ImportTableCell {
@@ -148,6 +149,7 @@ export interface ImportUnmappedBlock {
   reason: string;
   noteCode?: ImportQuestionNoteCode;
   questionKey?: string;
+  instructionCandidate?: true;
 }
 
 export interface ImportProposal {

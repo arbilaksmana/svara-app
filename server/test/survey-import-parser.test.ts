@@ -7,7 +7,7 @@ import { decodeDocx } from '../import-instrument/docx.ts';
 import { proposeInstrument } from '../import-instrument/proposal.ts';
 import { ImportInputError } from '../import-instrument/types.ts';
 import { prepareImportedDraft } from '../../src/screens/creator-import-draft.ts';
-import { docxFixture, labels, options, p, pdf, pdfFixture, textFixture, title, word } from './survey-import-fixtures.ts';
+import { docxFixture, labels, options, p, pdf, pdf05Anchors, pdf05Fixture, pdf05InstructionTail, pdfFixture, textFixture, title, word } from './survey-import-fixtures.ts';
 
 test('the event loop can serve other work before a large pasted instrument finishes interpretation', async () => {
   const bytes = Buffer.from(`${title}\n${Array.from({ length: 300 }, (_, i) =>
@@ -355,6 +355,30 @@ test('PDF semantic differential rows retain the two endpoints and all seven prin
     ['Gersang \u2013 Rindang', 'likert', [['Gersang', 1], ['', 2], ['', 3], ['', 4], ['', 5], ['', 6], ['Rindang', 7]]],
   ]);
   assert.equal(prepareImportedDraft(proposal).draft.questions.length, 2);
+});
+
+test('PDF 05 keeps the whole wrapped scale instruction and leaves all eight scored items intact', async () => {
+  const proposal = await proposeInstrument('pdf', pdf05Fixture());
+  assert.equal(proposal.instructions, `Lingkari angka 1-7. ${pdf05InstructionTail} Anda.`);
+  assert.deepEqual(proposal.unmappedBlocks, []);
+  assert.deepEqual(proposal.questions.map(({ label, type, required, options }) => [label, type, required, options]), pdf05Anchors.map(([left, right]) => [
+    `${left} \u2013 ${right}`, 'likert', false,
+    [left, '', '', '', '', '', right].map((label, i) => ({ label, value: i + 1 })),
+  ]));
+  assert.equal(prepareImportedDraft(proposal).draft.instructions, proposal.instructions);
+});
+
+test('PDF keeps an uncertain wrapped scale preamble together for the creator, not the respondent', async () => {
+  const proposal = await proposeInstrument('pdf', pdf05Fixture('Lingkari angka 1-8.'));
+  const text = `Lingkari angka 1-8. ${pdf05InstructionTail} Anda.`;
+  assert.equal(proposal.instructions, '');
+  assert.equal(proposal.questions.length, pdf05Anchors.length);
+  assert.deepEqual(proposal.unmappedBlocks.map(({ text, location, instructionCandidate }) => ({ text, location, instructionCandidate })), [
+    { text, location: { page: 1, row: 2 }, instructionCandidate: true },
+  ]);
+  const { draft, pending } = prepareImportedDraft(proposal);
+  assert.equal(draft.instructions, '');
+  assert.deepEqual(pending.map(({ text, instructionCandidate }) => [text, instructionCandidate]), [[text, true]]);
 });
 
 test('PDF maps a shared circle scale to both anchors without reversing printed values', async () => {

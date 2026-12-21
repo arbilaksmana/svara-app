@@ -3,6 +3,7 @@ import { IMPORT_REVIEW_LIMIT as LIMIT, type ImportQuestionNote, type ImportRevie
 import { IMPORT_MAX_OPTIONS, isImportQuestionNoteCode, type ImportLocation, type ImportProposal, type ImportQuestionNoteCode } from '../../server/import-instrument/types';
 import { SURVEY_FIELD_LIMIT } from './survey-field-limits';
 import { getSurveyImportReview } from './api';
+import { escapeHtml, richTextPlainText } from './rich-text';
 
 export function importQuestionNoteKey(questionKey: string, code: ImportQuestionNoteCode): string {
   return `${questionKey}:${code}`;
@@ -20,6 +21,18 @@ export function importSourceLabel(source: ImportLocation): string {
 
 export function hasDocumentImportNotes(review: Pick<ImportReview, 'pending' | 'documentNotes' | 'omittedCount' | 'truncatedCount'>): boolean {
   return !!(review.pending.length || review.documentNotes.length || review.omittedCount || review.truncatedCount);
+}
+
+export function appendImportedInstructions(currentHtml: string, sourceText: string): string | null {
+  const current = richTextPlainText(currentHtml);
+  const source = sourceText.replace(/\r\n?/gu, '\n').trim();
+  const paragraph = `<p>${escapeHtml(source).replaceAll('\n', '<br>')}</p>`;
+  if (!source || `\n${current}\n`.includes(`\n${richTextPlainText(paragraph)}\n`)) return currentHtml;
+  if (current.length + source.length + (current ? 1 : 0) > SURVEY_FIELD_LIMIT.instructions) return null;
+  if (!current) return paragraph;
+  // Older imports may store escaped text without a paragraph wrapper.
+  const separator = /(?:<\/(?:p|ol|ul)>|<br\s*\/?>)\s*$/iu.test(currentHtml) ? '' : '<br>';
+  return `${currentHtml}${separator}${paragraph}`;
 }
 
 function boundedText(value: string, limit: number): string {
@@ -121,6 +134,7 @@ export function importReviewInput(proposal: ImportProposal, pending: PendingImpo
       append(result.pending, {
         key: continuation ? `${item.key}:${part}` : item.key,
         text, source: item.source, reason, ...(item.noteCode && { noteCode: item.noteCode }),
+        ...(item.instructionCandidate && !truncated && item.text.length <= LIMIT.excerpt && { instructionCandidate: true as const }),
         ...(continuation ? { continuation: true } : { options, ...(truncated && { truncated: true }) }),
       }, LIMIT.pending, truncated && !continuation);
     }

@@ -60,3 +60,21 @@ export const pdfFixture = pdf([[
   [405, 652, 'SL'], [460, 652, 'SR'], [515, 652, 'TP'],
   ...labels.flatMap((label, index): Array<[number, number, string]> => [[36, 630 - index * 22, `${index + 1}.`], [82, 630 - index * 22, label]]),
 ]]);
+
+export const pdf05Anchors = [
+  ['Membingungkan', 'Jelas'], ['Lambat', 'Cepat'], ['Membosankan', 'Menarik'], ['Rumit', 'Sederhana'],
+  ['Kuno', 'Modern'], ['Sulit dipelajari', 'Mudah dipelajari'], ['Tidak dapat diandalkan', 'Dapat diandalkan'], ['Tidak berguna', 'Berguna'],
+];
+export const pdf05InstructionTail = 'Semakin dekat angka ke salah satu kata, semakin sesuai kata tersebut dengan penilaian';
+
+// Reproduce the text positions from 05.pdf without checking the original document in.
+export function pdf05Fixture(firstSentence = 'Lingkari angka 1-7.') {
+  return pdf([[
+    [189, 749, 'PENILAIAN TAMPILAN APLIKASI MOBILE'],
+    [56, 732, `${firstSentence} ${pdf05InstructionTail}`], [56, 717, 'Anda.'],
+    ...pdf05Anchors.flatMap(([left, right], i): Array<[number, number, string]> => {
+      const y = 698 - 14 * i;
+      return [[56, y, left], ...Array.from({ length: 7 }, (_, j): [number, number, string] => [186 + 34 * j, y, String(j + 1)]), [415, y, right]];
+    }),
+  ]], [595, 842]);
+}
