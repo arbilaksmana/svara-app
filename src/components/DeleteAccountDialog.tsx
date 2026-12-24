@@ -21,6 +21,7 @@ import {
   type AccountDeletionRequestResult,
   type AccountDeletionSummary,
 } from '../lib/api';
+import { formErrorFrom, messageOf, useFormError } from '../lib/form-error';
 
 const CONFIRM_WORD = 'HAPUS';
 
@@ -35,7 +36,8 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
   const [mode, setMode] = useState<AccountDeletionMode>('export_first');
   const [password, setPassword] = useState('');
   const [typed, setTyped] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError();
+  const generalError = messageOf(error, null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<AccountDeletionRequestResult | null>(null);
 
@@ -85,7 +87,7 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
     setError(null);
     if (!summary || blocked) return;
     if (!confirmMatches) {
-      setError(`Ketik ${CONFIRM_WORD} untuk mengonfirmasi permintaan.`);
+      setError({ id: 'delete-account-confirm', message: `Ketik ${CONFIRM_WORD} untuk mengonfirmasi permintaan.` });
       return;
     }
     setBusy(true);
@@ -96,7 +98,11 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
       })
       .catch((cause: unknown) => {
         setBusy(false);
-        setError(cause instanceof ApiError ? cause.message : 'Permintaan tidak dapat dikirim. Coba lagi.');
+        setError(formErrorFrom(
+          cause,
+          { invalid_current_password: 'delete-account-password', current_password_required: 'delete-account-password' },
+          'Permintaan tidak dapat dikirim. Coba lagi.',
+        ));
       });
   };
 
@@ -209,13 +215,17 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
               id="delete-account-password"
               label="Kata sandi saat ini"
               hint="Wajib bila akun Anda memakai kata sandi. Abaikan bila Anda masuk lewat Google."
+              error={messageOf(error, 'delete-account-password')}
             >
               {(aria) => (
                 <PasswordInput
                   {...aria}
                   autoComplete="current-password"
                   value={password}
-                  onChange={(event) => setPassword(event.target.value)}
+                  onChange={(event) => {
+                    setPassword(event.target.value);
+                    setError(null);
+                  }}
                   disabled={blocked || busy}
                 />
               )}
@@ -225,20 +235,24 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
               id="delete-account-confirm"
               label={`Ketik ${CONFIRM_WORD} untuk mengonfirmasi`}
               hint="Permintaan tetap perlu dibuka dari tautan email sebelum data dihapus."
+              error={messageOf(error, 'delete-account-confirm')}
             >
               {(aria) => (
                 <TextInput
                   {...aria}
                   autoComplete="off"
                   value={typed}
-                  onChange={(event) => setTyped(event.target.value)}
+                  onChange={(event) => {
+                    setTyped(event.target.value);
+                    setError(null);
+                  }}
                   disabled={blocked || busy}
                   placeholder={CONFIRM_WORD}
                 />
               )}
             </Field>
 
-            {error && <Banner tone="danger" title="Permintaan gagal dikirim">{error}</Banner>}
+            {generalError && <Banner tone="danger" title="Permintaan gagal dikirim">{generalError}</Banner>}
 
             <DialogFooter>
               <BusyButton type="button" variant="secondary" disabled={busy} onClick={dismiss}>Batal</BusyButton>

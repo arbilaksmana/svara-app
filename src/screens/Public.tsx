@@ -39,6 +39,7 @@ import {
 } from '../lib/api';
 import { ROUTES, postLoginDestination } from '../lib/routes';
 import { requestPasswordReset } from '../lib/api';
+import { emailError, emailFieldCodes, formErrorFrom, messageOf, useFormError } from '../lib/form-error';
 import { passwordResetAttemptCopy, readPasswordResetAttempts, recordPasswordResetAttempt } from '../lib/password-reset-attempts';
 import type { PublicOrgPrivacy } from '../lib/types';
 import { DATA_REQUEST_TYPE_LABEL } from '../lib/labels';
@@ -59,6 +60,8 @@ export function LoginPage() {
 
   const googleSignInEnabled = useGoogleSignInEnabled();
   const verificationError = searchParams.get('error');
+  // Kode ini hanya keluar untuk tautan bertanda tangan sah, jadi tidak membocorkan email mana yang terdaftar.
+  const alreadyVerified = verificationError === 'EMAIL_ALREADY_VERIFIED';
   const emailVerified = searchParams.get('verified') === '1' && !verificationError;
   const accountDeleted = searchParams.get('akun') === 'dihapus';
   // Teruskan email yang sudah diketik ke formulir daftar agar pengguna tidak mengetik ulang.
@@ -70,8 +73,8 @@ export function LoginPage() {
   const [forgotSent, setForgotSent] = useState(false);
   const [forgotCooldown, setForgotCooldown] = useState(0);
   const [forgotAttempts, setForgotAttempts] = useState(0);
-  const [forgotError, setForgotError] = useState<string | null>(null);
-  const [forgotEmailError, setForgotEmailError] = useState<string | null>(null);
+  const [forgotError, setForgotError] = useFormError();
+  const forgotGeneralError = messageOf(forgotError, null);
   const formInvalid = !email || !password;
 
   useEffect(() => {
@@ -124,9 +127,9 @@ export function LoginPage() {
                   </Banner>
                 )}
 
-                {forgotError && (
+                {forgotGeneralError && (
                   <Banner tone="danger" title="Tidak dapat mengirim tautan">
-                    {forgotError}
+                    {forgotGeneralError}
                   </Banner>
                 )}
 
@@ -135,14 +138,10 @@ export function LoginPage() {
                   noValidate
                   onSubmit={(event) => {
                     event.preventDefault();
-                    setForgotError(null);
-                    setForgotEmailError(null);
                     const normalized = email.trim().toLowerCase();
-                    if (!normalized) {
-                      setForgotEmailError('Email wajib diisi.');
-                      window.setTimeout(() => document.getElementById('forgot-email')?.focus(), 0);
-                      return;
-                    }
+                    const invalid = emailError(email);
+                    setForgotError(invalid ? { id: 'forgot-email', message: invalid } : null);
+                    if (invalid) return;
                     if (forgotCooldown > 0) return;
                     setForgotBusy(true);
                     void requestPasswordReset(normalized)
@@ -156,16 +155,12 @@ export function LoginPage() {
                         if (cause instanceof ApiError && cause.status !== 0) {
                           setForgotAttempts(recordPasswordResetAttempt().length);
                         }
-                        setForgotError(
-                          cause instanceof ApiError
-                            ? cause.message
-                            : 'Koneksi ke server gagal. Coba lagi beberapa saat lagi.',
-                        );
+                        setForgotError(formErrorFrom(cause, emailFieldCodes('forgot-email'), 'Koneksi ke server gagal. Coba lagi beberapa saat lagi.'));
                       })
                       .finally(() => setForgotBusy(false));
                   }}
                 >
-                  <Field id="forgot-email" label="Email" required error={forgotEmailError ?? undefined}>
+                  <Field id="forgot-email" label="Email" required error={messageOf(forgotError, 'forgot-email')}>
                     {(aria) => (
                       <TextInput
                         {...aria}
@@ -174,7 +169,7 @@ export function LoginPage() {
                         value={email}
                         onChange={(e) => {
                           setEmail(e.target.value);
-                          if (forgotEmailError) setForgotEmailError(null);
+                          setForgotError(null);
                         }}
                         placeholder="nama@organisasi.id"
                       />
@@ -203,7 +198,6 @@ export function LoginPage() {
                     onClick={() => {
                       setMode('login');
                       setForgotError(null);
-                      setForgotEmailError(null);
                       setForgotSent(false);
                       window.setTimeout(() => document.getElementById('login-email')?.focus(), 0);
                     }}
@@ -224,15 +218,21 @@ export function LoginPage() {
                 Akun dan data yang tercantum pada konfirmasi sudah dihapus. Anda dapat membuat akun baru dengan email lain atau menghubungi pengelola bila perlu.
               </Banner>
             )}
-            {emailVerified && (
+            {(emailVerified || alreadyVerified) && (
               <p role="status" className="rounded-md border border-success-soft bg-success-soft p-4 text-body-sm font-bold text-success">
-                Email terverifikasi. Silakan masuk.
+                {alreadyVerified ? 'Email Anda sudah terverifikasi. Silakan masuk.' : 'Email terverifikasi. Silakan masuk.'}
               </p>
             )}
-            {verificationError && (
+            {verificationError && !alreadyVerified && (
               <div role="alert" className="rounded-md border border-danger-soft bg-danger-soft p-4">
-                <p className="text-body font-bold text-ink">Tautan verifikasi tidak berlaku</p>
-                <p className="mt-1 text-body-sm text-ink">Tautan verifikasi kedaluwarsa atau tidak valid. Kirim ulang verifikasi email untuk mendapatkan tautan baru.</p>
+                <p className="text-body font-bold text-ink">
+                  {verificationError === 'TOKEN_EXPIRED' ? 'Tautan verifikasi sudah kedaluwarsa' : 'Tautan verifikasi tidak berlaku'}
+                </p>
+                <p className="mt-1 text-body-sm text-ink">
+                  {verificationError === 'TOKEN_EXPIRED'
+                    ? 'Masa berlakunya sudah habis. Kirim ulang verifikasi email untuk mendapatkan tautan baru.'
+                    : 'Alamatnya tidak lengkap atau tidak sah. Buka tautan langsung dari email, atau kirim ulang verifikasi.'}
+                </p>
                 <PlainLink to={ROUTES.resendVerification} className="mt-2 inline-flex min-h-[44px]">Kirim ulang verifikasi email</PlainLink>
               </div>
             )}
@@ -261,7 +261,6 @@ export function LoginPage() {
                       setMode('forgot');
                       setAuthError(null);
                       setForgotError(null);
-                      setForgotEmailError(null);
                       setForgotSent(false);
                       window.setTimeout(() => document.getElementById('forgot-email')?.focus(), 0);
                     }}
@@ -325,7 +324,6 @@ export function LoginPage() {
                       setMode('forgot');
                       setAuthError(null);
                       setForgotError(null);
-                      setForgotEmailError(null);
                       setForgotSent(false);
                       window.setTimeout(() => document.getElementById('forgot-email')?.focus(), 0);
                     }}

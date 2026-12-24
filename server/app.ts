@@ -81,14 +81,14 @@ const BETTER_AUTH_MESSAGES: Record<string, string> = {
   EMAIL_ALREADY_VERIFIED: 'Email sudah terverifikasi.',
   EMAIL_MISMATCH: 'Email tidak cocok dengan akun yang sedang masuk.',
   USER_NOT_FOUND: 'Permintaan autentikasi tidak dapat diselesaikan.',
-  INVALID_EMAIL: 'Alamat email tidak valid.',
+  INVALID_EMAIL: 'Format email belum benar. Contoh: nama@sekolah.id.',
   INVALID_PASSWORD: 'Kata sandi tidak valid.',
   PASSWORD_TOO_SHORT: 'Kata sandi harus 12-256 karakter.',
   PASSWORD_TOO_LONG: 'Kata sandi harus 12-256 karakter.',
-  BODY_MUST_BE_AN_OBJECT: 'Isi permintaan autentikasi tidak valid.',
+  BODY_MUST_BE_AN_OBJECT: 'Isian belum lengkap atau formatnya belum benar. Periksa lalu kirim lagi.',
   EMAIL_CAN_NOT_BE_UPDATED: 'Email tidak dapat diubah lewat endpoint ini.',
   UNAUTHORIZED: 'Sesi tidak ditemukan atau tidak berlaku.',
-  VALIDATION_ERROR: 'Isi permintaan autentikasi tidak valid.',
+  VALIDATION_ERROR: 'Isian belum lengkap atau formatnya belum benar. Periksa lalu kirim lagi.',
   USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: 'Bila email dapat dipakai, tautan verifikasi akan dikirim.',
 };
 
