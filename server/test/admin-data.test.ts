@@ -65,7 +65,7 @@ function main(html: string): string {
 }
 
 function text(html: string): string {
-  return html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+  return html.replace(/<span aria-hidden="true"[^>]*>[^<]*<\/span>/gu, '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 }
 
 /** Teks tombol, select, dan input yang dapat dioperasikan di dalam <main>. */
