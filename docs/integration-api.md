@@ -123,7 +123,7 @@ Setiap baris memiliki tepat field:
 | Field | Tipe | Arti |
 | --- | --- | --- |
 | `id` | string | ID survei yang dipakai pada endpoint lain. |
-| `title` | string | Judul survei. |
+| `title` | string | Judul pada versi terbit terakhir. Bila survei belum pernah terbit, judul drafnya. |
 | `status` | string | Status survei apa adanya, misalnya `draft`, `published`, `closed`, atau `archived`. |
 | `active_version_id` | string atau null | ID versi yang saat ini berstatus `published`; null bila tidak ada versi aktif. |
 | `active_version_number` | number atau null | Nomor versi yang sama; null bila tidak ada versi aktif. |

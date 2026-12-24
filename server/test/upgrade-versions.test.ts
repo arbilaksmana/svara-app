@@ -564,6 +564,8 @@ test('B1: 019 tidak gagal karena expires_at tak terurai pada tautan aktif', asyn
       '048_platform_notice_content.sql',
       '049_identity_schema.sql',
       '050_survey_import_reviews.sql',
+    '051_survey_version_text.sql',
+    '052_survey_version_text_backfill.sql',
     ],
     'migrasi 019 sampai terbaru tetap berjalan',
   );

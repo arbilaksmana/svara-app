@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { once } from 'node:events';
 import { readdir, rm } from 'node:fs/promises';
 import type { Server } from 'node:http';
@@ -10,9 +11,10 @@ process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
 process.env.SEED_PASSWORD = 'SvaraDemo123!';
 process.env.SURVEY_IMAGES_DIR = 'server/test/.tmp-survey-version-data';
+process.env.PUBLIC_LINK_TOKEN_KEY = Buffer.alloc(32, 7).toString('base64');
 
 const { app } = await import('../app.ts');
-const { run } = await import('../db.ts');
+const { get, run } = await import('../db.ts');
 const { seedDemoIfEmpty } = await import('../seed-data.ts');
 const { resetRateLimits } = await import('../security.ts');
 
@@ -271,4 +273,142 @@ test('KODEBOOK-02: pertanyaan yang berganti dari pilihan ke isian tetap menerang
     ['Alasan', '', '', '2', 'true'],
   ]);
   assert.deepEqual(await codebookRows(survey.id, 'Q02'), [['Catatan', '', '', '1|2', 'false']]);
+});
+
+const REVISED = { title: 'Survei kantin baru', purpose: 'Menilai kantin sesudah renovasi.', object_label: 'kantin baru', instructions: 'Jawab semua.' };
+const INTEGRATION_TOKEN = 'token-uji-isi-versi-0123456789abcdef';
+
+const textOf = (survey: typeof TEXT) => ({ title: survey.title, purpose: survey.purpose, object_label: survey.object_label, instructions: survey.instructions });
+
+/** Isi yang dilihat responden saat membuka tautan. */
+async function respondentText(token: string): Promise<typeof TEXT> {
+  return textOf((await data<{ survey: typeof TEXT }>(`/public/surveys/${token}`, 'GET', undefined, {})).survey);
+}
+
+async function discoveryTitle(id: string): Promise<string | undefined> {
+  const response = await request('/integration/v1/surveys', 'GET', undefined, { Authorization: `Bearer ${INTEGRATION_TOKEN}` });
+  assert.equal(response.status, 200, response.text);
+  return (response.json.data as Array<{ id: string; title: string }>).find((row) => row.id === id)?.title;
+}
+
+async function createPublished(ownerScope = 'individual'): Promise<{ id: string; token: string; version: VersionShape; questions: QuestionInput[] }> {
+  const { survey } = await data<Detail>('/surveys', 'POST', { title: TEXT.title, owner_scope: ownerScope });
+  const questions = [shortText('Q01', 'Keluhan')];
+  await save(survey.id, questions);
+  const { version, publicLink } = await publish(survey.id);
+  return { id: survey.id, token: publicLink.token!, version, questions };
+}
+
+test('TEKS-01: mengubah teks saja pada survei terbit membuat draf dan baru tampil ke responden setelah terbit', async () => {
+  const { id, token, version, questions } = await createPublished('organization');
+  await run(
+    "INSERT INTO integration_token_scopes (token_hash, organization_id, survey_id, created_at, consumer) VALUES (?, 'org_smk', NULL, ?, 'uji-isi-versi')",
+    createHash('sha256').update(INTEGRATION_TOKEN).digest('hex'), new Date().toISOString(),
+  );
+  await upload(id, 'survey', 'banner');
+  await publish(id);
+
+  const edited = await save(id, questions, REVISED);
+  assert.deepEqual(textOf(edited.survey), REVISED, 'editor memakai isi draf');
+  const draft = draftOf(edited);
+  assert.deepEqual(codesOf(edited, draft), { Keluhan: 'Q01' });
+  assert.deepEqual(imageOwners(edited, draft.id), ['banner']);
+  const list = await data<Array<{ id: string; title: string }>>('/surveys');
+  assert.equal(list.find((survey) => survey.id === id)?.title, REVISED.title, 'daftar menampilkan judul yang dilihat pembuat');
+
+  assert.deepEqual(await respondentText(token), TEXT, 'responden tetap melihat isi versi terbit');
+  assert.equal(await discoveryTitle(id), TEXT.title);
+  const invitation = await data<{ invitation: { id: string } }>(`/surveys/${id}/invitations`, 'POST', { label: 'Kelas A', recipient_email: 'peserta@example.test' });
+  const email = await get<{ subject: string; text_body: string }>('SELECT subject, text_body FROM email_outbox WHERE invitation_id = ?', invitation.invitation.id);
+  assert.match(email!.subject, new RegExp(`${TEXT.title}$`));
+  assert.ok(!email!.text_body.includes(REVISED.title));
+
+  // Survei yang ditutup tetap memperlihatkan judul terbit ke integrasi, bukan judul draf.
+  await data(`/surveys/${id}/close`, 'POST');
+  assert.equal(await discoveryTitle(id), TEXT.title);
+  assert.deepEqual(await respondentText(token), TEXT);
+
+  const republished = await publish(id);
+  assert.equal(republished.version.number, version.number + 2);
+  assert.deepEqual(await respondentText(token), REVISED);
+  assert.equal(await discoveryTitle(id), REVISED.title);
+  assert.equal('title' in republished.version, false, 'isi per versi tidak ditambahkan ke bentuk versi di API');
+});
+
+test('TEKS-02: simpan ulang tanpa perubahan tidak membuat draf', async () => {
+  const { id, questions } = await createPublished();
+  const saved = await save(id, questions);
+  assert.equal(saved.versions.some((version) => version.status === 'draft'), false);
+});
+
+test('TEKS-03: mengembalikan versi ikut mengembalikan teksnya dan duplikat menyalin teks yang sedang dilihat', async () => {
+  const { id, token, version, questions } = await createPublished();
+  await save(id, questions, REVISED);
+  await publish(id);
+  const viewed = { ...REVISED, title: 'Judul draf ketiga' };
+  await save(id, questions, viewed);
+
+  const duplicate = await data<Detail>(`/surveys/${id}/duplicate`, 'POST');
+  assert.deepEqual(textOf(duplicate.survey), { ...viewed, title: 'Judul draf ketiga (salinan)' });
+
+  const restored = await data<Detail>(`/surveys/${id}/versions/${version.id}/restore`, 'POST', {});
+  assert.deepEqual(textOf(restored.survey), TEXT);
+  assert.deepEqual(await respondentText(token), REVISED, 'versi terbit terbaru tidak berubah sebelum terbit ulang');
+  await publish(id);
+  assert.deepEqual(await respondentText(token), TEXT);
+});
+
+test('TEKS-04: versi yang terbit lewat aplikasi lama mengikuti survei lalu dibekukan pada simpan pertama', async () => {
+  const { id, token, version, questions } = await createPublished();
+  // Aplikasi lama tidak mengenal isi per versi dan langsung mengubah tabel surveys.
+  await run('UPDATE survey_versions SET title = NULL, purpose = NULL, object_label = NULL, instructions = NULL WHERE id = ?', version.id);
+  const oldAppText = { ...TEXT, title: 'Diubah aplikasi lama' };
+  await run('UPDATE surveys SET title = ? WHERE id = ?', oldAppText.title, id);
+  assert.deepEqual(await respondentText(token), oldAppText);
+
+  await save(id, questions, REVISED);
+  assert.deepEqual(await respondentText(token), oldAppText, 'draf tidak bocor ke versi terbit aplikasi lama');
+  const restored = await data<Detail>(`/surveys/${id}/versions/${version.id}/restore`, 'POST', {});
+  assert.deepEqual(textOf(restored.survey), oldAppText);
+});
+
+test('TEKS-05: judul yang diubah aplikasi lama saat rollback menjadi draf pada simpan berikutnya', async () => {
+  const { id, token, questions } = await createPublished();
+  await run('UPDATE surveys SET title = ? WHERE id = ?', REVISED.title, id);
+  assert.deepEqual(await respondentText(token), TEXT);
+  const saved = await save(id, questions, { title: REVISED.title });
+  assert.equal(draftOf(saved).status, 'draft');
+  await publish(id);
+  assert.equal((await respondentText(token)).title, REVISED.title);
+});
+
+test('TEKS-06: bukti persetujuan dan undangan terpakai menampilkan judul versi yang dijawab', async () => {
+  const { id, version, questions } = await createPublished('organization');
+  await run(
+    `INSERT INTO consent_records (id, survey_id, version_id, notice_version, basis, status, recorded_at, respondent_click, guardian_evidence_status, guardian_evidence_ref)
+     VALUES ('c_isi_versi', ?, ?, '1.0', 'Persetujuan wali', 'granted', ?, 1, 'self_attested', 'surat')`,
+    id, version.id, new Date().toISOString(),
+  );
+  const { token } = await data<{ token: string }>(`/surveys/${id}/invitations`, 'POST', { label: 'Kelas B' });
+  await save(id, questions, REVISED);
+  await publish(id);
+  await save(id, questions, { ...REVISED, title: 'Draf berikutnya' });
+
+  const admin = await request('/auth/login', 'POST', { email: 'orgadmin@svara.local', password: 'SvaraDemo123!' }, {});
+  const evidence = await data<{ evidence: Array<{ consent_id: string; survey_title: string }> }>(
+    '/org/guardian-evidence?status=self_attested', 'GET', undefined, { Cookie: admin.headers.get('set-cookie')!.split(';')[0]! },
+  );
+  assert.equal(evidence.evidence.find((row) => row.consent_id === 'c_isi_versi')?.survey_title, TEXT.title);
+
+  // Undangan dibuat pada versi 1, tetapi dibuka dan dijawab pada versi 2.
+  const intro = await data<{ consent_version: string }>(`/public/surveys/${token}`, 'GET', undefined, {});
+  const consent = await request(`/public/surveys/${token}/consent`, 'POST', { version_id: intro.consent_version, respondent_click: true, eligibility: true }, {});
+  assert.equal(consent.status, 201, consent.text);
+  const session = consent.headers.get('set-cookie')!.split(';')[0]!;
+  const submitted = await request(`/public/surveys/${token}/responses`, 'POST', {
+    consent_id: (consent.json.data as { consent_id: string }).consent_id, respondent_name: 'Peserta Uji', respondent_email: 'peserta@example.test',
+    version_id: intro.consent_version, answers: [{ question_code: 'Q01', text: 'Antre panjang' }],
+  }, { Cookie: session, 'Idempotency-Key': 'isi-versi-1' });
+  assert.equal(submitted.status, 201, submitted.text);
+  assert.deepEqual(await respondentText(token), REVISED);
 });

@@ -292,8 +292,16 @@ integrationRouter.get('/integration/v1/surveys', async (req: Request, res: Respo
   try {
     const credential = await requireIntegrationCredential(req);
     serviceReadRateLimit(credential.token);
-    const select = `SELECT s.id, s.title, s.status, av.id AS active_version_id, av.number AS active_version_number
+    // Judul mengikuti versi terbit terakhir; judul draf baru terlihat setelah diterbitkan.
+    const select = `SELECT s.id, COALESCE(tv.title, s.title) AS title, s.status, av.id AS active_version_id, av.number AS active_version_number
        FROM surveys s
+       LEFT JOIN LATERAL (
+         SELECT v.title
+           FROM survey_versions v
+          WHERE v.survey_id = s.id AND v.published_at IS NOT NULL
+          ORDER BY v.number DESC
+          LIMIT 1
+       ) tv ON true
        LEFT JOIN LATERAL (
          SELECT v.id, v.number
            FROM survey_versions v
@@ -302,8 +310,8 @@ integrationRouter.get('/integration/v1/surveys', async (req: Request, res: Respo
           LIMIT 1
        ) av ON true`;
     const rows = credential.scope.organization_id
-      ? await all<SurveyDiscoveryRow>(`${select} WHERE s.organization_id = ? ORDER BY lower(s.title), s.id`, credential.scope.organization_id)
-      : await all<SurveyDiscoveryRow>(`${select} WHERE s.id = ? ORDER BY lower(s.title), s.id`, credential.scope.survey_id ?? '');
+      ? await all<SurveyDiscoveryRow>(`${select} WHERE s.organization_id = ? ORDER BY lower(COALESCE(tv.title, s.title)), s.id`, credential.scope.organization_id)
+      : await all<SurveyDiscoveryRow>(`${select} WHERE s.id = ?`, credential.scope.survey_id ?? '');
     res.setHeader('Cache-Control', 'no-store');
     res.json({ data: rows });
   } catch (error) {

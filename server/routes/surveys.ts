@@ -34,7 +34,10 @@ import {
   sha256Hex,
   stableStringify,
   surveyProfileFor,
+  VERSION_COLUMNS,
+  versionTextFor,
   type SurveyRow,
+  type SurveyText,
   type VersionRow,
 } from '../http.ts';
 import { summaryFor, summaryForAllVersions } from '../summary.ts';
@@ -216,7 +219,7 @@ function invitationExpiresAt(raw: unknown): string | null {
 }
 
 async function versionRows(surveyId: string): Promise<VersionDbRow[]> {
-  return all<VersionDbRow>('SELECT * FROM survey_versions WHERE survey_id = ? ORDER BY number', surveyId);
+  return all<VersionDbRow>(`SELECT ${VERSION_COLUMNS} FROM survey_versions WHERE survey_id = ? ORDER BY number`, surveyId);
 }
 
 async function questionRows(versionId: string): Promise<QuestionDbRow[]> {
@@ -274,6 +277,25 @@ async function lockSurvey(surveyId: string, mode: 'UPDATE' | 'NO KEY UPDATE'): P
   const locked = await get<SurveyRow>(`SELECT * FROM surveys WHERE id = ? FOR ${mode}`, surveyId);
   if (!locked) fail(404, 'survey_not_found', 'Survei tidak ditemukan.');
   return locked;
+}
+
+function sameSurveyText(left: SurveyText, right: SurveyText): boolean {
+  return left.title === right.title && left.purpose === right.purpose
+    && left.object_label === right.object_label && left.instructions === right.instructions;
+}
+
+/**
+ * Bekukan teks versi yang terbit lewat aplikasi rilis lama sebelum teks survei diubah. Tanpa ini, versi itu
+ * mengikuti `surveys` dan draf langsung terlihat responden. Dipanggil di bawah kunci survei.
+ */
+async function freezePublishedText(surveyId: string): Promise<void> {
+  await run(
+    `UPDATE survey_versions v
+        SET title = s.title, purpose = s.purpose, object_label = s.object_label, instructions = s.instructions
+       FROM surveys s
+      WHERE s.id = v.survey_id AND v.survey_id = ? AND v.published_at IS NOT NULL AND v.title IS NULL`,
+    surveyId,
+  );
 }
 
 /** Kode kosong pada kiriman ulang diisi kode tersimpan di posisi yang sama agar isinya dapat dibandingkan. */
@@ -783,10 +805,12 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
     const survey = await requireManageSurvey(req.account, req.params.id);
-    const title = surveyTitleInput(req.body?.title ?? '');
-    const purpose = sanitizeRichTextInput(req.body?.purpose ?? '', 'purpose', SURVEY_FIELD_LIMIT.purpose);
-    const objectLabel = asString(req.body?.object_label ?? '', 'object_label', SURVEY_FIELD_LIMIT.objectLabel);
-    const instructions = sanitizeRichTextInput(req.body?.instructions ?? '', 'instructions', SURVEY_FIELD_LIMIT.instructions);
+    const text: SurveyText = {
+      title: surveyTitleInput(req.body?.title ?? ''),
+      purpose: sanitizeRichTextInput(req.body?.purpose ?? '', 'purpose', SURVEY_FIELD_LIMIT.purpose),
+      object_label: asString(req.body?.object_label ?? '', 'object_label', SURVEY_FIELD_LIMIT.objectLabel),
+      instructions: sanitizeRichTextInput(req.body?.instructions ?? '', 'instructions', SURVEY_FIELD_LIMIT.instructions),
+    };
     const baseUpdatedAt = typeof req.body?.base_updated_at === 'string' ? req.body.base_updated_at : null;
     if (!rateLimit({ key: `survey-save:${req.account.id}`, limit: 600, windowMs: 60 * 1000 })) {
       fail(429, 'rate_limited', 'Penyimpanan terlalu sering. Tunggu sebentar lalu coba lagi.');
@@ -831,11 +855,10 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
       const fields = identitySettingsInput(req.body ?? {}, currentFields);
       const identityChanged = stableStringify(identitySchemaFor(fields)) !== stableStringify(identitySchemaFor(currentFields));
       const questionsChanged = JSON.stringify(questions) !== JSON.stringify(storedQuestions);
-      const textChanged = title !== locked.title || purpose !== locked.purpose
-        || objectLabel !== locked.object_label || instructions !== locked.instructions;
+      const textChanged = !sameSurveyText(text, source ? await versionTextFor(source.id) : locked);
       // Kiriman yang isinya persis sama dengan isi server adalah ulangan dari simpan yang balasannya hilang;
       // tidak ada pekerjaan orang lain yang tertimpa.
-      if (stale && (questionsChanged || identityChanged || textChanged)) {
+      if (stale && (questionsChanged || identityChanged || !sameSurveyText(text, locked))) {
         fail(409, 'survey_conflict', 'Survei sudah berubah di sesi lain. Muat ulang sebelum melanjutkan.');
       }
       if (preview) return { instrumentChange: change };
@@ -855,7 +878,7 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
           await writeDraftQuestions(draft.id, questions);
         }
         orphanImageKeys = await removeOrphanDraftImages(draft.id);
-      } else if (questionsChanged || identityChanged) {
+      } else if (questionsChanged || identityChanged || textChanged) {
         target = await createDraft(survey.id, notice.notice_version, identityChanged ? fields : currentFields);
         await writeDraftQuestions(target.id, questions);
         if (source) await copySurveyImages(source.id, target.id, survey.id);
@@ -868,12 +891,13 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
       const status = locked.status === 'published' || locked.status === 'closed' ? locked.status : target?.status === 'draft' ? 'draft' : locked.status;
       // Kiriman ulang tidak mengubah apa pun, jadi penanda waktu tetap agar sesi lain tidak ikut bentrok.
       const now = stale ? locked.updated_at : nowIso();
+      await freezePublishedText(survey.id);
       await run(
         'UPDATE surveys SET title = ?, purpose = ?, object_label = ?, instructions = ?, status = ?, updated_at = ?, current_version_id = ? WHERE id = ?',
-        title,
-        purpose,
-        objectLabel,
-        instructions,
+        text.title,
+        text.purpose,
+        text.object_label,
+        text.instructions,
         status,
         now,
         target?.id ?? locked.current_version_id,
@@ -1069,15 +1093,18 @@ surveysRouter.post('/surveys/:id/publish', async (req: AuthedRequest, res: Respo
           options: (await optionRows(question.id)).map((option) => ({ label: option.label, value: option.value })),
         });
       }
-      const errors = validateForPublish(survey.title, survey.purpose, questions);
+      const errors = validateForPublish(locked.title, locked.purpose, questions);
       if (errors.length > 0) fail(422, 'publish_blocked', 'Draf belum memenuhi syarat publikasi.', { errors });
       await requirePublishableNotice(survey, draft.notice_version);
       const now = nowIso();
       await closePublishedVersions(survey.id, now, 'superseded');
-      await run('UPDATE survey_versions SET status = ?, published_at = ? WHERE id = ?', 'published', now, draft.id);
+      await run(
+        "UPDATE survey_versions SET status = 'published', published_at = ?, title = ?, purpose = ?, object_label = ?, instructions = ? WHERE id = ?",
+        now, locked.title, locked.purpose, locked.object_label, locked.instructions, draft.id,
+      );
       await run('DELETE FROM survey_import_reviews WHERE version_id = ?', draft.id);
       await run('UPDATE surveys SET status = ?, current_version_id = ?, updated_at = ? WHERE id = ?', 'published', draft.id, now, survey.id);
-      const publicToken = await activatePublicLinkForVersion(survey, draft.id, now);
+      const publicToken = await activatePublicLinkForVersion(locked, draft.id, now);
       return { draft, publicToken, revision: { previous_updated_at: locked.updated_at, updated_at: now } };
     });
     await audit(req, 'Publikasi versi', `${survey.id} · v${draft.number}`, 'berhasil');
@@ -1103,7 +1130,7 @@ surveysRouter.post('/surveys/:id/versions/:versionId/restore', async (req: Authe
     const survey = await requireManageSurvey(req.account, req.params.id);
     const versionId = typeof req.params.versionId === 'string' ? req.params.versionId : '';
     const source = await get<VersionDbRow>(
-      'SELECT * FROM survey_versions WHERE id = ? AND survey_id = ? AND published_at IS NOT NULL',
+      `SELECT ${VERSION_COLUMNS} FROM survey_versions WHERE id = ? AND survey_id = ? AND published_at IS NOT NULL`,
       versionId,
       survey.id,
     );
@@ -1124,8 +1151,12 @@ surveysRouter.post('/surveys/:id/versions/:versionId/restore', async (req: Authe
       }
       await writeDraftQuestions(target.id, questions);
       await copySurveyImages(source.id, target.id, survey.id);
-      const now = nowIso();
-      await run('UPDATE surveys SET updated_at = ?, current_version_id = ? WHERE id = ?', now, target.id, survey.id);
+      await freezePublishedText(survey.id);
+      const text = await versionTextFor(source.id);
+      await run(
+        'UPDATE surveys SET title = ?, purpose = ?, object_label = ?, instructions = ?, updated_at = ?, current_version_id = ? WHERE id = ?',
+        text.title, text.purpose, text.object_label, text.instructions, nowIso(), target.id, survey.id,
+      );
       return target;
     });
     if (replacedImageKeys.length > 0) await cleanupUnreferencedImageObjects(replacedImageKeys);
@@ -1289,7 +1320,8 @@ surveysRouter.post('/surveys/:id/invitations', async (req: AuthedRequest, res: R
       if (recipientEmail) {
         // Body antrean memakai placeholder URL. Worker membuka token_ciphertext tepat sebelum
         // pengiriman, jadi token mentah tidak pernah disimpan di email_outbox.
-        const content = invitationEmail({ surveyTitle: survey.title, label, invitationId, invitationUrl: INVITATION_URL_PLACEHOLDER, code, expiresAt });
+        const { title: surveyTitle } = await versionTextFor(published.id);
+        const content = invitationEmail({ surveyTitle, label, invitationId, invitationUrl: INVITATION_URL_PLACEHOLDER, code, expiresAt });
         await enqueueEmail({
           kind: 'invitation',
           recipientEmail,
@@ -1597,14 +1629,14 @@ async function defaultResultVersion(surveyId: string): Promise<VersionRow> {
  */
 async function resultVersion(surveyId: string, requested: string): Promise<VersionRow> {
   if (!requested) return defaultResultVersion(surveyId);
-  const version = await get<VersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', requested, surveyId);
+  const version = await get<VersionRow>(`SELECT ${VERSION_COLUMNS} FROM survey_versions WHERE id = ? AND survey_id = ?`, requested, surveyId);
   if (!version) fail(404, 'version_not_found', 'Versi hasil tidak ditemukan untuk survei ini.');
   return version;
 }
 
 async function everPublishedVersions(surveyId: string): Promise<VersionRow[]> {
   return all<VersionRow>(
-    'SELECT * FROM survey_versions WHERE survey_id = ? AND published_at IS NOT NULL ORDER BY number',
+    `SELECT ${VERSION_COLUMNS} FROM survey_versions WHERE survey_id = ? AND published_at IS NOT NULL ORDER BY number`,
     surveyId,
   );
 }

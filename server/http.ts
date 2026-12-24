@@ -91,6 +91,9 @@ export interface VersionRow {
   /** Batas akhir masa tenggang kiriman untuk versi closed; NULL berarti tidak ada masa tenggang. */
 }
 
+/** Kolom `VersionRow` untuk balasan API; teks per versi hanya dibaca lewat `versionTextFor`. */
+export const VERSION_COLUMNS = 'id, survey_id, number, status, notice_version, published_at, closed_at, identity_gender_enabled, identity_age_enabled, identity_schema';
+
 export interface GrantRow {
   id: string;
   account_id: string;
@@ -129,6 +132,22 @@ export function rejectSelfGrant(granteeId: string, requesterId: string | undefin
 
 export async function surveyRow(id: string): Promise<SurveyRow | undefined> {
   return get<SurveyRow>('SELECT * FROM surveys WHERE id = ?', id);
+}
+
+/** Teks survei yang dilihat responden: dibekukan pada versi saat terbit, disunting pembuat pada `surveys`. */
+export type SurveyText = Pick<SurveyRow, 'title' | 'purpose' | 'object_label' | 'instructions'>;
+
+/** Teks satu versi. Versi yang belum dibekukan (draf atau terbitan aplikasi rilis lama) mengikuti survei. */
+export async function versionTextFor(versionId: string): Promise<SurveyText> {
+  const text = await get<SurveyText>(
+    `SELECT COALESCE(v.title, s.title) AS title, COALESCE(v.purpose, s.purpose) AS purpose,
+            COALESCE(v.object_label, s.object_label) AS object_label, COALESCE(v.instructions, s.instructions) AS instructions
+       FROM survey_versions v JOIN surveys s ON s.id = v.survey_id
+      WHERE v.id = ?`,
+    versionId,
+  );
+  if (!text) fail(404, 'version_not_found', 'Versi survei tidak ditemukan.');
+  return text;
 }
 
 export async function versionRow(id: string): Promise<VersionRow | undefined> {

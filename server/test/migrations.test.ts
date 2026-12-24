@@ -75,6 +75,8 @@ const VERSIONS = [
   '048_platform_notice_content.sql',
   '049_identity_schema.sql',
   '050_survey_import_reviews.sql',
+  '051_survey_version_text.sql',
+  '052_survey_version_text_backfill.sql',
 ];
 
 test('migrasi membuat 42 tabel aplikasi dan mencatat versi', async () => {
@@ -108,6 +110,38 @@ test('047/049 mempertahankan email dan aturan identitas pada versi lama', async 
       { column_name: 'identity_gender_enabled', column_default: 'false', is_nullable: 'NO' },
       { column_name: 'identity_schema', column_default: null, is_nullable: 'YES' },
     ]);
+  } finally {
+    await client.end();
+  }
+});
+
+test('051/052 mengisi teks versi yang pernah terbit dari survei dan tetap menerima tulisan aplikasi lama', async () => {
+  const { migrate, resetSchema } = await import('../migrate.ts');
+  await resetSchema();
+  await migrate({ to: '050' });
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  const versionTexts = async () => (await client.query('SELECT id, title, purpose, object_label, instructions FROM survey_versions ORDER BY id')).rows;
+  try {
+    const stamp = '2026-01-01T00:00:00Z';
+    await client.query("INSERT INTO accounts (id, email, display_name, role, status, created_at) VALUES ('u_teks', 'teks@example.test', 'Teks', 'creator', 'active', $1)", [stamp]);
+    await client.query("INSERT INTO profiles (id, organization_name, organization_type, policy_url, terms_url, notice_version, synthetic_placeholder) VALUES ('p_teks', 'Org', 'yayasan', '/privacy', '/terms', '1.0', 0)");
+    await client.query("INSERT INTO surveys (id, owner_id, profile_id, title, purpose, object_label, instructions, status, created_at, updated_at) VALUES ('s_teks', 'u_teks', 'p_teks', 'Judul', 'Tujuan', 'Objek', '', 'published', $1, $1), ('s_draf', 'u_teks', 'p_teks', 'Draf', '', '', '', 'draft', $1, $1)", [stamp]);
+    const insertVersion = 'INSERT INTO survey_versions (id, survey_id, number, status, notice_version, published_at, closed_at) VALUES ($1, $2, $3, $4, $5, $6, $7)';
+    await client.query(insertVersion, ['v1', 's_teks', 1, 'closed', '1.0', stamp, stamp]);
+    await client.query(insertVersion, ['v2', 's_teks', 2, 'published', '1.0', stamp, null]);
+    await client.query(insertVersion, ['v3', 's_teks', 3, 'draft', '1.0', null, null]);
+    await client.query(insertVersion, ['w1', 's_draf', 1, 'draft', '1.0', null, null]);
+
+    assert.deepEqual(await migrate(), ['051_survey_version_text.sql', '052_survey_version_text_backfill.sql']);
+    const text = { title: 'Judul', purpose: 'Tujuan', object_label: 'Objek', instructions: '' };
+    const empty = { title: null, purpose: null, object_label: null, instructions: null };
+    assert.deepEqual(await versionTexts(), [{ id: 'v1', ...text }, { id: 'v2', ...text }, { id: 'v3', ...empty }, { id: 'w1', ...empty }]);
+
+    // Pernyataan SQL aplikasi lama tetap berlaku pada skema baru.
+    await client.query(insertVersion, ['v4', 's_teks', 4, 'draft', '1.0', null, null]);
+    await client.query("UPDATE survey_versions SET status = 'published', published_at = $1 WHERE id = 'v4'", [stamp]);
+    assert.deepEqual((await versionTexts()).find((row) => row.id === 'v4'), { id: 'v4', ...empty });
   } finally {
     await client.end();
   }
