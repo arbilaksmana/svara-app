@@ -181,6 +181,17 @@ test('T21: setiap blok kode dokumentasi integrasi bisa difokus dan bernama', () 
   assert.equal(new Set(names).size, blocks.length, 'nama tiap blok harus berbeda');
 });
 
+test('T21: setiap tabel dokumentasi integrasi yang bisa digulir juga bisa difokus dan bernama', () => {
+  const html = render(createElement(IntegrationDocsPage), '/integration');
+  const tables = [...html.matchAll(/<div[^>]*data-slot="table-container"[^>]*>/gu)].map(([tag]) => tag);
+  assert.equal(tables.length, 6);
+  const names = tables.map((tag) => {
+    assert.match(tag, /tabindex="0"/iu);
+    return /aria-label="([^"]+)"/u.exec(tag)?.[1];
+  });
+  assert.equal(new Set(names).size, 6, names.join(' | '));
+});
+
 /* ---------------- T22 ---------------- */
 
 test('T22: setelah tombolnya hilang, fokus pindah ke konten utama halaman', () => {

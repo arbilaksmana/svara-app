@@ -67,10 +67,10 @@ function EndpointHeading({ method, path, children }: { method: 'GET' | 'POST'; p
 }
 
 /* Tabel dokumentasi memakai komponen Table shadcn/ui dengan token warna Svara. */
-function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
+function Table({ label, head, rows }: { label: string; head: string[]; rows: ReactNode[][] }) {
   return (
     <div className="overflow-hidden rounded-2xl border border-n200 bg-white">
-      <UiTable className="min-w-[560px] text-body-sm">
+      <UiTable scrollRegionLabel={label} className="min-w-[560px] text-body-sm">
         <TableHeader className="bg-n50">
           <TableRow className="border-n200 hover:bg-transparent">
             {head.map((cell) => (
@@ -392,6 +392,7 @@ pnpm integration:issue -- --consumer modul-13-becraft --survey s_demo1`}</CodeBl
                 live yang memerlukan masa transisi. Path lama menjawab <InlineCode>404 not_found</InlineCode>.
               </p>
               <Table
+                label="Path aktif dan path lama"
                 head={['Status', 'Path']}
                 rows={[
                   ['Aktif', <InlineCode key="new">/api/v1/integration/v1/…</InlineCode>],
@@ -404,6 +405,7 @@ pnpm integration:issue -- --consumer modul-13-becraft --survey s_demo1`}</CodeBl
 
             <Section id="rate-limit" title="Rate limit dan polling">
               <Table
+                label="Batas permintaan per kelompok"
                 head={['Kelompok', 'Endpoint', 'Batas']}
                 rows={[
                   ['Pembacaan', 'GET /integration/v1/surveys, GET /integration/v1/survey-data, GET /integration/v1/surveys/{id}/assignments/{assignmentId}', '120 permintaan per 10 menit per token'],
@@ -427,6 +429,7 @@ Authorization: Bearer <token-integrasi>`}</CodeBlock>
               <p className="text-body-sm font-semibold text-ink">Respons 200</p>
               <CodeBlock label="Respons daftar survei">{DISCOVERY_RESPONSE}</CodeBlock>
               <Table
+                label="Field respons daftar survei"
                 head={['Field', 'Tipe', 'Arti']}
                 rows={[
                   [<InlineCode key="id">id</InlineCode>, 'string', 'ID survei yang dipakai pada endpoint lain.'],
@@ -507,6 +510,7 @@ Authorization: Bearer <token-integrasi>`}</CodeBlock>
               <CodeBlock label="Permintaan data survei">{`GET /api/v1/integration/v1/survey-data?survey_id=s_demo1&version=1&limit=500&offset=0
 Authorization: Bearer <token-integrasi>`}</CodeBlock>
               <Table
+                label="Parameter permintaan data survei"
                 head={['Parameter', 'Wajib', 'Arti']}
                 rows={[
                   [<InlineCode key="sid">survey_id</InlineCode>, 'ya', 'ID survei. Di luar cakupan dijawab 404 not_found yang sama dengan survei tidak ada.'],
@@ -525,6 +529,7 @@ Authorization: Bearer <token-integrasi>`}</CodeBlock>
                   respons di tengah jawaban.
                 </p>
                 <Table
+                  label="Field baris data survei"
                   head={['Field', 'Tipe', 'Arti']}
                   rows={[
                     [<InlineCode key="rid">response_id</InlineCode>, 'string', 'ID respons final.'],
@@ -560,6 +565,7 @@ Authorization: Bearer <token-integrasi>`}</CodeBlock>
   "code": "not_found"
 }`}</CodeBlock>
               <Table
+                label="Daftar kode kesalahan"
                 head={['Status', 'Code', 'Arti']}
                 rows={[
                   ['401', <InlineCode key="e401">unauthenticated_service</InlineCode>, 'Bearer tidak ada atau tidak dikenal.'],
