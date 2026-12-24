@@ -29,7 +29,7 @@ RUN echo "security-patch-stamp:$SECURITY_PATCH_STAMP" && apt-get update && apt-g
 # npm tidak dibutuhkan di runtime: tsx dipasang memakai npm bawaan base image lalu npm dihapus
 # dalam lapisan yang sama. Ini menutup rantai CVE npm itu sendiri (brace-expansion/undici di npm
 # bawaan, tar di npm terbaru) tanpa mengejar versi npm terus-menerus.
-RUN npm install -g --allow-scripts=esbuild tsx@4.23.15 \
+RUN npm install -g --allow-scripts=esbuild tsx@4.23.16 \
     && npm cache clean --force \
     && rm -rf /usr/local/lib/node_modules/npm /usr/local/bin/npm /usr/local/bin/npx /root/.npm
 COPY --from=deps --chown=node:node /app/node_modules ./node_modules

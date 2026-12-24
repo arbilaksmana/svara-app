@@ -33,7 +33,7 @@ Metadata di dalam berkas gambar tidak memuat nama pembuat, kamera, atau lisensi.
 
 | Font | Berkas | Lisensi | Bukti |
 | --- | --- | --- | --- |
-| Geist Sans dan Geist Mono | Paket `geist` 1.9.2 | SIL Open Font License 1.1 | `LICENSE.txt` di dalam paket |
+| Geist Sans dan Geist Mono | Paket `geist` 1.10.0 | SIL Open Font License 1.1 | `LICENSE.txt` di dalam paket |
 | Instrument Serif (400 normal dan italic) | `src/assets/fonts/instrument-serif-*.woff2` | SIL Open Font License | `DESIGN.md` dan komentar `src/app/layout.tsx`; alamat unduhan tidak dicatat |
 
 SIL OFL meminta teks lisensinya disertakan bersama font. Teks itu belum ada di samping berkas Instrument Serif.
