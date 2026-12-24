@@ -3,14 +3,16 @@ import assert from 'node:assert/strict';
 import { readdirSync } from 'node:fs';
 import { after, test } from 'node:test';
 import { INDEXABLE_PATHS } from '../../src/lib/indexing.ts';
-import robots from '../../src/app/robots.ts';
-import sitemap from '../../src/app/sitemap.ts';
 
 /* Spesifier non-literal: tipe `next` tidak ikut ke typecheck server (lihat redirects.test.ts). */
 const { NextRequest } = await import(String('next/server.js')) as { NextRequest: new (url: string) => unknown };
 const { proxy } = await import(String(new URL('../../src/proxy.ts', import.meta.url))) as {
   proxy: (request: unknown) => { headers: Headers };
 };
+
+const load = async <T>(path: string): Promise<T> => (await import(String(new URL(path, import.meta.url))) as { default: T }).default;
+const robots = await load<() => { sitemap?: string }>('../../src/app/robots.ts');
+const sitemap = await load<() => Array<{ url: string }>>('../../src/app/sitemap.ts');
 
 const ORIGIN = 'https://svara.example.org';
 const saved = { origin: process.env.APP_ORIGIN, noindex: process.env.SVARA_NOINDEX };
