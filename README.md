@@ -659,4 +659,4 @@ Angka dan keterbatasan tiap skrip ada di `docs/test-evidence/`.
 
 ## Lisensi
 
-Repo ini belum menyertakan lisensi. Semua hak dipegang pemilik repo sampai lisensi ditambahkan.
+Repo ini belum menyertakan lisensi. Semua hak dipegang pemilik repo sampai lisensi ditambahkan. Asal dan lisensi gambar, ikon, dan font dicatat di [docs/aset-dan-lisensi.md](docs/aset-dan-lisensi.md).

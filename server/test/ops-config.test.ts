@@ -42,3 +42,12 @@ test('R-05: setiap skrip yang disebut dokumentasi dan package.json ada di repo',
     }
   }
 });
+
+test('R-07: setiap gambar, font, dan berkas di public/ tercatat asal dan lisensinya', () => {
+  const catalog = read('docs/aset-dan-lisensi.md');
+  const fonts = readdirSync('src/assets/fonts');
+  for (const name of [...readdirSync('public'), ...readdirSync('scene-src')]) {
+    assert.ok(catalog.includes(name), `${name} belum dicatat di docs/aset-dan-lisensi.md`);
+  }
+  for (const name of fonts) assert.match(name, /^instrument-serif-(?:normal|italic)\.woff2$/, `font ${name} belum dicatat`);
+});
