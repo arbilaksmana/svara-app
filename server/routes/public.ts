@@ -1109,7 +1109,7 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
     }
     const key = req.get('idempotency-key')?.trim() ?? '';
     if (key.length < 8 || key.length > 128) {
-      console.warn('[api] kiriman respons tanpa header Idempotency-Key yang sah (8-128 karakter)');
+      console.warn('[api] pengiriman respons tanpa header Idempotency-Key yang sah (8-128 karakter)');
       fail(422, 'idempotency_key_required', 'Jawaban belum terkirim. Muat ulang halaman, lalu kirim lagi.');
     }
     let context = await resolvePublicContext(pathParam(req, 'token'));
