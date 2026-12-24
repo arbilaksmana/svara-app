@@ -982,16 +982,18 @@ interface GuardianEvidenceRow {
 
 const EVIDENCE_LIST_LIMIT = 100;
 const EVIDENCE_STATUS = ['self_attested', 'verified', 'rejected', 'all'] as const;
-const EVIDENCE_COLUMNS = `cr.id AS consent_id, cr.survey_id, s.title AS survey_title, cr.basis, cr.recorded_at,
+const EVIDENCE_COLUMNS = `cr.id AS consent_id, cr.survey_id, COALESCE(v.title, s.title) AS survey_title, cr.basis, cr.recorded_at,
   cr.guardian_evidence_status, cr.guardian_evidence_ref, cr.guardian_evidence_file, cr.guardian_evidence_mime,
   cr.guardian_evidence_size, cr.guardian_evidence_uploaded_at, cr.guardian_evidence_reviewed_by,
   cr.guardian_evidence_reviewed_at, cr.guardian_evidence_review_note`;
+// Judul mengikuti versi yang disetujui, bukan draf pembuat.
+const EVIDENCE_SOURCE = `consent_records cr JOIN surveys s ON s.id = cr.survey_id JOIN survey_versions v ON v.id = cr.version_id`;
 
 /** Lingkup selalu lewat surveys.organization_id milik sesi; ID lain tidak pernah dijangkau. */
 async function evidenceForOrg(organizationId: string, consentId: string): Promise<GuardianEvidenceRow | undefined> {
   return get<GuardianEvidenceRow>(
     `SELECT ${EVIDENCE_COLUMNS}
-       FROM consent_records cr JOIN surveys s ON s.id = cr.survey_id
+       FROM ${EVIDENCE_SOURCE}
       WHERE cr.id = ? AND s.organization_id = ?`,
     consentId,
     organizationId,
@@ -1023,7 +1025,7 @@ orgRouter.get('/org/guardian-evidence', async (req: AuthedRequest, res: Response
     const rows = requested === 'all'
       ? await all<GuardianEvidenceRow>(
         `SELECT ${EVIDENCE_COLUMNS}
-           FROM consent_records cr JOIN surveys s ON s.id = cr.survey_id
+           FROM ${EVIDENCE_SOURCE}
           WHERE s.organization_id = ?
             AND cr.guardian_evidence_status IN ('self_attested', 'verified', 'rejected', 'pending')
           ORDER BY cr.recorded_at DESC, cr.id DESC LIMIT ${EVIDENCE_LIST_LIMIT}`,
@@ -1031,7 +1033,7 @@ orgRouter.get('/org/guardian-evidence', async (req: AuthedRequest, res: Response
       )
       : await all<GuardianEvidenceRow>(
         `SELECT ${EVIDENCE_COLUMNS}
-           FROM consent_records cr JOIN surveys s ON s.id = cr.survey_id
+           FROM ${EVIDENCE_SOURCE}
           WHERE s.organization_id = ? AND cr.guardian_evidence_status = ?
           ORDER BY cr.recorded_at DESC, cr.id DESC LIMIT ${EVIDENCE_LIST_LIMIT}`,
         organizationId,

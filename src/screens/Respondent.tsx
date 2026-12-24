@@ -1809,7 +1809,7 @@ export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: stri
               transition={{ duration: 0.3, ease: 'easeOut', delay: 0.2 }}
               className="mt-2 max-w-[46ch] text-body text-ink-muted"
             >
-              Terima kasih telah mengisi <span className="font-medium text-ink">{ctx.survey.title}</span>. Jawaban final sudah tercatat dan tidak dapat diubah lagi.
+              Terima kasih telah mengisi <span className="font-medium text-ink">{receipt.survey_title ?? ctx.survey.title}</span>. Jawaban final sudah tercatat dan tidak dapat diubah lagi.
             </motion.p>
             <motion.p
               initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}

@@ -10,6 +10,7 @@ import {
   type SurveyNotice,
   type SurveyProfile,
   canManageSurvey,
+  VERSION_COLUMNS,
 } from './http.ts';
 
 interface ProfileRow {
@@ -254,7 +255,7 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
   const surveyIds = surveys.map((row) => row.id);
   const versions = surveyIds.length
     ? await all<VersionRow>(
-        `SELECT * FROM survey_versions WHERE survey_id IN (${placeholders(surveyIds)}) ORDER BY survey_id, number`,
+        `SELECT ${VERSION_COLUMNS} FROM survey_versions WHERE survey_id IN (${placeholders(surveyIds)}) ORDER BY survey_id, number`,
         ...surveyIds,
       )
     : [];

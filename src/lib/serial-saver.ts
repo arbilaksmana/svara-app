@@ -38,5 +38,18 @@ export function createSerialSaver<T>(save: (snapshot: T) => Promise<void>) {
         if (savedRevision >= revision) return;
       }
     },
+    /** Jalankan tugas lain secara bergantian dengan penyimpanan; flush selama tugas berjalan ikut menunggu. */
+    async exclusive<R>(task: () => Promise<R>): Promise<R> {
+      // Kegagalan simpan dilaporkan ke pemanggil flush-nya sendiri.
+      while (active) await active.catch(() => undefined);
+      const running = task();
+      const turn = running.then(() => undefined, () => undefined);
+      active = turn;
+      try {
+        return await running;
+      } finally {
+        if (active === turn) active = null;
+      }
+    },
   };
 }

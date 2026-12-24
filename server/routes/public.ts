@@ -14,8 +14,9 @@ import {
   payloadHash,
   sendError,
   sha256Hex,
+  versionTextFor,
 } from '../http.ts';
-import type { SurveyRow, VersionRow } from '../http.ts';
+import type { SurveyRow, SurveyText, VersionRow } from '../http.ts';
 import {
   decodeGuardianEvidence,
   removeGuardianEvidence,
@@ -125,13 +126,27 @@ interface PublicOption extends OptionRow {
   order: number;
 }
 
+/** Baris versi lengkap; teks NULL berarti versi belum dibekukan dan mengikuti survei (lihat migrasi 051). */
+type PublicVersionRow = VersionRow & Record<keyof SurveyText, string | null>;
+
+function versionText(version: PublicVersionRow, survey: SurveyRow): SurveyText {
+  return {
+    title: version.title ?? survey.title,
+    purpose: version.purpose ?? survey.purpose,
+    object_label: version.object_label ?? survey.object_label,
+    instructions: version.instructions ?? survey.instructions,
+  };
+}
+
 interface PublicContext {
   kind: 'public' | 'invitation';
   link?: LinkRow;
   invitation?: InvitationRow;
   assignment?: AssignmentRow;
   survey: SurveyRow;
-  version: VersionRow;
+  version: PublicVersionRow;
+  /** Judul, tujuan, sebutan objek, dan petunjuk milik versi yang disajikan, bukan isi draf pembuat. */
+  text: SurveyText;
   profile: ProfileRow;
   notice: NoticeRow;
   questions: PublicQuestion[];
@@ -410,10 +425,10 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
   const invitation = await invitationForToken(token);
   if (invitation) {
     const assignment = await get<AssignmentRow>('SELECT * FROM assignments WHERE id = ?', invitation.assignment_id);
-    let version = await get<VersionRow>('SELECT * FROM survey_versions WHERE id = ?', invitation.version_id);
+    let version = await get<PublicVersionRow>('SELECT * FROM survey_versions WHERE id = ?', invitation.version_id);
     const survey = await get<SurveyRow>('SELECT * FROM surveys WHERE id = ?', invitation.survey_id);
     if (!assignment || !version || !survey) fail(404, 'token_not_found', 'Tautan tidak dikenal.');
-    const existing = await get<{ id: string }>('SELECT id FROM responses WHERE assignment_id = ? LIMIT 1', assignment.id);
+    const existing = await get<{ id: string; version_id: string }>('SELECT id, version_id FROM responses WHERE assignment_id = ? LIMIT 1', assignment.id);
     let state = baseState(version, survey);
     if (invitation.status === 'used' || existing) state = 'used';
     else if (invitation.status === 'revoked') state = 'revoked';
@@ -424,7 +439,7 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
     // used/revoked/expired dan survei yang tidak terbit tetap 'closed' — tidak ada versi pengganti
     // dikarang bila versi lama ditutup tanpa penerbitan baru.
     if (state === 'closed' && version.status !== 'published' && survey.status === 'published') {
-      const latest = await get<VersionRow>(
+      const latest = await get<PublicVersionRow>(
         `SELECT * FROM survey_versions
          WHERE survey_id = ? AND status = 'published' AND number > ?
          ORDER BY number DESC LIMIT 1`,
@@ -445,6 +460,8 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
       assignment,
       survey,
       version,
+      // Undangan yang sudah dijawab memperlihatkan teks versi yang benar-benar dijawab.
+      text: existing && existing.version_id !== version.id ? await versionTextFor(existing.version_id) : versionText(version, survey),
       profile,
       notice,
       questions,
@@ -457,7 +474,7 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
   }
   const link = await linkForToken(token);
   if (!link) fail(404, 'token_not_found', 'Tautan tidak dikenal.');
-  const version0 = await get<VersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', link.version_id, link.survey_id);
+  const version0 = await get<PublicVersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', link.version_id, link.survey_id);
   const survey = await get<SurveyRow>('SELECT * FROM surveys WHERE id = ?', link.survey_id);
   if (!version0 || !survey) fail(404, 'token_not_found', 'Tautan tidak dikenal.');
   let version = version0;
@@ -487,7 +504,7 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
     survey.current_version_id !== version.id
   ) {
     // The survey's current_version_id can point to a draft instead of the published version.
-    const latest = await get<VersionRow>(
+    const latest = await get<PublicVersionRow>(
       `SELECT * FROM survey_versions
        WHERE survey_id = ? AND status = 'published' AND number > ?
        ORDER BY number DESC LIMIT 1`,
@@ -507,6 +524,7 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
     link,
     survey,
     version,
+    text: versionText(version, survey),
     profile,
     notice,
     questions,
@@ -565,11 +583,11 @@ function failSubmissionClosed(context: PublicContext, reason?: string): never {
 /** Konteks versi lain milik survei yang sama; state/canSubmit akses asal dipertahankan untuk dievaluasi pemanggil. */
 async function contextForVersion(context: PublicContext, versionId: string): Promise<PublicContext> {
   if (versionId === context.version.id) return context;
-  const version = await get<VersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', versionId, context.survey.id);
+  const version = await get<PublicVersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', versionId, context.survey.id);
   if (!version) fail(409, 'submission_closed', 'Versi respons ini tidak tersedia lagi.');
   const notice = await noticeForVersion(context.profile, version.notice_version);
   const { questions, options, images } = await publicQuestions(version.id);
-  return { ...context, version, notice, questions, options, images };
+  return { ...context, version, text: versionText(version, context.survey), notice, questions, options, images };
 }
 
 /**
@@ -591,10 +609,7 @@ function publicPayload(context: PublicContext, includeQuestions = false) {
     canSubmit: context.canSubmit,
     guardianRequired: context.guardianRequired,
     survey: {
-      title: context.survey.title,
-      purpose: context.survey.purpose,
-      object_label: context.survey.object_label,
-      instructions: context.survey.instructions,
+      ...context.text,
       organization_id: context.survey.organization_id,
     },
     version: {
@@ -749,7 +764,7 @@ async function validateCrossVersionConsent(context: PublicContext, consent: Cons
   }
   const current = visibleIdentityFields(context.version);
   if (current.length) {
-    const prior = await get<VersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', consent.version_id, context.survey.id);
+    const prior = await get<PublicVersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', consent.version_id, context.survey.id);
     const previous = new Map(visibleIdentityFields(prior).map((field) => [field.key, field]));
     if (!prior || current.some((field) => {
       const old = previous.get(field.key);
@@ -806,9 +821,10 @@ async function receiptFor(responseId: string) {
     submitted_at: string;
     idempotency_key: string;
     number: number;
+    survey_title: string;
   }>(
-    `SELECT r.id, r.survey_id, r.submitted_at, r.idempotency_key, v.number
-       FROM responses r JOIN survey_versions v ON v.id = r.version_id
+    `SELECT r.id, r.survey_id, r.submitted_at, r.idempotency_key, v.number, COALESCE(v.title, s.title) AS survey_title
+       FROM responses r JOIN survey_versions v ON v.id = r.version_id JOIN surveys s ON s.id = r.survey_id
       WHERE r.id = ?`,
     responseId,
   );
@@ -816,6 +832,7 @@ async function receiptFor(responseId: string) {
   return {
     response_id: row.id,
     survey_id: row.survey_id,
+    survey_title: row.survey_title,
     version_number: row.number,
     submitted_at: row.submitted_at,
     status: 'submitted',

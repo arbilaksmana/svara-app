@@ -144,7 +144,7 @@ P1 merupakan prioritas penerimaan MVP. P2 dapat dilaksanakan setelah alur inti s
 | Layar | Tindakan utama | Keadaan yang perlu ditangani |
 | --- | --- | --- |
 | Login dan daftar survei | Masuk; cari/filter; buat, salin, atau buka survei sendiri | Belum memiliki survei, login gagal, sesi kedaluwarsa |
-| Editor | Judul, tujuan, petunjuk, bagian, kode item unik, tipe, nilai/label, urutan, dan kewajiban | Draf belum lengkap boleh disimpan; publikasi menyebut item yang perlu diperbaiki |
+| Editor | Judul, tujuan, petunjuk, bagian, kode item unik, tipe, nilai/label, urutan, dan kewajiban | Draf belum lengkap boleh disimpan; publikasi menyebut item yang perlu diperbaiki. Mengubah judul, tujuan, sebutan objek, atau petunjuk survei terbit membuat draf; responden melihatnya setelah draf diterbitkan |
 | Pratinjau/publikasi | Tinjau tampilan responden; publikasikan; pilih tautan umum atau undangan individual | Data pratinjau tidak masuk ke transaksi, statistik, atau ekspor |
 | Undangan | Buat penugasan dan kode per peserta, tetapkan kedaluwarsa, cabut kode | Daftar simulasi lokal cukup selama belum ada identitas Modul 13 |
 | Formulir ponsel | Baca tujuan dan pemberitahuan, konfirmasi kelayakan konteks, isi, tinjau, kirim | Item wajib kosong, opsi tak sah, undangan dicabut, versi ditutup, koneksi putus |
@@ -180,7 +180,7 @@ Pada gangguan API, antarmuka menjelaskan statusnya. Undangan mandiri hanya dapat
 | Entitas | Isi minimum | Aturan |
 | --- | --- | --- |
 | **UserProfile, AccessGrant** | ID akun, role, status; jenis izin, lingkup survei/penugasan | Akun pengelola berbeda dari identitas responden |
-| **Survey, SurveyVersion** | Pemilik, judul, tujuan, status, `organization_id`, `consent_required`; ID/nomor versi, konfigurasi tetap, waktu terbit/tutup | Nomor versi unik per survei; formulir selalu merujuk ID versi pasti. `consent_required ∈ {tidak, wajib_upload}`, dan `wajib_upload` hanya untuk survei ber-`organization_id` |
+| **Survey, SurveyVersion** | Pemilik, judul, tujuan, status, `organization_id`, `consent_required`; ID/nomor versi, konfigurasi tetap, teks yang dilihat responden (judul, tujuan, sebutan objek, petunjuk), waktu terbit/tutup | Nomor versi unik per survei; formulir selalu merujuk ID versi pasti. `consent_required ∈ {tidak, wajib_upload}`, dan `wajib_upload` hanya untuk survei ber-`organization_id` |
 | **Question, QuestionOption** | Versi, kode, urutan, tipe, wajib, bagian, `group_code` dan `dimension_code` opsional; label dan nilai pilihan | Kode unik per versi. Opsi dan skala terikat ke item versi itu; opsi harus milik item yang dijawab |
 | **PublicLink, Assignment, Invitation** | Versi, periode aktif; penugasan, peserta, hash token, kedaluwarsa, pencabutan, dan pemakaian | Tautan umum dapat dipakai banyak responden. Undangan individual hanya dapat dipakai untuk peserta dan penugasan terkait. Konsumsi token saat transaksi berhasil |
 | **Respondent, IdentityMap** | ID internal acak/stabil; sumber identitas, ID eksternal opsional | Batasi akses tabel pemetaan. ID eksternal hanya diisi dari sumber terverifikasi. Tautan umum tidak menjamin satu respons per orang |

@@ -326,8 +326,11 @@ test('import notes survive a fresh read, stay manager-only, and can be closed', 
     title: 'Draf catatan impor', questions: [{ ...questions[0], label: 'Pertanyaan baru.' }],
   });
   assert.equal(replacement.status, 200);
-  assert.equal((await replacement.json()).data.questions[0].code, orgCode);
-  assert.equal((await (await request(orgPath, creator)).json()).data.questions[orgCode], undefined);
+  const replacementCode = (await replacement.json()).data.questions[0].code;
+  assert.notEqual(replacementCode, orgCode, 'pertanyaan baru tidak mewarisi kode pertanyaan yang diganti');
+  const { data: reviewAfterReplacement } = await (await request(orgPath, creator)).json();
+  assert.equal(reviewAfterReplacement.questions[orgCode], undefined);
+  assert.equal(reviewAfterReplacement.questions[replacementCode], undefined);
   assert.equal(JSON.stringify(await (await request(`/surveys/${orgData.survey.id}`, creator)).json()).includes(privateText), false);
   assert.equal((await request(`/surveys/${orgData.survey.id}`, creator, 'DELETE')).status, 204);
   assert.deepEqual(await all('SELECT version_id FROM survey_import_reviews WHERE version_id = ?', orgData.versions[0].id), []);
