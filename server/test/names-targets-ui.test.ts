@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { createElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
@@ -11,7 +11,10 @@ import { AdminShell, ORG_NAV_GROUPS } from '../../src/components/AdminSidebar.ts
 import { DataTable } from '../../src/components/data-table.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import ErrorPage from '../../src/app/error.tsx';
-import { AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, StatCard } from '../../src/screens/Admin.tsx';
+import { AdminAccountsPage } from '../../src/screens/admin/AdminAccounts.tsx';
+import { AdminAuditPage } from '../../src/screens/admin/AdminAudit.tsx';
+import { AdminIntegrationPage } from '../../src/screens/admin/AdminIntegration.tsx';
+import { StatCard } from '../../src/screens/admin/admin-ui.tsx';
 import { formatBytes, formatPlainDate } from '../../src/lib/summary.ts';
 import { CombinedSummaryItemCard, ResponsesPaginationControl } from '../../src/screens/CreatorData.tsx';
 import { CreatorListPage } from '../../src/screens/CreatorCore.tsx';
@@ -289,7 +292,9 @@ test('T24: ukuran berkas memakai koma desimal, sejalan dengan titik pemisah ribu
 });
 
 test('T24: tidak ada angka atau waktu yang diformat tanpa pemformat bersama', () => {
-  for (const file of ['AccountDeletion', 'Public', 'OrgPrivacyNoticePanel', 'CreatorData', 'Admin']) {
+  const admin = readdirSync('src/screens/admin').map((name) => `admin/${name.replace(/\.tsx$/u, '')}`);
+  assert.ok(admin.length >= 12);
+  for (const file of ['AccountDeletion', 'Public', 'OrgPrivacyNoticePanel', 'CreatorData', ...admin]) {
     assert.doesNotMatch(readFileSync(`src/screens/${file}.tsx`, 'utf8'), /\.toLocale(?:Date|Time)?String\(/u, file);
   }
   assert.doesNotMatch(readFileSync('src/components/ui/chart.tsx', 'utf8'), /toLocaleString\(\)/u);
@@ -298,7 +303,7 @@ test('T24: tidak ada angka atau waktu yang diformat tanpa pemformat bersama', ()
 /* ---------------- Tabel ringkasan /admin ---------------- */
 
 test('tabel per pembuat dan per survei di /admin menjadi kartu, tanpa lebar minimum pada layar sempit', () => {
-  const admin = readFileSync('src/screens/Admin.tsx', 'utf8').replaceAll('\r\n', '\n');
+  const admin = readFileSync('src/screens/admin/AdminSummary.tsx', 'utf8').replaceAll('\r\n', '\n');
   for (const name of ['creatorColumns', 'surveyColumns']) {
     assert.match(admin, new RegExp(`<DataTable\\n\\s+cards\\n\\s+columns=\\{${name}\\}`, 'u'), name);
     const start = admin.indexOf(`const ${name}`);

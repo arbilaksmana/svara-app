@@ -4,7 +4,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
-import { AdminSummaryPage } from '../../src/screens/Admin.tsx';
+import { AdminSummaryPage } from '../../src/screens/admin/AdminSummary.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import * as store from '../../src/lib/store.ts';
 import * as api from '../../src/lib/api.ts';

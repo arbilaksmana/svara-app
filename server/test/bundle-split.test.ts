@@ -60,7 +60,7 @@ test('R-03: editor dan admin memuat tiptap serta recharts di luar berkas awal', 
   for (const entry of ['src/screens/CreatorSusun.tsx', 'src/screens/CreatorCore.tsx', 'src/screens/CreatorData.tsx']) {
     assertAbsent(entry, [RICH_TEXT_PARSER, MOTION, EDITOR, CHARTS, PREVIEW_DATA]);
   }
-  for (const entry of ['src/screens/Admin.tsx', 'src/screens/OrgSummary.tsx']) assertAbsent(entry, [CHARTS, PREVIEW_DATA]);
+  for (const entry of [...['Summary', 'Accounts', 'Audit', 'Integration', 'Requests'].map((page) => `src/screens/admin/Admin${page}.tsx`), 'src/screens/OrgSummary.tsx']) assertAbsent(entry, [CHARTS, PREVIEW_DATA]);
 });
 
 /** Perender sebelum R-03, dipakai sebagai acuan. Urutan atribut tautan diseragamkan karena tidak bermakna di HTML. */
