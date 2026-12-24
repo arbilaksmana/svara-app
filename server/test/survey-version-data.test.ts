@@ -12,7 +12,7 @@ process.env.SEED_PASSWORD = 'SvaraDemo123!';
 process.env.SURVEY_IMAGES_DIR = 'server/test/.tmp-survey-version-data';
 
 const { app } = await import('../app.ts');
-const { get, run } = await import('../db.ts');
+const { run } = await import('../db.ts');
 const { seedDemoIfEmpty } = await import('../seed-data.ts');
 const { resetRateLimits } = await import('../security.ts');
 

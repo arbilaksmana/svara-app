@@ -21,6 +21,7 @@ import { RespondentIdentity } from '../components/RespondentIdentity';
 import { QuestionField, RespondentFormHeading, RespondentIntroPreview } from './Respondent';
 import { CREATOR_MENU_OPEN, CREATOR_PRESS, CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog, CreatorFormDialog, IconActionLink } from './creator-ui';
 import { ApiError, managerSurveyImageUrl, previewSurveyChange, type SurveyPayload } from '../lib/api';
+import type { ApplyServerChange } from '../lib/draft-session';
 import { draftVersionFor, editorVersionFor, findSurvey, optionsFor, publishedVersionFor, questionsFor, surveyImages } from '../lib/fixtures/surveys';
 import { absoluteRespondentUrl, rememberPublicLinkToken } from '../lib/public-link-token';
 import { useNavigationGuard } from '../lib/navigation-guard';
@@ -345,7 +346,7 @@ export function SurveyWorkspaceChrome({
   saveState = 'saved',
   persist,
   getBaseUpdatedAt,
-  onServerChange,
+  applyServerChange = (task) => task(),
 }: {
   id: string;
   activeTab?: SurveyWorkspaceTab;
@@ -354,7 +355,8 @@ export function SurveyWorkspaceChrome({
   saveState?: SaveState;
   persist?: () => Promise<boolean>;
   getBaseUpdatedAt?: () => string | null;
-  onServerChange?: () => void;
+  /** Editor yang terbuka menjalankan perubahan server bergantian dengan autosave dan mencatat penanda waktunya. */
+  applyServerChange?: ApplyServerChange;
 }) {
   const router = useRouter();
   const navigationGuard = useNavigationGuard();
@@ -413,10 +415,9 @@ export function SurveyWorkspaceChrome({
     }
     setPublishing(true);
     try {
-      const token = await publishVersion(id);
+      const { token } = await applyServerChange(() => publishVersion(id));
       if (token) rememberPublicLinkToken(id, token);
       setPublishToken(token ?? '');
-      onServerChange?.();
       notify('Versi baru berhasil diterbitkan.');
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Versi gagal diterbitkan.', 'danger');
@@ -430,13 +431,12 @@ export function SurveyWorkspaceChrome({
     setActionBusy(true);
     try {
       if (surveyAction === 'close') {
-        await closeVersion(id);
+        await applyServerChange(() => closeVersion(id));
         notify('Survei berhasil ditutup.');
       } else {
-        await archiveSurvey(id);
+        await applyServerChange(() => archiveSurvey(id));
         notify('Survei berhasil diarsipkan.');
       }
-      onServerChange?.();
       setSurveyAction(null);
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Aksi survei gagal dijalankan.', 'danger');

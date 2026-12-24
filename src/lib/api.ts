@@ -353,6 +353,17 @@ export async function resendVerificationEmail(email: string): Promise<{ status?:
   return authRequest('/send-verification-email', { email, callbackURL: '/auth/login?verified=1' });
 }
 
+/** Penanda waktu survei sebelum dan sesudah satu perubahan, dibaca server di bawah kunci yang sama. */
+export interface ServerRevision {
+  previous_updated_at: string;
+  updated_at: string;
+}
+
+/** Balasan perubahan yang memajukan penanda waktu survei. */
+export interface SurveyChange extends SurveyDetail {
+  revision?: ServerRevision;
+}
+
 export interface SurveyDetail {
   survey: Survey;
   versions: SurveyVersion[];
@@ -434,13 +445,13 @@ export interface InstrumentChange {
   affectedResponses: number;
 }
 
-export interface SurveySaveResult extends SurveyDetail {
+export interface SurveySaveResult extends SurveyChange {
   instrumentChange: InstrumentChange;
   importReviewChanged?: boolean;
 }
 
-export async function previewSurveyChange(id: string, payload: SurveyPayload): Promise<SurveySaveResult> {
-  return call<SurveySaveResult>(`/surveys/${encodeURIComponent(id)}?preview=true`, { method: 'PUT', body: payload });
+export async function previewSurveyChange(id: string, payload: SurveyPayload): Promise<Pick<SurveySaveResult, 'instrumentChange'>> {
+  return call<Pick<SurveySaveResult, 'instrumentChange'>>(`/surveys/${encodeURIComponent(id)}?preview=true`, { method: 'PUT', body: payload });
 }
 
 export async function saveSurvey(id: string, payload: SurveyPayload): Promise<SurveySaveResult> {
@@ -454,7 +465,7 @@ export async function saveSurvey(id: string, payload: SurveyPayload): Promise<Su
 export interface PublishResult {
   version: SurveyVersion;
   publicLink: { token: string | null; url: string | null; tokenPending: boolean };
-  detail: SurveyDetail;
+  detail: SurveyChange;
 }
 
 export async function publishSurvey(id: string): Promise<PublishResult> {
@@ -477,12 +488,12 @@ export async function restoreVersion(id: string, versionId: string): Promise<Sur
   return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/restore`, { method: 'POST' });
 }
 
-export async function closeSurvey(id: string): Promise<void> {
-  await call(`/surveys/${encodeURIComponent(id)}/close`, { method: 'POST' });
+export async function closeSurvey(id: string): Promise<SurveyChange> {
+  return call<SurveyChange>(`/surveys/${encodeURIComponent(id)}/close`, { method: 'POST' });
 }
 
-export async function archiveSurvey(id: string): Promise<void> {
-  await call(`/surveys/${encodeURIComponent(id)}/archive`, { method: 'POST' });
+export async function archiveSurvey(id: string): Promise<SurveyChange> {
+  return call<SurveyChange>(`/surveys/${encodeURIComponent(id)}/archive`, { method: 'POST' });
 }
 
 export async function createInvitation(
@@ -532,12 +543,12 @@ export interface SurveyImageUploadInput {
   file_base64: string;
 }
 
-export async function uploadSurveyImage(id: string, input: SurveyImageUploadInput): Promise<{ image_id: string; detail: SurveyDetail }> {
-  return call<{ image_id: string; detail: SurveyDetail }>(`/surveys/${encodeURIComponent(id)}/images`, { method: 'POST', body: input });
+export async function uploadSurveyImage(id: string, input: SurveyImageUploadInput): Promise<{ image_id: string; detail: SurveyChange }> {
+  return call<{ image_id: string; detail: SurveyChange }>(`/surveys/${encodeURIComponent(id)}/images`, { method: 'POST', body: input });
 }
 
-export async function deleteSurveyImage(id: string, imageId: string): Promise<SurveyDetail> {
-  return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/images/${encodeURIComponent(imageId)}`, { method: 'DELETE' });
+export async function deleteSurveyImage(id: string, imageId: string): Promise<SurveyChange> {
+  return call<SurveyChange>(`/surveys/${encodeURIComponent(id)}/images/${encodeURIComponent(imageId)}`, { method: 'DELETE' });
 }
 
 export function managerSurveyImageUrl(surveyId: string, imageId: string): string {

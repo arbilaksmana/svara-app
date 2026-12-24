@@ -10,6 +10,7 @@ import { Button } from '../components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '../components/ui/tooltip';
 import { managerSurveyImageUrl } from '../lib/api';
 import { CREATOR_PRESS, CreatorButton } from './creator-ui';
+import type { ApplyServerChange } from '../lib/draft-session';
 import { deleteImage, uploadImage } from '../lib/store';
 import { useToast } from '../components/Toast';
 import type { SurveyImage } from '../lib/types';
@@ -40,7 +41,7 @@ export function SurveyImageEditor({
   locked = false,
   removeLocked = locked,
   onBeforeUpload,
-  onServerChange,
+  applyServerChange = (task) => task(),
   compactTrigger = false,
 }: {
   surveyId: string;
@@ -54,7 +55,8 @@ export function SurveyImageEditor({
   /** Default mengikuti lock penggantian; banner boleh dihapus terpisah dari versi terbit. */
   removeLocked?: boolean;
   onBeforeUpload?: () => Promise<boolean>;
-  onServerChange?: () => void;
+  /** Jalankan perubahan gambar bergantian dengan autosave editor. */
+  applyServerChange?: ApplyServerChange;
   /** Bila true dan belum ada gambar, pemicu unggah berupa tombol ikon saja (ditempatkan pemanggil di pojok kartu). */
   compactTrigger?: boolean;
 }) {
@@ -79,12 +81,8 @@ export function SurveyImageEditor({
     setMessage(null);
     try {
       if (onBeforeUpload && !(await onBeforeUpload())) throw new Error('Simpan draf terlebih dahulu sebelum mengunggah gambar.');
-      await uploadImage(surveyId, {
-        owner_type: ownerType,
-        owner_key: ownerKey,
-        file_base64: await fileToBase64(file),
-      });
-      onServerChange?.();
+      const fileBase64 = await fileToBase64(file);
+      await applyServerChange(() => uploadImage(surveyId, { owner_type: ownerType, owner_key: ownerKey, file_base64: fileBase64 }));
       if (compactTrigger) notify(image ? 'Gambar diganti.' : 'Gambar ditambahkan.');
       else setMessage(image ? 'Gambar diganti.' : 'Gambar ditambahkan.');
     } catch (error) {
@@ -101,8 +99,7 @@ export function SurveyImageEditor({
     setBusy(true);
     setMessage(null);
     try {
-      await deleteImage(surveyId, image.id);
-      onServerChange?.();
+      await applyServerChange(() => deleteImage(surveyId, image.id));
       if (compactTrigger) notify('Gambar dihapus.');
       else setMessage('Gambar dihapus.');
     } catch (error) {
