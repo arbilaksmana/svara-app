@@ -371,9 +371,42 @@ Buat monitor HTTP(S) di UptimeRobot atau Better Stack:
 - keyword opsional: `"ok":true`
 - alert email/Telegram/Slack sesuai provider
 
-Endpoint ini memeriksa query database (`SELECT 1`), sehingga lebih bermakna daripada hanya memeriksa halaman web.
+Endpoint ini memeriksa query database (`SELECT 1`), sehingga lebih bermakna daripada hanya memeriksa halaman web. Endpoint yang sama dipakai healthcheck container, jadi sengaja tidak memeriksa storage atau email.
 
-### 13.2 Log container
+### 13.2 Pemeriksaan mendalam: storage, disk, dan antrean email
+
+`GET /api/v1/health/detail` menemukan gangguan yang tidak terlihat dari 13.1. Endpoint ini hanya aktif bila `HEALTH_CHECK_TOKEN` (minimal 32 karakter) diisi di `deploy/.env`. Tanpa token yang cocok jawabannya sama dengan alamat API yang tidak ada (401 untuk pengunjung tanpa sesi).
+
+| Bagian | `gagal` bila |
+| --- | --- |
+| `database` | `SELECT 1` gagal atau tidak selesai dalam 8 detik |
+| `storage` | berkas uji kecil tidak bisa ditulis, dibaca, lalu dihapus di object storage atau volume lokal |
+| `disk` | ruang kosong volume aplikasi di bawah `HEALTH_DISK_MIN_FREE_PERCENT` (default 10). Volume Docker berada di disk host, jadi ini juga menggambarkan disk database |
+| `email` | ada 5 email atau lebih yang gagal permanen dalam 24 jam, atau ada email yang menunggu lebih dari satu jam (SMTP mati atau kuota harian habis) |
+
+Semua sehat dijawab 200, selain itu 503. Respons hanya memuat `ok`/`gagal` per bagian; sebabnya ada di log `api` dengan awalan `[health]`. Hasil disimpan 60 detik, sehingga permintaan yang lebih sering tidak menambah beban storage.
+
+Aktifkan:
+
+```bash
+openssl rand -hex 32          # isi hasilnya ke HEALTH_CHECK_TOKEN di deploy/.env
+docker compose --env-file deploy/.env -f deploy/compose.prod.yml up -d api
+```
+
+Pasang monitor kedua di layanan yang mendukung header permintaan khusus (mis. Better Stack), interval 5 menit, expected status 200:
+
+- URL: `https://DOMAIN-ANDA/api/v1/health/detail`
+- header: `Authorization: Bearer <HEALTH_CHECK_TOKEN>`
+
+Uji dari VPS tanpa menaruh token di argumen perintah:
+
+```bash
+sed -n 's/^HEALTH_CHECK_TOKEN=/Authorization: Bearer /p' deploy/.env | curl -sS -H @- https://DOMAIN-ANDA/api/v1/health/detail
+```
+
+Jangan mengganti healthcheck container dengan endpoint ini: gangguan storage atau SMTP akan membuat deploy dan container dianggap gagal.
+
+### 13.3 Log container
 
 Semua service memakai `json-file` dengan rotasi `max-size=10m`, `max-file=3` sehingga log tidak memenuhi disk tanpa batas.
 
@@ -384,9 +417,9 @@ docker compose --env-file deploy/.env -f deploy/compose.prod.yml logs --tail=100
 docker compose --env-file deploy/.env -f deploy/compose.prod.yml logs --tail=100 backup retention
 ```
 
-### 13.3 Notifikasi server mati
+### 13.4 Notifikasi server mati
 
-Aktifkan notifikasi VPS di panel Hostinger bila tersedia. Uptime monitor eksternal memberi alert saat VPS, jaringan, Cloudflare origin, Caddy, API, atau database mati. Untuk disk, pasang alert host atau layanan monitoring pilihan; minimum periksa berkala:
+Aktifkan notifikasi VPS di panel Hostinger bila tersedia. Uptime monitor eksternal memberi alert saat VPS, jaringan, Cloudflare origin, Caddy, API, atau database mati. Pemeriksaan mendalam di 13.2 ikut memperingatkan saat disk hampir penuh. Tanpa itu, periksa berkala:
 
 ```bash
 df -h
@@ -409,10 +442,28 @@ Push ke `main` yang lulus CI otomatis terdeploy ke produksi; push ke branch `sta
 
 - Produksi hanya men-deploy commit yang lulus CI: workflow `deploy.yml` (terpicu `workflow_run` CI success di `main`) menyalin sha yang hijau ke branch `deploy/production` memakai `GITHUB_TOKEN` bawaan — tanpa secret tambahan, tanpa kunci SSH. Watcher produksi hanya mengikuti ref itu, sehingga kode gagal tes tidak pernah terdeploy.
 - Staging tidak bergerbang: watcher mengikuti `refs/heads/staging` langsung.
-- `deploy/scripts/deploy-production.sh`: posisikan repo di sha target → backup pra-update → build → `up -d` → tunggu healthcheck `api` (gagal = deploy dianggap gagal). `deploy/scripts/deploy-staging.sh` sama tanpa backup.
+- `deploy/scripts/deploy-production.sh`: posisikan repo di sha target → backup pra-update → build → `up -d` → tunggu `api` dan `web` sehat serta layanan lain (`db`, `retention`, `backup`, dan `proxy` bila profilnya aktif) berjalan tanpa restart selama 15 detik (`deploy/scripts/tunggu-layanan.sh`, batas 3 menit; gagal = deploy dianggap gagal). `deploy/scripts/deploy-staging.sh` sama tanpa backup, dan hanya mewajibkan `api`, `web`, `retention`, `db`.
 - Watcher memakai `flock` (deploy tidak pernah tumpang tindih), menyalin script ke `/tmp` sebelum menjalankannya (git reset dapat mengubah script yang sedang dibaca bash), dan tidak mencoba ulang sha yang sama sebelum 15 menit setelah kegagalan. Log di `/var/log/svara-deploy-watch.log`; sha terdeploy tercatat di `/var/lib/svara-deployed-<nama>`.
-- Kegagalan deploy tidak lagi terlihat sebagai silang merah di GitHub — pantau `/var/log/svara-deploy-watch.log` di VPS.
+- Kegagalan deploy tidak terlihat sebagai silang merah di GitHub. Aktifkan kabar email di bawah, atau pantau `/var/log/svara-deploy-watch.log` di VPS.
 - Peninggalan jalur darurat: kunci SSH forced-command (`/opt/deploy-dispatch.sh`) tetap terpasang di VPS dan bisa memicu deploy manual dari luar bila watcher bermasalah.
+
+#### Kabar email saat deploy gagal
+
+Isi `DEPLOY_ALERT_TO` di `/opt/svara/deploy/.env` dengan satu atau beberapa alamat dipisah koma. Watcher mengirim lewat `SMTP_*` di berkas yang sama, untuk produksi dan staging sekaligus. Tidak perlu memulai ulang apa pun; watcher membacanya pada menit berikutnya. Kosongkan untuk mematikan.
+
+| Kejadian | Email |
+| --- | --- |
+| Deploy gagal, atau skrip deploy tidak ada di commit target | satu per commit per lingkungan; percobaan ulang tiap 15 menit tidak mengirim lagi |
+| Watcher gagal mengambil kode dari GitHub selama 30 menit | satu per gangguan |
+| Deploy atau pengambilan kode berhasil lagi | satu |
+
+Pengiriman berjalan di latar belakang dengan batas 20 detik dan tidak memengaruhi deploy. Kiriman yang gagal dicatat di log (hanya kode keluar `curl`) dan dicoba lagi 15 menit kemudian. Status kabar ada di `/var/run/svara-alert-*`, jadi setelah VPS reboot commit yang masih gagal bisa dikabarkan sekali lagi. Kabar ini memakai kuota Resend yang sama, tetapi tidak dihitung di `EMAIL_DAILY_LIMIT`. Watcher yang tidak berjalan sama sekali (cron mati, VPS mati) tidak bisa mengirim kabar; itu tugas uptime monitor di bagian 13.
+
+Uji setelan SMTP dari VPS tanpa menunggu kegagalan:
+
+```bash
+bash /opt/svara-staging/deploy/scripts/deploy-watch.sh --uji-kabar
+```
 
 Prosedur manual di bawah tetap berlaku sebagai cadangan bila auto-deploy tidak tersedia (mis. GitHub Actions down). Untuk rollback produksi esalab gunakan bagian 15; jangan gunakan `git pull` dari `main` untuk memilih versi pemulihan.
 
