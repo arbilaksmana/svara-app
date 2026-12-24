@@ -138,3 +138,11 @@ test('T9: teks tab yang tidak aktif cukup kontras di atas latar daftar tab', asy
   assert.ok(ratio >= 4.5, `kontras ${ratio.toFixed(2)}:1`);
 });
 
+/* ---------------- T10: tanda fokus editor ---------------- */
+
+test('T10: tidak ada aturan CSS yang menghapus garis fokus editor teks', () => {
+  for (const [, selector, body] of GLOBALS.matchAll(/([^{}]*ProseMirror[^{}]*)\{([^{}]*)\}/gu)) {
+    assert.doesNotMatch(body!, /outline:\s*(?:none|0)/u, selector!.trim());
+  }
+});
+
