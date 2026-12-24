@@ -216,7 +216,7 @@ test('UIX-18/UIX-20: Coba lagi yang berhasil memulihkan data dan peran anggota m
   assert.match(html, /Simpan profil/);
   assert.match(html, /Belum diputuskan/, 'cross_border_transfer null tidak boleh tampil sebagai Tidak');
   const membersHtml = renderOrgMembers();
-  assert.match(row(membersHtml, 'Anggota Creator'), /<td\b[^>]*>Creator<\/td>/);
+  assert.match(row(membersHtml, 'Anggota Creator'), />Creator<\/div><\/td>/);
   assert.match(row(membersHtml, 'Admin Sekolah'), /<td\b[^>]*>Admin organisasi<\/td>/);
   assert.match(row(membersHtml, 'Admin Sekolah'), /Dinonaktifkan/);
   assert.doesNotMatch(membersHtml, /<td\b[^>]*>(creator|org_admin|super_admin)<\/td>/, 'Enum peran mentah tidak boleh tampil');

@@ -60,8 +60,8 @@ import {
 } from '../lib/store';
 import { MissingSurvey, inaccessibleSurveySubtitle } from './CreatorCore';
 import { SurveyWorkspaceChrome } from './creator-workspace';
-import { absoluteRespondentUrl, readPublicLinkToken, rememberPublicLinkToken, resolvePublicLinkTokenLinkId, type StoredPublicLinkToken } from '../lib/public-link-token';
-import { publicLinkEffectiveState } from '../lib/public-links';
+import { absoluteRespondentUrl, readPublicLinkToken, rememberPublicLinkToken, type StoredPublicLinkToken } from '../lib/public-link-token';
+import { canonicalPublicLink, publicLinkEffectiveState } from '../lib/public-links';
 import { sectionDisplayName } from '../components/survey-render';
 import {
   COLLECTION_MODE_LABEL,
@@ -437,18 +437,9 @@ export function SharePage({ id }: { id: string }) {
     setPrintedLink(stored);
   }, [id, bootstrapActiveLinkId, bootstrapActiveToken]);
 
-  // Token hanya milik satu baris: baris dengan id yang tersimpan, atau baris versi terbit
-  // terbaru untuk token tanpa id (publish / nilai sessionStorage lawas).
-  const printedLinkRowId = resolvePublicLinkTokenLinkId(printedLink, links, latestPublishedVersion?.id);
-  const printedTokenFor = (linkItem: (typeof links)[number]) => {
-    const bootstrapToken = linkStateFor(linkItem).active ? linkItem.token || null : null;
-    return bootstrapToken ?? (printedLink && printedLinkRowId === linkItem.id ? printedLink.token : null);
-  };
-  const canonicalLink = links.find((linkItem) => linkItem.version_id === latestPublishedVersion?.id && linkStateFor(linkItem).active)
-    ?? links.find((linkItem) => linkStateFor(linkItem).active)
-    ?? null;
-  const canonicalLinkState = canonicalLink ? linkStateFor(canonicalLink) : null;
-  const canonicalToken = canonicalLink ? printedTokenFor(canonicalLink) : null;
+  const canonicalLink = canonicalPublicLink({ links, versions: versionsFor(id), survey, latestPublishedVersion, stored: printedLink });
+  const canonicalLinkState = canonicalLink?.state ?? null;
+  const canonicalToken = canonicalLink?.token ?? null;
   const canonicalUrl = canonicalToken ? absoluteRespondentUrl(canonicalToken) : null;
   const canRotateLink = Boolean(canonicalLinkState?.active) && state !== 'loading' && state !== 'closed';
 
