@@ -393,6 +393,14 @@ df -h
 docker system df
 ```
 
+### 13.5 API hanya boleh satu instans
+
+Pembatas percobaan API (login, kode undangan, persetujuan, kirim respons, ekspor, permintaan data) tersimpan di memori proses, bukan di database. Bila `api` digandakan, setiap replika punya hitungan sendiri: dua replika membuat batas tebak sandi dua kali lebih longgar.
+
+- `deploy/compose.prod.yml` mengunci `replicas: 1`. Jangan memakai `docker compose up --scale api=2` atau menjalankan container `api` kedua di belakang proxy yang sama.
+- Bila beban naik, perbesar CPU/memori VPS atau `PG_POOL_MAX`, bukan jumlah instans.
+- Menjalankan lebih dari satu instans baru aman setelah hitungan dipindahkan ke penyimpanan bersama.
+
 ## 14. Update versi aplikasi
 
 ### Auto-deploy (bawaan sejak workflow `deploy.yml`) — model pull

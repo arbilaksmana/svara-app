@@ -302,7 +302,11 @@ function makeRoom(space: Map<string, Bucket>, now: number): boolean {
   return true;
 }
 
-/** Pembatas percobaan di memori proses; cukup untuk satu instans lokal. */
+/**
+ * Pembatas percobaan di memori proses. Hitungan TIDAK dibagi antarproses, jadi API wajib berjalan sebagai
+ * satu instans: dua replika menggandakan setiap batas (login, kode undangan, kirim respons, ekspor).
+ * Compose mengunci `replicas: 1` pada service `api`; lihat docs/deploy.md bagian 13.5.
+ */
 export function rateLimit(options: { key: string; limit: number; windowMs: number }): boolean {
   const now = Date.now();
   sweepStep(now);

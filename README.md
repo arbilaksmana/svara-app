@@ -52,7 +52,7 @@ Prasyarat: Node.js 24 atau lebih baru, pnpm 11.5.2 (dikunci di `packageManager`,
 
 ```bash
 pnpm install --frozen-lockfile
-cp .env.example .env          # sesuaikan DATABASE_URL dan POSTGRES_PORT bila perlu
+cp .env.example .env          # ganti SEED_PASSWORD; sesuaikan DATABASE_URL dan POSTGRES_PORT bila perlu
 docker compose up -d db
 SEED_DEMO=1 pnpm db:reset
 pnpm dev
@@ -67,13 +67,14 @@ PowerShell:
 ```powershell
 $env:DATABASE_URL='postgres://svara:svara_dev_password@127.0.0.1:5432/svara'
 $env:SEED_DEMO='1'
+$env:SEED_PASSWORD='sandi-pilihan-anda'
 pnpm db:reset
 pnpm dev
 ```
 
 `pnpm dev` menjalankan dua layanan sekaligus (API `:3001` dan Web `:3000`) lewat `scripts/dev.mjs`. Sebelum mulai script memeriksa `DATABASE_URL`, koneksi PostgreSQL di `127.0.0.1:5432`, dan port kosong, lalu berhenti dengan pesan jelas kalau salah satunya gagal. Ini mencegah galat `ECONNREFUSED 127.0.0.1:3001` di halaman masuk saat API tidak ikut hidup. Ctrl+C mematikan keduanya, termasuk proses anak di Windows.
 
-Buka `http://127.0.0.1:3000` dan masuk sebagai `creator.a@svara.local` dengan sandi `SvaraDemo123!`. Daftar survei berisi tiga contoh milik akun itu. Buka salah satunya untuk melihat editor, publikasi, tautan responden, dan hasil.
+Buka `http://127.0.0.1:3000` dan masuk sebagai `creator.a@svara.local` dengan sandi yang Anda isi di `SEED_PASSWORD`. Daftar survei berisi tiga contoh milik akun itu. Buka salah satunya untuk melihat editor, publikasi, tautan responden, dan hasil.
 
 Tanpa `SEED_DEMO=1` basis data tetap kosong dan admin pertama dibuat lewat `pnpm admin:bootstrap`.
 
@@ -356,7 +357,7 @@ Semua konfigurasi dibaca dari environment. Contoh ada di `.env.example`; jangan 
 | `DATA_REQUEST_RETENTION_DAYS` | `365` | Masa simpan permintaan data dalam hari (bilangan bulat >= 1) untuk `pnpm retention:data-requests`; nilai tidak valid menghentikan skrip dengan exit code 1 |
 | `EXPORT_BATCH_SIZE` | `500` | Jumlah respons per batch saat ekspor CSV di-stream; hanya dapat menurunkan dari 500 dan dipakai test untuk memaksa banyak batch. Biarkan kosong di deployment |
 | `SEED_DEMO` | `0` | Harus `1` untuk memuat data demo; ditolak saat `NODE_ENV=production` |
-| `SEED_PASSWORD` | kata sandi seed lokal | Sandi akun sintetis; hanya dipakai bila `SEED_DEMO=1`. Nilai contoh `.env.example` (`ubah-sandi-seed-lokal`) ditolak saat API start (L-07) |
+| `SEED_PASSWORD` | kosong; wajib bila `SEED_DEMO=1` | Sandi akun sintetis. Tanpa nilai ini seed dan API berhenti sebelum menyentuh basis data. Nilai contoh `.env.example` (`ubah-sandi-seed-lokal`) ditolak saat API start (L-07) |
 | `AC15_ADMIN_DATABASE_URL` | `DATABASE_URL` | Koneksi berizin `CREATE DATABASE` untuk demo AC15 |
 
 ### Token integrasi per konsumen
@@ -566,7 +567,7 @@ Karena itu `TRUST_PROXY` hanya aman bila semua trafik ke API melewati ingress te
 
 ## Akun dan tautan demo
 
-Dibuat hanya oleh `SEED_DEMO=1 pnpm db:reset` atau `SEED_DEMO=1 pnpm db:seed`. Sandi berasal dari `SEED_PASSWORD`; default lokal `SvaraDemo123!`. Ada enam akun, dua organisasi sintetis (`org_smk`, `org_perpus`), dan satu profil platform sintetis.
+Dibuat hanya oleh `SEED_DEMO=1 pnpm db:reset` atau `SEED_DEMO=1 pnpm db:seed`. Sandi berasal dari `SEED_PASSWORD` dan tidak punya nilai bawaan. Ada enam akun, dua organisasi sintetis (`org_smk`, `org_perpus`), dan satu profil platform sintetis.
 
 | Email | Peran | Organisasi | Cakupan awal |
 | --- | --- | --- | --- |
@@ -599,7 +600,7 @@ Token di atas adalah konstanta demo di kode seed (`server/seed-data.ts`); basis 
 
 Tiga skrip memeriksa perilaku non-fungsional pada data sintetis. Semua keluaran berlabel DEMO ONLY: AC13 bukan uji kapasitas, AC15 bukan prosedur insiden, dan AC16 bukan studi lapangan. Kode `ACxx` merujuk butir penerimaan di `PRD.md`.
 
-Demo memakai `DATABASE_URL` yang menunjuk basis data bernama test/demo (ditolak untuk nama lain) dan me-reset schema-nya.
+Demo memakai `DATABASE_URL` yang menunjuk basis data bernama test/demo (ditolak untuk nama lain) dan me-reset schema-nya. `SEED_PASSWORD` wajib diisi.
 
 ```bash
 pnpm demo:ac13     # 30 kiriman paralel, 20 item, tulis docs/test-evidence/ac13-load.json
@@ -648,7 +649,7 @@ Angka dan keterbatasan tiap skrip ada di `docs/test-evidence/`.
 - Tidak ada email, SMS, atau verifikasi identitas responden.
 - Retensi, kontak pengendali, dan transfer lintas negara tetap `null` sampai pengendali menetapkannya.
 - Teks kebijakan adalah template sintetis, bukan nasihat hukum.
-- Rate limit disimpan di proses; deployment multi-instance memerlukan penyimpanan bersama. Entri kedaluwarsa disapu bertahap paling sering sekali per menit: tiap panggilan memeriksa paling banyak 64 entri untuk sapuan dan 64 entri untuk mencari ruang, jadi biaya per permintaan tidak bergantung pada jumlah kunci. Tiap jenis kunci (awalan seperti `login`, `login-ip`, `consent`, `submit`) menyimpan paling banyak 50.000 kunci aktif, dan kunci lebih dari 128 karakter disimpan sebagai hash. Bila satu jenis penuh, kunci baru menggantikan entri kedaluwarsa atau entri tertua yang belum mencapai batasnya di antara 64 entri tertua; bucket yang sudah menolak tidak pernah dilepas, dan bila 64 entri itu semuanya menolak, kunci baru jenis itu ikut ditolak `429` sampai ada yang kedaluwarsa.
+- API wajib berjalan sebagai **satu instans**. Rate limit disimpan di memori proses, sehingga dua replika membuat setiap batas dua kali lebih longgar. Kedua berkas Compose mengunci `replicas: 1` untuk `api`; jangan memakai `--scale api=N`. Entri kedaluwarsa disapu bertahap paling sering sekali per menit: tiap panggilan memeriksa paling banyak 64 entri untuk sapuan dan 64 entri untuk mencari ruang, jadi biaya per permintaan tidak bergantung pada jumlah kunci. Tiap jenis kunci (awalan seperti `login`, `login-ip`, `consent`, `submit`) menyimpan paling banyak 50.000 kunci aktif, dan kunci lebih dari 128 karakter disimpan sebagai hash. Bila satu jenis penuh, kunci baru menggantikan entri kedaluwarsa atau entri tertua yang belum mencapai batasnya di antara 64 entri tertua; bucket yang sudah menolak tidak pernah dilepas, dan bila 64 entri itu semuanya menolak, kunci baru jenis itu ikut ditolak `429` sampai ada yang kedaluwarsa.
 - Backup demo: tidak ada enkripsi, off-site, atau uji RPO/RTO. Mekanisme dump/restore yang dijalankan skrip adalah `pg_dump`/`pg_restore` (prosedur AC15); catatan `VACUUM INTO` ada di bagian "Catatan backup demo (VACUUM INTO)".
 - Bukti wali tidak dapat memblokir respons yang sudah disetujui: `responses` tidak merujuk `consent_records`. Status `rejected` hanya tercatat dan diaudit.
 - Retensi dijadwalkan oleh service `retention` pada deployment produksi dan juga dapat dijalankan manual dengan `pnpm retention:all`. Ketika `purgeExpiredResponses` dijalankan, berkas bukti wali yang masuk masa hapus dibersihkan lewat adapter penyimpanan; volume `svara_guardian_evidence` tetap perlu dipantau kapasitasnya seperti volume produksi lain.
