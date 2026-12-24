@@ -389,7 +389,7 @@ function AdminAuditContent({ data }: { data: AdminData }) {
                       className="flex flex-col gap-2 rounded-lg border border-border p-3"
                     >
                       <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
+                        <div className="min-w-0 wrap-anywhere">
                           <p className="font-bold text-foreground">{log.action}</p>
                           <p className="mt-0.5">
                             <Code>{log.object}</Code>

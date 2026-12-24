@@ -295,6 +295,13 @@ test('T8: log audit dan event integrasi di ponsel dibagi per halaman', async () 
   }
 });
 
+test('kartu log audit mematahkan ID objek yang panjang agar halaman tidak bergeser di layar 320 px', async () => {
+  const object = `itok_${'a'.repeat(31)}`;
+  await session('super_admin', { auditLogs: [{ id: 'al_panjang', at: '2026-12-01T00:00:00Z', actor: 'u_uji', action: 'Uji', object, outcome: 'berhasil' }] as never });
+  const html = render(createElement(AdminAuditPage), '/admin/audit');
+  assert.match(html, new RegExp(`<div class="min-w-0 wrap-anywhere"><p[^>]*>Uji</p><p[^>]*><span[^>]*>${object}</span>`, 'u'));
+});
+
 /* ---------------- T2: tombol pemicu dialog di dalam tabel ---------------- */
 
 test('T2: isi sel tidak dipasang sebagai komponen, jadi tombolnya bertahan saat kolom dibuat ulang', () => {
