@@ -36,6 +36,7 @@ import { formatDeadline, formatWIB, formatWIBDate, formatWIBTime, deadlineIsEndO
 import { getSummary, getResponses, downloadExport, printPublicLinkToken, ApiError, isAllVersionsSummary, type CombinedSummaryItem, type SummaryResult, type IndividualResponse, type ExcelExportFormat } from '../lib/api';
 import { identityDisplayValue, identityFieldLabel } from '../lib/respondent-identity';
 import { IDENTITY_LABELS, visibleIdentityFields, type IdentityKey } from '../../server/identity-schema';
+import { formErrorFrom, messageOf, useFormError } from '../lib/form-error';
 import { useToast } from '../components/Toast';
 import {
   allAssignments,
@@ -235,6 +236,8 @@ export function ResponsesPaginationControl({ shown, total, busy, onLoadMore }: {
   );
 }
 
+const REISSUE_EXPIRY_ID = 'kedaluwarsa-terbit-ulang';
+
 export function SharePage({ id }: { id: string }) {
   const { state } = useScreenState('creator-share');
   const notify = useToast();
@@ -257,6 +260,8 @@ export function SharePage({ id }: { id: string }) {
   const [revokeTarget, setRevokeTarget] = useState<{ id: string; code: string } | null>(null);
   const [reissueTarget, setReissueTarget] = useState<Invitation | null>(null);
   const [reissueExpiry, setReissueExpiry] = useState('');
+  const [reissueError, setReissueError] = useFormError();
+  const reissueGeneralError = messageOf(reissueError, null);
   const reissueNeedsDate = Boolean(reissueTarget?.expires_at && Date.parse(reissueTarget.expires_at) <= Date.now());
 
   useEffect(() => {
@@ -409,16 +414,17 @@ export function SharePage({ id }: { id: string }) {
           />
         </div>
       ) : canInvite && canReissueInvitation(row.original, invites) ? (
-        <div className="flex justify-end">
+        <div className="flex @2xl/data-table:justify-end">
           <CreatorButton
             type="button"
             variant="secondary"
-            className="min-h-10 px-3 text-caption"
+            className="px-3 text-caption"
             aria-label={`Terbitkan ulang undangan ${row.original.code}`}
             disabled={busy}
             onClick={() => {
               const lapsed = row.original.expires_at !== null && Date.parse(row.original.expires_at) <= Date.now();
               setShareError(null);
+              setReissueError(null);
               setReissueExpiry(lapsed ? localDateInputValue(30) : '');
               setReissueTarget(row.original);
             }}
@@ -684,33 +690,49 @@ export function SharePage({ id }: { id: string }) {
         busy={busy}
         onClose={() => setReissueTarget(null)}
         onConfirm={() => {
-          if (!reissueTarget || (reissueNeedsDate && !reissueExpiry)) return;
+          if (!reissueTarget) return;
+          if (reissueNeedsDate && !reissueExpiry) {
+            setReissueError({ id: REISSUE_EXPIRY_ID, message: 'Pilih tanggal baru.' });
+            return;
+          }
+          setReissueError(null);
           setBusy(true);
           setNewInvite(null);
           void reissueInvitation(reissueTarget.id, reissueExpiry || undefined)
             .then((created) => {
+              // Ditutup bersamaan agar fokus berpindah ke tautan baru, bukan ke tombol yang sudah hilang.
+              setReissueTarget(null);
               setNewInvite(created);
               notify(`Undangan ${created.code} dibuat.`);
             })
-            .catch((error: unknown) => setShareError(error instanceof Error ? error.message : 'Undangan gagal diterbitkan ulang.'))
-            .finally(() => {
-              setBusy(false);
-              setReissueTarget(null);
-            });
+            .catch((error: unknown) => setReissueError(formErrorFrom(error, { validation_error: REISSUE_EXPIRY_ID }, 'Undangan gagal diterbitkan ulang. Periksa koneksi Anda, lalu coba lagi.')))
+            .finally(() => setBusy(false));
         }}
       >
         <Field
-          id="kedaluwarsa-terbit-ulang"
+          id={REISSUE_EXPIRY_ID}
           label="Berlaku sampai"
           hint={reissueNeedsDate
             ? 'Batas waktu undangan lama sudah lewat, jadi pilih tanggal baru.'
             : reissueTarget?.expires_at
               ? `Kosongkan untuk memakai batas undangan lama: ${formatDeadline(reissueTarget.expires_at)}.`
               : 'Kosongkan bila undangan berlaku tanpa batas waktu.'}
-          error={reissueNeedsDate && !reissueExpiry ? 'Pilih tanggal baru.' : undefined}
+          error={messageOf(reissueError, REISSUE_EXPIRY_ID)}
         >
-          {(aria) => <UiInput {...aria} type="date" min={localDateInputValue()} value={reissueExpiry} onChange={(e) => setReissueExpiry(e.target.value)} />}
+          {(aria) => (
+            <UiInput
+              {...aria}
+              type="date"
+              min={localDateInputValue()}
+              value={reissueExpiry}
+              onChange={(e) => {
+                setReissueExpiry(e.target.value);
+                setReissueError(null);
+              }}
+            />
+          )}
         </Field>
+        {reissueGeneralError && <CreatorBanner tone="danger" title="Undangan belum diterbitkan">{reissueGeneralError}</CreatorBanner>}
       </CreatorConfirmDialog>
     </>
   );

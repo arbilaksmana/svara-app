@@ -875,8 +875,8 @@ const RESUBMIT_CODES = new Set(['survey_updated', 'consent_renewal_required']);
 /** Kalimat untuk responden saat tautan atau undangannya tidak bisa dipakai mengisi. */
 const UNAVAILABLE_MESSAGE: Record<Exclude<PublicContext['state'], 'active'>, string> = {
   closed: 'Survei ini sedang tidak menerima jawaban.',
-  expired: 'Batas waktu untuk mengisi survei ini sudah lewat.',
-  revoked: 'Tautan ini sudah tidak berlaku. Minta tautan baru kepada pengelola survei.',
+  expired: 'Masa berlaku tautan ini sudah habis. Minta tautan baru dari pengelola survei.',
+  revoked: 'Undangan ini sudah dicabut. Minta undangan baru dari pengelola survei.',
   used: 'Undangan ini sudah dipakai untuk mengirim jawaban.',
 };
 
