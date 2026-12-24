@@ -227,6 +227,16 @@ export function StackedWIB({ iso }: { iso: string }) {
   );
 }
 
+function InvitationEventTime({ label, iso }: { label: string; iso: string }) {
+  return (
+    <span className="flex flex-col text-caption text-muted-foreground">
+      <span>{label}</span>
+      <span>{formatWIBDate(iso)}</span>
+      <span>{formatWIBTime(iso)}</span>
+    </span>
+  );
+}
+
 export function ResponsesPaginationControl({ shown, total, busy, onLoadMore }: { shown: number; total: number; busy: boolean; onLoadMore: () => void }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
@@ -278,18 +288,20 @@ export function SharePage({ id }: { id: string }) {
   const [printBusy, setPrintBusy] = useState(false);
   const [tokenConfirm, setTokenConfirm] = useState(false);
 
+  // Jumlah `size` dijaga di bawah 670 px: tepat sebelum tabel menjadi kartu, kolom Aksi tetap terlihat tanpa digeser.
   const invitationColumns: ColumnDef<(typeof invites)[number]>[] = [
     {
       accessorKey: 'code',
       header: 'Tautan undangan',
+      size: 104,
       enableHiding: false,
-      meta: { card: 'bare' },
+      meta: { card: 'bare', className: 'whitespace-normal' },
       cell: ({ row }) => {
         const invite = row.original;
         const active = invitationEffectiveStatus(invite) === 'active';
         const url = invite.token ? absoluteRespondentUrl(invite.token) : null;
         return (
-          <div className="flex flex-col gap-1 @2xl/data-table:min-w-52">
+          <div className="flex flex-col gap-1">
             {active && url ? (
               <span className="flex min-w-0 items-center gap-1">
                 <PlainLink to={ROUTES.respondentIntro(invite.token ?? '')} className="min-h-[44px] min-w-0 flex-1 truncate font-mono text-caption" aria-label={`Buka undangan ${invite.code}`}>
@@ -308,7 +320,7 @@ export function SharePage({ id }: { id: string }) {
                 <CreatorButton
                   type="button"
                   variant="secondary"
-                  className="min-h-10 px-3 text-caption"
+                  className="h-auto min-h-10 px-3 text-caption whitespace-normal"
                   aria-label={`Buat ulang tautan undangan ${invite.code}`}
                   disabled={busy}
                   onClick={() => {
@@ -335,25 +347,21 @@ export function SharePage({ id }: { id: string }) {
     },
     {
       id: 'participant',
-      header: 'Kelompok / peserta',
-      cell: ({ row }) => {
-        const assignment = assignments.find((a) => a.id === row.original.assignment_id);
-        return (
-          <span className="block whitespace-normal wrap-anywhere @2xl/data-table:min-w-40">{assignment?.label ?? 'Tanpa label'}</span>
-        );
-      },
-    },
-    {
-      id: 'email',
-      header: 'Email',
+      header: 'Penerima',
+      size: 168,
+      meta: { className: 'whitespace-normal' },
       cell: ({ row }) => {
         const invite = row.original;
-        if (!invite.recipient_email) return <span className="text-muted-foreground">—</span>;
+        const assignment = assignments.find((a) => a.id === invite.assignment_id);
         return (
-          <div className="flex flex-col gap-1 @2xl/data-table:min-w-44">
-            <span className="break-all text-body-sm">{invite.recipient_email}</span>
-            {invite.email_status ? (
-              <UiBadge variant={EMAIL_SEND_STATUS_TONE[invite.email_status]}>{EMAIL_SEND_STATUS_LABEL[invite.email_status]}</UiBadge>
+          <div className="flex flex-col items-start gap-1">
+            <span className="wrap-anywhere">{assignment?.label ?? 'Tanpa label'}</span>
+            {invite.recipient_email ? <span className="break-all text-caption text-muted-foreground">{invite.recipient_email}</span> : null}
+            {invite.recipient_email && invite.email_status ? (
+              <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1 text-caption text-muted-foreground">
+                Email
+                <UiBadge variant={EMAIL_SEND_STATUS_TONE[invite.email_status]}>{EMAIL_SEND_STATUS_LABEL[invite.email_status]}</UiBadge>
+              </span>
             ) : null}
           </div>
         );
@@ -362,23 +370,38 @@ export function SharePage({ id }: { id: string }) {
     {
       accessorKey: 'status',
       header: 'Status',
-      meta: { card: 'bare' },
+      size: 112,
+      meta: { card: 'bare', className: 'whitespace-normal' },
+      // Undangan berstatus sama diurutkan menurut waktu dipakai atau dicabut.
+      sortingFn: (a, b) => {
+        const key = ({ status, used_at, revoked_at }: Invitation) => `${status} ${used_at ?? revoked_at ?? ''}`;
+        return key(a.original).localeCompare(key(b.original));
+      },
       cell: ({ row }) => {
-        const effectiveStatus = invitationEffectiveStatus(row.original);
-        if (effectiveStatus === 'revoked' && row.original.revoked_reason === 'survey_archived') {
-          return (
-            <span className="flex flex-col items-start gap-1">
-              <UiBadge variant="neutral">Tidak aktif</UiBadge>
-              <span className="text-caption text-muted-foreground">Survei diarsipkan</span>
-            </span>
-          );
-        }
-        return <UiBadge variant={INVITATION_STATUS_TONE[effectiveStatus]}>{INVITATION_STATUS_LABEL[effectiveStatus]}</UiBadge>;
+        const invite = row.original;
+        const effectiveStatus = invitationEffectiveStatus(invite);
+        const archived = effectiveStatus === 'revoked' && invite.revoked_reason === 'survey_archived';
+        return (
+          <div className="flex flex-col items-start gap-1">
+            {archived ? (
+              <>
+                <UiBadge variant="neutral">Tidak aktif</UiBadge>
+                <span className="text-caption text-muted-foreground">Survei diarsipkan</span>
+              </>
+            ) : (
+              <UiBadge variant={INVITATION_STATUS_TONE[effectiveStatus]}>{INVITATION_STATUS_LABEL[effectiveStatus]}</UiBadge>
+            )}
+            {invite.used_at ? <InvitationEventTime label="Dipakai" iso={invite.used_at} /> : null}
+            {invite.revoked_at ? <InvitationEventTime label="Dicabut" iso={invite.revoked_at} /> : null}
+          </div>
+        );
       },
     },
     {
       accessorKey: 'expires_at',
       header: 'Berlaku sampai',
+      size: 144,
+      meta: { className: 'whitespace-normal' },
       cell: ({ row }) => {
         if (!row.original.expires_at) return 'Tanpa batas';
         return deadlineIsEndOfDay(row.original.expires_at)
@@ -387,18 +410,9 @@ export function SharePage({ id }: { id: string }) {
       },
     },
     {
-      accessorKey: 'used_at',
-      header: 'Dipakai',
-      cell: ({ row }) => (row.original.used_at ? <StackedWIB iso={row.original.used_at} /> : 'Belum ada'),
-    },
-    {
-      accessorKey: 'revoked_at',
-      header: 'Dicabut',
-      cell: ({ row }) => (row.original.revoked_at ? <StackedWIB iso={row.original.revoked_at} /> : 'Belum ada'),
-    },
-    {
       id: 'actions',
       header: 'Aksi',
+      size: 136,
       enableSorting: false,
       enableHiding: false,
       meta: { card: 'actions' },
@@ -628,6 +642,7 @@ export function SharePage({ id }: { id: string }) {
                 <TooltipProvider>
                   <DataTable
                     cards
+                    fixedLayout
                     columns={invitationColumns}
                     data={invites}
                     caption="Daftar undangan khusus survei"

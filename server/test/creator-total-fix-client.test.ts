@@ -1075,6 +1075,33 @@ test('CFB-10: undangan yang mati karena arsip menyebut alasannya dan bisa diterb
   assert.doesNotMatch(html, /Terbitkan ulang undangan UND-(CABUT|PAKAI|GANTI)/, 'yang sudah diganti atau terpakai tidak ditawarkan');
 });
 
+test('CFB-11: tabel undangan muat tanpa digeser dan tetap memuat penerima, email, serta tanggalnya', async (t) => {
+  const base = { survey_id: 's_inv_lebar', version_id: 'v_inv_lebar', expires_at: null, used_at: null, revoked_at: null, token_hash: '' };
+  await hydrate(t.mock, {
+    surveys: [survey('s_inv_lebar', { status: 'published', current_version_id: 'v_inv_lebar' })],
+    versions: [version('v_inv_lebar', 's_inv_lebar', { status: 'published', published_at: '2026-11-03T03:00:00Z' })],
+    assignments: ['pakai', 'cabut'].map((name) => ({ id: `asg_${name}`, survey_id: 's_inv_lebar', version_id: 'v_inv_lebar', label: `Kelas ${name}`, participant_ref: name })),
+    invitations: [
+      { ...base, id: 'inv_pakai', assignment_id: 'asg_pakai', code: 'UND-PAKAI', status: 'used', used_at: '2026-11-05T03:00:00Z', recipient_email: 'kelas@contoh.test', email_status: 'sent' },
+      { ...base, id: 'inv_cabut', assignment_id: 'asg_cabut', code: 'UND-CABUT', status: 'revoked', revoked_at: '2026-11-06T03:00:00Z', revoked_reason: null },
+    ],
+  });
+  const html = render(createElement(SharePage, { id: 's_inv_lebar' }), '/creator/surveys/s_inv_lebar/share');
+  const table = /<table[^>]*>(?:(?!<\/table>)[\s\S])*Daftar undangan khusus survei[\s\S]*?<\/table>/.exec(html)?.[0] ?? '';
+
+  // Di bawah 672 px baris menjadi kartu; garis tepi memakai 2 px, jadi tabel paling banyak 670 px tidak pernah perlu digeser.
+  const minimum = Number(/--table-min-width:(\d+)px/.exec(table)?.[1]);
+  assert.match(table, /table-fixed/, 'lebar kolom mengikuti ukuran yang ditetapkan, bukan isi terpanjang');
+  assert.ok(minimum <= 670, `lebar minimum tabel ${minimum} px harus muat di wadah tersempit`);
+  const widths = [...table.matchAll(/<col(?: style="width:(\d+)px")?\/?>/g)].map((match) => Number(match[1]));
+  assert.ok(widths.at(-1)! >= 136, 'kolom Aksi cukup untuk tombol "Terbitkan ulang" beserta jarak tepinya');
+
+  const text = table.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  for (const part of ['Kelas pakai', 'kelas@contoh.test Email Terkirim', 'Kelas cabut']) assert.ok(text.includes(part), `"${part}" tetap tampil`);
+  assert.match(text, /Dipakai 5 Nov 2026 10[.:]00 WIB/, 'waktu undangan dipakai tetap tampil');
+  assert.match(text, /Dicabut 6 Nov 2026 10[.:]00 WIB/, 'waktu undangan dicabut tetap tampil');
+});
+
 test('dialog terbit menampilkan tautan yang masih aktif dan tidak menyuruh menggantinya', async (t) => {
   const publicLink = (extra: Partial<PublicLink>): PublicLink => ({
     id: 'pl_terbit', survey_id: 's_terbit', version_id: 'v_terbit2', label: 'Umum', status: 'active', closed_reason: null, expires_at: null, ...extra,
