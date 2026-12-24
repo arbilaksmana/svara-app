@@ -855,7 +855,8 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
       const fields = identitySettingsInput(req.body ?? {}, currentFields);
       const identityChanged = stableStringify(identitySchemaFor(fields)) !== stableStringify(identitySchemaFor(currentFields));
       const questionsChanged = JSON.stringify(questions) !== JSON.stringify(storedQuestions);
-      const textChanged = !sameSurveyText(text, source ? await versionTextFor(source.id) : locked);
+      // Survei tertutup atau diarsipkan tidak dihidupkan kembali hanya karena teksnya berubah.
+      const textChanged = locked.status === 'published' && !sameSurveyText(text, source ? await versionTextFor(source.id) : locked);
       // Kiriman yang isinya persis sama dengan isi server adalah ulangan dari simpan yang balasannya hilang;
       // tidak ada pekerjaan orang lain yang tertimpa.
       if (stale && (questionsChanged || identityChanged || !sameSurveyText(text, locked))) {

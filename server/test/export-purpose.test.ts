@@ -194,7 +194,8 @@ test('KP-03: konteks ekspor hanya tersimpan di audit_logs.metadata, bukan di sur
     columns.map((column) => `${column.table_name}.${column.column_name}`).sort(),
     // 044 menambah export_artifacts.purpose untuk jenis artifact (ekspor survei vs salinan hapus
     // akun), bukan konteks recipient/purpose ekspor; konteks tetap hanya di audit_logs.metadata.
-    ['access_grants.purpose', 'export_artifacts.purpose', 'notices.purpose', 'organization_notices.purpose', 'platform_notices.purpose', 'surveys.purpose'],
+    // 051 menambah survey_versions.purpose untuk tujuan survei yang dibekukan saat terbit.
+    ['access_grants.purpose', 'export_artifacts.purpose', 'notices.purpose', 'organization_notices.purpose', 'platform_notices.purpose', 'survey_versions.purpose', 'surveys.purpose'],
     'tidak ada kolom konteks ekspor baru di luar audit_logs.metadata',
   );
   const stored = await all<{ metadata: string | null }>(
