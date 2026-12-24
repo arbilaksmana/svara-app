@@ -208,7 +208,7 @@ function evidenceColumns(
                 type="button"
                 onClick={() => onPreview(row.original)}
                 aria-label={`Lihat pratinjau berkas ${row.original.guardian_evidence_file ?? 'bukti pendukung'}`}
-                className="flex min-w-0 items-center gap-1.5 rounded-sm text-start focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+                className="flex min-h-8 min-w-0 items-center gap-1.5 rounded-sm text-start focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
               >
                 {row.original.guardian_evidence_mime?.startsWith('image/') && (
                   <img
@@ -238,14 +238,14 @@ function evidenceColumns(
     },
     {
       id: 'decision',
-      header: '',
+      header: 'Aksi',
       meta: { card: 'actions' },
       cell: ({ row }) =>
         row.original.guardian_evidence_status === 'self_attested' ? (
           <div className="flex flex-wrap items-center gap-1 @2xl/data-table:justify-end">
             <BusyButton
               variant="ghost"
-              aria-label="Verifikasi bukti"
+              aria-label={`Verifikasi bukti untuk ${row.original.survey_title}, ${formatWIB(row.original.recorded_at)}`}
               title="Verifikasi"
               className="@2xl/data-table:px-3 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:hover:bg-emerald-500/15"
               onClick={() => onDecide(row.original, 'verified')}
@@ -255,7 +255,7 @@ function evidenceColumns(
             </BusyButton>
             <BusyButton
               variant="ghost"
-              aria-label="Tolak bukti"
+              aria-label={`Tolak bukti untuk ${row.original.survey_title}, ${formatWIB(row.original.recorded_at)}`}
               title="Tolak"
               className="@2xl/data-table:px-3 text-destructive hover:bg-destructive/10 hover:text-destructive"
               onClick={() => onDecide(row.original, 'rejected')}
