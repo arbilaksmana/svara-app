@@ -728,7 +728,7 @@ export function StatCard({
         <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
           {value}
         </CardTitle>
-        <CardAction>
+        <CardAction stack={false}>
           <span
             aria-hidden="true"
             className="flex size-8 items-center justify-center rounded-md bg-muted text-muted-foreground"

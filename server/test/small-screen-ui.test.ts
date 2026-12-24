@@ -88,3 +88,53 @@ test('T5: nama organisasi panjang di halaman Akun tampil utuh dan turun baris', 
   assertLongTextWraps(render(createElement(AdminAccountsPage), '/admin/accounts'), 'kartu organisasi');
 });
 
+/* ---------------- T6: aksi kartu ---------------- */
+
+async function css(classes: string): Promise<string> {
+  const theme = GLOBALS.slice(GLOBALS.indexOf('@theme {'), GLOBALS.indexOf('\n}', GLOBALS.indexOf('@theme {')) + 2);
+  const { build } = await compile(`${theme}
+@theme inline { --color-muted: var(--color-n100); --color-muted-foreground: var(--color-ink-muted); --color-foreground: var(--color-ink); --container-md: 28rem; }
+@tailwind utilities;`);
+  return build(classes.split(/\s+/u));
+}
+
+const classOf = (node: ReactElement) => /class="([^"]*)"/u.exec(renderToStaticMarkup(node))?.[1]?.replaceAll('&amp;', '&') ?? '';
+
+test('T6: aksi kartu turun ke bawah judul ketika kartunya sempit', async () => {
+  const stacked = await css(classOf(createElement(CardAction)));
+  const rules = stacked.slice(stacked.indexOf('@container card-header (width < 28rem)'));
+  assert.match(rules, /grid-column(?:-start)?: 1/u, 'aksi mulai dari kolom pertama');
+  assert.match(rules, /grid-row-start: 3/u, 'aksi berada di bawah judul dan keterangan');
+  // Ikon KPI bukan tombol: tetap di pojok kartu.
+  assert.doesNotMatch(await css(classOf(createElement(CardAction, { stack: false }))), /@container card-header/u);
+});
+
+test('T6: daftar tab boleh turun baris dan tingginya ikut isi', () => {
+  const html = renderToStaticMarkup(createElement(Tabs, null, createElement(TabsList, null, 'x')));
+  const classes = /data-slot="tabs-list"[^>]*class="([^"]*)"|class="([^"]*)"[^>]*data-slot="tabs-list"/u.exec(html);
+  const list = classes?.[1] ?? classes?.[2] ?? '';
+  assert.match(list, /(?:^|\s)flex-wrap(?:\s|$)/u);
+  assert.match(list, /(?:^|\s)max-w-full(?:\s|$)/u);
+  assert.doesNotMatch(list, /\/tabs:h-9/u, 'tinggi tetap akan memotong baris kedua');
+});
+
+/* ---------------- T9: kontras tab ---------------- */
+
+const luminance = (hex: string): number => {
+  const [r, g, b] = [1, 3, 5].map((at) => Number.parseInt(hex.slice(at, at + 2), 16) / 255)
+    .map((value) => (value <= 0.03928 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4));
+  return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+};
+
+test('T9: teks tab yang tidak aktif cukup kontras di atas latar daftar tab', async () => {
+  const html = renderToStaticMarkup(createElement(Tabs, { defaultValue: 'a' }, createElement(TabsList, null, createElement(TabsTrigger, { value: 'b' }, 'B'))));
+  const trigger = /<button[^>]*class="([^"]*)"/u.exec(html)![1]!.split(' ').filter((name) => !name.includes(':') && name.startsWith('text-')).join(' ');
+  const color = [...(await css(trigger)).matchAll(/^\s+color: ([^;]+);/gmu)].map((match) => match[1]!);
+  assert.equal(color.length, 1);
+  const token = /^var\((--color-[\w-]+)\)$/u.exec(color[0]!)?.[1];
+  assert.ok(token, `warna tab harus token penuh tanpa transparansi, ternyata ${color[0]}`);
+  const hex = (name: string) => new RegExp(`${name}: (#[0-9a-f]{6})`, 'u').exec(GLOBALS)![1]!;
+  const ratio = (luminance(hex('--color-n100')) + 0.05) / (luminance(hex(token)) + 0.05);
+  assert.ok(ratio >= 4.5, `kontras ${ratio.toFixed(2)}:1`);
+});
+
