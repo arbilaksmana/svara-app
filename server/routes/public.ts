@@ -1079,10 +1079,10 @@ publicRouter.post('/public/invitations/resolve', async (req: AuthedRequest, res:
     }
     // SEC-09/SEC-10: ID undangan bukan kredensial publik. Penukaran kode membuka ciphertext dan
     // mengembalikan URL bertoken panjang; undangan lama tanpa ciphertext gagal tertutup dan harus
-    // diterbitkan ulang oleh pengelola. Token tidak pernah dicatat ke audit.
+    // diterbitkan ulang oleh pembuat survei. Token tidak pernah dicatat ke audit.
     const token = decryptLinkToken(invitation.token_ciphertext);
     if (!token || publicTokenShape(token) !== 'invitation') {
-      fail(409, 'invitation_unavailable', 'Tautan undangan tidak tersedia. Minta pengelola menerbitkan ulang undangan.');
+      fail(409, 'invitation_unavailable', 'Tautan undangan tidak tersedia. Minta pembuat survei menerbitkan ulang undangan.');
     }
     // Hanya kode yang gagal yang memotong jatah, jadi satu kelas bisa menukar kodenya masing-masing.
     rateLimitRefund(wrongCodeKey);

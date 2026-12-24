@@ -11,7 +11,9 @@ import { DataTable } from '../../src/components/data-table.tsx';
 import { CardAction, CardHeader } from '../../src/components/ui/card.tsx';
 import { Tabs, TabsList, TabsTrigger } from '../../src/components/ui/tabs.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
-import { AdminAccountsPage, AdminAuditPage, AdminIntegrationPage } from '../../src/screens/Admin.tsx';
+import { AdminAccountsPage } from '../../src/screens/admin/AdminAccounts.tsx';
+import { AdminAuditPage } from '../../src/screens/admin/AdminAudit.tsx';
+import { AdminIntegrationPage } from '../../src/screens/admin/AdminIntegration.tsx';
 import { CreatorListPage } from '../../src/screens/CreatorCore.tsx';
 import { CombinedSummaryItemCard, HistoryPage } from '../../src/screens/CreatorData.tsx';
 import { OrgEvidencePage } from '../../src/screens/OrgEvidence.tsx';
@@ -291,6 +293,13 @@ test('T8: log audit dan event integrasi di ponsel dibagi per halaman', async () 
     assert.equal((list.match(/<li\b/gu) ?? []).length, 10, `${path}: satu halaman berisi 10 kartu`);
     assert.match(html, /1–10 dari 25/u, `${path}: posisi dan jumlah terlihat`);
   }
+});
+
+test('kartu log audit mematahkan ID objek yang panjang agar halaman tidak bergeser di layar 320 px', async () => {
+  const object = `itok_${'a'.repeat(31)}`;
+  await session('super_admin', { auditLogs: [{ id: 'al_panjang', at: '2026-12-01T00:00:00Z', actor: 'u_uji', action: 'Uji', object, outcome: 'berhasil' }] as never });
+  const html = render(createElement(AdminAuditPage), '/admin/audit');
+  assert.match(html, new RegExp(`<div class="min-w-0 wrap-anywhere"><p[^>]*>Uji</p><p[^>]*><span[^>]*>${object}</span>`, 'u'));
 });
 
 /* ---------------- T2: tombol pemicu dialog di dalam tabel ---------------- */

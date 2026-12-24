@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { AdminPage } from '../../../components/AdminPage';
-import { AdminAccountsPage } from '../../../screens/Admin';
+import { AdminAccountsPage } from '../../../screens/admin/AdminAccounts';
 
 export const metadata: Metadata = { title: 'Akun dan izin' };
 

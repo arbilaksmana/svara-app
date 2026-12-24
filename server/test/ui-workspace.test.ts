@@ -11,7 +11,12 @@ import { draftProblems, PreviewCanvas } from '../../src/screens/creator-workspac
 import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
 import { deleteFocusTarget, nonSequentialOptionValues, OptionSequenceNotice, payloadFor as susunPayloadFor, sectionNameConflict, SusunPage, typeChangeDropsOptions, unusedSectionKey, versionChipsFor, withPositionalValues, withQuestionType } from '../../src/screens/CreatorSusun.tsx';
 import * as SusunModule from '../../src/screens/CreatorSusun.tsx';
-import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
+import { accountColumns } from '../../src/screens/admin/account-list.tsx';
+import { AdminAccountsPage } from '../../src/screens/admin/AdminAccounts.tsx';
+import { AdminAuditPage } from '../../src/screens/admin/AdminAudit.tsx';
+import { AdminIntegrationPage } from '../../src/screens/admin/AdminIntegration.tsx';
+import { AdminRequestsPage } from '../../src/screens/admin/AdminRequests.tsx';
+import { grantColumns } from '../../src/screens/admin/grants-editor.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
 import { DataTable } from '../../src/components/data-table.tsx';

@@ -6,13 +6,13 @@ import ts from 'typescript';
 /**
  * T17 dan T23: satu istilah per konsep pada teks yang dilihat pengguna.
  *
- *   pembuat survei  peran yang menyusun survei (bukan creator, kreator, pengelola survei)
+ *   pembuat survei  peran yang menyusun survei (bukan creator, kreator, pengelola survei, atau "minta pengelola")
  *   survei          yang disusun dan diisi (bukan instrumen)
  *   respons         satu kiriman yang masuk dan jumlahnya (bukan kiriman, tanggapan)
  *   jawaban         isi yang ditulis responden
  *   ruang kerja     (bukan workspace)
  */
-const OLD_TERMS = /\b(?:creator|kreator|workspace|instrumen|kiriman|tanggapan|surel|consumer|konsumen)\b|pengelola survei|lintas[- ]organisasi|lintas-org|secret manager|run retensi/iu;
+const OLD_TERMS = /\b(?:creator|kreator|workspace|instrumen|kiriman|tanggapan|surel|consumer|konsumen)\b|pengelola survei|\b(?:minta|hubungi|dikirim ke) pengelola\b|lintas[- ]organisasi|lintas-org|secret manager|run retensi/iu;
 
 /** Sisa yang disengaja. Setiap entri harus masih terpakai, jadi daftar ini tidak bisa basi. */
 const KEPT: Array<{ file: RegExp; text: RegExp; why: string }> = [

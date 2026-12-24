@@ -290,7 +290,7 @@ Lingkup organisasi diambil dari sesi lewat `requireOrgScope`, bukan dari body at
 - akun `super_admin` tidak boleh terikat organisasi: `422 super_admin_scope`, termasuk saat akun berorganisasi dipromosikan;
 - setiap perubahan dicatat pada log audit dengan `metadata.organization_id`.
 
-Di `/admin/accounts`, kolom "Organisasi" memuat daftar dari `bootstrap.organizations` yang hanya dikirim ke `super_admin` (`buildBootstrap` di `server/bootstrap.ts`), dan pemilih peran kini mencakup `org_admin` (`AdminAccountsPage` di `src/screens/Admin.tsx`). Memindahkan akun tidak mengubah `surveys.organization_id` yang sudah ada: survei tetap milik organisasi tempat ia dibuat.
+Di `/admin/accounts`, kolom "Organisasi" memuat daftar dari `bootstrap.organizations` yang hanya dikirim ke `super_admin` (`buildBootstrap` di `server/bootstrap.ts`), dan pemilih peran kini mencakup `org_admin` (`AdminAccountsPage` di `src/screens/admin/AdminAccounts.tsx`). Memindahkan akun tidak mengubah `surveys.organization_id` yang sudah ada: survei tetap milik organisasi tempat ia dibuat.
 
 ### Membuat organisasi baru
 

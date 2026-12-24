@@ -303,7 +303,7 @@ async function asBrowser<T>(cookie: string, action: () => Promise<T>): Promise<{
   }
 }
 
-/** Body persis seperti yang disusun formulir organisasi di src/screens/Admin.tsx. */
+/** Body persis seperti yang disusun formulir organisasi di src/screens/admin/AdminAccounts.tsx. */
 function uiOrganizationInput(name: string, email: string): NewOrganizationInput {
   return {
     name,

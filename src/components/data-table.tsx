@@ -376,7 +376,7 @@ export function DataTable<TData, TValue>({
                         <button
                           type="button"
                           onClick={header.column.getToggleSortingHandler()}
-                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 font-bold text-muted-foreground transition-colors duration-fast hover:text-foreground"
+                          className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 text-start font-bold text-muted-foreground transition-colors duration-fast hover:text-foreground"
                         >
                           {renderColumnContent(
                             header.column.columnDef.header,
