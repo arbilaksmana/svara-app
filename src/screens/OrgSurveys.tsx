@@ -121,7 +121,14 @@ function surveyColumns({
         const ownerName = selfOwned
           ? 'Anda'
           : memberNames.get(row.original.owner_id) ?? row.original.owner_id;
-        return <Badge variant={selfOwned ? 'outline' : 'secondary'}>{ownerName}</Badge>;
+        return (
+          <Badge
+            variant={selfOwned ? 'outline' : 'secondary'}
+            className="max-w-full shrink justify-start rounded-xl text-left whitespace-normal wrap-anywhere @2xl/data-table:max-w-56 @2xl/data-table:min-w-24"
+          >
+            {ownerName}
+          </Badge>
+        );
       },
     },
     {
