@@ -54,7 +54,7 @@ export function integrationIssueExpiresAt(raw: string | undefined, now = Date.no
     const real =
       midnight.getUTCFullYear() === year && midnight.getUTCMonth() === month - 1 && midnight.getUTCDate() === day;
     if (!real) throw usageError('--expires harus tanggal YYYY-MM-DD yang sah atau tanggal-waktu ISO-8601 dengan zona waktu.');
-    at = Date.parse(`${value}T23:59:59.000Z`);
+    at = Date.parse(`${value}T23:59:59.000+07:00`);
   } else {
     if (!/(?:Z|[+-]\d{2}:?\d{2})$/i.test(value)) {
       throw usageError('--expires harus tanggal YYYY-MM-DD atau tanggal-waktu ISO-8601 dengan zona waktu.');

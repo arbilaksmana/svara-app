@@ -32,7 +32,7 @@ import { surveyNeverPublished } from './CreatorCore';
 import { ROUTES } from '../lib/routes';
 import type { ConsentRequired, Invitation } from '../lib/types';
 import { findSurvey, versionsFor, questionsFor, publishedVersionFor } from '../lib/fixtures/surveys';
-import { formatInvitationExpiry, formatWIB, formatWIBDate, formatWIBTime, invitationExpiryIsEndOfDay } from '../lib/summary';
+import { formatDeadline, formatWIB, formatWIBDate, formatWIBTime, deadlineIsEndOfDay } from '../lib/summary';
 import { getSummary, getResponses, downloadExport, printPublicLinkToken, ApiError, isAllVersionsSummary, type CombinedSummaryItem, type SummaryResult, type IndividualResponse, type ExcelExportFormat } from '../lib/api';
 import { identityDisplayValue, identityFieldLabel } from '../lib/respondent-identity';
 import { IDENTITY_LABELS, visibleIdentityFields, type IdentityKey } from '../../server/identity-schema';
@@ -353,8 +353,8 @@ export function SharePage({ id }: { id: string }) {
       header: 'Berlaku sampai',
       cell: ({ row }) => {
         if (!row.original.expires_at) return 'Tanpa batas';
-        return invitationExpiryIsEndOfDay(row.original.expires_at)
-          ? formatInvitationExpiry(row.original.expires_at)
+        return deadlineIsEndOfDay(row.original.expires_at)
+          ? formatDeadline(row.original.expires_at)
           : <StackedWIB iso={row.original.expires_at} />;
       },
     },

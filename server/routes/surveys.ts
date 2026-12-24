@@ -51,6 +51,7 @@ import { identitySchemaFor, type CustomIdentityKey, type IdentityFields, type Id
 import { sanitizeRichTextInput, sanitizeRichTextOrNull, stripRichText } from '../rich-text.ts';
 import { cleanupUnreferencedImageObjects, copySurveyImages, imageObjectKey, imagesForVersion, newImageId, publicImageShape, removeOrphanDraftImages, validateImageUpload, type SurveyImageRow } from '../survey-images.ts';
 import { objectStorage, pipeStoredObject } from '../storage.ts';
+import { parseDeadline } from '../deadline.ts';
 import {
   createExportArtifact,
   enqueueExportArtifactEmail,
@@ -192,28 +193,13 @@ function surveyTitleInput(value: unknown): string {
   return trimmed;
 }
 
-/** `YYYY-MM-DD`, atau tanggal-waktu ISO-8601 yang wajib berzona (`Z`/`±hh:mm`). */
-const INVITATION_EXPIRY = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(?:Z|[+-](\d{2}):(\d{2})))?$/;
-const INVITATION_EXPIRY_ERROR = 'Batas waktu undangan harus tanggal YYYY-MM-DD atau tanggal-waktu ISO-8601 dengan zona waktu.';
-
-/**
- * Batas waktu undangan dinormalisasi ke ISO UTC; tanggal saja berarti akhir hari itu (UTC).
- * Kosong = tanpa batas. Nilai lain yang bukan tanggal nyata di masa depan ditolak 422, karena
- * Date.parse memberi NaN (tidak pernah kedaluwarsa) atau menggulirkan tanggal yang tidak ada
- * (2026-02-30 → 2 Maret, 24:00 → hari berikutnya).
- */
+/** Batas waktu undangan dinormalisasi ke ISO UTC. Kosong = tanpa batas; tanggal saja = akhir hari itu WIB. */
 function invitationExpiresAt(raw: unknown): string | null {
   if (raw === undefined || raw === null || raw === '') return null;
-  const value = typeof raw === 'string' ? raw.trim() : '';
-  const match = INVITATION_EXPIRY.exec(value);
-  if (!match) fail(422, 'validation_error', INVITATION_EXPIRY_ERROR, { field: 'expires_at' });
-  const part = (index: number) => Number(match[index] ?? 0);
-  const day = new Date(Date.UTC(part(1), part(2) - 1, part(3)));
-  const real =
-    day.getUTCFullYear() === part(1) && day.getUTCMonth() === part(2) - 1 && day.getUTCDate() === part(3) &&
-    part(4) <= 23 && part(5) <= 59 && part(6) <= 59 && part(7) <= 23 && part(8) <= 59;
-  const at = Date.parse(match[4] === undefined ? `${value}T23:59:59.000Z` : value);
-  if (!real || Number.isNaN(at)) fail(422, 'validation_error', INVITATION_EXPIRY_ERROR, { field: 'expires_at' });
+  const at = parseDeadline(raw);
+  if (at === null) {
+    fail(422, 'validation_error', 'Batas waktu undangan harus tanggal YYYY-MM-DD atau tanggal-waktu ISO-8601 dengan zona waktu.', { field: 'expires_at' });
+  }
   if (at <= Date.now()) fail(422, 'validation_error', 'Batas waktu undangan harus di masa depan.', { field: 'expires_at' });
   return new Date(at).toISOString();
 }

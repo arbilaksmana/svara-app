@@ -5,6 +5,7 @@ import { all, get, nowIso, run, withTx } from '../db.ts';
 import { asString, fail, newId, parseLimit, sendError, sha256Hex } from '../http.ts';
 import { rateLimit } from '../security.ts';
 import { encryptLinkToken } from '../link-token-crypto.ts';
+import { parseDeadline } from '../deadline.ts';
 
 interface SurveyRow {
   id: string;
@@ -176,22 +177,13 @@ async function requireIntegrationCredential(req: Request): Promise<IntegrationCr
   return { token, scope, consumer };
 }
 
-/** Sama dengan `invitationExpiresAt` di surveys.ts: tanggal saja = akhir hari UTC, wajib di masa depan. */
-const INVITATION_EXPIRY = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(?:Z|[+-](\d{2}):(\d{2})))?$/;
-const INVITATION_EXPIRY_ERROR = 'Batas waktu undangan harus tanggal YYYY-MM-DD atau tanggal-waktu ISO-8601 dengan zona waktu.';
-
+/** Sama dengan `invitationExpiresAt` di surveys.ts: tanggal saja = akhir hari itu WIB, wajib di masa depan. */
 function serviceInvitationExpiresAt(raw: unknown): string | null {
   if (raw === undefined || raw === null || raw === '') return null;
-  const value = typeof raw === 'string' ? raw.trim() : '';
-  const match = INVITATION_EXPIRY.exec(value);
-  if (!match) fail(422, 'validation_error', INVITATION_EXPIRY_ERROR, { field: 'expires_at' });
-  const part = (index: number) => Number(match[index] ?? 0);
-  const day = new Date(Date.UTC(part(1), part(2) - 1, part(3)));
-  const real =
-    day.getUTCFullYear() === part(1) && day.getUTCMonth() === part(2) - 1 && day.getUTCDate() === part(3) &&
-    part(4) <= 23 && part(5) <= 59 && part(6) <= 59 && part(7) <= 23 && part(8) <= 59;
-  const at = Date.parse(match[4] === undefined ? `${value}T23:59:59.000Z` : value);
-  if (!real || Number.isNaN(at)) fail(422, 'validation_error', INVITATION_EXPIRY_ERROR, { field: 'expires_at' });
+  const at = parseDeadline(raw);
+  if (at === null) {
+    fail(422, 'validation_error', 'Batas waktu undangan harus tanggal YYYY-MM-DD atau tanggal-waktu ISO-8601 dengan zona waktu.', { field: 'expires_at' });
+  }
   if (at <= Date.now()) fail(422, 'validation_error', 'Batas waktu undangan harus di masa depan.', { field: 'expires_at' });
   return new Date(at).toISOString();
 }

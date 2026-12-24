@@ -78,6 +78,7 @@ const VERSIONS = [
   '051_survey_version_text.sql',
   '052_survey_version_text_backfill.sql',
   '053_single_survey_draft.sql',
+  '054_access_grant_expiry_utc.sql',
 ];
 
 test('migrasi membuat 42 tabel aplikasi dan mencatat versi', async () => {
@@ -924,7 +925,7 @@ test('053 menyisakan satu draf berisi suntingan server, menyatukan gambarnya, da
     await image('hanya_d3', 'd3', 'Q02');
     await image('tanpa_soal', 'd4', 'Q09');
 
-    assert.deepEqual(await migrate(), ['053_single_survey_draft.sql']);
+    assert.deepEqual(await migrate({ to: '053' }), ['053_single_survey_draft.sql']);
     const versions = await client.query<{ id: string; number: number; status: string; ditutup: boolean }>('SELECT id, number, status, closed_at IS NOT NULL AS ditutup FROM survey_versions ORDER BY survey_id, number');
     assert.deepEqual(versions.rows, [
       { id: 'b1', number: 1, status: 'draft', ditutup: false },
@@ -938,6 +939,31 @@ test('053 menyisakan satu draf berisi suntingan server, menyatukan gambarnya, da
     const current = await client.query('SELECT id, current_version_id FROM surveys ORDER BY id');
     assert.deepEqual(current.rows, [{ id: 's_biasa', current_version_id: 'b1' }, { id: 's_ganda', current_version_id: 'd2' }]);
     await assert.rejects(version('d5', 's_ganda', 5, 'draft'), { code: '23505' });
+  } finally {
+    await client.end();
+  }
+});
+
+test('054 menyimpan batas izin akses dalam UTC', async () => {
+  const { migrate, resetSchema } = await import('../migrate.ts');
+  await resetSchema();
+  await migrate({ to: '053' });
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    const expiries: Array<[string, string | null, string | null]> = [
+      ['g1', '2026-12-31T23:59:59+07:00', '2026-12-31T16:59:59.000Z'],
+      ['g2', '2026-12-31T10:00:00Z', '2026-12-31T10:00:00.000Z'],
+      ['g3', '2026-12-31T10:00:00.250Z', '2026-12-31T10:00:00.250Z'],
+      ['g4', null, null],
+    ];
+    for (const [id, expiresAt] of expiries) {
+      await client.query("INSERT INTO accounts (id, email, display_name, role, status) VALUES ($1, $2, 'Uji', 'creator', 'active')", [`u_${id}`, `${id}@contoh.test`]);
+      await client.query('INSERT INTO access_grants (id, account_id, survey_id, expires_at) VALUES ($1, $2, NULL, $3)', [id, `u_${id}`, expiresAt]);
+    }
+    assert.deepEqual(await migrate(), ['054_access_grant_expiry_utc.sql']);
+    const stored = await client.query('SELECT id, expires_at FROM access_grants ORDER BY id');
+    assert.deepEqual(stored.rows, expiries.map(([id, , expected]) => ({ id, expires_at: expected })));
   } finally {
     await client.end();
   }

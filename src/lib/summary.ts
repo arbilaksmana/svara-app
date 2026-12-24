@@ -125,24 +125,26 @@ export function formatWIBCompact(iso: string): string {
   return `${WIB_DAY.format(date)} ${WIB_MONTH_YEAR.format(date)} · ${WIB_TIME.format(date)} WIB`;
 }
 
-const UTC_DATE = new Intl.DateTimeFormat('id-ID', { dateStyle: 'long', timeZone: 'UTC' });
-/** Server menormalkan tanggal saja (`YYYY-MM-DD`) menjadi akhir hari UTC. */
+const LONG_DATE_UTC = new Intl.DateTimeFormat('id-ID', { dateStyle: 'long', timeZone: 'UTC' });
+const LONG_DATE_WIB = new Intl.DateTimeFormat('id-ID', { dateStyle: 'long', timeZone: 'Asia/Jakarta' });
+/** Server menormalkan tanggal saja (`YYYY-MM-DD`) menjadi 23.59.59 WIB; baris lama masih 23:59:59 UTC. */
+const END_OF_DAY_WIB = /T16:59:59(?:\.\d{1,3})?Z$/;
 const END_OF_DAY_UTC = /T23:59:59(?:\.\d{1,3})?Z$/;
 
 /**
- * Batas waktu undangan diisi perancang sebagai tanggal saja, dan server menyimpannya sebagai
- * akhir hari UTC. Konversi ke WIB menggesernya ke pagi hari berikutnya sehingga pengguna
- * melihat tanggal yang tidak pernah dipilihnya; tampilkan tanggal pilihannya, sedangkan
- * nilai berwaktu eksplisit tetap ditampilkan lengkap dalam WIB.
+ * Batas waktu undangan dan token integrasi yang diisi sebagai tanggal saja ditampilkan sebagai tanggal
+ * pilihan pengguna, termasuk baris lama yang dalam WIB jatuh di pagi hari berikutnya. Nilai berwaktu
+ * eksplisit tetap ditampilkan lengkap dalam WIB.
  */
-export function formatInvitationExpiry(iso: string): string {
-  if (END_OF_DAY_UTC.test(iso)) return `${UTC_DATE.format(new Date(iso))} (akhir hari)`;
+export function formatDeadline(iso: string): string {
+  if (END_OF_DAY_WIB.test(iso)) return `${LONG_DATE_WIB.format(new Date(iso))} (akhir hari)`;
+  if (END_OF_DAY_UTC.test(iso)) return `${LONG_DATE_UTC.format(new Date(iso))} (akhir hari)`;
   return formatWIB(iso);
 }
 
-/** true bila server menormalkan batas waktu sebagai akhir hari UTC (pilihan tanggal saja). */
-export function invitationExpiryIsEndOfDay(iso: string): boolean {
-  return END_OF_DAY_UTC.test(iso);
+/** true bila batas waktu berasal dari pilihan tanggal saja. */
+export function deadlineIsEndOfDay(iso: string): boolean {
+  return END_OF_DAY_WIB.test(iso) || END_OF_DAY_UTC.test(iso);
 }
 
 /** Ukuran berkas untuk unggahan bukti pendukung; server menolak di atas 5 MB. */

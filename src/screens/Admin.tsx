@@ -41,7 +41,7 @@ import {
 import { StateLink, useScreenState } from "../lib/state";
 import { cn } from "../lib/utils";
 import { ROUTES, privacyRouteForOrganization } from "../lib/routes";
-import { formatWIBDate, formatWIBTime } from "../lib/summary";
+import { deadlineIsEndOfDay, formatDeadline, formatWIBDate, formatWIBTime } from "../lib/summary";
 import { useToast } from "../components/Toast";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -1629,7 +1629,7 @@ function GrantsEditor({
                     can_read_free_text: scopeText,
                     purpose,
                     expires_at: scopeExpiry
-                      ? new Date(scopeExpiry + "T23:59:59").toISOString()
+                      ? new Date(scopeExpiry + "T23:59:59+07:00").toISOString()
                       : null,
                   });
                   setScopeBusy(true);
@@ -3822,6 +3822,7 @@ function IntegrationTokenStatusBadge({ status }: { status: IntegrationTokenStatu
 
 function integrationTokenExpiryText(credential: IntegrationTokenCredential): string {
   if (!credential.expires_at) return "Tanpa batas (sampai dicabut)";
+  if (deadlineIsEndOfDay(credential.expires_at)) return formatDeadline(credential.expires_at);
   return `${formatWIBDate(credential.expires_at)} · ${formatWIBTime(credential.expires_at)}`;
 }
 
@@ -4070,7 +4071,7 @@ function IssueIntegrationTokenDialog({
           hint={
             neverExpires
               ? "Token tanpa batas waktu tetap hidup sampai dicabut. Gunakan hanya bila consumer tidak bisa mengelola rotasi token."
-              : "Tanggal saja dipahami sebagai akhir hari UTC; pilih satu hari setelah batas terakhir pemakaian bila ragu."
+              : "Token berlaku sampai akhir hari itu, pukul 23.59 WIB."
           }
         >
           {(aria) => (
