@@ -77,7 +77,7 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, setError]);
 
   const blocked = Boolean(summary && (!summary.can_delete || summary.blockers.length > 0));
   const confirmMatches = typed.trim().toUpperCase() === CONFIRM_WORD;
@@ -161,7 +161,7 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
               {summary && summary.blockers.length > 0 && (
                 <div className="mt-3 rounded-md border border-danger-soft bg-danger-soft p-3">
                   <p className="text-body-sm font-bold text-ink">Penghapusan belum dapat dilakukan</p>
-                  <ul className="mt-1 flex list-disc flex-col gap-1 ps-5 text-body-sm text-ink">
+                  <ul className="mt-1 flex list-disc flex-col gap-1 ps-5 text-body-sm wrap-anywhere text-ink">
                     {summary.blockers.map((blocker) => (
                       <li key={blocker.organization_id}>
                         {blocker.organization_name} belum memiliki admin organisasi lain yang aktif.

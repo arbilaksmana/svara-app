@@ -16,6 +16,7 @@ import { CreatorListPage } from '../../src/screens/CreatorCore.tsx';
 import { CombinedSummaryItemCard } from '../../src/screens/CreatorData.tsx';
 import { OrgEvidencePage } from '../../src/screens/OrgEvidence.tsx';
 import { OrgSurveysPage } from '../../src/screens/OrgSurveys.tsx';
+import { AuditActor } from '../../src/screens/AuditDetail.tsx';
 import { SurveyWorkspaceChrome } from '../../src/screens/creator-workspace.tsx';
 import * as store from '../../src/lib/store.ts';
 import type { BootstrapData } from '../../src/lib/api.ts';
@@ -95,6 +96,11 @@ test('T5: nama organisasi panjang di halaman Akun tampil utuh dan turun baris', 
     organizations: [{ id: 'org_panjang', name: LONG, type: 'school', status: 'active' }] as never,
   });
   assertLongTextWraps(render(createElement(AdminAccountsPage), '/admin/accounts'), 'kartu organisasi');
+});
+
+test('T5: nama pelaku yang panjang di log aktivitas turun baris', () => {
+  const html = renderToStaticMarkup(createElement(AuditActor, { actor: 'u_uji', names: new Map([['u_uji', LONG]]) }));
+  assertLongTextWraps(html, 'pelaku audit');
 });
 
 /* ---------------- T6: aksi kartu ---------------- */
