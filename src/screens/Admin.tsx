@@ -3,6 +3,7 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -830,7 +831,7 @@ function PaginationControls({
   label: string;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
       <p className="text-caption tabular-nums text-muted-foreground" aria-live="polite">
         {label}
       </p>
@@ -856,6 +857,56 @@ function PaginationControls({
   );
 }
 
+const CARD_PAGE_SIZE = 10;
+
+/**
+ * Daftar kartu ponsel berhalaman, pasangan tabel desktop. `resetKey` berisi pencarian dan filter:
+ * mengubahnya mengembalikan daftar ke halaman pertama.
+ */
+function PagedCards<T>({
+  items,
+  resetKey = "",
+  label,
+  empty,
+  children,
+}: {
+  items: T[];
+  resetKey?: string;
+  label: string;
+  empty?: ReactNode;
+  children: (item: T) => ReactNode;
+}) {
+  const listRef = useRef<HTMLUListElement>(null);
+  const [position, setPosition] = useState({ key: resetKey, index: 0 });
+  const pageCount = Math.max(1, Math.ceil(items.length / CARD_PAGE_SIZE));
+  // Data dapat menyusut setelah aksi, jadi halaman tidak boleh melewati halaman terakhir.
+  const page = position.key === resetKey ? Math.min(position.index, pageCount - 1) : 0;
+  const start = page * CARD_PAGE_SIZE;
+  const rows = items.slice(start, start + CARD_PAGE_SIZE);
+
+  function goTo(index: number) {
+    setPosition({ key: resetKey, index });
+    listRef.current?.focus({ preventScroll: true });
+    listRef.current?.scrollIntoView({ block: "start" });
+  }
+
+  return (
+    <div className="flex flex-col gap-3 lg:hidden">
+      <ul ref={listRef} tabIndex={-1} aria-label={label} className="flex scroll-mt-4 flex-col gap-3 outline-none">
+        {rows.map(children)}
+        {items.length === 0 ? empty : null}
+      </ul>
+      {pageCount > 1 && (
+        <PaginationControls
+          pageIndex={page}
+          pageCount={pageCount}
+          onPageIndexChange={goTo}
+          label={`${start + 1}–${start + rows.length} dari ${items.length}`}
+        />
+      )}
+    </div>
+  );
+}
 
 /* ---------- Daftar akun bersama (dipakai pengelola, personal, dan anggota organisasi) ---------- */
 
@@ -920,8 +971,8 @@ function AccountList({
                 />
               </div>
 
-              <ul className="flex flex-col gap-3 lg:hidden">
-              {accounts.map((a) => (
+              <PagedCards items={accounts} label="Daftar akun">
+              {(a) => (
                 <li
                   key={a.id}
                   className="flex flex-col gap-3 rounded-lg border border-border p-3"
@@ -1047,8 +1098,8 @@ function AccountList({
                     </BusyButton>
                   </div>
                 </li>
-              ))}
-            </ul>
+              )}
+            </PagedCards>
     </>
   );
 }
@@ -3604,8 +3655,17 @@ function AdminAuditContent({ data }: { data: AdminData }) {
                 />
               </div>
 
-              <ul className="flex flex-col gap-3 lg:hidden">
-                {mobileShown.map((log) => {
+              <PagedCards
+                items={mobileShown}
+                resetKey={`${outcome}|${needle}`}
+                label="Entri audit"
+                empty={
+                  <li className="rounded-lg border border-dashed border-border p-6 text-center text-caption text-muted-foreground">
+                    {emptyMobile}
+                  </li>
+                }
+              >
+                {(log) => {
                   const name = names.get(log.actor);
                   return (
                     <li
@@ -3648,13 +3708,8 @@ function AdminAuditContent({ data }: { data: AdminData }) {
                       </div>
                     </li>
                   );
-                })}
-                {!mobileShown.length && (
-                  <li className="rounded-lg border border-dashed border-border p-6 text-center text-caption text-muted-foreground">
-                    {emptyMobile}
-                  </li>
-                )}
-              </ul>
+                }}
+              </PagedCards>
             </CardContent>
           </Card>
 
@@ -4664,8 +4719,8 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                       {emptyTokens}
                     </p>
                   ) : (
-                    <ul className="flex flex-col gap-3 lg:hidden">
-                      {visibleTokens.map((credential) => (
+                    <PagedCards items={visibleTokens} resetKey={tokenQuery} label="Kredensial integrasi">
+                      {(credential) => (
                         <li
                           key={credential.id}
                           className="flex flex-col gap-3 rounded-lg border border-border p-3"
@@ -4710,8 +4765,8 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                             </div>
                           )}
                         </li>
-                      ))}
-                    </ul>
+                      )}
+                    </PagedCards>
                   )}
                 </>
               )}
@@ -4802,8 +4857,8 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                   {emptyVisible}
                 </p>
               ) : (
-                <ul className="flex flex-col gap-3 lg:hidden">
-                  {visible.map((event) => (
+                <PagedCards items={visible} resetKey={`${status}|${query}`} label="Event integrasi">
+                  {(event) => (
                     <li
                       key={event.id}
                       className="flex flex-col gap-3 rounded-lg border border-border p-3"
@@ -4861,8 +4916,8 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                         </DashButton>
                       </div>
                     </li>
-                  ))}
-                </ul>
+                  )}
+                </PagedCards>
               )}
               {mayHaveMore && (
                 <div className="mt-3 flex justify-center">
@@ -5550,8 +5605,8 @@ export function AdminRequestsPage() {
                       {emptyVisible}
                     </p>
                   ) : (
-                    <ul className="flex flex-col gap-3 lg:hidden">
-                      {visible.map((request) => (
+                    <PagedCards items={visible} resetKey={`${status}|${query}`} label="Permintaan data">
+                      {(request) => (
                         <li
                           key={request.id}
                           className="flex flex-col gap-3 rounded-lg border border-border p-3"
@@ -5601,8 +5656,8 @@ export function AdminRequestsPage() {
                             </DashButton>
                           </div>
                         </li>
-                      ))}
-                    </ul>
+                      )}
+                    </PagedCards>
                   )}
                 </>
               )}

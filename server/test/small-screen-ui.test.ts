@@ -11,7 +11,7 @@ import { DataTable } from '../../src/components/data-table.tsx';
 import { CardAction } from '../../src/components/ui/card.tsx';
 import { Tabs, TabsList, TabsTrigger } from '../../src/components/ui/tabs.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
-import { AdminAccountsPage } from '../../src/screens/Admin.tsx';
+import { AdminAccountsPage, AdminAuditPage, AdminIntegrationPage } from '../../src/screens/Admin.tsx';
 import { CreatorListPage } from '../../src/screens/CreatorCore.tsx';
 import { CombinedSummaryItemCard } from '../../src/screens/CreatorData.tsx';
 import { OrgEvidencePage } from '../../src/screens/OrgEvidence.tsx';
@@ -247,4 +247,23 @@ test('T7: survei organisasi dan antrean bukti menampilkan judul utuh, status, la
   const body = evidence.slice(evidence.indexOf('<tbody'));
   assert.ok(body.indexOf('Verifikasi bukti') > body.indexOf(LONG), 'judul dibaca sebelum tombol keputusan');
   assert.match(body, /<span class="@2xl\/data-table:hidden">Verifikasi<\/span>/u, 'pada kartu tombol keputusan bertulisan');
+});
+
+/* ---------------- T8: daftar ponsel berhalaman ---------------- */
+
+test('T8: log audit dan event integrasi di ponsel dibagi per halaman', async () => {
+  const at = '2026-12-01T00:00:00Z';
+  await session('super_admin', {
+    auditLogs: Array.from({ length: 25 }, (_, n) => ({ id: `al_${n}`, at, actor: 'u_uji', action: 'Uji', object: `obj_${n}`, outcome: 'berhasil' })) as never,
+    integrationEvents: Array.from({ length: 25 }, (_, n) => ({
+      id: `ie_${n}`, event_id: `ev_${n}`, type: 'survey.submitted', target: 'module_13', status: 'delivered', attempts: 1, at, simulated: true,
+    })) as never,
+  });
+  for (const [page, path] of [[AdminAuditPage, '/admin/audit'], [AdminIntegrationPage, '/admin/integration']] as const) {
+    const html = render(createElement(page), path);
+    const list = [...html.matchAll(/<ul\b[^>]*>[\s\S]*?<\/ul>/gu)].map(([ul]) => ul).find((ul) => /Detail/u.test(ul));
+    assert.ok(list, `${path}: daftar ponsel harus ada`);
+    assert.equal((list.match(/<li\b/gu) ?? []).length, 10, `${path}: satu halaman berisi 10 kartu`);
+    assert.match(html, /1–10 dari 25/u, `${path}: posisi dan jumlah terlihat`);
+  }
 });
