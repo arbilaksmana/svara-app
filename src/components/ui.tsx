@@ -517,28 +517,29 @@ export function PermissionDenied({ detail }: { detail: string }) {
   );
 }
 
-export function BlockedNotice({ state }: { state: 'closed' | 'expired' | 'revoked' | 'conflict' }) {
+export function BlockedNotice({ state, children }: { state: 'closed' | 'expired' | 'revoked' | 'conflict'; children?: ReactNode }) {
   const copy: Record<typeof state, { title: string; detail: string }> = {
     closed: {
       title: 'Versi ini sudah ditutup',
-      detail: 'Pengiriman baru untuk versi ini tidak diterima. Riwayat tetap dapat dibaca sesuai retensi.',
+      detail: 'Pengiriman baru untuk versi ini tidak diterima. Riwayat tetap dapat dibaca sesuai retensi. Tombol kirim dinonaktifkan.',
     },
     expired: {
       title: 'Tautan sudah kedaluwarsa',
-      detail: 'Masa berlaku tautan berakhir. Kiriman baru tidak dapat dibuat.',
+      detail: 'Masa berlaku tautan ini sudah habis. Minta tautan baru dari pengelola survei.',
     },
     revoked: {
-      title: 'Undangan telah dicabut',
-      detail: 'Kode undangan ini tidak berlaku lagi. Kiriman baru ditolak.',
+      title: 'Undangan tidak berlaku lagi',
+      detail: 'Undangan ini sudah dicabut. Minta undangan baru dari pengelola survei.',
     },
     conflict: {
       title: 'Konflik pengiriman (409)',
-      detail: 'Kunci retry yang sama sudah dipakai. Bukti lama dapat dipulihkan; isi yang berubah dengan kunci sama ditolak.',
+      detail: 'Kunci retry yang sama sudah dipakai. Bukti lama dapat dipulihkan; isi yang berubah dengan kunci sama ditolak. Tombol kirim dinonaktifkan.',
     },
   };
   return (
     <Banner tone="danger" title={copy[state].title}>
-      {copy[state].detail} Tombol kirim dinonaktifkan.
+      {copy[state].detail}
+      {children}
     </Banner>
   );
 }
