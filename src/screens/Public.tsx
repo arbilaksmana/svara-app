@@ -233,7 +233,7 @@ export function LoginPage() {
                     ? 'Masa berlakunya sudah habis. Kirim ulang verifikasi email untuk mendapatkan tautan baru.'
                     : 'Alamatnya tidak lengkap atau tidak sah. Buka tautan langsung dari email, atau kirim ulang verifikasi.'}
                 </p>
-                <PlainLink to={ROUTES.resendVerification} className="mt-2 inline-flex min-h-[44px]">Kirim ulang verifikasi email</PlainLink>
+                <PlainLink to={ROUTES.resendVerification} className="mt-2 inline-flex min-h-[44px] text-ink hover:text-ink">Kirim ulang verifikasi email</PlainLink>
               </div>
             )}
             {state === 'validation' && <ValidationSummary items={['Email wajib diisi.', 'Kata sandi wajib diisi.']} />}
