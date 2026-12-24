@@ -4,7 +4,7 @@ import { migrate } from './migrate.ts';
 import { productionWithoutHttpsWarning } from './security.ts';
 import { betterAuthConfigurationProblem } from './auth.ts';
 import { seedDemoIfEmpty } from './seed-data.ts';
-import { demoSeedEnabled } from './seed-policy.ts';
+import { demoSeedEnabled, demoSeedPassword } from './seed-policy.ts';
 import { placeholderSecretsProblem } from './placeholder-secrets.ts';
 import { abortRunningExports } from './routes/surveys.ts';
 import { shutdownForceExitMs } from './shutdown-policy.ts';
@@ -17,6 +17,7 @@ import { emailDisabledWarning, publicLinkKeyProblem, sessionTtlProblem } from '.
 const demoSeed = demoSeedEnabled();
 const placeholderSecrets = placeholderSecretsProblem(process.env);
 if (placeholderSecrets) throw new Error(placeholderSecrets);
+if (demoSeed) demoSeedPassword();
 const sessionTtl = sessionTtlProblem(process.env);
 if (sessionTtl) throw new Error(sessionTtl);
 const publicLinkKey = publicLinkKeyProblem(process.env);

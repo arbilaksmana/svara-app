@@ -4,7 +4,7 @@ import { join, resolve } from 'node:path';
 import { beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { accountCount, closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
-import { demoSeedEnabled } from '../seed-policy.ts';
+import { demoSeedEnabled, demoSeedPassword } from '../seed-policy.ts';
 import { placeholderSecretsProblem } from '../placeholder-secrets.ts';
 
 const ROOT = resolve('.');
@@ -78,6 +78,29 @@ test('CLI seed menolak berjalan tanpa SEED_DEMO=1', async () => {
   assert.notEqual(result.status, 0);
   assert.match(result.stderr, /SEED_DEMO=1/);
   assert.equal(await accountCount(), 0);
+});
+
+test('F4: seed tanpa SEED_PASSWORD berhenti dengan pesan jelas sebelum menyentuh data', async () => {
+  for (const kosong of [undefined, '', '   ']) assert.throws(() => demoSeedPassword({ SEED_PASSWORD: kosong }), /SEED_PASSWORD wajib diisi/);
+  assert.throws(() => demoSeedPassword({ SEED_PASSWORD: 'ubah-sandi-seed-lokal' }), /nilai contoh/);
+  assert.equal(demoSeedPassword({ SEED_PASSWORD: 'TestPassword123!' }), 'TestPassword123!');
+
+  const awal = run(SEED, { NODE_ENV: 'test', SEED_DEMO: '1', SEED_PASSWORD: 'TestPassword123!' });
+  assert.equal(awal.status, 0, awal.stderr);
+  const reset = spawnSync(process.execPath, ['--import', 'tsx', SEED, '--reset'], {
+    cwd: ROOT,
+    // String kosong, bukan unset: `.env` lokal tidak boleh mengisi balik variabel ini.
+    env: { ...process.env, DATABASE_URL: databaseUrl, NODE_ENV: 'test', SEED_DEMO: '1', SEED_PASSWORD: '' },
+    encoding: 'utf8',
+    timeout: 30_000,
+  });
+  assert.notEqual(reset.status, 0);
+  assert.match(reset.stderr, /\[seed\] SEED_PASSWORD wajib diisi/);
+  assert.equal(await accountCount(), 7, 'reset yang ditolak tidak boleh menghapus data');
+
+  const api = run(INDEX, { NODE_ENV: 'test', SEED_DEMO: '1', SEED_PASSWORD: '', PORT: '3196' });
+  assert.notEqual(api.status, 0);
+  assert.match(api.stderr, /SEED_PASSWORD wajib diisi/);
 });
 
 test('CLI seed memuat data demo saat diaktifkan eksplisit', async () => {

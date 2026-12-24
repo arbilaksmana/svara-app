@@ -1,10 +1,8 @@
 import { get, nowIso, run, withTx } from './db.ts';
 import { hashPassword, sha256 } from './security.ts';
 import { insertCredentialAccount } from './account-store.ts';
-import { demoSeedEnabled } from './seed-policy.ts';
+import { demoSeedEnabled, demoSeedPassword } from './seed-policy.ts';
 import { encryptLinkToken } from './link-token-crypto.ts';
-
-const SEED_PASSWORD = process.env.SEED_PASSWORD ?? 'SvaraDemo123!';
 
 function bool(value: boolean): number {
   return value ? 1 : 0;
@@ -24,6 +22,7 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
   if (!demoSeedEnabled()) return false;
   const existing = await get<{ count: number }>('SELECT COUNT(*) AS count FROM accounts');
   if (existing && existing.count > 0) return false;
+  const seedPassword = demoSeedPassword();
 
   await withTx(async () => {
     const createdAt = '2026-11-01T00:00:00Z';
@@ -62,13 +61,13 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
     );
 
     const accounts: Array<[string, string, string, string, string, string, string | null]> = [
-      ['u_admin', 'admin@svara.local', 'Rani Wijaya', 'super_admin', 'active', SEED_PASSWORD, null],
-      ['u_creator_a', 'creator.a@svara.local', 'Andi Pratama', 'creator', 'active', SEED_PASSWORD, 'org_smk'],
-      ['u_creator_b', 'creator.b@svara.local', 'Sinta Maharani', 'creator', 'active', SEED_PASSWORD, 'org_perpus'],
-      ['u_petugas', 'officer@svara.local', 'Dedi Kurniawan', 'creator', 'active', SEED_PASSWORD, 'org_smk'],
-      ['u_orgadmin', 'orgadmin@svara.local', 'Maya Kusuma', 'org_admin', 'active', SEED_PASSWORD, 'org_smk'],
-      ['u_personal', 'personal@svara.local', 'Raka Pradana', 'creator', 'active', SEED_PASSWORD, null],
-      ['u_nonaktif', 'suspended@svara.local', 'Bayu Setiawan', 'creator', 'suspended', SEED_PASSWORD, null],
+      ['u_admin', 'admin@svara.local', 'Rani Wijaya', 'super_admin', 'active', seedPassword, null],
+      ['u_creator_a', 'creator.a@svara.local', 'Andi Pratama', 'creator', 'active', seedPassword, 'org_smk'],
+      ['u_creator_b', 'creator.b@svara.local', 'Sinta Maharani', 'creator', 'active', seedPassword, 'org_perpus'],
+      ['u_petugas', 'officer@svara.local', 'Dedi Kurniawan', 'creator', 'active', seedPassword, 'org_smk'],
+      ['u_orgadmin', 'orgadmin@svara.local', 'Maya Kusuma', 'org_admin', 'active', seedPassword, 'org_smk'],
+      ['u_personal', 'personal@svara.local', 'Raka Pradana', 'creator', 'active', seedPassword, null],
+      ['u_nonaktif', 'suspended@svara.local', 'Bayu Setiawan', 'creator', 'suspended', seedPassword, null],
     ];
     for (const [id, email, name, role, status, password, organizationId] of accounts) {
       await insertCredentialAccount({
@@ -636,4 +635,4 @@ export async function seedDemoIfEmpty(): Promise<boolean> {
   return true;
 }
 
-export { SEED_PASSWORD, addYears };
+export { addYears };
