@@ -77,6 +77,7 @@ const VERSIONS = [
   '050_survey_import_reviews.sql',
   '051_survey_version_text.sql',
   '052_survey_version_text_backfill.sql',
+  '053_single_survey_draft.sql',
 ];
 
 test('migrasi membuat 42 tabel aplikasi dan mencatat versi', async () => {
@@ -133,7 +134,7 @@ test('051/052 mengisi teks versi yang pernah terbit dari survei dan tetap meneri
     await client.query(insertVersion, ['v3', 's_teks', 3, 'draft', '1.0', null, null]);
     await client.query(insertVersion, ['w1', 's_draf', 1, 'draft', '1.0', null, null]);
 
-    assert.deepEqual(await migrate(), ['051_survey_version_text.sql', '052_survey_version_text_backfill.sql']);
+    assert.deepEqual(await migrate({ to: '052' }), ['051_survey_version_text.sql', '052_survey_version_text_backfill.sql']);
     const text = { title: 'Judul', purpose: 'Tujuan', object_label: 'Objek', instructions: '' };
     const empty = { title: null, purpose: null, object_label: null, instructions: null };
     assert.deepEqual(await versionTexts(), [{ id: 'v1', ...text }, { id: 'v2', ...text }, { id: 'v3', ...empty }, { id: 'w1', ...empty }]);
@@ -890,4 +891,54 @@ test('046: constraint kind email_outbox memuat gabungan 8 jenis, aman di atas ba
     await verify.end();
   }
   assert.equal((await appliedVersions()).at(-1), '046_email_outbox_data_request_outcome.sql');
+});
+
+test('053 menyisakan satu draf berisi suntingan server, menyatukan gambarnya, dan menolak draf kedua', async () => {
+  const { migrate, resetSchema } = await import('../migrate.ts');
+  await resetSchema();
+  await migrate({ to: '052' });
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    const stamp = '2026-01-01T00:00:00Z';
+    await client.query("INSERT INTO accounts (id, email, display_name, role, status, created_at) VALUES ('u_ganda', 'ganda@example.test', 'Ganda', 'creator', 'active', $1)", [stamp]);
+    await client.query("INSERT INTO profiles (id, organization_name, organization_type, policy_url, terms_url, notice_version, synthetic_placeholder) VALUES ('p_ganda', 'Org', 'yayasan', '/privacy', '/terms', '1.0', 0)");
+    await client.query("INSERT INTO surveys (id, owner_id, profile_id, title, purpose, object_label, instructions, status, created_at, updated_at, current_version_id) VALUES ('s_ganda', 'u_ganda', 'p_ganda', 'Ganda', '', '', '', 'published', $1, $1, 'd4'), ('s_biasa', 'u_ganda', 'p_ganda', 'Biasa', '', '', '', 'draft', $1, $1, 'b1')", [stamp]);
+    const version = (id: string, surveyId: string, number: number, status: string, publishedAt: string | null = null) => client.query(
+      "INSERT INTO survey_versions (id, survey_id, number, status, notice_version, published_at) VALUES ($1, $2, $3, $4, '1.0', $5)", [id, surveyId, number, status, publishedAt],
+    );
+    await version('g1', 's_ganda', 1, 'published', stamp);
+    await version('d2', 's_ganda', 2, 'draft');
+    await version('d3', 's_ganda', 3, 'draft');
+    await version('d4', 's_ganda', 4, 'draft');
+    await version('b1', 's_biasa', 1, 'draft');
+    for (const code of ['Q01', 'Q02']) {
+      await client.query("INSERT INTO questions (id, version_id, code, ord, type, required, section, section_key, label) VALUES ($1, 'd2', $2, 1, 'short_text', 0, 'Bagian', 'sec', $2)", [`q_${code}`, code]);
+    }
+    const image = (id: string, versionId: string, ownerKey: string) => client.query(
+      `INSERT INTO survey_images (id, survey_id, version_id, owner_type, owner_key, storage_key, mime_type, size_bytes, width, height, sha256, created_at, updated_at)
+       VALUES ($1, 's_ganda', $2, 'question', $3, $1, 'image/png', 1, 1, 1, 'x', $4, $4)`, [id, versionId, ownerKey, stamp],
+    );
+    await image('milik_d2', 'd2', 'Q01');
+    await image('kalah', 'd3', 'Q01');
+    await image('hanya_d3', 'd3', 'Q02');
+    await image('tanpa_soal', 'd4', 'Q09');
+
+    assert.deepEqual(await migrate(), ['053_single_survey_draft.sql']);
+    const versions = await client.query<{ id: string; number: number; status: string; ditutup: boolean }>('SELECT id, number, status, closed_at IS NOT NULL AS ditutup FROM survey_versions ORDER BY survey_id, number');
+    assert.deepEqual(versions.rows, [
+      { id: 'b1', number: 1, status: 'draft', ditutup: false },
+      { id: 'g1', number: 1, status: 'published', ditutup: false },
+      { id: 'd3', number: 2, status: 'closed', ditutup: true },
+      { id: 'd4', number: 3, status: 'closed', ditutup: true },
+      { id: 'd2', number: 4, status: 'draft', ditutup: false },
+    ]);
+    const images = await client.query("SELECT owner_key, storage_key FROM survey_images WHERE version_id = 'd2' ORDER BY owner_key");
+    assert.deepEqual(images.rows, [{ owner_key: 'Q01', storage_key: 'milik_d2' }, { owner_key: 'Q02', storage_key: 'hanya_d3' }]);
+    const current = await client.query('SELECT id, current_version_id FROM surveys ORDER BY id');
+    assert.deepEqual(current.rows, [{ id: 's_biasa', current_version_id: 'b1' }, { id: 's_ganda', current_version_id: 'd2' }]);
+    await assert.rejects(version('d5', 's_ganda', 5, 'draft'), { code: '23505' });
+  } finally {
+    await client.end();
+  }
 });
