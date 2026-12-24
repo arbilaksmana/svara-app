@@ -148,6 +148,20 @@ test('T19: tautan di kotak galat Masuk memakai warna teks utama', () => {
   assert.ok(!hasClass(tag, /^(?:hover:)?text-action/u), tag);
 });
 
+test('T18: tabel akun pengelola dan akun personal bernama berbeda', async () => {
+  await session('super_admin');
+  const html = render(createElement(AdminAccountsPage), '/admin/accounts');
+  const names = [...html.matchAll(/<caption[^>]*>([^<]+)</gu)].map((match) => match[1]!).filter((name) => name.startsWith('Akun'));
+  assert.equal(names.length, 2);
+  assert.equal(new Set(names).size, 2, names.join(' | '));
+});
+
+test('kartu angka yang sempit menyembunyikan ikon hiasan supaya tidak menimpa labelnya', () => {
+  const html = render(createElement(StatCard, { label: 'Akses antarorganisasi aktif', value: 1, icon: 'i' }), '/admin/accounts');
+  const action = /<div[^>]*data-slot="card-action"[^>]*>/u.exec(html)?.[0] ?? '';
+  assert.ok(hasClass(action, /^@max-\[220px\]\/card:hidden$/u), action);
+});
+
 /* ---------------- T20 ---------------- */
 
 test('T20: tombol dan tautan kecil punya tinggi minimal 24 px', async () => {

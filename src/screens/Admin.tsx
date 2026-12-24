@@ -729,12 +729,12 @@ export function StatCard({
 }) {
   const card = (
     <Card className={`@container/card h-full ${to ? "transition-shadow hover:shadow-md" : ""}`}>
-      <CardHeader>
+      <CardHeader className="@max-[220px]/card:gap-x-0 @max-[220px]/card:px-4">
         <CardDescription>{label}</CardDescription>
         <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
           {formatCount(value)}
         </CardTitle>
-        <CardAction stack={false}>
+        <CardAction stack={false} className="@max-[220px]/card:hidden">
           <span
             aria-hidden="true"
             className="flex size-8 items-center justify-center rounded-md bg-muted text-muted-foreground"
@@ -743,7 +743,7 @@ export function StatCard({
           </span>
         </CardAction>
       </CardHeader>
-      {action ? <CardFooter className="mt-auto pt-0">{action}</CardFooter> : null}
+      {action ? <CardFooter className="mt-auto pt-0 @max-[220px]/card:px-4">{action}</CardFooter> : null}
     </Card>
   );
   if (!to) return card;
@@ -917,6 +917,8 @@ function PagedCards<T>({
 /* ---------- Daftar akun bersama (dipakai pengelola, personal, dan anggota organisasi) ---------- */
 
 type AccountListProps = {
+  /** Membedakan dua daftar akun di halaman yang sama bagi pembaca layar. */
+  name: string;
   accounts: AdminData["accounts"];
   organizations: OrganizationSummary[];
   grantCounts: Record<string, number>;
@@ -937,6 +939,7 @@ type AccountListProps = {
 };
 
 function AccountList({
+  name,
   accounts,
   organizations,
   grantCounts,
@@ -971,13 +974,13 @@ function AccountList({
                       )?.name ?? "";
                     return `${account.display_name} ${account.email ?? ""} ${ROLE_LABEL[account.role]} ${organization} ${ACCOUNT_STATUS_LABEL[account.status]}`;
                   }}
-                  caption="Akun pengelola: peran, organisasi, status, cakupan, dan aksi"
+                  caption={`${name}: peran, organisasi, status, cakupan, dan aksi`}
                   emptyMessage="Belum ada akun."
                   cellClassName="px-3"
                 />
               </div>
 
-              <PagedCards items={accounts} label="Daftar akun">
+              <PagedCards items={accounts} label={name}>
               {(a) => (
                 <li
                   key={a.id}
@@ -2858,6 +2861,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
             </CardHeader>
             <CardContent>
             <AccountList
+              name="Akun pengelola"
               accounts={pengelolaAccounts}
               organizations={organizations}
               grantCounts={grantCounts}
@@ -3148,6 +3152,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
             </CardHeader>
             <CardContent>
               <AccountList
+                name="Akun personal"
                 accounts={personalAccounts}
                 organizations={organizations}
                 grantCounts={grantCounts}
