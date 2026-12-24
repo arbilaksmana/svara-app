@@ -188,30 +188,30 @@ async function withTrustProxy(value: string, fn: (port: number) => Promise<void>
 
 test('H3 TRUST_PROXY=loopback: klien berbeda di belakang proxy loopback tidak berbagi bucket submit', async () => {
   await withTrustProxy('loopback', async (port) => {
-    // Submit publik: kunci `submit:<ip>`, limit 40 per 10 menit. Tanpa Idempotency-Key → 422, bukan 429.
+    // Submit publik: kunci `submit:<ip>`, limit 600 per 10 menit. Tanpa Idempotency-Key → 422, bukan 429.
     const submit = async (forwardedFor: string) =>
       (await send(port, '/api/v1/public/surveys/pl_h3kelas/responses', { 'X-Forwarded-For': forwardedFor }, { method: 'POST', body: {} })).status;
     const classroom: number[] = [];
     for (let i = 1; i <= 41; i += 1) classroom.push(await submit(`198.51.100.${i}`));
     assert.deepEqual(classroom, Array(41).fill(422), '41 responden berbeda lewat proxy yang sama tidak kena 429');
     const sameClient: number[] = [];
-    for (let i = 0; i < 41; i += 1) sameClient.push(await submit('192.0.2.77'));
-    assert.deepEqual(sameClient.slice(0, 40), Array(40).fill(422));
-    assert.equal(sameClient[40], 429, 'klien yang sama tetap dibatasi pada permintaan ke-41');
+    for (let i = 0; i < 601; i += 1) sameClient.push(await submit('192.0.2.77'));
+    assert.deepEqual(sameClient.slice(0, 600), Array(600).fill(422));
+    assert.equal(sameClient[600], 429, 'klien yang sama tetap dibatasi pada permintaan ke-601');
   });
 });
 
 test('H3 TRUST_PROXY=loopback: rantai "<palsu>, <klien asli>" dari proxy tepercaya memakai klien asli', async () => {
   await withTrustProxy('loopback', async (port) => {
-    // Resolusi kode undangan: kunci `invite-code:<ip>`, limit 20 per 10 menit. Kode tak dikenal → 404.
+    // Resolusi kode undangan: kunci `invite-code:<ip>`, 40 kode salah per 10 menit. Kode tak dikenal → 404.
     const resolveCode = async (forwardedFor: string) =>
       (await send(port, '/api/v1/public/invitations/resolve', { 'X-Forwarded-For': forwardedFor }, { method: 'POST', body: { code: 'UND-TIDAK-TERDAFTAR' } }))
         .status;
     // Proxy menambahkan alamat yang dilihatnya di kanan; bagian kiri dikirim klien dan bisa dipalsukan.
     const attacker: number[] = [];
-    for (let i = 1; i <= 21; i += 1) attacker.push(await resolveCode(`203.0.113.${i}, 198.51.100.200`));
-    assert.deepEqual(attacker.slice(0, 20), Array(20).fill(404));
-    assert.equal(attacker[20], 429, 'mengganti alamat palsu di kiri tidak membuka bucket baru');
+    for (let i = 1; i <= 41; i += 1) attacker.push(await resolveCode(`203.0.113.${i}, 198.51.100.200`));
+    assert.deepEqual(attacker.slice(0, 40), Array(40).fill(404));
+    assert.equal(attacker[40], 429, 'mengganti alamat palsu di kiri tidak membuka bucket baru');
     assert.equal(await resolveCode('203.0.113.1, 198.51.100.201'), 404, 'klien asli lain dengan alamat palsu yang sama tidak ikut tertahan');
   });
 });

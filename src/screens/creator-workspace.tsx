@@ -579,7 +579,7 @@ export function SurveyWorkspaceChrome({
         title={surveyAction === 'close' ? 'Tutup survei ini?' : 'Arsipkan survei ini?'}
         detail={surveyAction === 'close'
           ? 'Versi aktif tidak lagi menerima respons. Versi yang sudah ditutup tidak dapat dibuka kembali.'
-          : 'Survei disembunyikan dari daftar bawaan dan semua tautan publiknya ditutup. Riwayat, respons, dan versi tetap tersimpan.'}
+          : 'Survei disembunyikan dari daftar bawaan dan semua tautan umumnya ditutup. Undangan yang belum terpakai ikut mati dan tidak hidup lagi saat survei diterbitkan ulang. Riwayat, respons, dan versi tetap tersimpan.'}
         confirmLabel={surveyAction === 'close' ? 'Tutup survei' : 'Arsipkan survei'}
         busy={actionBusy}
         onClose={() => setSurveyAction(null)}

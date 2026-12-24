@@ -32,10 +32,11 @@ import { surveyNeverPublished } from './CreatorCore';
 import { ROUTES } from '../lib/routes';
 import type { ConsentRequired, Invitation } from '../lib/types';
 import { findSurvey, versionsFor, questionsFor, publishedVersionFor } from '../lib/fixtures/surveys';
-import { formatCount, formatInvitationExpiry, formatWIB, formatWIBDate, formatWIBTime, invitationExpiryIsEndOfDay } from '../lib/summary';
+import { formatCount, formatDeadline, formatWIB, formatWIBDate, formatWIBTime, deadlineIsEndOfDay } from '../lib/summary';
 import { getSummary, getResponses, downloadExport, printPublicLinkToken, ApiError, isAllVersionsSummary, type CombinedSummaryItem, type SummaryResult, type IndividualResponse, type ExcelExportFormat } from '../lib/api';
 import { identityDisplayValue, identityFieldLabel } from '../lib/respondent-identity';
 import { IDENTITY_LABELS, visibleIdentityFields, type IdentityKey } from '../../server/identity-schema';
+import { formErrorFrom, messageOf, useFormError } from '../lib/form-error';
 import { useToast } from '../components/Toast';
 import {
   allAssignments,
@@ -139,6 +140,14 @@ export function invitationEffectiveStatus(invitation: Pick<Invitation, 'status' 
   return Number.isNaN(at) || at < now ? 'expired' : 'active';
 }
 
+/** Undangan mati bisa diterbitkan ulang selama penugasannya belum punya undangan lain yang lebih baru. */
+export function canReissueInvitation(invitation: Invitation, all: Invitation[]): boolean {
+  const status = invitationEffectiveStatus(invitation);
+  if (status !== 'revoked' && status !== 'expired') return false;
+  // Bootstrap mengurutkan undangan dari yang terbaru.
+  return all.find((other) => other.assignment_id === invitation.assignment_id)?.id === invitation.id;
+}
+
 export function answerQuestionLabel(questionLabel: string | undefined, code: string): string {
   return questionLabel ?? code;
 }
@@ -227,6 +236,8 @@ export function ResponsesPaginationControl({ shown, total, busy, onLoadMore }: {
   );
 }
 
+const REISSUE_EXPIRY_ID = 'kedaluwarsa-terbit-ulang';
+
 export function SharePage({ id }: { id: string }) {
   const { state } = useScreenState('creator-share');
   const notify = useToast();
@@ -249,6 +260,11 @@ export function SharePage({ id }: { id: string }) {
   const [newInvite, setNewInvite] = useState<{ code: string; token: string } | null>(null);
   const newInviteRef = useRef<HTMLDivElement | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<{ id: string; code: string } | null>(null);
+  const [reissueTarget, setReissueTarget] = useState<Invitation | null>(null);
+  const [reissueExpiry, setReissueExpiry] = useState('');
+  const [reissueError, setReissueError] = useFormError();
+  const reissueGeneralError = messageOf(reissueError, null);
+  const reissueNeedsDate = Boolean(reissueTarget?.expires_at && Date.parse(reissueTarget.expires_at) <= Date.now());
 
   useEffect(() => {
     if (newInvite) newInviteRef.current?.focus();
@@ -349,6 +365,14 @@ export function SharePage({ id }: { id: string }) {
       meta: { card: 'bare' },
       cell: ({ row }) => {
         const effectiveStatus = invitationEffectiveStatus(row.original);
+        if (effectiveStatus === 'revoked' && row.original.revoked_reason === 'survey_archived') {
+          return (
+            <span className="flex flex-col items-start gap-1">
+              <UiBadge variant="neutral">Tidak aktif</UiBadge>
+              <span className="text-caption text-muted-foreground">Survei diarsipkan</span>
+            </span>
+          );
+        }
         return <UiBadge variant={INVITATION_STATUS_TONE[effectiveStatus]}>{INVITATION_STATUS_LABEL[effectiveStatus]}</UiBadge>;
       },
     },
@@ -357,8 +381,8 @@ export function SharePage({ id }: { id: string }) {
       header: 'Berlaku sampai',
       cell: ({ row }) => {
         if (!row.original.expires_at) return 'Tanpa batas';
-        return invitationExpiryIsEndOfDay(row.original.expires_at)
-          ? formatInvitationExpiry(row.original.expires_at)
+        return deadlineIsEndOfDay(row.original.expires_at)
+          ? formatDeadline(row.original.expires_at)
           : <StackedWIB iso={row.original.expires_at} />;
       },
     },
@@ -390,6 +414,25 @@ export function SharePage({ id }: { id: string }) {
               setRevokeTarget({ id: row.original.id, code: row.original.code });
             }}
           />
+        </div>
+      ) : canInvite && canReissueInvitation(row.original, invites) ? (
+        <div className="flex @2xl/data-table:justify-end">
+          <CreatorButton
+            type="button"
+            variant="secondary"
+            className="px-3 text-caption"
+            aria-label={`Terbitkan ulang undangan ${row.original.code}`}
+            disabled={busy}
+            onClick={() => {
+              const lapsed = row.original.expires_at !== null && Date.parse(row.original.expires_at) <= Date.now();
+              setShareError(null);
+              setReissueError(null);
+              setReissueExpiry(lapsed ? localDateInputValue(30) : '');
+              setReissueTarget(row.original);
+            }}
+          >
+            Terbitkan ulang
+          </CreatorButton>
         </div>
       ) : <span className="text-caption text-muted-foreground">Tidak ada aksi</span>,
     },
@@ -640,6 +683,59 @@ export function SharePage({ id }: { id: string }) {
             .catch(failShare('Undangan belum dicabut'));
         }}
       />
+      <CreatorConfirmDialog
+        open={reissueTarget !== null}
+        tone="primary"
+        title="Terbitkan ulang undangan ini?"
+        detail={`Kode ${reissueTarget?.code ?? ''} tetap tidak aktif. Peserta mendapat kode dan tautan baru yang perlu Anda bagikan sendiri; email tidak dikirim ulang.`}
+        confirmLabel="Terbitkan ulang"
+        busy={busy}
+        onClose={() => setReissueTarget(null)}
+        onConfirm={() => {
+          if (!reissueTarget) return;
+          if (reissueNeedsDate && !reissueExpiry) {
+            setReissueError({ id: REISSUE_EXPIRY_ID, message: 'Pilih tanggal baru.' });
+            return;
+          }
+          setReissueError(null);
+          setBusy(true);
+          setNewInvite(null);
+          void reissueInvitation(reissueTarget.id, reissueExpiry || undefined)
+            .then((created) => {
+              // Ditutup bersamaan agar fokus berpindah ke tautan baru, bukan ke tombol yang sudah hilang.
+              setReissueTarget(null);
+              setNewInvite(created);
+              notify(`Undangan ${created.code} dibuat.`);
+            })
+            .catch((error: unknown) => setReissueError(formErrorFrom(error, { validation_error: REISSUE_EXPIRY_ID }, 'Periksa koneksi, lalu coba lagi.')))
+            .finally(() => setBusy(false));
+        }}
+      >
+        <Field
+          id={REISSUE_EXPIRY_ID}
+          label="Berlaku sampai"
+          hint={reissueNeedsDate
+            ? 'Batas waktu undangan lama sudah lewat, jadi pilih tanggal baru.'
+            : reissueTarget?.expires_at
+              ? `Kosongkan untuk memakai batas undangan lama: ${formatDeadline(reissueTarget.expires_at)}.`
+              : 'Kosongkan bila undangan berlaku tanpa batas waktu.'}
+          error={messageOf(reissueError, REISSUE_EXPIRY_ID)}
+        >
+          {(aria) => (
+            <UiInput
+              {...aria}
+              type="date"
+              min={localDateInputValue()}
+              value={reissueExpiry}
+              onChange={(e) => {
+                setReissueExpiry(e.target.value);
+                setReissueError(null);
+              }}
+            />
+          )}
+        </Field>
+        {reissueGeneralError && <CreatorBanner tone="danger" title="Undangan belum diterbitkan ulang">{reissueGeneralError}</CreatorBanner>}
+      </CreatorConfirmDialog>
     </>
   );
 }
@@ -1471,7 +1567,7 @@ export function HistoryPage({ id }: { id: string }) {
               <li>Versi lama adalah catatan isi survei; jawaban lama tetap tergabung dalam hasil.</li>
               <li>Responden yang sedang mengisi saat survei diperbarui diminta memeriksa ulang jawabannya pada versi terbaru.</li>
               <li>Menutup survei atau mengarsipkannya menghentikan semua penerimaan seketika.</li>
-              <li>Pengarsipan mengatur visibilitas pengelolaan tanpa menghapus riwayat.</li>
+              <li>Mengarsipkan survei mematikan tautan umum dan undangan yang belum terpakai secara permanen, tanpa menghapus riwayat.</li>
               <li>Salin survei tidak membawa respons, undangan, izin khusus, atau bukti persetujuan.</li>
             </ul>
             <CreatorPanel className="mt-2">
@@ -1537,9 +1633,9 @@ export function HistoryPage({ id }: { id: string }) {
               ? `Hapus draf “${survey?.title ?? ''}”?`
               : `Tutup versi ${activeVersion?.number ?? ''}?`}
         detail={pending === 'archive'
-          ? 'Survei disembunyikan dari daftar bawaan dan semua tautan publiknya ditutup. Riwayat, respons, dan versi tetap tersimpan. Pulihkan kapan saja dari filter Arsip.'
+          ? 'Survei disembunyikan dari daftar bawaan dan semua tautan umumnya ditutup. Undangan yang belum terpakai ikut mati dan tidak hidup lagi saat survei diterbitkan ulang. Riwayat, respons, dan versi tetap tersimpan. Pulihkan kapan saja dari filter Arsip.'
           : pending === 'restore'
-            ? 'Survei kembali berstatus Ditutup dan dapat diubah lalu diterbitkan ulang. Tautan lama tetap tidak aktif.'
+            ? 'Survei kembali berstatus Ditutup dan dapat diubah lalu diterbitkan ulang. Tautan umum dan undangan lama yang belum terpakai tetap tidak aktif.'
             : pending === 'delete'
               ? 'Draf dan semua pertanyaannya dihapus permanen dan tidak dapat dipulihkan.'
               : 'Versi ini tidak lagi menerima respons. Versi yang sudah ditutup tidak dapat dibuka kembali.'}

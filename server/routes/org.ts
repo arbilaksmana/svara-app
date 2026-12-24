@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import express, { Router } from 'express';
 import type { Response } from 'express';
 import { all, get, nowIso, run, withTx } from '../db.ts';
@@ -14,6 +13,7 @@ import { enqueueDataRequestOutcomeEmail, enqueueDataRequestRejectionEmail } from
 import { recipientEmailOrNull } from '../mailer.ts';
 import { asString, audit, csvDocument, fail, insertAudit, newId, pathParam, sendError } from '../http.ts';
 import { ORGANIZATION_TYPE_SET, ORGANIZATION_TYPES } from '../organization-types.ts';
+import { withNewInvitationCode } from '../invitation-codes.ts';
 import { statsChartSql, statsRange } from '../stats-chart.ts';
 import {
   INVITATION_LIST_LIMIT, INVITATION_TTL_DAYS,
@@ -473,9 +473,9 @@ async function activePrivacyFileOrFail(organizationId: string): Promise<{ row: O
   const row = await activeOrgPrivacyDocument(organizationId);
   if (!row || row.kind !== 'file') fail(404, 'privacy_file_not_found', 'Berkas kebijakan belum diunggah.');
   const buffer = await readOrgPrivacyFile(organizationId, row.id);
-  if (!buffer) fail(404, 'privacy_file_missing', 'Metadata berkas ada, tetapi berkas tidak ditemukan di penyimpanan.');
-  if (orgPrivacyHash(buffer) !== row.file_sha256) {
-    fail(409, 'privacy_file_mismatch', 'Isi berkas kebijakan tidak cocok dengan hash metadata.');
+  if (!buffer || orgPrivacyHash(buffer) !== row.file_sha256) {
+    console.error(`[api] berkas kebijakan ${row.id} ${buffer ? 'tidak cocok dengan hash tersimpan' : 'tidak ada di penyimpanan'}`);
+    fail(buffer ? 409 : 404, buffer ? 'privacy_file_mismatch' : 'privacy_file_missing', 'Berkas kebijakan tidak dapat dibuka. Unggah ulang berkasnya.');
   }
   return { row, buffer };
 }
@@ -763,19 +763,21 @@ orgRouter.get('/org/invitations', async (req: AuthedRequest, res: Response) => {
 orgRouter.post('/org/invitations', async (req: AuthedRequest, res: Response) => {
   try {
     const organizationId = requireOrgScope(req, 'org_admin');
-    const code = `ORG-${randomBytes(9).toString('base64url').toUpperCase()}`;
     const id = newId('oi');
     const createdAt = nowIso();
     const expiresAt = invitationExpiry(createdAt);
-    await run(
-      'INSERT INTO organization_invitations (id, organization_id, code, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
-      id,
-      organizationId,
-      code,
-      req.account!.id,
-      createdAt,
-      expiresAt,
-    );
+    const code = await withNewInvitationCode('ORG', async (code) => {
+      await run(
+        'INSERT INTO organization_invitations (id, organization_id, code, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
+        id,
+        organizationId,
+        code,
+        req.account!.id,
+        createdAt,
+        expiresAt,
+      );
+      return code;
+    });
     await audit(req, 'Buat undangan organisasi', id, 'berhasil', { expires_at: expiresAt });
     res.status(201).json({
       data: {

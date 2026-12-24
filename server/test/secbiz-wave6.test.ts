@@ -195,7 +195,7 @@ test('SEC-16: ringkasan menyembunyikan hitungan kelompok kecil', async () => {
     },
     { code: 'Q2', type: 'short_text', required: false, section: 'Bagian A', label: 'Cerita' },
   ];
-  const saved = await call(`/surveys/${surveyId}`, { method: 'PUT', cookie: creator, body: { title: 'Survei k-anonim', purpose: 'Memantau mutu kelas', questions } });
+  const saved = await call(`/surveys/${surveyId}`, { method: 'PUT', cookie: creator, body: { title: 'Survei k-anonim', purpose: 'Memantau mutu kelas', object_label: '', instructions: '', questions } });
   assert.equal(saved.status, 200, saved.text);
   const settings = await call(`/surveys/${surveyId}/settings`, {
     method: 'PUT',
@@ -362,6 +362,8 @@ test('BR-06/SEC-14: grant lintas tenant mencatat pemberi, tujuan, dan kedaluwars
     cookie: owner,
     body: {
       title: 'Survei lintas tenant',
+      object_label: '',
+      instructions: '',
       purpose: 'Menguji grant lintas tenant',
       questions: [{ code: 'Q1', type: 'short_text', required: false, section: 'Bagian A', label: 'Catatan' }],
     },
@@ -505,7 +507,7 @@ test('SEC-09/SEC-10: kode undangan tidak dapat ditebak dan resolver menukarnya d
   });
   assert.equal(created.status, 201, created.text);
   const invitation = data<{ invitation: { id: string; code: string }; token: string }>(created);
-  assert.match(invitation.invitation.code, /^UND-[0-9A-F]{7,}$/u, 'kode undangan harus di atas 24 bit');
+  assert.match(invitation.invitation.code, /^UND(-[0-9A-HJKMNP-TV-Z]{4}){3}$/u, 'kode undangan harus 60 bit');
 
   const resolved = await call('/public/invitations/resolve', {
     method: 'POST',

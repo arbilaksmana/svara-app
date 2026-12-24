@@ -80,7 +80,12 @@ interface CallOptions {
   body?: unknown;
   headers?: Record<string, string>;
   rawBody?: Blob | string;
+  /** Lanjutkan pengiriman walau halaman ditutup; hanya berlaku bila isinya di bawah batas browser. */
+  outlivesPage?: boolean;
 }
+
+/** Browser menolak `keepalive` bila total isinya melebihi 64 KB. */
+const KEEPALIVE_MAX_BYTES = 64 * 1024;
 
 /** Event browser saat server menolak workspace karena sandi provisioned belum dirotasi. */
 export const PASSWORD_CHANGE_REQUIRED_EVENT = 'svara:password-change-required';
@@ -99,13 +104,16 @@ async function request(path: string, options: CallOptions = {}): Promise<unknown
   headers.set('X-Svara-Client', 'web');
   if (options.body !== undefined) headers.set('Content-Type', 'application/json');
   if (options.rawBody !== undefined) headers.set('Content-Type', 'application/octet-stream');
+  const json = options.body === undefined ? undefined : JSON.stringify(options.body);
+  const keepalive = options.outlivesPage === true && json !== undefined && new TextEncoder().encode(json).length < KEEPALIVE_MAX_BYTES;
   let response: Response;
   try {
     response = await fetch(`/api/v1${path}`, {
       method: options.method ?? 'GET',
       credentials: 'same-origin',
       headers,
-      body: options.rawBody ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
+      body: options.rawBody ?? json,
+      keepalive,
     });
   } catch {
     throw new ApiError(0, { code: 'network_error', error: 'Server tidak dapat dijangkau. Periksa koneksi lalu coba lagi.' });
@@ -455,7 +463,7 @@ export async function previewSurveyChange(id: string, payload: SurveyPayload): P
 }
 
 export async function saveSurvey(id: string, payload: SurveyPayload): Promise<SurveySaveResult> {
-  return call<SurveySaveResult>(`/surveys/${encodeURIComponent(id)}`, { method: 'PUT', body: payload });
+  return call<SurveySaveResult>(`/surveys/${encodeURIComponent(id)}`, { method: 'PUT', body: payload, outlivesPage: true });
 }
 
 /**
@@ -519,8 +527,12 @@ export async function revokeInvitation(id: string): Promise<void> {
   await call(`/invitations/${encodeURIComponent(id)}/revoke`, { method: 'POST' });
 }
 
-export async function reissueInvitation(id: string): Promise<{ invitation: Invitation; token: string; url: string }> {
-  return call<{ invitation: Invitation; token: string; url: string }>(`/invitations/${encodeURIComponent(id)}/reissue`, { method: 'POST' });
+/** Tanpa `expiresAt`, undangan baru memakai batas waktu undangan lama. */
+export async function reissueInvitation(id: string, expiresAt?: string): Promise<{ invitation: Invitation; token: string; url: string }> {
+  return call<{ invitation: Invitation; token: string; url: string }>(`/invitations/${encodeURIComponent(id)}/reissue`, {
+    method: 'POST',
+    body: expiresAt ? { expires_at: expiresAt } : undefined,
+  });
 }
 
 export async function saveSettings(

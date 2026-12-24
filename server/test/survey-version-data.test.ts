@@ -5,7 +5,8 @@ import { readdir, rm } from 'node:fs/promises';
 import type { Server } from 'node:http';
 import { resolve } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
-import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
+import { Client } from 'pg';
+import { closeTestDatabase, databaseUrl, resetTestDatabase } from './test-db.ts';
 
 process.env.NODE_ENV = 'test';
 process.env.SEED_DEMO = '1';
@@ -227,6 +228,115 @@ test('GAMBAR-05: mengembalikan versi, menduplikat, dan mengunggah banner tidak m
   const restored = await data<Detail>(`/surveys/${survey.id}/versions/${version.id}/restore`, 'POST', {});
   assert.deepEqual(imageOwners(restored), []);
   assert.deepEqual(imageOwners(restored, version.id), ['Q09'], 'versi terbit tidak diubah');
+});
+
+test('GAMBAR-06: gambar draf di atas versi terbit bertahan setelah arsip, pulihkan, lalu sunting', async () => {
+  const first = [shortText('Q01', 'Satu')];
+  const second = [...first, shortText('Q02', 'Draf baru')];
+  const { survey } = await create(first);
+  await publish(survey.id);
+  await save(survey.id, second);
+  await upload(survey.id, 'question', 'Q02');
+  await data(`/surveys/${survey.id}/archive`, 'POST');
+  await data(`/surveys/${survey.id}/restore`, 'POST');
+
+  // Editor menampilkan versi bernomor tertinggi, yaitu draf yang ikut diarsipkan.
+  const revived = await save(survey.id, second, { title: 'Judul setelah dipulihkan' });
+  assert.deepEqual(imageOwners(revived), ['Q02']);
+  assert.deepEqual(codesOf(revived), { Satu: 'Q01', 'Draf baru': 'Q02' });
+});
+
+test('GAMBAR-07: draf yang belum pernah terbit tetap bergambar setelah arsip dan pulihkan, juga bila suntingan pertama berupa gambar', async () => {
+  const questions = [shortText('Q01', 'Satu'), shortText('Q02', 'Dua')];
+  for (const firstEdit of ['judul', 'unggah', 'hapus'] as const) {
+    const { survey } = await create(questions);
+    await upload(survey.id, 'survey', 'banner');
+    const image = await upload(survey.id, 'question', 'Q01');
+    await data(`/surveys/${survey.id}/archive`, 'POST');
+    await data(`/surveys/${survey.id}/restore`, 'POST');
+    if (firstEdit === 'judul') assert.deepEqual(imageOwners(await save(survey.id, questions, { title: 'Judul baru' })), ['Q01', 'banner']);
+    if (firstEdit === 'unggah') {
+      await upload(survey.id, 'question', 'Q02');
+      assert.deepEqual(imageOwners(await data<Detail>(`/surveys/${survey.id}`)), ['Q01', 'Q02', 'banner']);
+    }
+    if (firstEdit === 'hapus') {
+      assert.deepEqual(imageOwners(await data<Detail>(`/surveys/${survey.id}/images/${image.id}`, 'DELETE')), ['banner']);
+    }
+    assert.equal((await publish(survey.id)).version.status, 'published');
+  }
+});
+
+/** Jalankan `change` sementara permintaan `pending` sudah membaca survei tetapi masih menunggu kuncinya. */
+async function whileWaitingForSurveyLock<T>(surveyId: string, pending: () => Promise<T>, change: (client: Client) => Promise<unknown>): Promise<T> {
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    await client.query('BEGIN');
+    await client.query('SELECT id FROM surveys WHERE id = $1 FOR UPDATE', [surveyId]);
+    const result = pending();
+    for (let attempt = 0; ; attempt += 1) {
+      const waiting = await client.query("SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
+      if (waiting.rowCount) break;
+      assert.ok(attempt < 200, 'permintaan harus menunggu kunci survei');
+      await new Promise((done) => setTimeout(done, 10));
+    }
+    await change(client);
+    await client.query('COMMIT');
+    return await result;
+  } finally {
+    await client.end();
+  }
+}
+
+test('TERBIT-01: menerbitkan dua kali serentak menghasilkan satu terbitan', async () => {
+  for (let round = 0; round < 3; round += 1) {
+    const { survey } = await create([shortText('', 'Satu')]);
+    const statuses = (await Promise.all([1, 2].map(() => request(`/surveys/${survey.id}/publish`, 'POST')))).map(({ status }) => status);
+    assert.deepEqual(statuses.sort(), [200, 409]);
+  }
+});
+
+test('TERBIT-02: simpanan yang tiba tepat saat terbit tidak mengembalikan status survei menjadi draf', async () => {
+  const questions = [shortText('Q01', 'Satu')];
+  const { survey, versions } = await create(questions);
+  const saved = await whileWaitingForSurveyLock(survey.id, () => save(survey.id, [shortText('Q01', 'Satu diubah')]), async (client) => {
+    await client.query("UPDATE survey_versions SET status = 'published', published_at = $2 WHERE id = $1", [versions[0]!.id, new Date().toISOString()]);
+    await client.query("UPDATE surveys SET status = 'published' WHERE id = $1", [survey.id]);
+  });
+  assert.equal(saved.survey.status, 'published');
+  assert.deepEqual(saved.versions.map(({ status }) => status), ['published', 'draft']);
+});
+
+test('ISI-01: simpan yang tidak memuat seluruh isi ditolak dan tidak mengosongkan apa pun', async () => {
+  const { survey } = await create([shortText('', 'Apa pendapat Anda?')]);
+  await publish(survey.id);
+  const before = await data<Detail>(`/surveys/${survey.id}`);
+  const questions = before.questions.map(({ code, type, required, section, label, options }) => ({ code, type, required, section, label, options }));
+  const whole: Record<string, unknown> = { ...TEXT, title: 'Judul baru', questions };
+  for (const field of Object.keys(whole)) {
+    for (const partial of [Object.fromEntries(Object.entries(whole).filter(([key]) => key !== field)), { ...whole, [field]: null }]) {
+      const refused = await request(`/surveys/${survey.id}`, 'PUT', partial);
+      assert.equal(refused.status, 422, `tanpa ${field}: ${refused.text}`);
+      assert.deepEqual(refused.json.details, { fields: [field] });
+      assert.equal((await request(`/surveys/${survey.id}?preview=true`, 'PUT', partial)).status, 422);
+    }
+  }
+  assert.deepEqual(await data<Detail>(`/surveys/${survey.id}`), before);
+  assert.equal((await request(`/surveys/${survey.id}`, 'PUT', { ...whole, instructions: '' })).status, 200, 'bidang yang sengaja dikosongkan tetap boleh');
+});
+
+test('DRAF-01: dua unggahan serentak pada survei terbit memakai satu draf, dan basis data menolak draf kedua', async () => {
+  const questions = [shortText('Q01', 'Satu'), shortText('Q02', 'Dua')];
+  const { survey } = await create(questions);
+  await publish(survey.id);
+  await Promise.all(['Q01', 'Q02'].map((code) => upload(survey.id, 'question', code)));
+  const detail = await data<Detail>(`/surveys/${survey.id}`);
+  assert.equal(detail.versions.filter(({ status }) => status === 'draft').length, 1);
+  assert.deepEqual(imageOwners(detail), ['Q01', 'Q02']);
+  await assert.rejects(
+    run("INSERT INTO survey_versions (id, survey_id, number, status, notice_version) VALUES ('v_ganda', ?, 99, 'draft', '1.0')", survey.id),
+    { code: '23505' },
+  );
 });
 
 /** Baris kodebook semua versi sebagai [label, nilai, arti, versions, changed]. */

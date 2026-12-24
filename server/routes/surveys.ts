@@ -51,6 +51,9 @@ import { identitySchemaFor, type CustomIdentityKey, type IdentityFields, type Id
 import { sanitizeRichTextInput, sanitizeRichTextOrNull, stripRichText } from '../rich-text.ts';
 import { cleanupUnreferencedImageObjects, copySurveyImages, imageObjectKey, imagesForVersion, newImageId, publicImageShape, removeOrphanDraftImages, validateImageUpload, type SurveyImageRow } from '../survey-images.ts';
 import { objectStorage, pipeStoredObject } from '../storage.ts';
+import { holdUnarchivedSurvey, revokeUnusedInvitations } from '../archived-invitations.ts';
+import { withNewInvitationCode } from '../invitation-codes.ts';
+import { parseDeadline } from '../deadline.ts';
 import {
   createExportArtifact,
   enqueueExportArtifactEmail,
@@ -192,28 +195,13 @@ function surveyTitleInput(value: unknown): string {
   return trimmed;
 }
 
-/** `YYYY-MM-DD`, atau tanggal-waktu ISO-8601 yang wajib berzona (`Z`/`±hh:mm`). */
-const INVITATION_EXPIRY = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(?:Z|[+-](\d{2}):(\d{2})))?$/;
-const INVITATION_EXPIRY_ERROR = 'Batas waktu undangan harus tanggal YYYY-MM-DD atau tanggal-waktu ISO-8601 dengan zona waktu.';
-
-/**
- * Batas waktu undangan dinormalisasi ke ISO UTC; tanggal saja berarti akhir hari itu (UTC).
- * Kosong = tanpa batas. Nilai lain yang bukan tanggal nyata di masa depan ditolak 422, karena
- * Date.parse memberi NaN (tidak pernah kedaluwarsa) atau menggulirkan tanggal yang tidak ada
- * (2026-02-30 → 2 Maret, 24:00 → hari berikutnya).
- */
+/** Batas waktu undangan dinormalisasi ke ISO UTC. Kosong = tanpa batas; tanggal saja = akhir hari itu WIB. */
 function invitationExpiresAt(raw: unknown): string | null {
   if (raw === undefined || raw === null || raw === '') return null;
-  const value = typeof raw === 'string' ? raw.trim() : '';
-  const match = INVITATION_EXPIRY.exec(value);
-  if (!match) fail(422, 'validation_error', INVITATION_EXPIRY_ERROR, { field: 'expires_at' });
-  const part = (index: number) => Number(match[index] ?? 0);
-  const day = new Date(Date.UTC(part(1), part(2) - 1, part(3)));
-  const real =
-    day.getUTCFullYear() === part(1) && day.getUTCMonth() === part(2) - 1 && day.getUTCDate() === part(3) &&
-    part(4) <= 23 && part(5) <= 59 && part(6) <= 59 && part(7) <= 23 && part(8) <= 59;
-  const at = Date.parse(match[4] === undefined ? `${value}T23:59:59.000Z` : value);
-  if (!real || Number.isNaN(at)) fail(422, 'validation_error', INVITATION_EXPIRY_ERROR, { field: 'expires_at' });
+  const at = parseDeadline(raw);
+  if (at === null) {
+    fail(422, 'validation_error', 'Batas waktu undangan harus tanggal YYYY-MM-DD atau tanggal-waktu ISO-8601 dengan zona waktu.', { field: 'expires_at' });
+  }
   if (at <= Date.now()) fail(422, 'validation_error', 'Batas waktu undangan harus di masa depan.', { field: 'expires_at' });
   return new Date(at).toISOString();
 }
@@ -528,6 +516,13 @@ async function createDraft(surveyId: string, noticeVersion: string, fields: Iden
   };
 }
 
+/** Versi yang ditampilkan editor; harus sama dengan `editorVersionFor` di klien. `versions` urut nomor naik. */
+function editorVersion(versions: VersionDbRow[]): VersionDbRow | undefined {
+  return versions.find((version) => version.status === 'draft')
+    ?? versions.findLast((version) => version.status === 'published')
+    ?? versions.at(-1);
+}
+
 async function currentOrDraft(
   surveyId: string,
 ): Promise<{ draft: VersionDbRow | undefined; published: VersionDbRow | undefined }> {
@@ -801,15 +796,23 @@ surveysRouter.get('/surveys/:id', async (req: AuthedRequest, res: Response) => {
   }
 });
 
+/** `PUT /surveys/:id` mengganti seluruh isi draf, jadi bidang yang tidak dikirim berarti kiriman yang tidak utuh. */
+const SURVEY_CONTENT_FIELDS = ['title', 'purpose', 'object_label', 'instructions', 'questions'] as const;
+
 surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
     const survey = await requireManageSurvey(req.account, req.params.id);
+    const missing = SURVEY_CONTENT_FIELDS.filter((field) => req.body?.[field] === undefined || req.body[field] === null);
+    if (missing.length > 0) {
+      console.warn(`[api] simpan survei ${survey.id} ditolak; bidang tidak dikirim: ${missing.join(', ')}`);
+      fail(422, 'incomplete_survey', 'Perubahan belum tersimpan karena isinya tidak lengkap. Muat ulang halaman, lalu coba lagi.', { fields: missing });
+    }
     const text: SurveyText = {
-      title: surveyTitleInput(req.body?.title ?? ''),
-      purpose: sanitizeRichTextInput(req.body?.purpose ?? '', 'purpose', SURVEY_FIELD_LIMIT.purpose),
-      object_label: asString(req.body?.object_label ?? '', 'object_label', SURVEY_FIELD_LIMIT.objectLabel),
-      instructions: sanitizeRichTextInput(req.body?.instructions ?? '', 'instructions', SURVEY_FIELD_LIMIT.instructions),
+      title: surveyTitleInput(req.body.title),
+      purpose: sanitizeRichTextInput(req.body.purpose, 'purpose', SURVEY_FIELD_LIMIT.purpose),
+      object_label: asString(req.body.object_label, 'object_label', SURVEY_FIELD_LIMIT.objectLabel),
+      instructions: sanitizeRichTextInput(req.body.instructions, 'instructions', SURVEY_FIELD_LIMIT.instructions),
     };
     const baseUpdatedAt = typeof req.body?.base_updated_at === 'string' ? req.body.base_updated_at : null;
     if (!rateLimit({ key: `survey-save:${req.account.id}`, limit: 600, windowMs: 60 * 1000 })) {
@@ -826,13 +829,12 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
       const draft = versions.find((version) => version.status === 'draft');
       // Versi yang sudah ditutup tetap menjadi acuan bila survei pernah terbit.
       const published = versions.findLast((version) => version.published_at !== null);
-      const archivedReview = !draft && !published ? await importReviewForDraft(survey.id) : null;
-      const reviewSource = archivedReview ? versions.find((version) => version.id === archivedReview.versionId) : undefined;
-      const editableVersion = draft ?? reviewSource;
-      const draftQuestions = editableVersion ? await questionInputsFor(editableVersion.id) : undefined;
-      const baseline = published ? await questionInputsFor(published.id) : draftQuestions ?? [];
-      const storedQuestions = draftQuestions ?? baseline;
-      const rawQuestions = stale ? withStoredCodes(req.body?.questions ?? [], storedQuestions) : req.body?.questions ?? [];
+      const source = editorVersion(versions);
+      // Draf yang ikut tertutup saat survei diarsipkan; suntingan berikutnya melanjutkan draf itu.
+      const archivedDraft = source?.status === 'closed' && source.published_at === null ? source : undefined;
+      const storedQuestions = source ? await questionInputsFor(source.id) : [];
+      const baseline = published && published.id !== source?.id ? await questionInputsFor(published.id) : storedQuestions;
+      const rawQuestions = stale ? withStoredCodes(req.body.questions, storedQuestions) : req.body.questions;
       const questions = parseQuestions(rawQuestions, await questionCodesUsedBySurvey(survey.id));
       const signature = instrumentSignature(questions);
       const changed = signature !== instrumentSignature(baseline);
@@ -850,13 +852,12 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
         }
       }
       const change = { changed, affectedResponses };
-      const source = editableVersion ?? published;
       const currentFields = source ?? DEFAULT_IDENTITY_FIELDS;
       const fields = identitySettingsInput(req.body ?? {}, currentFields);
       const identityChanged = stableStringify(identitySchemaFor(fields)) !== stableStringify(identitySchemaFor(currentFields));
       const questionsChanged = JSON.stringify(questions) !== JSON.stringify(storedQuestions);
-      // Survei tertutup atau diarsipkan tidak dihidupkan kembali hanya karena teksnya berubah.
-      const textChanged = locked.status === 'published' && !sameSurveyText(text, source ? await versionTextFor(source.id) : locked);
+      // Versi terbit yang sudah ditutup tidak dilanjutkan sebagai draf hanya karena teksnya berubah.
+      const textChanged = (locked.status === 'published' || archivedDraft !== undefined) && !sameSurveyText(text, source ? await versionTextFor(source.id) : locked);
       // Kiriman yang isinya persis sama dengan isi server adalah ulangan dari simpan yang balasannya hilang;
       // tidak ada pekerjaan orang lain yang tertimpa.
       if (stale && (questionsChanged || identityChanged || !sameSurveyText(text, locked))) {
@@ -875,7 +876,7 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
       if (draft) {
         if (identityChanged) await updateDraftIdentity(draft.id, fields);
         if (questionsChanged) {
-          importReviewChanged = await reconcileImportScores(draft.id, draftQuestions ?? [], questions, retainedCodes, copiedFrom);
+          importReviewChanged = await reconcileImportScores(draft.id, storedQuestions, questions, retainedCodes, copiedFrom);
           await writeDraftQuestions(draft.id, questions);
         }
         orphanImageKeys = await removeOrphanDraftImages(draft.id);
@@ -883,9 +884,8 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
         target = await createDraft(survey.id, notice.notice_version, identityChanged ? fields : currentFields);
         await writeDraftQuestions(target.id, questions);
         if (source) await copySurveyImages(source.id, target.id, survey.id);
-        if (reviewSource) {
-          await moveImportReview(reviewSource.id, target.id);
-          await reconcileImportScores(target.id, draftQuestions ?? [], questions, retainedCodes, copiedFrom);
+        if (archivedDraft && await moveImportReview(archivedDraft.id, target.id)) {
+          await reconcileImportScores(target.id, storedQuestions, questions, retainedCodes, copiedFrom);
           importReviewChanged = true;
         }
       }
@@ -1210,6 +1210,7 @@ surveysRouter.post('/surveys/:id/archive', async (req: AuthedRequest, res: Respo
         survey.id,
         ...CONTINUABLE_CLOSE_REASONS,
       );
+      await revokeUnusedInvitations(survey.id, now);
       return { previous_updated_at: locked.updated_at, updated_at: now };
     });
     await audit(req, 'Arsipkan survei', survey.id, 'berhasil');
@@ -1253,8 +1254,8 @@ surveysRouter.delete('/surveys/:id', async (req: AuthedRequest, res: Response) =
 });
 
 /**
- * Pulihkan survei arsip menjadi closed. Versi tetap ditutup dan tautan dengan closed_reason
- * 'archived' tidak dihidupkan kembali; creator dapat mengubah isi lalu menerbitkan versi baru.
+ * Pulihkan survei arsip menjadi closed. Versi tetap ditutup; tautan dengan closed_reason 'archived' dan
+ * undangan dengan revoked_reason 'survey_archived' tidak dihidupkan kembali. Creator dapat mengubah isi lalu menerbitkan versi baru.
  */
 surveysRouter.post('/surveys/:id/restore', async (req: AuthedRequest, res: Response) => {
   try {
@@ -1288,14 +1289,14 @@ surveysRouter.post('/surveys/:id/invitations', async (req: AuthedRequest, res: R
     const recipientEmail = recipientEmailOrNull(rawRecipient);
     const assignmentId = newId('a');
     const invitationId = newId('inv');
-    // SEC-09: 4 byte = 32 bit; kode 3 byte (24 bit) dapat brute force dalam hitungan jam.
-    const code = `UND-${randomBytes(4).toString('hex').toUpperCase()}`;
     const token = randomBytes(18).toString('base64url');
     const tokenCiphertext = encryptLinkToken(token);
     if (recipientEmail && !tokenCiphertext) {
-      fail(503, 'email_token_unavailable', 'Email undangan memerlukan PUBLIC_LINK_TOKEN_KEY agar tautan dapat dibuka aman saat pengiriman.');
+      console.error('[api] email undangan ditolak: PUBLIC_LINK_TOKEN_KEY belum diatur, jadi tautan tidak dapat dibuka saat pengiriman');
+      fail(503, 'email_token_unavailable', 'Email undangan belum bisa dikirim. Kosongkan email, lalu bagikan tautan undangannya sendiri.');
     }
-    await withTx(async () => {
+    const code = await withNewInvitationCode('UND', (code) => withTx(async () => {
+      await holdUnarchivedSurvey(survey.id);
       await run(
         'INSERT INTO assignments (id, survey_id, version_id, label, participant_ref) VALUES (?, ?, ?, ?, ?)',
         assignmentId,
@@ -1333,7 +1334,8 @@ surveysRouter.post('/surveys/:id/invitations', async (req: AuthedRequest, res: R
           invitationId,
         });
       }
-    });
+      return code;
+    }));
     // Kode undangan ditukar resolver publik menjadi URL bertoken panjang; audit hanya memuat ID. Token
     // mentah juga keluar di respons ini; di basis data hanya hash untuk pencocokan dan ciphertext untuk pengelola/email/resolver.
     await audit(req, 'Buat undangan', `${survey.id} · ${invitationId}`, 'berhasil');
@@ -1387,8 +1389,8 @@ surveysRouter.post('/invitations/:id/revoke', async (req: AuthedRequest, res: Re
 surveysRouter.post('/invitations/:id/reissue', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
-    const invitation = await get<{ id: string; survey_id: string; assignment_id: string; expires_at: string | null }>(
-      'SELECT id, survey_id, assignment_id, expires_at FROM invitations WHERE id = ?',
+    const invitation = await get<{ id: string; survey_id: string; assignment_id: string; expires_at: string | null; recipient_email: string | null }>(
+      'SELECT id, survey_id, assignment_id, expires_at, recipient_email FROM invitations WHERE id = ?',
       req.params.id,
     );
     if (!invitation) fail(404, 'invitation_not_found', 'Undangan tidak ditemukan.');
@@ -1398,23 +1400,27 @@ surveysRouter.post('/invitations/:id/reissue', async (req: AuthedRequest, res: R
       invitation.assignment_id,
     );
     if (!assignment) fail(404, 'assignment_not_found', 'Penugasan undangan tidak ditemukan.');
-    const expiresAt = req.body?.expires_at === undefined ? invitation.expires_at : invitationExpiresAt(req.body.expires_at);
+    const keepsDeadline = req.body?.expires_at === undefined;
+    if (keepsDeadline && invitation.expires_at !== null && !(Date.parse(invitation.expires_at) > Date.now())) {
+      fail(422, 'validation_error', 'Batas waktu undangan ini sudah lewat. Pilih tanggal baru.', { field: 'expires_at' });
+    }
+    const expiresAt = keepsDeadline ? invitation.expires_at : invitationExpiresAt(req.body.expires_at);
     const nextId = newId('inv');
-    const code = `UND-${randomBytes(4).toString('hex').toUpperCase()}`;
     const token = randomBytes(18).toString('base64url');
-    const outcome = await withTx(async () => {
+    const { outcome, code } = await withNewInvitationCode('UND', (code) => withTx(async () => {
+      await holdUnarchivedSurvey(assignment.survey_id);
       const locked = await get<{ id: string }>('SELECT id FROM assignments WHERE id = ? FOR UPDATE', assignment.id);
-      if (!locked) return 'missing';
+      if (!locked) return { outcome: 'missing', code };
       const existingResponse = await get<{ id: string }>('SELECT id FROM responses WHERE assignment_id = ? LIMIT 1', assignment.id);
-      if (existingResponse) return 'submitted';
+      if (existingResponse) return { outcome: 'submitted', code };
       await run(
         "UPDATE invitations SET status = 'revoked', revoked_at = ?, token_ciphertext = NULL WHERE assignment_id = ? AND status = 'active'",
         nowIso(),
         assignment.id,
       );
       await run(
-        `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, token_ciphertext, status, expires_at, used_at, revoked_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, NULL, NULL, ?)`,
+        `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, token_ciphertext, status, expires_at, used_at, revoked_at, created_at, recipient_email)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, NULL, NULL, ?, ?)`,
         nextId,
         assignment.id,
         assignment.survey_id,
@@ -1424,15 +1430,16 @@ surveysRouter.post('/invitations/:id/reissue', async (req: AuthedRequest, res: R
         encryptLinkToken(token),
         expiresAt,
         nowIso(),
+        invitation.recipient_email,
       );
-      return 'created';
-    });
+      return { outcome: 'created', code };
+    }));
     if (outcome === 'missing') fail(404, 'assignment_not_found', 'Penugasan undangan tidak ditemukan.');
     if (outcome === 'submitted') fail(409, 'already_submitted', 'Penugasan ini sudah memiliki respons final.');
     await audit(req, 'Terbitkan ulang undangan', `${invitation.survey_id} · ${nextId}`, 'berhasil');
     res.status(201).json({
       data: {
-        invitation: { id: nextId, code, assignment_id: assignment.id, version_id: assignment.version_id, status: 'active', expires_at: expiresAt },
+        invitation: { id: nextId, code, assignment_id: assignment.id, version_id: assignment.version_id, status: 'active', expires_at: expiresAt, recipient_email: invitation.recipient_email },
         token,
         url: `/s/${token}`,
       },
@@ -2802,19 +2809,17 @@ function failPublishedImageLocked(): never {
   fail(409, 'published_image_locked', 'Gambar ini sudah menjadi bagian versi yang pernah terbit dan tidak dapat dihapus atau diganti. Tambahkan gambar baru pada pertanyaan baru atau gunakan banner lain sebelum publikasi pertama.', { retryable: false });
 }
 
-async function ensureEditableImageDraft(survey: { id: string; current_version_id: string | null }, noticeVersion: string): Promise<string> {
-  const versions = await versionRows(survey.id);
-  const draft = versions.find((version) => version.status === 'draft');
-  if (draft) return draft.id;
-  const source = versions.findLast((version) => version.published_at !== null) ?? versions.find((version) => version.id === survey.current_version_id) ?? versions.at(-1);
+async function ensureEditableImageDraft(surveyId: string, noticeVersion: string): Promise<string> {
+  const source = editorVersion(await versionRows(surveyId));
   if (!source) fail(409, 'no_version', 'Survei belum memiliki versi.');
-  return copyImageDraft(survey.id, noticeVersion, source);
+  return source.status === 'draft' ? source.id : copyImageDraft(surveyId, noticeVersion, source);
 }
 
 async function copyImageDraft(surveyId: string, noticeVersion: string, source: VersionDbRow): Promise<string> {
   const target = await createDraft(surveyId, noticeVersion, source);
   await writeDraftQuestions(target.id, await questionInputsFor(source.id));
   await copySurveyImages(source.id, target.id, surveyId);
+  if (source.published_at === null) await moveImportReview(source.id, target.id);
   return target.id;
 }
 
@@ -2832,7 +2837,7 @@ surveysRouter.post('/surveys/:id/images', async (req: AuthedRequest, res: Respon
       // Serialkan dengan simpan draf agar gambar tidak menempel pada pertanyaan yang sedang dibuang.
       const locked = await lockSurvey(survey.id, 'NO KEY UPDATE');
       const now = nowIso();
-      const versionId = await ensureEditableImageDraft(survey, notice.notice_version);
+      const versionId = await ensureEditableImageDraft(survey.id, notice.notice_version);
       const exists = input.ownerType === 'survey'
         ? { id: 'survey' }
         : await get('SELECT id FROM questions WHERE version_id = ? AND code = ?', versionId, input.ownerKey);
@@ -2899,14 +2904,12 @@ surveysRouter.delete('/surveys/:id/images/:imageId', async (req: AuthedRequest, 
       const row = await get<SurveyImageRow>('SELECT * FROM survey_images WHERE id = ? AND survey_id = ?', req.params.imageId, survey.id);
       if (!row) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
       const isBanner = row.owner_type === 'survey' && row.owner_key === 'banner';
-      const versions = await versionRows(survey.id);
-      const draft = versions.find((version) => version.status === 'draft');
+      const source = editorVersion(await versionRows(survey.id));
       let target = row;
-      if (row.version_id !== draft?.id) {
-        const source = versions.find((version) => version.status === 'published') ?? versions.at(-1);
-        if (!isBanner || draft || !source?.published_at || row.version_id !== source.id) {
-          fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
-        }
+      if (!source || row.version_id !== source.id) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
+      if (source.status !== 'draft') {
+        // Dari versi yang pernah terbit hanya banner yang boleh dibuang; draf arsip dapat disunting seluruhnya.
+        if (!isBanner && source.published_at !== null) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
         const notice = await noticeVersionFor(survey.organization_id);
         const draftId = await copyImageDraft(survey.id, notice.notice_version, source);
         const copy = await get<SurveyImageRow>(
@@ -2944,7 +2947,10 @@ surveysRouter.get('/surveys/:id/images/:imageId/file', async (req: AuthedRequest
     if (!row) fail(404, 'image_not_found', 'Gambar tidak ditemukan.');
     const object = await objectStorage().get(row.storage_key);
     if (!object) fail(404, 'image_not_found', 'Berkas gambar tidak ditemukan.');
-    if (object.size !== null && object.size !== row.size_bytes) fail(409, 'image_mismatch', 'Ukuran berkas gambar tidak cocok dengan metadata.');
+    if (object.size !== null && object.size !== row.size_bytes) {
+      console.error(`[api] ukuran gambar ${row.id} tidak cocok dengan basis data`);
+      fail(409, 'image_mismatch', 'Gambar sedang tidak dapat ditampilkan.');
+    }
     res.setHeader('Content-Type', row.mime_type);
     res.setHeader('Content-Length', String(row.size_bytes));
     res.setHeader('Cache-Control', 'private, no-store');

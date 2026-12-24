@@ -53,7 +53,7 @@ export function RespondentCodePage() {
             <Field
               id="respondent-code"
               label="Kode undangan"
-              hint="Contoh format: UND-XXXXXX."
+              hint="Contoh format: UND-XXXX-XXXX-XXXX. Tanda hubung boleh tidak diketik."
               error={error ?? undefined}
               required
             >
@@ -68,7 +68,7 @@ export function RespondentCodePage() {
                   autoComplete="one-time-code"
                   autoCapitalize="characters"
                   spellCheck={false}
-                  placeholder="UND-XXXXXX"
+                  placeholder="UND-XXXX-XXXX-XXXX"
                 />
               )}
             </Field>
