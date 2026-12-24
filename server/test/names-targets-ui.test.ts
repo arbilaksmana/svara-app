@@ -12,7 +12,7 @@ import { DataTable } from '../../src/components/data-table.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import ErrorPage from '../../src/app/error.tsx';
 import { AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, StatCard } from '../../src/screens/Admin.tsx';
-import { formatPlainDate } from '../../src/lib/summary.ts';
+import { formatBytes, formatPlainDate } from '../../src/lib/summary.ts';
 import { CombinedSummaryItemCard, ResponsesPaginationControl } from '../../src/screens/CreatorData.tsx';
 import { CreatorListPage } from '../../src/screens/CreatorCore.tsx';
 import { SusunPage } from '../../src/screens/CreatorSusun.tsx';
@@ -253,6 +253,11 @@ test('T24: jumlah memakai pemisah ribuan dan tanggal pemberitahuan ditulis lengk
     notice: { version: 'N-1', effective_date: '2026-11-17', purpose: '', data_categories: '', recipients: '', retention_text: '', rights: '', child_data_text: '', module15_usage: '', contact: '' } as never,
     contact: null, privacyHref: '/privacy', identity: {} as never,
   }), '/s/uji'), /berlaku 17 November 2026/u);
+});
+
+test('T24: ukuran berkas memakai koma desimal, sejalan dengan titik pemisah ribuan', () => {
+  assert.equal(formatBytes(1.5 * 1024 * 1024), '1,5 MB');
+  assert.equal(formatBytes(2 * 1024 * 1024), '2,0 MB');
 });
 
 test('T24: tidak ada angka atau waktu yang diformat tanpa pemformat bersama', () => {

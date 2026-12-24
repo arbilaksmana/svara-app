@@ -135,9 +135,10 @@ export function invitationExpiryIsEndOfDay(iso: string): boolean {
   return END_OF_DAY_UTC.test(iso);
 }
 
+const MEGABYTES = new Intl.NumberFormat('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 /** Ukuran berkas untuk unggahan bukti pendukung; server menolak di atas 5 MB. */
 export function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024 * 1024) return `${MEGABYTES.format(bytes / (1024 * 1024))} MB`;
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
 }
 
