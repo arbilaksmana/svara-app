@@ -293,6 +293,25 @@ button {
   to { transform: scaleY(1); }
 }
 
+/* Halaman bukti responden: kartu muncul bertahap dan centang tergambar sekali saat dibuka. */
+@keyframes receipt-rise { from { opacity: 0; transform: translateY(var(--receipt-rise, 8px)); } }
+@keyframes receipt-fade { from { opacity: 0; } }
+@keyframes receipt-badge { from { opacity: 0; transform: scale(0.85); } }
+@keyframes receipt-ring { from { opacity: 0; transform: scale(0.9); } }
+@keyframes receipt-check {
+  from { opacity: 0; stroke-dasharray: 1; stroke-dashoffset: 1; }
+  to { stroke-dasharray: 1; stroke-dashoffset: 0; }
+}
+.receipt-rise { animation: receipt-rise 300ms ease-out backwards; }
+.receipt-badge { animation: receipt-badge 350ms ease-out backwards; }
+.receipt-ring { animation: receipt-ring 300ms ease-out backwards; transform-box: fill-box; transform-origin: center; }
+.receipt-check { animation: receipt-check 400ms ease-out 120ms backwards; }
+/* Gerak dikurangi: kartu tetap memudar masuk tanpa bergeser, lencana langsung tampil utuh. */
+@media (prefers-reduced-motion: reduce) {
+  .receipt-rise { animation-name: receipt-fade; animation-duration: 300ms !important; }
+  .receipt-badge, .receipt-ring, .receipt-check { animation: none; }
+}
+
 /* Konten rich text terbatas (purpose/instructions/hint). */
 .rich-text p { margin: 0; }
 .rich-text p + p, .rich-text ul, .rich-text ol { margin-top: 0.5em; }

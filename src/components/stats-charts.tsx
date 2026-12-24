@@ -1,22 +1,9 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import {
-  ChartContainer,
-  ChartLegend,
-  ChartLegendContent,
-  ChartTooltip,
-  ChartTooltipContent,
-} from './ui/chart';
 import { Button } from './ui/button';
 import type { ChartRange } from '../lib/api';
+import { createLazyPart } from '../lib/lazy-part';
 
 /**
  * Grafik statistik bersama untuk ringkasan super admin dan ringkasan organisasi.
@@ -58,12 +45,8 @@ function monthLabel(point: string): string {
   return MONTH_SHORT.format(new Date(`${point}-01T00:00:00`));
 }
 
-/** Recharts butuh pengukuran DOM; grafik dirender setelah mount agar SSR tetap ringan. */
-function useChartsReady(): boolean {
-  const [ready, setReady] = useState(false);
-  useEffect(() => setReady(true), []);
-  return ready;
-}
+/** Recharts butuh pengukuran DOM, jadi grafik selalu dirender setelah mount; berkasnya ikut diambil saat itu. */
+const useResponsesAreaPlot = createLazyPart(() => import('./responses-area-plot').then((module) => module.ResponsesAreaPlot));
 
 /** Satu titik deret respons sesuai kontrak endpoint statistik. */
 export type ChartPoint = { point: string; responses: number };
@@ -75,7 +58,7 @@ function ResponsesAreaChart({
   chart: ChartPoint[];
   range: ChartRange;
 }) {
-  const ready = useChartsReady();
+  const { part: ResponsesAreaPlot, failed } = useResponsesAreaPlot();
   const data = chart.map((row) => ({
     label: pointLabel(row.point),
     responses: row.responses,
@@ -93,47 +76,11 @@ function ResponsesAreaChart({
   return (
     <>
       <div role="img" aria-label={summary} className="flex flex-1 flex-col">
-        {ready && (
-          <ChartContainer
-            config={{
-              responses: { label: "Respons", color: "var(--color-chart-1)" },
-            }}
-            className="aspect-auto min-h-[250px] w-full flex-1"
-          >
-            <AreaChart
-              data={data}
-              margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
-              accessibilityLayer
-            >
-              <CartesianGrid vertical={false} />
-              <XAxis
-                dataKey="label"
-                tickLine={false}
-                axisLine={false}
-                tickMargin={8}
-                minTickGap={24}
-                tick={{ fill: "var(--color-muted-foreground)", fontSize: 12 }}
-              />
-              <YAxis
-                allowDecimals={false}
-                width={36}
-                tickLine={false}
-                axisLine={false}
-                tick={{ fill: "var(--color-muted-foreground)", fontSize: 12 }}
-              />
-              <ChartTooltip content={<ChartTooltipContent />} />
-              <ChartLegend content={<ChartLegendContent />} />
-              <Area
-                type="monotone"
-                dataKey="responses"
-                stroke="var(--color-responses)"
-                strokeWidth={2}
-                fill="var(--color-responses)"
-                fillOpacity={0.15}
-                isAnimationActive={false}
-              />
-            </AreaChart>
-          </ChartContainer>
+        {ResponsesAreaPlot ? <ResponsesAreaPlot data={data} /> : (
+          // Tingginya sama dengan grafik agar isi di bawahnya tidak bergeser saat grafik muncul.
+          <div className="min-h-[250px] w-full flex-1">
+            {failed && <p className="text-caption text-muted-foreground">Grafik gagal dimuat. Muat ulang halaman ini.</p>}
+          </div>
         )}
       </div>
     </>
