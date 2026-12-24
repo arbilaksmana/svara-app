@@ -121,7 +121,7 @@ function requestColumns(onOpen: (request: DataRequest) => void): ColumnDef<DataR
     },
     {
       id: 'actions',
-      header: '',
+      header: 'Aksi',
       meta: { card: 'actions' },
       cell: ({ row }) => (
         <div className="flex @2xl/data-table:justify-end">

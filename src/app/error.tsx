@@ -4,7 +4,7 @@ import { Button, Card } from '../components/ui';
 
 export default function ErrorPage({ reset }: { error: Error & { digest?: string }; reset: () => void }) {
   return (
-    <div className="grid min-h-screen place-items-center bg-n50 p-6">
+    <main id="konten-utama" className="grid min-h-screen place-items-center bg-n50 p-6">
       <Card className="w-full max-w-[480px]">
         <h1 className="text-h2 font-bold text-ink">Halaman gagal dimuat</h1>
         <p className="mt-2 text-body text-ink-muted">
@@ -14,6 +14,6 @@ export default function ErrorPage({ reset }: { error: Error & { digest?: string 
           Coba lagi
         </Button>
       </Card>
-    </div>
+    </main>
   );
 }

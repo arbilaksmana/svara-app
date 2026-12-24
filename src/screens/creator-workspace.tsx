@@ -224,7 +224,7 @@ export function PreviewCanvas({ draft, surveyId, initialStep = 'intro' }: { draf
 
       {step === 'intro' ? (
         notice && survey ? (
-          <div aria-label="Pratinjau pengantar responden" className="flex flex-col gap-5 sm:gap-6">
+          <div role="group" aria-label="Pratinjau pengantar responden" className="flex flex-col gap-5 sm:gap-6">
             {renderBanner}
             <RespondentIntroPreview
               title={draft.title || survey.title}
@@ -511,7 +511,7 @@ export function SurveyWorkspaceChrome({
                   rows={1}
                   value={effectiveDraft.title}
                   maxLength={SURVEY_FIELD_LIMIT.title}
-                  aria-label="Judul survei"
+                  aria-label="Judul survei di bilah atas"
                   onChange={(event) => onTitleChange(event.target.value)}
                   className="block min-h-10 resize-none wrap-break-word border-transparent bg-transparent px-2 text-body font-bold shadow-none [field-sizing:content] focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-body"
                 />

@@ -148,7 +148,7 @@ function memberColumns({
     },
     {
       id: 'actions',
-      header: '',
+      header: 'Aksi',
       enableSorting: false,
       enableHiding: false,
       meta: { card: 'actions' },
@@ -280,7 +280,7 @@ function invitationColumns(
     },
     {
       id: 'actions',
-      header: '',
+      header: 'Aksi',
       enableSorting: false,
       enableHiding: false,
       meta: { card: 'actions' },

@@ -126,7 +126,7 @@ function surveyColumns({
     },
     {
       id: 'actions',
-      header: '',
+      header: 'Aksi',
       meta: { card: 'actions' },
       cell: ({ row }) => (
         <div className="flex flex-wrap items-center gap-2 @2xl/data-table:justify-end">
