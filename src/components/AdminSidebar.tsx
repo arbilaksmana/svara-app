@@ -163,9 +163,8 @@ function NavMenu({ pathname, groups, label, badges }: { pathname: string; groups
                     {badgeCount > 0 && (
                       <SidebarMenuBadge
                         className="bg-amber-100 font-bold text-amber-900 dark:bg-amber-500/15 dark:text-amber-400"
-                        aria-label={`${badgeCount} menunggu`}
                       >
-                        {badgeCount}
+                        {badgeCount}<span className="sr-only"> menunggu</span>
                       </SidebarMenuBadge>
                     )}
                   </SidebarMenuItem>
@@ -203,12 +202,13 @@ function NavUser() {
       <SidebarMenuItem>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <SidebarMenuButton size="lg" aria-label={`Menu akun ${session.name}`}>
-              <Avatar className="size-8 rounded-lg">
+            <SidebarMenuButton size="lg">
+              <span className="sr-only">Menu akun </span>
+              <Avatar aria-hidden="true" className="size-8 rounded-lg">
                 <AvatarFallback className="rounded-lg">{initials}</AvatarFallback>
               </Avatar>
               <span className="grid flex-1 text-start text-sm leading-tight">
-                <span className="truncate font-medium">{session.name}</span>
+                <span className="truncate font-medium">{session.name}</span>{' '}
                 <span className="truncate text-xs text-muted-foreground">{session.email}</span>
               </span>
               <ChevronsUpDown className="ms-auto size-4" aria-hidden="true" />
@@ -267,14 +267,13 @@ function Wordmark({ label, homeTo }: { label: string; homeTo: string }) {
         <SidebarMenuButton asChild size="lg" className="data-[slot=sidebar-menu-button]:p-1.5!">
           <Link
             href={homeTo}
-            aria-label={`Svara — ${label}`}
             onClick={(event) => {
               if (!allowNavigation(event, guard)) event.preventDefault();
             }}
           >
             <BrandMark className="size-8 shrink-0" />
             <span className="grid flex-1 text-start text-base leading-tight">
-              <span className="truncate font-semibold">Svara</span>
+              <span className="truncate font-semibold">Svara</span>{' '}
               <span className="truncate text-xs text-muted-foreground">{label}</span>
             </span>
           </Link>
@@ -343,15 +342,17 @@ export function AdminShell({
       </a>
 
       <Sidebar variant="inset" collapsible="offcanvas">
-        <SidebarHeader>
-          <Wordmark label={brandLabel} homeTo={homeTo} />
-        </SidebarHeader>
-        <SidebarContent>
-          <NavMenu pathname={pathname} groups={navGroups} label={navLabel} badges={navBadges} />
-        </SidebarContent>
-        <SidebarFooter>
-          <NavUser />
-        </SidebarFooter>
+        <aside aria-label="Menu samping" className="flex min-h-0 w-full flex-1 flex-col">
+          <SidebarHeader>
+            <Wordmark label={brandLabel} homeTo={homeTo} />
+          </SidebarHeader>
+          <SidebarContent>
+            <NavMenu pathname={pathname} groups={navGroups} label={navLabel} badges={navBadges} />
+          </SidebarContent>
+          <SidebarFooter>
+            <NavUser />
+          </SidebarFooter>
+        </aside>
       </Sidebar>
 
       <SidebarInset>
@@ -396,8 +397,8 @@ export function CreatorShell({ privacyHref = ROUTES.privacy, ...props }: AdminSh
     <AdminShell
       {...props}
       navGroups={[...CREATOR_NAV_GROUPS, legalNavGroup(privacyHref)]}
-      navLabel="Navigasi kreator"
-      brandLabel="Kreator"
+      navLabel="Navigasi pembuat survei"
+      brandLabel="Pembuat survei"
       homeTo={ROUTES.creator}
       crumbFallback="Survei"
     />

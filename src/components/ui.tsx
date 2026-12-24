@@ -525,15 +525,15 @@ export function BlockedNotice({ state, children }: { state: 'closed' | 'expired'
     },
     expired: {
       title: 'Tautan sudah kedaluwarsa',
-      detail: 'Masa berlaku tautan ini sudah habis. Minta tautan baru dari pengelola survei.',
+      detail: 'Masa berlaku tautan ini sudah habis. Minta tautan baru dari pembuat survei.',
     },
     revoked: {
       title: 'Undangan tidak berlaku lagi',
-      detail: 'Undangan ini sudah dicabut. Minta undangan baru dari pengelola survei.',
+      detail: 'Undangan ini sudah dicabut. Minta undangan baru dari pembuat survei.',
     },
     conflict: {
-      title: 'Konflik pengiriman (409)',
-      detail: 'Kunci retry yang sama sudah dipakai. Bukti lama dapat dipulihkan; isi yang berubah dengan kunci sama ditolak. Tombol kirim dinonaktifkan.',
+      title: 'Jawaban sudah pernah dikirim',
+      detail: 'Jawaban ini pernah dikirim dengan isi yang berbeda, jadi pengiriman kedua tidak diterima. Buka bukti pengiriman untuk melihat jawaban yang sudah tersimpan.',
     },
   };
   return (

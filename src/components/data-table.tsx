@@ -45,6 +45,7 @@ import {
   TableHeader,
   TableRow,
 } from "./ui/table";
+import { formatCount } from "../lib/summary";
 
 /** `meta` kolom yang dibaca DataTable. */
 export type DataTableColumnMeta = {
@@ -464,11 +465,11 @@ export function DataTable<TData, TValue>({
         hidden={plain}
       >
         <p className="text-caption text-muted-foreground">
-          {filteredCount} baris
-          {filteredCount !== data.length ? ` dari ${data.length}` : ""}
+          {formatCount(filteredCount)} baris
+          {filteredCount !== data.length ? ` dari ${formatCount(data.length)}` : ""}
           {pageCount > 1 ? ` · halaman ${pageIndex + 1} dari ${pageCount}` : ""}
         </p>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
             onClick={() => movePage("previous")}

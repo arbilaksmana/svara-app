@@ -171,7 +171,7 @@ export function ChangePasswordDialog({ open, onClose, forced = false }: { open: 
           <DialogTitle>{forced ? 'Ganti kata sandi wajib' : 'Ganti kata sandi'}</DialogTitle>
           <DialogDescription>
             {forced
-              ? 'Sandi awal akun Anda harus diganti sebelum melanjutkan. Setelah sandi baru tersimpan, Anda dapat memakai workspace seperti biasa.'
+              ? 'Sandi awal akun Anda harus diganti sebelum melanjutkan. Setelah sandi baru tersimpan, Anda dapat memakai ruang kerja seperti biasa.'
               : 'Setelah sandi diganti, semua sesi lain di perangkat berbeda dicabut. Sesi yang sedang Anda pakai tetap aktif.'}
           </DialogDescription>
         </DialogHeader>

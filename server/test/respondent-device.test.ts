@@ -235,10 +235,10 @@ const intro = (ctx: PublicContextData) => render(createElement(respondent.IntroV
 }));
 const RECEIPT_LINK = /href="\/s\/tok_a\/receipt"[^>]*>[^<]*Lihat bukti pengiriman/;
 
-test('T11: undangan dicabut dan kedaluwarsa memberi langkah berikutnya beserta kontak pengelola', () => {
+test('T11: undangan dicabut dan kedaluwarsa memberi langkah berikutnya beserta kontak penyelenggara', () => {
   for (const [state, sentence] of [
-    ['revoked', 'Undangan ini sudah dicabut. Minta undangan baru dari pengelola survei.'],
-    ['expired', 'Masa berlaku tautan ini sudah habis. Minta tautan baru dari pengelola survei.'],
+    ['revoked', 'Undangan ini sudah dicabut. Minta undangan baru dari pembuat survei.'],
+    ['expired', 'Masa berlaku tautan ini sudah habis. Minta tautan baru dari pembuat survei.'],
   ] as const) {
     const html = intro(invited(state));
     assert.ok(visibleText(html).includes(sentence), state);
@@ -251,7 +251,7 @@ test('T11: undangan dicabut dan kedaluwarsa memberi langkah berikutnya beserta k
 test('T11: undangan terpakai menautkan bukti hanya bila bukti itu tersimpan di tab ini', () => {
   const stranger = intro(invited('used'));
   assert.match(visibleText(stranger), /Undangan ini sudah dipakai untuk mengirim jawaban\./);
-  assert.match(visibleText(stranger), /hubungi pengelola survei/);
+  assert.match(visibleText(stranger), /hubungi pembuat survei/);
   assert.doesNotMatch(stranger, RECEIPT_LINK, 'tautan yang tidak bisa dibuka tidak ditawarkan');
   assert.doesNotMatch(stranger, /UND-UJI/);
 
@@ -265,8 +265,8 @@ test('T11: galat muat menyebut langkah berikutnya sesuai jenis tautan', () => {
   const load = (code: string) => render(createElement(respondent.PublicLoadError, {
     token: 'tok_a', error: new ApiError(409, { code, error: code }), onRetry: () => {},
   }));
-  assert.match(load('link_revoked'), /Minta tautan baru dari pengelola survei/);
-  assert.match(load('submission_revoked'), /Minta undangan baru dari pengelola survei/);
+  assert.match(load('link_revoked'), /Minta tautan baru dari pembuat survei/);
+  assert.match(load('submission_revoked'), /Minta undangan baru dari pembuat survei/);
   assert.match(load('submission_expired'), /sudah habis\. Minta tautan baru/);
   for (const code of ['link_revoked', 'submission_revoked', 'submission_expired', 'submission_closed']) {
     assert.doesNotMatch(load(code), /Tombol kirim dinonaktifkan/);

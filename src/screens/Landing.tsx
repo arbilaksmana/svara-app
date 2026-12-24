@@ -78,7 +78,7 @@ const FAQ = [
   },
   {
     q: 'Apakah tautan umum menjamin satu respons per orang?',
-    a: 'Tidak. Tautan umum mencegah jawaban ganda dari kiriman yang sama, tetapi tidak memastikan satu orang hanya mengisi sekali. Batas satu respons per peserta hanya berlaku pada undangan individual.',
+    a: 'Tidak. Tautan umum mencegah pengiriman yang sama tercatat dua kali, tetapi tidak memastikan satu orang hanya mengisi sekali. Batas satu respons per peserta hanya berlaku pada undangan individual.',
   },
   {
     q: 'Siapa yang bisa melihat jawaban individual?',
@@ -251,9 +251,9 @@ function ScaleMock({ className }: MockProps) {
 
 const VERSIONS = [
   { v: STATUS_LABEL.draft, meta: 'Bisa diubah', live: false, locked: false },
-  { v: 'v3', meta: STATUS_LABEL.published + ' · 128 jawaban', live: true, locked: true },
-  { v: 'v2', meta: STATUS_LABEL.archived + ' · 96 jawaban', live: false, locked: true },
-  { v: 'v1', meta: STATUS_LABEL.archived + ' · 41 jawaban', live: false, locked: true },
+  { v: 'v3', meta: STATUS_LABEL.published + ' · 128 respons', live: true, locked: true },
+  { v: 'v2', meta: STATUS_LABEL.archived + ' · 96 respons', live: false, locked: true },
+  { v: 'v1', meta: STATUS_LABEL.archived + ' · 41 respons', live: false, locked: true },
 ];
 
 function VersionMock({ className }: MockProps) {
@@ -570,7 +570,7 @@ export function HomePage({ feedbackToken }: { feedbackToken?: string | null }) {
 
   const primaryCta = {
     href: session ? homeForRole(session.role) : ROUTES.login,
-    label: session ? 'Buka workspace' : 'Masuk sebagai pengelola',
+    label: session ? 'Buka ruang kerja' : 'Masuk sebagai pengelola',
   };
 
   const FOOTER_GROUPS = [
@@ -610,7 +610,7 @@ export function HomePage({ feedbackToken }: { feedbackToken?: string | null }) {
         routeId="home"
         state={state}
         emptyTitle="Belum ada survei untuk ditampilkan"
-        emptyDetail="Mulai dari draf baru untuk membuat instrumen pertama Anda."
+        emptyDetail="Mulai dari draf baru untuk membuat survei pertama Anda."
       >
         {/* Hero: foto punggung berlapis sebagai background penuh — langitnya
             sekaligus menjadi langit hero; tipe besar putih dengan aksen serif italic */}
@@ -632,7 +632,7 @@ export function HomePage({ feedbackToken }: { feedbackToken?: string | null }) {
               id="hero-title"
               className="wrap-anywhere mt-6 text-[clamp(2.6rem,6.4vw,4.9rem)] font-bold leading-[1.04] tracking-[-0.04em] text-white"
             >
-              Susun instrumen sekali.
+              Susun survei sekali.
               <span className="mt-1 block font-serif font-normal italic tracking-[-0.02em] text-white/85">Terbitkan per versi.</span>
             </h1>
             <p className="mt-5 max-w-[46ch] text-pretty text-[1.05rem] leading-[1.5] text-white">
@@ -653,11 +653,11 @@ export function HomePage({ feedbackToken }: { feedbackToken?: string | null }) {
                 Lihat contoh formulir
               </Link>
             </div>
-            <p className="mt-5 flex flex-wrap items-center justify-center gap-x-5 text-body-sm text-white">
-              <Link href={ROUTES.respondentCode} className="underline decoration-white/40 underline-offset-4 hover:text-white">
+            <p className="mt-2 flex flex-wrap items-center justify-center gap-x-5 text-body-sm text-white">
+              <Link href={ROUTES.respondentCode} className="inline-flex min-h-11 items-center underline decoration-white/40 underline-offset-4 hover:text-white">
                 Punya kode undangan?
               </Link>
-              <Link href={ROUTES.integrationDocs} className="underline decoration-white/40 underline-offset-4 hover:text-white">
+              <Link href={ROUTES.integrationDocs} className="inline-flex min-h-11 items-center underline decoration-white/40 underline-offset-4 hover:text-white">
                 Dokumentasi integrasi
               </Link>
             </p>
@@ -674,7 +674,7 @@ export function HomePage({ feedbackToken }: { feedbackToken?: string | null }) {
             <div className="flex flex-col items-center gap-3 text-center">
               <h2 id="kemampuan-title" className={H2}>Yang membedakan dari formulir biasa</h2>
               <p className="max-w-[58ch] text-body text-ink-muted">
-                Empat hal yang dipakai setiap hari oleh pengelola survei.
+                Empat hal yang dipakai setiap hari oleh pembuat survei.
               </p>
             </div>
             <CapabilityShowcase />
@@ -699,7 +699,7 @@ export function HomePage({ feedbackToken }: { feedbackToken?: string | null }) {
         <section id="alur" aria-labelledby="alur-title" className={`bg-white ${SECTION_PAD}`}>
           <div className={CONTAINER}>
             <div className="flex flex-col items-center gap-3 text-center">
-              <h2 id="alur-title" className={H2}>Dari instrumen kosong ke hasil terbaca</h2>
+              <h2 id="alur-title" className={H2}>Dari survei kosong ke hasil terbaca</h2>
               <p className="max-w-[58ch] text-pretty text-body text-ink-muted">Empat langkah yang sama untuk setiap survei, dari draf pertama sampai berkas ekspor.</p>
             </div>
             <FeatureCarousel
@@ -771,7 +771,7 @@ export function HomePage({ feedbackToken }: { feedbackToken?: string | null }) {
                     <BrandMark className="size-8" />
                     Svara
                   </p>
-                  <p className="max-w-[32ch] text-body-sm text-n400">Instrumen berskala dan isian singkat, dikelola per versi.</p>
+                  <p className="max-w-[32ch] text-body-sm text-n400">Survei berskala dan isian singkat, dikelola per versi.</p>
                 </div>
                 {FOOTER_GROUPS.map((group) => (
                   <nav key={group.title} aria-labelledby={`footer-${group.id}`} className="flex flex-col gap-3">

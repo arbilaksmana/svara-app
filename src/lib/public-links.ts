@@ -86,7 +86,7 @@ export function publicLinkEffectiveState({
     remapped: false,
     continuable,
     label: active ? 'Aktif' : 'Tidak aktif',
-    detail: active ? null : 'Tautan nonaktif tidak menerima jawaban.',
+    detail: active ? null : 'Tautan nonaktif tidak menerima respons.',
   };
 }
 

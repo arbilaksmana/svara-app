@@ -102,7 +102,7 @@ export async function parseImportDraftBody(req: AuthedRequest, res: Response, ne
 
 surveyImportRouter.get('/survey-import/template.xlsx', requireAuth, (req: AuthedRequest, res) => {
   if (req.account?.role !== 'creator') {
-    res.status(403).json({ code: 'forbidden_role', error: 'Hanya pembuat survei yang dapat mengunduh template instrumen.' });
+    res.status(403).json({ code: 'forbidden_role', error: 'Hanya pembuat survei yang dapat mengunduh template survei.' });
     return;
   }
   res.attachment('template-instrumen-svara.xlsx').send(Buffer.from(buildExcelImportTemplate()));
@@ -112,7 +112,7 @@ surveyImportRouter.post('/survey-import/proposal/:kind', requireAuth, async (req
   const kind = req.params.kind;
   let release: (() => void) | undefined;
   try {
-    if (req.account?.role !== 'creator') fail(403, 'forbidden_role', 'Hanya pembuat survei yang dapat mengimpor instrumen.');
+    if (req.account?.role !== 'creator') fail(403, 'forbidden_role', 'Hanya pembuat survei yang dapat mengimpor survei.');
     if (!rateLimit({ key: `survey-import:${req.account.id}`, limit: 20, windowMs: 60_000 })) {
       fail(429, 'rate_limited', 'Terlalu banyak percobaan impor. Coba lagi dalam satu menit.');
     }

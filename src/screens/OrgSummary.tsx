@@ -106,7 +106,7 @@ export function OrgSummaryPage() {
           routeId="admin-org-summary"
           state={state}
           emptyTitle="Belum ada survei"
-          emptyDetail="Angka akan muncul setelah organisasi membuat survei dan menerima jawaban."
+          emptyDetail="Angka akan muncul setelah organisasi membuat survei dan menerima respons."
           permissionDetail="Halaman ini hanya tersedia untuk admin organisasi."
         >
           <div className="flex flex-col gap-5">
