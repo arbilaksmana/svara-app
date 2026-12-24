@@ -22,6 +22,9 @@ import {
   type BootstrapData,
 } from '../../src/lib/api.ts';
 import { DEMO_SURVEY_TOKEN } from '../../src/lib/demo-survey.ts';
+import {
+  consumeFeedbackHandoff, consumeFeedbackPending, hasUnsentAttempt, markFeedbackPending, writeFeedbackHandoff,
+} from '../../src/lib/draft.ts';
 
 const unexpectedNavigation = () => { throw new Error('Render tidak boleh melakukan navigasi'); };
 const router = {
@@ -327,4 +330,52 @@ test('W3: contoh formulir landing mengikuti token feedback env, tanpa env tetap 
 
   const envKosong = render(createElement(HomePage, { feedbackToken: '   ' }));
   assert.match(envKosong, /href="\/s\/link-umum-demo"/, 'Env hanya spasi diperlakukan sebagai tidak ada');
+});
+
+function testStorage(): Storage {
+  const items = new Map<string, string>();
+  return {
+    get length() { return items.size; },
+    clear: () => items.clear(),
+    getItem: (key) => items.get(key) ?? null,
+    key: (index) => [...items.keys()][index] ?? null,
+    removeItem: (key) => { items.delete(key); },
+    setItem: (key, value) => { items.set(key, value); },
+  };
+}
+
+test('undangan kepuasan hanya berlaku sekali untuk bukti baru yang cocok', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  Object.defineProperty(globalThis, 'sessionStorage', { value: testStorage(), configurable: true });
+  try {
+    const identity = { name: 'Sari', email: 'sari@example.test' };
+    markFeedbackPending('token-asal', 'bukti-baru', identity);
+    assert.equal(consumeFeedbackPending('token-lain', 'bukti-baru'), null);
+    assert.deepEqual(consumeFeedbackPending('token-asal', 'bukti-baru'), identity);
+    assert.equal(consumeFeedbackPending('token-asal', 'bukti-baru'), null);
+
+    markFeedbackPending('token-asal', 'bukti-baru', identity);
+    assert.equal(consumeFeedbackPending('token-asal', 'bukti-lama'), null);
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
+});
+
+test('nama dan email dititipkan di tab tujuan tanpa membuat draf responden', () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'sessionStorage');
+  const tab = { sessionStorage: testStorage() };
+  Object.defineProperty(globalThis, 'sessionStorage', { value: testStorage(), configurable: true });
+  try {
+    const identity = { name: 'Sari', email: 'sari@example.test' };
+    writeFeedbackHandoff(tab, 'token-kepuasan', { ...identity, ...{ age: '25' } });
+    assert.equal(consumeFeedbackHandoff('token-kepuasan'), null);
+    Object.defineProperty(globalThis, 'sessionStorage', { value: tab.sessionStorage, configurable: true });
+    assert.equal(hasUnsentAttempt('token-kepuasan'), false);
+    assert.deepEqual(consumeFeedbackHandoff('token-kepuasan'), identity);
+    assert.equal(consumeFeedbackHandoff('token-kepuasan'), null);
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'sessionStorage', original);
+    else Reflect.deleteProperty(globalThis, 'sessionStorage');
+  }
 });
