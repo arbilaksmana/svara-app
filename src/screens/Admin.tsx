@@ -681,6 +681,7 @@ export function AdminSummaryPage() {
                 <CardContent>
                   <TabsContent value="creators">
                     <DataTable
+                      cards
                       columns={creatorColumns}
                       data={stats.perCreator}
                       caption="Jumlah survei dan respons per creator"
@@ -689,6 +690,7 @@ export function AdminSummaryPage() {
                   </TabsContent>
                   <TabsContent value="surveys">
                     <DataTable
+                      cards
                       columns={surveyColumns}
                       data={stats.perSurvey}
                       caption="Jumlah versi dan respons per survei"
@@ -761,8 +763,8 @@ type SurveyRow = AdminStats["perSurvey"][number];
 const creatorColumns: ColumnDef<CreatorRow>[] = [
   {
     accessorKey: "display_name",
-    header: "Creator",
-    meta: { className: "min-w-40 whitespace-normal wrap-anywhere" },
+    header: "Pembuat survei",
+    meta: { card: "bare", className: "@2xl/data-table:min-w-40 whitespace-normal wrap-anywhere" },
     cell: ({ row }) => (
       <>
         {row.original.display_name}
