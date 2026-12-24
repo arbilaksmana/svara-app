@@ -1181,6 +1181,8 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
           skipped: answer.skipped,
         })),
       });
+      // Kunci survei lebih dulu, seperti publish, arsip, dan terbit ulang undangan, baru baris undangan.
+      await get('SELECT id FROM surveys WHERE id = ? FOR NO KEY UPDATE', context.survey.id);
       if (context.kind === 'invitation') {
         const lockedInvitation = await get<{ status: string; used_at: string | null; expires_at: string | null }>(
           'SELECT status, used_at, expires_at FROM invitations WHERE id = ? FOR UPDATE',
@@ -1195,8 +1197,7 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
         const existing = await get<{ id: string }>('SELECT id FROM responses WHERE assignment_id = ? LIMIT 1', context.assignment!.id);
         if (existing) fail(409, 'already_submitted', 'Undangan ini sudah digunakan untuk respons final.');
       }
-      // Kunci survei seperti publish, lalu pastikan versi yang divalidasi masih versi terbit terbaru.
-      await get('SELECT id FROM surveys WHERE id = ? FOR NO KEY UPDATE', context.survey.id);
+      // Pastikan versi yang divalidasi masih versi terbit terbaru.
       const latestPublished = await get<{ id: string; number: number }>(
         "SELECT id, number FROM survey_versions WHERE survey_id = ? AND status = 'published' ORDER BY number DESC LIMIT 1",
         context.survey.id,

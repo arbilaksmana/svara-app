@@ -51,6 +51,7 @@ import { identitySchemaFor, type CustomIdentityKey, type IdentityFields, type Id
 import { sanitizeRichTextInput, sanitizeRichTextOrNull, stripRichText } from '../rich-text.ts';
 import { cleanupUnreferencedImageObjects, copySurveyImages, imageObjectKey, imagesForVersion, newImageId, publicImageShape, removeOrphanDraftImages, validateImageUpload, type SurveyImageRow } from '../survey-images.ts';
 import { objectStorage, pipeStoredObject } from '../storage.ts';
+import { holdUnarchivedSurvey, revokeUnusedInvitations } from '../archived-invitations.ts';
 import { withNewInvitationCode } from '../invitation-codes.ts';
 import { parseDeadline } from '../deadline.ts';
 import {
@@ -1209,6 +1210,7 @@ surveysRouter.post('/surveys/:id/archive', async (req: AuthedRequest, res: Respo
         survey.id,
         ...CONTINUABLE_CLOSE_REASONS,
       );
+      await revokeUnusedInvitations(survey.id, now);
       return { previous_updated_at: locked.updated_at, updated_at: now };
     });
     await audit(req, 'Arsipkan survei', survey.id, 'berhasil');
@@ -1252,8 +1254,8 @@ surveysRouter.delete('/surveys/:id', async (req: AuthedRequest, res: Response) =
 });
 
 /**
- * Pulihkan survei arsip menjadi closed. Versi tetap ditutup dan tautan dengan closed_reason
- * 'archived' tidak dihidupkan kembali; creator dapat mengubah isi lalu menerbitkan versi baru.
+ * Pulihkan survei arsip menjadi closed. Versi tetap ditutup; tautan dengan closed_reason 'archived' dan
+ * undangan dengan revoked_reason 'survey_archived' tidak dihidupkan kembali. Creator dapat mengubah isi lalu menerbitkan versi baru.
  */
 surveysRouter.post('/surveys/:id/restore', async (req: AuthedRequest, res: Response) => {
   try {
@@ -1294,6 +1296,7 @@ surveysRouter.post('/surveys/:id/invitations', async (req: AuthedRequest, res: R
       fail(503, 'email_token_unavailable', 'Email undangan belum bisa dikirim. Kosongkan email, lalu bagikan tautan undangannya sendiri.');
     }
     const code = await withNewInvitationCode('UND', (code) => withTx(async () => {
+      await holdUnarchivedSurvey(survey.id);
       await run(
         'INSERT INTO assignments (id, survey_id, version_id, label, participant_ref) VALUES (?, ?, ?, ?, ?)',
         assignmentId,
@@ -1405,6 +1408,7 @@ surveysRouter.post('/invitations/:id/reissue', async (req: AuthedRequest, res: R
     const nextId = newId('inv');
     const token = randomBytes(18).toString('base64url');
     const { outcome, code } = await withNewInvitationCode('UND', (code) => withTx(async () => {
+      await holdUnarchivedSurvey(assignment.survey_id);
       const locked = await get<{ id: string }>('SELECT id FROM assignments WHERE id = ? FOR UPDATE', assignment.id);
       if (!locked) return { outcome: 'missing', code };
       const existingResponse = await get<{ id: string }>('SELECT id FROM responses WHERE assignment_id = ? LIMIT 1', assignment.id);

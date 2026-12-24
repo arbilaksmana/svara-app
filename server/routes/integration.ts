@@ -5,6 +5,7 @@ import { all, get, nowIso, run, withTx } from '../db.ts';
 import { asString, fail, newId, parseLimit, sendError, sha256Hex } from '../http.ts';
 import { rateLimit } from '../security.ts';
 import { encryptLinkToken } from '../link-token-crypto.ts';
+import { holdUnarchivedSurvey } from '../archived-invitations.ts';
 import { withNewInvitationCode } from '../invitation-codes.ts';
 import { parseDeadline } from '../deadline.ts';
 
@@ -340,6 +341,7 @@ integrationRouter.post('/integration/v1/surveys/:id/invitations', async (req: Re
     // SEC-10: token mentah hanya ada di respons ini; basis data menyimpan hash untuk pencocokan dan ciphertext untuk pengelola.
     const invitationToken = randomBytes(18).toString('base64url');
     const { created, code } = await withNewInvitationCode('UND', (code) => withTx(async () => {
+      await holdUnarchivedSurvey(survey.id);
       // ON CONFLICT menutup balapan retry: pre-check SELECT bisa lolos bersamaan, sedangkan indeks
       // unik membuat tepat satu penulis menang. Penulis yang kalah tidak membuat undangan.
       const inserted = await get<{ id: string }>(
@@ -437,6 +439,7 @@ integrationRouter.post('/integration/v1/assignments/:id/invitations', async (req
     // SEC-09/SEC-10: kode dan token baru; token mentah hanya ada di balasan ini.
     const invitationToken = randomBytes(18).toString('base64url');
     const { outcome, code } = await withNewInvitationCode('UND', (code) => withTx(async () => {
+      await holdUnarchivedSurvey(assignment.survey_id);
       // Serialkan penerbitan ulang pada assignment yang sama: yang kedua mencabut undangan aktif
       // yang dibuat yang pertama, bukan meninggalkan dua tautan aktif.
       const locked = await get<{ id: string }>('SELECT id FROM assignments WHERE id = ? FOR UPDATE', assignment.id);

@@ -127,6 +127,8 @@ export interface Invitation {
   expires_at: string | null;
   used_at: string | null;
   revoked_at: string | null;
+  /** `survey_archived` bila mati karena survei diarsipkan; null bila dicabut pengelola. */
+  revoked_reason?: 'survey_archived' | null;
   /** Hash token hanya untuk kontrak; tidak pernah dirender pada UI (PRD §9.1). */
   token_hash: string;
   /** Token tautan undangan aktif. Hanya tersedia bagi pengelola survei yang berhak. */

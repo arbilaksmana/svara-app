@@ -499,8 +499,8 @@ export async function revokeInvitation(invitationId: string): Promise<void> {
   await refreshAfterWrite();
 }
 
-export async function reissueInvitation(invitationId: string): Promise<{ code: string; token: string }> {
-  const result = await api.reissueInvitation(invitationId);
+export async function reissueInvitation(invitationId: string, expiresAt?: string): Promise<{ code: string; token: string }> {
+  const result = await api.reissueInvitation(invitationId, expiresAt);
   await refreshAfterWrite();
   return { code: result.invitation.code, token: result.token };
 }

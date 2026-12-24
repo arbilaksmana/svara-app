@@ -566,6 +566,7 @@ Authorization: Bearer <token-integrasi>`}</CodeBlock>
                   ['404', <InlineCode key="e404">not_found</InlineCode>, 'Survei/assignment tidak ada atau di luar cakupan.'],
                   ['404', <InlineCode key="e404v">version_not_found</InlineCode>, 'Versi tidak ada, masih draf, atau tidak pernah terbit.'],
                   ['409', <InlineCode key="e409a">no_published_version</InlineCode>, 'Undangan diminta sebelum survei memiliki versi terbit.'],
+                  ['409', <InlineCode key="e409arsip">survey_archived</InlineCode>, 'Undangan diminta atau diterbitkan ulang saat survei diarsipkan.'],
                   ['409', <InlineCode key="e409b">assignment_exists</InlineCode>, 'participant_ref sudah memiliki assignment pada survei itu.'],
                   ['409', <InlineCode key="e409c">already_submitted</InlineCode>, 'Reissue diminta untuk assignment yang sudah memiliki respons final.'],
                   ['422', <InlineCode key="e422">validation_error</InlineCode>, 'Badan atau query tidak valid.'],

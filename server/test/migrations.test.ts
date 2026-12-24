@@ -79,6 +79,7 @@ const VERSIONS = [
   '052_survey_version_text_backfill.sql',
   '053_single_survey_draft.sql',
   '054_access_grant_expiry_utc.sql',
+  '055_archived_invitations.sql',
 ];
 
 test('migrasi membuat 42 tabel aplikasi dan mencatat versi', async () => {
@@ -961,9 +962,45 @@ test('054 menyimpan batas izin akses dalam UTC', async () => {
       await client.query("INSERT INTO accounts (id, email, display_name, role, status) VALUES ($1, $2, 'Uji', 'creator', 'active')", [`u_${id}`, `${id}@contoh.test`]);
       await client.query('INSERT INTO access_grants (id, account_id, survey_id, expires_at) VALUES ($1, $2, NULL, $3)', [id, `u_${id}`, expiresAt]);
     }
-    assert.deepEqual(await migrate(), ['054_access_grant_expiry_utc.sql']);
+    assert.deepEqual(await migrate({ to: '054' }), ['054_access_grant_expiry_utc.sql']);
     const stored = await client.query('SELECT id, expires_at FROM access_grants ORDER BY id');
     assert.deepEqual(stored.rows, expiries.map(([id, , expected]) => ({ id, expires_at: expected })));
+  } finally {
+    await client.end();
+  }
+});
+
+test('055 mematikan undangan belum terpakai pada survei yang sudah diarsipkan', async () => {
+  const { migrate, resetSchema } = await import('../migrate.ts');
+  await resetSchema();
+  await migrate({ to: '054' });
+  const client = new Client({ connectionString: databaseUrl });
+  await client.connect();
+  try {
+    await client.query("INSERT INTO accounts (id, email, display_name, role, status) VALUES ('u1', 'u1@contoh.test', 'Uji', 'creator', 'active')");
+    await client.query("INSERT INTO profiles (id, organization_name, organization_type, policy_url, terms_url, notice_version, synthetic_placeholder) VALUES ('p1', 'Org', 'yayasan', '/privacy', '/terms', '1.0', 0)");
+    for (const [survey, status] of [['s_arsip', 'archived'], ['s_tutup', 'closed']]) {
+      await client.query(`INSERT INTO surveys (id, owner_id, profile_id, title, purpose, object_label, instructions, status, created_at, updated_at)
+        VALUES ($1, 'u1', 'p1', 'Uji', '', '', '', $2, '2026-11-01T00:00:00.000Z', '2026-11-20T00:00:00.000Z')`, [survey, status]);
+      await client.query(`INSERT INTO survey_versions (id, survey_id, number, status, notice_version) VALUES ($1, $2, 1, 'closed', 'n1')`, [`v_${survey}`, survey]);
+      for (const [name, invitationStatus, usedAt] of [['baru', 'active', null], ['pakai', 'used', '2026-11-10T00:00:00.000Z'], ['cabut', 'revoked', null]]) {
+        const id = `${survey}_${name}`;
+        await client.query('INSERT INTO assignments (id, survey_id, version_id, label, participant_ref) VALUES ($1, $2, $3, $1, $1)', [id, survey, `v_${survey}`]);
+        await client.query(`INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, token_ciphertext, status, used_at, created_at)
+          VALUES ($1, $1, $2, $3, $1, $1, 'rahasia', $4, $5, '2026-11-02T00:00:00.000Z')`, [id, survey, `v_${survey}`, invitationStatus, usedAt]);
+      }
+    }
+    assert.deepEqual(await migrate(), ['055_archived_invitations.sql']);
+    const stored = await client.query('SELECT id, status, revoked_at, revoked_reason, token_ciphertext FROM invitations ORDER BY id');
+    const untouched = (id: string, status: string) => ({ id, status, revoked_at: null, revoked_reason: null, token_ciphertext: 'rahasia' });
+    assert.deepEqual(stored.rows, [
+      { id: 's_arsip_baru', status: 'revoked', revoked_at: '2026-11-20T00:00:00.000Z', revoked_reason: 'survey_archived', token_ciphertext: null },
+      untouched('s_arsip_cabut', 'revoked'),
+      untouched('s_arsip_pakai', 'used'),
+      untouched('s_tutup_baru', 'active'),
+      untouched('s_tutup_cabut', 'revoked'),
+      untouched('s_tutup_pakai', 'used'),
+    ]);
   } finally {
     await client.end();
   }

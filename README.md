@@ -30,7 +30,7 @@ Repo ini memuat kode lengkap yang bisa dijalankan sendiri: UI Next.js, API Expre
 | Area | Isi |
 | --- | --- |
 | Instrumen | Editor pertanyaan Likert, pilihan tunggal, dan isian singkat; kode item unik; validasi sebelum simpan dan sebelum terbit |
-| Versi | Hanya versi terbit terbaru yang menerima kiriman. Tautan umum yang ditutup karena versi baru terbit atau karena survei ditutup membuka versi terbit terbaru pada survei yang sama. Tautan survei yang pernah diarsipkan, tautan yang dicabut atau kedaluwarsa, dan tautan yang ditutup sebelum migrasi 014 tanpa alasan tercatat (`closed_reason` kosong) tetap ditutup |
+| Versi | Hanya versi terbit terbaru yang menerima kiriman. Tautan umum yang ditutup karena versi baru terbit atau karena survei ditutup membuka versi terbit terbaru pada survei yang sama. Tautan survei yang pernah diarsipkan, tautan yang dicabut atau kedaluwarsa, dan tautan yang ditutup sebelum migrasi 014 tanpa alasan tercatat (`closed_reason` kosong) tetap ditutup. Undangan yang belum terpakai mati saat survei diarsipkan dan tidak hidup lagi setelah survei diterbitkan ulang; pengelola bisa menerbitkannya ulang di Bagikan. Undangan pada survei yang ditutup tanpa diarsipkan membuka versi terbit terbaru setelah survei diterbitkan lagi |
 | Distribusi | Tautan umum dan undangan individual berkode, dengan status, masa berlaku, dan pencabutan |
 | Pengumpulan | Persetujuan tercatat di server, kiriman idempoten, bukti terima yang dapat dibuka kembali |
 | Hasil | Agregat per versi, ekspor CSV, dan codebook per versi |
@@ -80,7 +80,7 @@ Tanpa `SEED_DEMO=1` basis data tetap kosong dan admin pertama dibuat lewat `pnpm
 ## Alur pemakaian
 
 1. Creator menyusun draf instrumen: judul, tujuan, petunjuk, pertanyaan, opsi, dan kode item.
-2. Draf diterbitkan menjadi versi tetap. Tautan umum versi sebelumnya membuka versi terbit terbaru, kecuali tautan survei yang pernah diarsipkan, tautan yang dicabut atau kedaluwarsa, dan tautan yang ditutup sebelum migrasi 014 tanpa alasan; undangan individual tetap terikat pada versinya dan tampil **Ditutup** setelah versinya tidak lagi terbit.
+2. Draf diterbitkan menjadi versi tetap. Tautan umum versi sebelumnya membuka versi terbit terbaru, kecuali tautan survei yang pernah diarsipkan, tautan yang dicabut atau kedaluwarsa, dan tautan yang ditutup sebelum migrasi 014 tanpa alasan; undangan individual yang masih aktif membuka versi terbit terbaru, walau di Bagikan undangan dari versi sebelumnya tampil **Ditutup**. Mengarsipkan survei mematikan undangan yang belum terpakai untuk seterusnya (`revoked_reason` = `survey_archived`).
 3. Responden membuka tautan, membaca pemberitahuan, memberi persetujuan, mengisi, lalu menerima bukti kirim.
 4. Creator membaca hasil agregat per versi. Teks bebas, jawaban individual, dan ekspor memerlukan izin terpisah. `GET /surveys/:id/summary`, `/responses`, dan `/export` tanpa `?version` memakai versi terbit; setelah survei ditutup atau diarsipkan, versi terakhir yang pernah terbit (draf yang ikut ditutup arsip tidak dipilih). `409 no_published_version` hanya bila survei belum pernah terbit.
 5. Publikasi menutup versi terbit sebelumnya. Jika tidak ada versi terbit, tautan umum tidak menerima kiriman baru.

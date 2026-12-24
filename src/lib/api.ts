@@ -527,8 +527,12 @@ export async function revokeInvitation(id: string): Promise<void> {
   await call(`/invitations/${encodeURIComponent(id)}/revoke`, { method: 'POST' });
 }
 
-export async function reissueInvitation(id: string): Promise<{ invitation: Invitation; token: string; url: string }> {
-  return call<{ invitation: Invitation; token: string; url: string }>(`/invitations/${encodeURIComponent(id)}/reissue`, { method: 'POST' });
+/** Tanpa `expiresAt`, undangan baru memakai batas waktu undangan lama. */
+export async function reissueInvitation(id: string, expiresAt?: string): Promise<{ invitation: Invitation; token: string; url: string }> {
+  return call<{ invitation: Invitation; token: string; url: string }>(`/invitations/${encodeURIComponent(id)}/reissue`, {
+    method: 'POST',
+    body: expiresAt ? { expires_at: expiresAt } : undefined,
+  });
 }
 
 export async function saveSettings(

@@ -74,6 +74,7 @@ Kesalahan umum memakai objek:
 | 404 | `not_found` | Survei/assignment tidak ada atau di luar cakupan. Untuk survei, bentuknya sengaja tak terbedakan. |
 | 404 | `version_not_found` | Versi yang diminta tidak ada, masih draf, atau tidak pernah terbit. |
 | 409 | `no_published_version` | Undangan diminta sebelum survei memiliki versi terbit. |
+| 409 | `survey_archived` | Undangan diminta atau diterbitkan ulang saat survei diarsipkan. |
 | 409 | `assignment_exists` | `participant_ref` sudah memiliki assignment pada survei itu. |
 | 409 | `already_submitted` | Reissue diminta untuk assignment yang sudah memiliki respons final. |
 | 422 | `validation_error` | Badan/query tidak valid. |
@@ -217,6 +218,8 @@ Respons `201` memakai shape yang sama dengan pembuatan undangan:
 ```
 
 Reissue mencabut undangan aktif lama pada assignment yang sama. `version_id` tetap versi yang tercatat pada assignment, bukan versi terbit terbaru saat reissue. Assignment yang sudah memiliki respons final ditolak `409 already_submitted`.
+
+Mengarsipkan survei mencabut semua undangan yang belum terpakai (`invitation_status` = `revoked`). Undangan itu tidak hidup lagi setelah survei diterbitkan ulang; terbitkan ulang undangannya setelah survei terbit. Selama survei masih diarsipkan, reissue ditolak `409 survey_archived`.
 
 ## 4. Status satu assignment
 
