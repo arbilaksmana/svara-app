@@ -146,3 +146,13 @@ test('T10: tidak ada aturan CSS yang menghapus garis fokus editor teks', () => {
   }
 });
 
+/* ---------------- T14: kepala halaman survei ---------------- */
+
+test('T14: kepala halaman survei ikut bergulir pada layar pendek', async () => {
+  const survey = { ...surveys[0]!, id: 's_uji', owner_id: 'u_uji' };
+  await session('creator', { surveys: [survey], versions: [{ ...versions[0]!, survey_id: 's_uji' }] });
+  const html = render(createElement(SurveyWorkspaceChrome, { id: 's_uji', activeTab: 'share' }), '/creator/surveys/s_uji/share');
+  const chrome = /data-survey-workspace="chrome" class="([^"]*)"/u.exec(html)![1]!;
+  assert.match(await css(chrome), /@media \(max-height:\s*500px\) \{[^}]*position: static;/u);
+  assert.match(chrome, /(?:^|\s)sticky(?:\s|$)/u, 'tetap menempel pada layar yang cukup tinggi');
+});

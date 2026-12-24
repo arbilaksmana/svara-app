@@ -472,7 +472,7 @@ export function SurveyWorkspaceChrome({
 
   return (
     <TooltipProvider>
-      <div data-survey-workspace="chrome" className="sticky top-0 z-20 bg-canvas">
+      <div data-survey-workspace="chrome" className="sticky top-0 z-20 bg-canvas [@media(max-height:500px)]:static">
         <div className="w-full">
           <div data-survey-workspace="header" className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2">
             <IconActionLink to={ROUTES.creator} label="Kembali ke daftar survei" icon={BackIcon} className="-ms-2 shrink-0" />
