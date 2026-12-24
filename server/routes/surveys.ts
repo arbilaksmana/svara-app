@@ -266,10 +266,19 @@ async function detailFor(surveyId: string) {
   return { survey, versions: versionDetails, questions, images, profile: await surveyProfileFor(survey), publicLinks };
 }
 
-function parseQuestions(raw: unknown): QuestionInput[] {
+/** Semua kode yang pernah dipakai survei ini, termasuk draf yang sedang disunting. */
+async function questionCodesUsedBySurvey(surveyId: string): Promise<string[]> {
+  const rows = await all<{ code: string }>(
+    'SELECT DISTINCT UPPER(q.code) AS code FROM questions q JOIN survey_versions v ON v.id = q.version_id WHERE v.survey_id = ?',
+    surveyId,
+  );
+  return rows.map((row) => row.code);
+}
+
+function parseQuestions(raw: unknown, reservedCodes: Iterable<string> = []): QuestionInput[] {
   if (!Array.isArray(raw)) fail(422, 'validation_error', 'questions wajib berupa array.');
   if (raw.length > 300) fail(422, 'validation_error', 'Instrumen maksimal 300 pertanyaan.');
-  const allocatedCodes = allocateQuestionCodes(raw);
+  const allocatedCodes = allocateQuestionCodes(raw, reservedCodes);
   return raw.map((item, index) => {
     if (!item || typeof item !== 'object') fail(422, 'validation_error', `Pertanyaan ${index + 1} tidak valid.`);
     const row = item as Record<string, unknown>;
@@ -760,7 +769,6 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
     const objectLabel = asString(req.body?.object_label ?? '', 'object_label', SURVEY_FIELD_LIMIT.objectLabel);
     const instructions = sanitizeRichTextInput(req.body?.instructions ?? '', 'instructions', SURVEY_FIELD_LIMIT.instructions);
     const rawQuestions: unknown = req.body?.questions ?? [];
-    const questions = parseQuestions(rawQuestions);
     const baseUpdatedAt = typeof req.body?.base_updated_at === 'string' ? req.body.base_updated_at : null;
     if (!rateLimit({ key: `survey-save:${req.account.id}`, limit: 600, windowMs: 60 * 1000 })) {
       fail(429, 'rate_limited', 'Penyimpanan terlalu sering. Tunggu sebentar lalu coba lagi.');
@@ -773,6 +781,7 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
       if (baseUpdatedAt && locked?.updated_at !== baseUpdatedAt) {
         fail(409, 'survey_conflict', 'Survei sudah berubah di sesi lain. Muat ulang sebelum melanjutkan.');
       }
+      const questions = parseQuestions(rawQuestions, await questionCodesUsedBySurvey(survey.id));
       const versions = await versionRows(survey.id);
       const draft = versions.find((version) => version.status === 'draft');
       // Versi yang sudah ditutup tetap menjadi acuan bila survei pernah terbit.
