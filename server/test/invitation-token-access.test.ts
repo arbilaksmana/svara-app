@@ -97,13 +97,14 @@ test('penukaran kode mengembalikan URL bertoken panjang, bukan jalur ID undangan
   assert.equal((opened.json.data as { kind?: string }).kind, 'invitation');
 });
 
-test('undangan aktif tanpa ciphertext tidak jatuh ke jalur ID; pengelola harus menerbitkan ulang', async () => {
+test('undangan aktif tanpa ciphertext tidak jatuh ke jalur ID; pembuat survei harus menerbitkan ulang', async () => {
   const invitation = await createInvitation();
   await run('UPDATE invitations SET token_ciphertext = NULL WHERE id = ?', invitation.invitation.id);
 
   const resolved = await request('/public/invitations/resolve', 'POST', { code: invitation.invitation.code });
   assert.equal(resolved.status, 409);
   assert.equal(resolved.json.code, 'invitation_unavailable');
+  assert.equal(resolved.json.error, 'Tautan undangan tidak tersedia. Minta pembuat survei menerbitkan ulang undangan.');
   assert.equal((resolved.json.data as { url?: string } | undefined)?.url, undefined);
 
   const byId = await request(`/public/surveys/${invitation.invitation.id}`);
