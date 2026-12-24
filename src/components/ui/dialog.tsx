@@ -3,6 +3,7 @@
 import * as React from "react"
 import { X } from "runeicons-react/icons/X"
 import { cn } from "../../lib/utils"
+import { rememberOpener, returnFocus } from "./return-focus"
 import { withIconClass } from "../rune-icon"
 import { Dialog as DialogPrimitive } from "radix-ui"
 
@@ -55,6 +56,8 @@ function DialogContent({
   children,
   showCloseButton = true,
   onKeyUp,
+  onOpenAutoFocus,
+  onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
   showCloseButton?: boolean
@@ -68,6 +71,14 @@ function DialogContent({
           "fixed top-[50%] left-[50%] z-50 grid max-h-[calc(100dvh-2rem)] w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 overflow-y-auto overscroll-contain rounded-lg border bg-background p-6 shadow-lg duration-200 outline-none data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 sm:max-w-lg",
           className
         )}
+        onOpenAutoFocus={(event) => {
+          rememberOpener(event)
+          onOpenAutoFocus?.(event)
+        }}
+        onCloseAutoFocus={(event) => {
+          onCloseAutoFocus?.(event)
+          returnFocus(event)
+        }}
         onKeyUp={(event) => {
           onKeyUp?.(event)
           // Radix wraps focus at either end with preventScroll, which can leave it off screen.

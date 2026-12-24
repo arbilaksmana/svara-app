@@ -3,6 +3,7 @@
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
   type ReactNode,
@@ -310,6 +311,7 @@ export function accountColumns({
     {
       accessorKey: "display_name",
       header: "Akun",
+      meta: { card: "bare" },
       cell: ({ row }) => (
         <div className="flex min-w-0 items-center gap-3">
           <Avatar className="size-9 bg-muted">
@@ -319,7 +321,7 @@ export function accountColumns({
           </Avatar>
           <div className="min-w-0">
             <p className="flex items-center gap-2 font-bold text-foreground">
-              <span className="truncate">{row.original.display_name}</span>
+              <span className="min-w-32 whitespace-normal wrap-anywhere">{row.original.display_name}</span>
               {sessionId === row.original.id && (
                 <Badge variant="outline" className="px-1.5 text-annotation">
                   Anda
@@ -416,6 +418,7 @@ export function accountColumns({
     {
       accessorKey: "status",
       header: "Status",
+      meta: { card: "bare" },
       cell: ({ row }) => (
         <Badge
           variant={row.original.status === "active" ? "success" : "secondary"}
@@ -434,7 +437,7 @@ export function accountColumns({
           ) : (
             <SuspendedAccountsIcon className="size-3" />
           )}
-          <span className="sr-only">{ACCOUNT_STATUS_LABEL[row.original.status]}</span>
+          <span className="sr-only @max-2xl/data-table:not-sr-only">{ACCOUNT_STATUS_LABEL[row.original.status]}</span>
         </Badge>
       ),
     },
@@ -448,6 +451,7 @@ export function accountColumns({
     {
       id: "action",
       header: "Aksi",
+      meta: { card: "actions" },
       cell: ({ row }) => {
         const account = row.original;
         return (
@@ -574,7 +578,7 @@ export function AdminSummaryPage() {
               <StatCard label="Permintaan menunggu" value={stats.pendingRequests} icon={<PendingIcon aria-hidden="true" className="size-4" />} />
             </section>
 
-            <div className="grid gap-4 xl:grid-cols-5">
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-5">
               <Tabs
                 value={range}
                 onValueChange={(value) => setRange(value as ChartRange)}
@@ -630,7 +634,7 @@ export function AdminSummaryPage() {
                             className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
                           >
                             <div className="min-w-0">
-                              <p className="truncate text-body-sm font-bold text-foreground">
+                              <p className="wrap-anywhere text-body-sm font-bold text-foreground">
                                 {eventTypeLabel(event.type)}
                               </p>
                               <p className="mt-0.5 text-caption text-muted-foreground">
@@ -728,7 +732,7 @@ export function StatCard({
         <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
           {value}
         </CardTitle>
-        <CardAction>
+        <CardAction stack={false}>
           <span
             aria-hidden="true"
             className="flex size-8 items-center justify-center rounded-md bg-muted text-muted-foreground"
@@ -758,6 +762,7 @@ const creatorColumns: ColumnDef<CreatorRow>[] = [
   {
     accessorKey: "display_name",
     header: "Creator",
+    meta: { className: "min-w-40 whitespace-normal wrap-anywhere" },
     cell: ({ row }) => (
       <>
         {row.original.display_name}
@@ -774,8 +779,8 @@ const creatorColumns: ColumnDef<CreatorRow>[] = [
 ];
 
 const surveyColumns: ColumnDef<SurveyRow>[] = [
-  { accessorKey: "title", header: "Survei" },
-  { accessorKey: "owner", header: "Pemilik" },
+  { accessorKey: "title", header: "Survei", meta: { className: "min-w-40 whitespace-normal wrap-anywhere" } },
+  { accessorKey: "owner", header: "Pemilik", meta: { className: "min-w-40 whitespace-normal wrap-anywhere" } },
   { accessorKey: "versions", header: "Versi" },
   { accessorKey: "responses", header: "Respons" },
 ];
@@ -830,7 +835,7 @@ function PaginationControls({
   label: string;
 }) {
   return (
-    <div className="flex items-center justify-between gap-2 border-t border-border pt-3">
+    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
       <p className="text-caption tabular-nums text-muted-foreground" aria-live="polite">
         {label}
       </p>
@@ -856,6 +861,56 @@ function PaginationControls({
   );
 }
 
+const CARD_PAGE_SIZE = 10;
+
+/**
+ * Daftar kartu ponsel berhalaman, pasangan tabel desktop. `resetKey` berisi pencarian dan filter:
+ * mengubahnya mengembalikan daftar ke halaman pertama.
+ */
+function PagedCards<T>({
+  items,
+  resetKey = "",
+  label,
+  empty,
+  children,
+}: {
+  items: T[];
+  resetKey?: string;
+  label: string;
+  empty?: ReactNode;
+  children: (item: T) => ReactNode;
+}) {
+  const listRef = useRef<HTMLUListElement>(null);
+  const [position, setPosition] = useState({ key: resetKey, index: 0 });
+  const pageCount = Math.max(1, Math.ceil(items.length / CARD_PAGE_SIZE));
+  // Data dapat menyusut setelah aksi, jadi halaman tidak boleh melewati halaman terakhir.
+  const page = position.key === resetKey ? Math.min(position.index, pageCount - 1) : 0;
+  const start = page * CARD_PAGE_SIZE;
+  const rows = items.slice(start, start + CARD_PAGE_SIZE);
+
+  function goTo(index: number) {
+    setPosition({ key: resetKey, index });
+    listRef.current?.focus({ preventScroll: true });
+    listRef.current?.scrollIntoView({ block: "start" });
+  }
+
+  return (
+    <div className="flex flex-col gap-3 lg:hidden">
+      <ul ref={listRef} tabIndex={-1} aria-label={label} className="flex scroll-mt-4 flex-col gap-3 outline-none">
+        {rows.map(children)}
+        {items.length === 0 ? empty : null}
+      </ul>
+      {pageCount > 1 && (
+        <PaginationControls
+          pageIndex={page}
+          pageCount={pageCount}
+          onPageIndexChange={goTo}
+          label={`${start + 1}–${start + rows.length} dari ${items.length}`}
+        />
+      )}
+    </div>
+  );
+}
 
 /* ---------- Daftar akun bersama (dipakai pengelola, personal, dan anggota organisasi) ---------- */
 
@@ -920,8 +975,8 @@ function AccountList({
                 />
               </div>
 
-              <ul className="flex flex-col gap-3 lg:hidden">
-              {accounts.map((a) => (
+              <PagedCards items={accounts} label="Daftar akun">
+              {(a) => (
                 <li
                   key={a.id}
                   className="flex flex-col gap-3 rounded-lg border border-border p-3"
@@ -1047,8 +1102,8 @@ function AccountList({
                     </BusyButton>
                   </div>
                 </li>
-              ))}
-            </ul>
+              )}
+            </PagedCards>
     </>
   );
 }
@@ -1084,6 +1139,7 @@ export function grantColumns({
       accessorFn: (g) =>
         accountById.get(g.account_id)?.display_name ?? g.account_id,
       header: "Akun",
+      meta: { card: "bare" },
       cell: ({ row }) => {
         const g = row.original;
         const acc = accountById.get(g.account_id);
@@ -1095,7 +1151,7 @@ export function grantColumns({
               </AvatarFallback>
             </Avatar>
             <div className="min-w-0">
-              <p className="truncate font-bold text-foreground">
+              <p className="whitespace-normal wrap-anywhere font-bold text-foreground">
                 {acc?.display_name ?? g.account_id}
               </p>
               <p className="text-caption text-muted-foreground">
@@ -1120,7 +1176,7 @@ export function grantColumns({
           : "Tanpa survei";
         return (
           <span
-            className="block max-w-52 whitespace-normal text-body-sm"
+            className="block whitespace-normal wrap-anywhere text-body-sm @2xl/data-table:max-w-52"
             title={title}
           >
             {title}
@@ -1178,7 +1234,7 @@ export function grantColumns({
         return (
           <div className="flex min-w-0 flex-col gap-0.5">
             <span
-              className="block max-w-52 whitespace-normal text-body-sm text-muted-foreground"
+              className="block whitespace-normal wrap-anywhere text-body-sm text-muted-foreground @2xl/data-table:max-w-52"
               title={g.purpose ?? undefined}
             >
               {g.purpose ?? "—"}
@@ -1198,10 +1254,7 @@ export function grantColumns({
       header: "Aksi",
       enableSorting: false,
       enableHiding: false,
-      meta: {
-        className:
-          "sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0",
-      },
+      meta: { card: "actions" },
       cell: ({ row }) => {
         const g = row.original;
         const acc = accountById.get(g.account_id);
@@ -1209,7 +1262,7 @@ export function grantColumns({
           ? (surveyById.get(g.survey_id)?.title ?? g.survey_id)
           : "tanpa survei";
         return (
-          <div className="flex justify-end">
+          <div className="flex @2xl/data-table:justify-end">
             <Tooltip>
               <TooltipTrigger asChild>
                 <BusyButton
@@ -1404,6 +1457,7 @@ function GrantsEditor({
             )}
             {accessGrants.length > 0 && (
               <DataTable
+                cards
                 columns={grantColumns({
                   accounts,
                   surveys,
@@ -1836,6 +1890,7 @@ function memberSurveyColumns({
       id: "account",
       accessorFn: (row) => row.account.display_name,
       header: "Anggota",
+      meta: { card: "bare" },
       cell: ({ row }) => {
         const { account } = row.original;
         return (
@@ -1846,7 +1901,7 @@ function memberSurveyColumns({
               </AvatarFallback>
             </Avatar>
             <div className="min-w-0">
-              <p className="truncate font-bold text-foreground">
+              <p className="truncate font-bold text-foreground @max-2xl/data-table:whitespace-normal @max-2xl/data-table:wrap-anywhere">
                 {account.display_name}
               </p>
               <p className="text-caption text-muted-foreground">
@@ -1867,7 +1922,7 @@ function memberSurveyColumns({
         return (
           <div className="flex min-w-0 flex-col gap-0.5">
             <span
-              className="block max-w-64 whitespace-normal text-body-sm"
+              className="block whitespace-normal wrap-anywhere text-body-sm @2xl/data-table:max-w-64"
               title={survey.title}
             >
               {survey.title}
@@ -2123,6 +2178,7 @@ function OrgDetailDrawer({
                 })}
                 data={members}
                 compact
+                cards
                 filterPlaceholder="Cari nama atau peran"
                 filterText={(account) =>
                   `${account.display_name} ${account.id} ${ROLE_LABEL[account.role]} ${ACCOUNT_STATUS_LABEL[account.status]}`
@@ -2143,6 +2199,7 @@ function OrgDetailDrawer({
                 columns={memberSurveyColumns({ allAccounts: accounts })}
                 data={memberSurveyRows}
                 compact
+                cards
                 filterPlaceholder="Cari anggota atau survei"
                 filterText={(row) => {
                   const owner = accounts.find(
@@ -2256,7 +2313,7 @@ function OrgDetailDrawer({
             <TabsContent value="profil" className="flex flex-col gap-4">
               <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
                 <ProfileField label="Nama" className="sm:col-span-2">
-                  <span className="font-bold">{organization.name}</span>
+                  <span className="wrap-anywhere font-bold">{organization.name}</span>
                 </ProfileField>
                 <ProfileField label="ID organisasi">
                   <Code>{organization.id}</Code>
@@ -2863,7 +2920,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                   </BusyButton>
                 </div>
               </div>
-              <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {organizationsOnPage.map((organization) => {
                   const memberCount =
                     accountsByOrganization[organization.id] ?? 0;
@@ -2884,7 +2941,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                           </AvatarFallback>
                         </Avatar>
                         <div className="min-w-0 flex-1">
-                          <p className="truncate font-bold text-foreground">
+                          <p className="wrap-anywhere font-bold text-foreground">
                             {organization.name}
                           </p>
                         </div>
@@ -3356,7 +3413,7 @@ function auditColumnDefs(
                 </AvatarFallback>
               </Avatar>
             ) : null}
-            <span className="min-w-0 font-bold text-foreground">
+            <span className="min-w-32 font-bold text-foreground">
               <AuditActor actor={row.original.actor} names={names} emails={emails} />
             </span>
           </div>
@@ -3605,8 +3662,17 @@ function AdminAuditContent({ data }: { data: AdminData }) {
                 />
               </div>
 
-              <ul className="flex flex-col gap-3 lg:hidden">
-                {mobileShown.map((log) => {
+              <PagedCards
+                items={mobileShown}
+                resetKey={`${outcome}|${needle}`}
+                label="Entri audit"
+                empty={
+                  <li className="rounded-lg border border-dashed border-border p-6 text-center text-caption text-muted-foreground">
+                    {emptyMobile}
+                  </li>
+                }
+              >
+                {(log) => {
                   const name = names.get(log.actor);
                   return (
                     <li
@@ -3649,13 +3715,8 @@ function AdminAuditContent({ data }: { data: AdminData }) {
                       </div>
                     </li>
                   );
-                })}
-                {!mobileShown.length && (
-                  <li className="rounded-lg border border-dashed border-border p-6 text-center text-caption text-muted-foreground">
-                    {emptyMobile}
-                  </li>
-                )}
-              </ul>
+                }}
+              </PagedCards>
             </CardContent>
           </Card>
 
@@ -4665,8 +4726,8 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                       {emptyTokens}
                     </p>
                   ) : (
-                    <ul className="flex flex-col gap-3 lg:hidden">
-                      {visibleTokens.map((credential) => (
+                    <PagedCards items={visibleTokens} resetKey={tokenQuery} label="Kredensial integrasi">
+                      {(credential) => (
                         <li
                           key={credential.id}
                           className="flex flex-col gap-3 rounded-lg border border-border p-3"
@@ -4711,8 +4772,8 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                             </div>
                           )}
                         </li>
-                      ))}
-                    </ul>
+                      )}
+                    </PagedCards>
                   )}
                 </>
               )}
@@ -4803,8 +4864,8 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                   {emptyVisible}
                 </p>
               ) : (
-                <ul className="flex flex-col gap-3 lg:hidden">
-                  {visible.map((event) => (
+                <PagedCards items={visible} resetKey={`${status}|${query}`} label="Event integrasi">
+                  {(event) => (
                     <li
                       key={event.id}
                       className="flex flex-col gap-3 rounded-lg border border-border p-3"
@@ -4862,8 +4923,8 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                         </DashButton>
                       </div>
                     </li>
-                  ))}
-                </ul>
+                  )}
+                </PagedCards>
               )}
               {mayHaveMore && (
                 <div className="mt-3 flex justify-center">
@@ -5551,8 +5612,8 @@ export function AdminRequestsPage() {
                       {emptyVisible}
                     </p>
                   ) : (
-                    <ul className="flex flex-col gap-3 lg:hidden">
-                      {visible.map((request) => (
+                    <PagedCards items={visible} resetKey={`${status}|${query}`} label="Permintaan data">
+                      {(request) => (
                         <li
                           key={request.id}
                           className="flex flex-col gap-3 rounded-lg border border-border p-3"
@@ -5602,8 +5663,8 @@ export function AdminRequestsPage() {
                             </DashButton>
                           </div>
                         </li>
-                      ))}
-                    </ul>
+                      )}
+                    </PagedCards>
                   )}
                 </>
               )}

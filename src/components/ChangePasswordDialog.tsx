@@ -15,7 +15,8 @@ import {
 import { Field } from './ui/field';
 import { TextInput } from './ui';
 import { useToast } from './Toast';
-import { ApiError, changePassword } from '../lib/api';
+import { changePassword } from '../lib/api';
+import { formErrorFrom, messageOf, useErrorFocus, type FormError } from '../lib/form-error';
 import { markPasswordChangeCompleted, refreshAfterWrite } from '../lib/store';
 
 /** Isi formulir dan galat; dipisahkan dari chrome Dialog agar logika submit dapat diuji tanpa portal DOM. */
@@ -23,7 +24,7 @@ export interface ChangePasswordFormState {
   current: string;
   next: string;
   confirm: string;
-  error: string | null;
+  error: FormError | null;
   busy: boolean;
 }
 
@@ -45,25 +46,26 @@ export interface ChangePasswordFormHandlers {
 
 /**
  * Validasi klien sebelum kirim: sandi saat ini wajib dan konfirmasi harus cocok.
- * Kebijakan kekuatan sandi dan kecocokan sandi lama diputuskan server; galatnya ditampilkan apa adanya.
+ * Kebijakan kekuatan sandi dan kecocokan sandi lama diputuskan server; galatnya ditempelkan ke isian terkait.
  * Mengembalikan galat yang harus ditampilkan, atau null bila permintaan boleh dikirim.
  */
-export function changePasswordClientError(state: Pick<ChangePasswordFormState, 'current' | 'next' | 'confirm'>): string | null {
-  if (!state.current) return 'Kata sandi saat ini wajib diisi.';
-  if (state.next !== state.confirm) return 'Ulangi kata sandi baru tidak cocok.';
+export function changePasswordClientError(state: Pick<ChangePasswordFormState, 'current' | 'next' | 'confirm'>): FormError | null {
+  if (!state.current) return { id: 'cp-current', message: 'Kata sandi saat ini wajib diisi.' };
+  if (state.next !== state.confirm) return { id: 'cp-confirm', message: 'Ulangi kata sandi baru tidak cocok.' };
   return null;
 }
 
 /**
- * Isi dialog ganti sandi: tiga kolom berlabel, kebijakan sandi sebagai hint, galat server apa adanya,
+ * Isi dialog ganti sandi: tiga kolom berlabel, kebijakan sandi sebagai hint, galat pada isiannya,
  * dan tombol sibuk saat submit. Body terpisah dari `ChangePasswordDialog` karena portal Radix hanya
  * merender di browser; pengujian SSR memakai body ini langsung.
  */
 export function ChangePasswordForm({ state, handlers, forced = false }: { state: ChangePasswordFormState; handlers: ChangePasswordFormHandlers; forced?: boolean }) {
   const { current, next, confirm, error, busy } = state;
+  const generalError = messageOf(error, null);
   return (
     <form className="flex flex-col gap-3" noValidate onSubmit={handlers.onSubmit}>
-      <Field id="cp-current" label="Kata sandi saat ini" required>
+      <Field id="cp-current" label="Kata sandi saat ini" required error={messageOf(error, 'cp-current')}>
         {(aria) => (
           <TextInput
             {...aria}
@@ -74,7 +76,7 @@ export function ChangePasswordForm({ state, handlers, forced = false }: { state:
           />
         )}
       </Field>
-      <Field id="cp-next" label="Kata sandi baru" hint="Minimal 12 karakter; gunakan minimal 3 dari huruf kecil, huruf besar, angka, atau simbol." required>
+      <Field id="cp-next" label="Kata sandi baru" hint="Minimal 12 karakter; gunakan minimal 3 dari huruf kecil, huruf besar, angka, atau simbol." required error={messageOf(error, 'cp-next')}>
         {(aria) => (
           <TextInput
             {...aria}
@@ -85,7 +87,7 @@ export function ChangePasswordForm({ state, handlers, forced = false }: { state:
           />
         )}
       </Field>
-      <Field id="cp-confirm" label="Ulangi kata sandi baru" required>
+      <Field id="cp-confirm" label="Ulangi kata sandi baru" required error={messageOf(error, 'cp-confirm')}>
         {(aria) => (
           <TextInput
             {...aria}
@@ -96,7 +98,7 @@ export function ChangePasswordForm({ state, handlers, forced = false }: { state:
           />
         )}
       </Field>
-      {error ? <Banner tone="danger" title="Gagal menyimpan">{error}</Banner> : null}
+      {generalError ? <Banner tone="danger" title="Gagal menyimpan">{generalError}</Banner> : null}
       <DialogFooter>
         {forced ? null : (
           <BusyButton type="button" variant="secondary" disabled={busy} onClick={handlers.onCancel}>
@@ -119,6 +121,7 @@ export function ChangePasswordForm({ state, handlers, forced = false }: { state:
 export function ChangePasswordDialog({ open, onClose, forced = false }: { open: boolean; onClose: () => void; forced?: boolean }) {
   const [state, setState] = useState<ChangePasswordFormState>(INITIAL_CHANGE_PASSWORD_FORM);
   const notify = useToast();
+  useErrorFocus(state.error);
 
   const reset = () => setState(INITIAL_CHANGE_PASSWORD_FORM);
 
@@ -148,15 +151,15 @@ export function ChangePasswordDialog({ open, onClose, forced = false }: { open: 
         setState((prev) => ({
           ...prev,
           busy: false,
-          error: err instanceof ApiError ? err.message : 'Kata sandi gagal diperbarui. Coba lagi.',
+          error: formErrorFrom(err, { invalid_current_password: 'cp-current', weak_password: 'cp-next' }, 'Kata sandi gagal diperbarui. Coba lagi.'),
         }));
       });
   };
 
   const handlers: ChangePasswordFormHandlers = {
-    onCurrent: (value) => setState((prev) => ({ ...prev, current: value })),
-    onNext: (value) => setState((prev) => ({ ...prev, next: value })),
-    onConfirm: (value) => setState((prev) => ({ ...prev, confirm: value })),
+    onCurrent: (value) => setState((prev) => ({ ...prev, current: value, error: null })),
+    onNext: (value) => setState((prev) => ({ ...prev, next: value, error: null })),
+    onConfirm: (value) => setState((prev) => ({ ...prev, confirm: value, error: null })),
     onSubmit: submit,
     onCancel: dismiss,
   };

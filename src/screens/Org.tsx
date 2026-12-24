@@ -124,6 +124,7 @@ function auditColumns(
     {
       id: 'actor',
       header: 'Aktor',
+      meta: { className: '@2xl/data-table:min-w-40' },
       enableSorting: false,
       cell: ({ row }) => (
         <AuditActor
@@ -156,6 +157,7 @@ function auditColumns(
     {
       id: 'detail',
       header: 'Aksi',
+      meta: { card: 'actions' },
       enableSorting: false,
       cell: ({ row }) => (
         <BusyButton
@@ -511,6 +513,7 @@ export function AdminOrgPage() {
               <DataTable
                 columns={auditColumns(memberNames, memberEmails, setDetailAudit)}
                 data={audit}
+                cards
                 caption="Log audit organisasi: waktu, aktor, tindakan, hasil, dan aksi"
                 emptyMessage="Belum ada aktivitas organisasi."
                 filterPlaceholder="Cari tindakan atau objek"

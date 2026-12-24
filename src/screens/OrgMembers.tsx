@@ -90,10 +90,11 @@ function memberColumns({
     {
       accessorKey: 'display_name',
       header: 'Nama',
+      meta: { card: 'bare' },
       cell: ({ row }) => (
-        <div className="min-w-0">
+        <div className="min-w-0 whitespace-normal">
           <p className="flex items-center gap-2 font-bold text-foreground">
-            <span className="truncate">{row.original.display_name}</span>
+            <span className="wrap-anywhere">{row.original.display_name}</span>
             {row.original.id === currentAccountId ? (
               <Badge variant="outline" className="px-1.5 text-annotation">
                 Anda
@@ -106,7 +107,7 @@ function memberColumns({
         </div>
       ),
     },
-    { accessorKey: 'email', header: 'Email' },
+    { accessorKey: 'email', header: 'Email', meta: { className: 'whitespace-normal wrap-anywhere' } },
     {
       id: 'role',
       header: 'Peran',
@@ -116,6 +117,7 @@ function memberColumns({
     {
       id: 'status',
       header: 'Status',
+      meta: { card: 'bare' },
       enableSorting: false,
       cell: ({ row }) => {
         const member = row.original;
@@ -149,8 +151,7 @@ function memberColumns({
       header: '',
       enableSorting: false,
       enableHiding: false,
-      /** Aksi tetap terjangkau saat tabel bergulir horizontal di layar sempit. */
-      meta: { className: 'sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0' },
+      meta: { card: 'actions' },
       cell: ({ row }) => {
         const member = row.original;
         const notSelf = member.id !== currentAccountId;
@@ -159,7 +160,7 @@ function memberColumns({
         const removable = ['creator', 'org_admin'].includes(member.role) && notSelf;
         const rowBusy = busyId === member.id || promoteBusyId === member.id || demoteBusyId === member.id || removeBusyId === member.id;
         return (
-          <div className="flex justify-end gap-1">
+          <div className="flex gap-1 @2xl/data-table:justify-end">
             {member.role === 'creator' && member.status === 'active' ? (
               <BusyButton
                 variant="ghost"
@@ -236,6 +237,7 @@ function invitationColumns(
     {
       accessorKey: 'code',
       header: 'Kode',
+      meta: { card: 'bare' },
       enableSorting: false,
       cell: ({ row }) => (
         <span className="inline-flex items-center gap-1 font-mono tracking-mono">
@@ -258,6 +260,7 @@ function invitationColumns(
     {
       id: 'status',
       header: 'Status',
+      meta: { card: 'bare' },
       enableSorting: false,
       cell: ({ row }) => (
         <Badge variant={INVITATION_STATUS_TONE[row.original.status]}>
@@ -280,10 +283,10 @@ function invitationColumns(
       header: '',
       enableSorting: false,
       enableHiding: false,
-      meta: { className: 'sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0' },
+      meta: { card: 'actions' },
       cell: ({ row }) =>
         row.original.status === 'active' ? (
-          <div className="flex justify-end">
+          <div className="flex @2xl/data-table:justify-end">
             <BusyButton
               variant="ghost"
               className="text-destructive hover:bg-destructive/10 hover:text-destructive"
@@ -294,7 +297,7 @@ function invitationColumns(
             </BusyButton>
           </div>
         ) : (
-          <span className="block text-end text-caption text-muted-foreground">—</span>
+          <span className="block text-caption text-muted-foreground @2xl/data-table:text-end">Tidak ada aksi</span>
         ),
     },
   ];
@@ -482,6 +485,7 @@ export function AdminOrgMembersPage() {
             </CardHeader>
             <CardContent>
               <DataTable
+                cards
                 columns={memberColumns({
                   toggle: toggleMember,
                   askPromote: setPromoteTarget,
@@ -550,6 +554,7 @@ export function AdminOrgMembersPage() {
                 </div>
               )}
               <DataTable
+                cards
                 columns={invitationColumns((code) => void copyCode(code), setRevokeTarget, invitationBusy)}
                 data={invitations}
                 caption="Kode undangan creator: status, masa berlaku, dan aksi"

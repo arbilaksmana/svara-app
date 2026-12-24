@@ -81,6 +81,7 @@ function surveyColumns({
     {
       accessorKey: 'title',
       header: 'Survei',
+      meta: { card: 'bare' },
       cell: ({ row }) => (
         <div className="flex min-w-0 items-start gap-3">
           <Avatar className="size-9 rounded-md bg-muted">
@@ -88,8 +89,8 @@ function surveyColumns({
               {initials(row.original.title)}
             </AvatarFallback>
           </Avatar>
-          <div className="min-w-0">
-            <p className="truncate font-bold text-foreground">{row.original.title}</p>
+          <div className="min-w-0 whitespace-normal">
+            <p className="wrap-anywhere font-bold text-foreground">{row.original.title}</p>
             <p className="text-caption text-muted-foreground">
               {row.original.organization_id ? 'Lingkup organisasi' : 'Lingkup individu'} ·{' '}
               {row.original.versions} versi · diperbarui {formatWIB(row.original.updated_at)}
@@ -104,6 +105,7 @@ function surveyColumns({
     {
       accessorKey: 'status',
       header: 'Status',
+      meta: { card: 'bare' },
       cell: ({ row }) => (
         <Badge variant={STATUS_VARIANT[row.original.status]}>
           {STATUS_LABEL[row.original.status]}
@@ -125,8 +127,9 @@ function surveyColumns({
     {
       id: 'actions',
       header: '',
+      meta: { card: 'actions' },
       cell: ({ row }) => (
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center gap-2 @2xl/data-table:justify-end">
           {row.original.manageable && (
             <BusyButton
               variant="ghost"
@@ -255,6 +258,7 @@ export function OrgSurveysPage() {
             </CardHeader>
             <CardContent>
               <DataTable
+                cards
                 columns={columns}
                 data={rows}
                 caption="Daftar survei, status, pemilik, dan aksi"

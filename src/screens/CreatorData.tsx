@@ -60,8 +60,8 @@ import {
 } from '../lib/store';
 import { MissingSurvey, inaccessibleSurveySubtitle } from './CreatorCore';
 import { SurveyWorkspaceChrome } from './creator-workspace';
-import { absoluteRespondentUrl, readPublicLinkToken, rememberPublicLinkToken, resolvePublicLinkTokenLinkId, type StoredPublicLinkToken } from '../lib/public-link-token';
-import { publicLinkEffectiveState } from '../lib/public-links';
+import { absoluteRespondentUrl, readPublicLinkToken, rememberPublicLinkToken, type StoredPublicLinkToken } from '../lib/public-link-token';
+import { canonicalPublicLink, publicLinkEffectiveState } from '../lib/public-links';
 import { sectionDisplayName } from '../components/survey-render';
 import {
   COLLECTION_MODE_LABEL,
@@ -168,7 +168,7 @@ export function CombinedSummaryItemCard({ item, index, latestNumber, showPresenc
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           {sectionDisplayName(item.section) && <CreatorLabel>{sectionDisplayName(item.section)}</CreatorLabel>}
-          <p className="mt-1 text-body font-bold text-ink">{index + 1}. {item.label}</p>
+          <p className="mt-1 wrap-anywhere text-body font-bold text-ink">{index + 1}. {item.label}</p>
           {(showPresence || changedLabel) && (
             <div className="mt-2 flex flex-wrap gap-2">
               {showPresence && <CreatorBadge tone="neutral">{combinedPresenceLabel(item.present_in, latestNumber)}</CreatorBadge>}
@@ -190,7 +190,7 @@ export function CombinedSummaryItemCard({ item, index, latestNumber, showPresenc
           {item.options.map((option) => (
             <li key={option.option_id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-n200 py-2 last:border-0">
               <Code>{option.value ?? '—'}</Code>
-              <span className="min-w-0 flex-1 text-body-sm text-ink">{option.label}</span>
+              <span className="min-w-0 flex-1 wrap-anywhere text-body-sm text-ink">{option.label}</span>
               {option.legacy && <CreatorBadge tone="warning">opsi lama</CreatorBadge>}
               <span className="text-body-sm font-bold text-ink">{option.count}</span>
               <span className="w-12 text-right text-body-sm text-ink-muted">
@@ -265,12 +265,13 @@ export function SharePage({ id }: { id: string }) {
       accessorKey: 'code',
       header: 'Tautan undangan',
       enableHiding: false,
+      meta: { card: 'bare' },
       cell: ({ row }) => {
         const invite = row.original;
         const active = invitationEffectiveStatus(invite) === 'active';
         const url = invite.token ? absoluteRespondentUrl(invite.token) : null;
         return (
-          <div className="flex min-w-52 flex-col gap-1">
+          <div className="flex flex-col gap-1 @2xl/data-table:min-w-52">
             {active && url ? (
               <span className="flex min-w-0 items-center gap-1">
                 <PlainLink to={ROUTES.respondentIntro(invite.token ?? '')} className="min-h-[44px] min-w-0 flex-1 truncate font-mono text-caption" aria-label={`Buka undangan ${invite.code}`}>
@@ -320,7 +321,7 @@ export function SharePage({ id }: { id: string }) {
       cell: ({ row }) => {
         const assignment = assignments.find((a) => a.id === row.original.assignment_id);
         return (
-          <span className="min-w-40">{assignment?.label ?? 'Tanpa label'}</span>
+          <span className="block whitespace-normal wrap-anywhere @2xl/data-table:min-w-40">{assignment?.label ?? 'Tanpa label'}</span>
         );
       },
     },
@@ -331,7 +332,7 @@ export function SharePage({ id }: { id: string }) {
         const invite = row.original;
         if (!invite.recipient_email) return <span className="text-muted-foreground">—</span>;
         return (
-          <div className="flex min-w-44 flex-col gap-1">
+          <div className="flex flex-col gap-1 @2xl/data-table:min-w-44">
             <span className="break-all text-body-sm">{invite.recipient_email}</span>
             {invite.email_status ? (
               <UiBadge variant={EMAIL_SEND_STATUS_TONE[invite.email_status]}>{EMAIL_SEND_STATUS_LABEL[invite.email_status]}</UiBadge>
@@ -343,6 +344,7 @@ export function SharePage({ id }: { id: string }) {
     {
       accessorKey: 'status',
       header: 'Status',
+      meta: { card: 'bare' },
       cell: ({ row }) => {
         const effectiveStatus = invitationEffectiveStatus(row.original);
         return <UiBadge variant={INVITATION_STATUS_TONE[effectiveStatus]}>{INVITATION_STATUS_LABEL[effectiveStatus]}</UiBadge>;
@@ -373,8 +375,9 @@ export function SharePage({ id }: { id: string }) {
       header: 'Aksi',
       enableSorting: false,
       enableHiding: false,
+      meta: { card: 'actions' },
       cell: ({ row }) => invitationEffectiveStatus(row.original) === 'active' ? (
-        <div className="flex justify-end">
+        <div className="flex @2xl/data-table:justify-end">
           <IconActionButton
             label={`Cabut undangan ${row.original.code}`}
             icon={XIcon}
@@ -434,18 +437,9 @@ export function SharePage({ id }: { id: string }) {
     setPrintedLink(stored);
   }, [id, bootstrapActiveLinkId, bootstrapActiveToken]);
 
-  // Token hanya milik satu baris: baris dengan id yang tersimpan, atau baris versi terbit
-  // terbaru untuk token tanpa id (publish / nilai sessionStorage lawas).
-  const printedLinkRowId = resolvePublicLinkTokenLinkId(printedLink, links, latestPublishedVersion?.id);
-  const printedTokenFor = (linkItem: (typeof links)[number]) => {
-    const bootstrapToken = linkStateFor(linkItem).active ? linkItem.token || null : null;
-    return bootstrapToken ?? (printedLink && printedLinkRowId === linkItem.id ? printedLink.token : null);
-  };
-  const canonicalLink = links.find((linkItem) => linkItem.version_id === latestPublishedVersion?.id && linkStateFor(linkItem).active)
-    ?? links.find((linkItem) => linkStateFor(linkItem).active)
-    ?? null;
-  const canonicalLinkState = canonicalLink ? linkStateFor(canonicalLink) : null;
-  const canonicalToken = canonicalLink ? printedTokenFor(canonicalLink) : null;
+  const canonicalLink = canonicalPublicLink({ links, versions: versionsFor(id), survey, latestPublishedVersion, stored: printedLink });
+  const canonicalLinkState = canonicalLink?.state ?? null;
+  const canonicalToken = canonicalLink?.token ?? null;
   const canonicalUrl = canonicalToken ? absoluteRespondentUrl(canonicalToken) : null;
   const canRotateLink = Boolean(canonicalLinkState?.active) && state !== 'loading' && state !== 'closed';
 
@@ -588,6 +582,7 @@ export function SharePage({ id }: { id: string }) {
               <div className="flex flex-col gap-3 pt-2">
                 <TooltipProvider>
                   <DataTable
+                    cards
                     columns={invitationColumns}
                     data={invites}
                     caption="Daftar undangan khusus survei"
@@ -957,7 +952,7 @@ export function ResultsPage({ id }: { id: string }) {
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
                   {sectionDisplayName(item.section) && <CreatorLabel>{sectionDisplayName(item.section)}</CreatorLabel>}
-                  <p className="mt-1 text-body font-bold text-ink">{itemIndex + 1}. {item.label}</p>
+                  <p className="mt-1 wrap-anywhere text-body font-bold text-ink">{itemIndex + 1}. {item.label}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <CreatorBadge tone="neutral">Terjawab {item.answered}</CreatorBadge>
@@ -989,7 +984,7 @@ export function ResultsPage({ id }: { id: string }) {
                   {item.options.map((option) => (
                     <li key={option.option_id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-n200 py-2 last:border-0">
                       <Code>{option.value ?? '—'}</Code>
-                      <span className="min-w-0 flex-1 text-body-sm text-ink">{option.label}</span>
+                      <span className="min-w-0 flex-1 wrap-anywhere text-body-sm text-ink">{option.label}</span>
                       <span className="text-body-sm font-bold text-ink">{option.count}</span>
                       <span className="w-12 text-right text-body-sm text-ink-muted">
                         {item.answered === 0 ? '—' : `${Math.round((option.count / item.answered) * 100)}%`}
@@ -1389,12 +1384,14 @@ export function HistoryPage({ id }: { id: string }) {
     {
       accessorKey: 'number',
       header: 'Versi',
+      meta: { card: 'bare' },
       enableHiding: false,
       cell: ({ row }) => <Code>v{row.original.number}</Code>,
     },
     {
       accessorKey: 'status',
       header: 'Status',
+      meta: { card: 'bare' },
       cell: ({ row }) => <UiBadge variant={VERSION_STATUS_VARIANT[row.original.status]}>{STATUS_LABEL[row.original.status]}</UiBadge>,
     },
     {
@@ -1415,6 +1412,7 @@ export function HistoryPage({ id }: { id: string }) {
     {
       id: 'actions',
       header: 'Aksi',
+      meta: { card: 'actions' },
       enableSorting: false,
       enableHiding: false,
       cell: ({ row }) => row.original.published_at ? (
@@ -1457,6 +1455,7 @@ export function HistoryPage({ id }: { id: string }) {
             <DataTable
               columns={versionColumns}
               data={versionList}
+              cards
               caption="Log versi terbit survei"
               emptyMessage="Belum ada versi."
               compact

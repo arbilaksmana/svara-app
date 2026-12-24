@@ -223,3 +223,71 @@ test('UIX-07: halaman galat tautan tidak menampilkan penanda langkah pengisian',
   const normalPage = renderAt(createElement(respondent.ReceiptView, { token: 'tok_a', ctx: CTX, stored: null }), '/s/tok_a/receipt');
   assert.match(normalPage, /Progres pengisian/, 'halaman responden normal tetap menampilkan penanda langkah');
 });
+
+/* ---------------- T11 dan T13: undangan mati dan bukti kosong ---------------- */
+
+const invited = (state: PublicContextData['state']): PublicContextData => ({
+  ...CTX, kind: 'invitation', isPublicLink: false, state, canSubmit: false,
+  invitation: { code: 'UND-UJI', status: state } as PublicContextData['invitation'],
+});
+const intro = (ctx: PublicContextData) => render(createElement(respondent.IntroView, {
+  token: 'tok_a', ctx, attempt: 'none', onChoose: () => {}, reload: () => {},
+}));
+const RECEIPT_LINK = /href="\/s\/tok_a\/receipt"[^>]*>[^<]*Lihat bukti pengiriman/;
+
+test('T11: undangan dicabut dan kedaluwarsa memberi langkah berikutnya beserta kontak pengelola', () => {
+  for (const [state, sentence] of [
+    ['revoked', 'Undangan ini sudah dicabut. Minta undangan baru dari pengelola survei.'],
+    ['expired', 'Masa berlaku tautan ini sudah habis. Minta tautan baru dari pengelola survei.'],
+  ] as const) {
+    const html = intro(invited(state));
+    assert.ok(visibleText(html).includes(sentence), state);
+    assert.match(html, /role="status"[\s\S]*?privasi@uji\.test[\s\S]*?<\/div>/);
+    assert.doesNotMatch(html, /Tombol kirim dinonaktifkan/);
+    assert.doesNotMatch(html, RECEIPT_LINK);
+  }
+});
+
+test('T11: undangan terpakai menautkan bukti hanya bila bukti itu tersimpan di tab ini', () => {
+  const stranger = intro(invited('used'));
+  assert.match(visibleText(stranger), /Undangan ini sudah dipakai untuk mengirim jawaban\./);
+  assert.match(visibleText(stranger), /hubungi pengelola survei/);
+  assert.doesNotMatch(stranger, RECEIPT_LINK, 'tautan yang tidak bisa dibuka tidak ditawarkan');
+  assert.doesNotMatch(stranger, /UND-UJI/);
+
+  storage.saveReceipt('tok_a', receipt('r_a', 'key-a-123'), 'key-a-123');
+  const sender = intro(invited('used'));
+  assert.match(sender, RECEIPT_LINK);
+  assert.doesNotMatch(sender, /r_a|key-a-123/, 'isi bukti tidak tampil di pengantar');
+});
+
+test('T11: galat muat menyebut langkah berikutnya sesuai jenis tautan', () => {
+  const load = (code: string) => render(createElement(respondent.PublicLoadError, {
+    token: 'tok_a', error: new ApiError(409, { code, error: code }), onRetry: () => {},
+  }));
+  assert.match(load('link_revoked'), /Minta tautan baru dari pengelola survei/);
+  assert.match(load('submission_revoked'), /Minta undangan baru dari pengelola survei/);
+  assert.match(load('submission_expired'), /sudah habis\. Minta tautan baru/);
+  for (const code of ['link_revoked', 'submission_revoked', 'submission_expired', 'submission_closed']) {
+    assert.doesNotMatch(load(code), /Tombol kirim dinonaktifkan/);
+  }
+  assert.doesNotMatch(load('submission_used'), RECEIPT_LINK);
+  storage.saveReceipt('tok_a', receipt('r_a', 'key-a-123'), 'key-a-123');
+  assert.match(load('submission_used'), RECEIPT_LINK);
+});
+
+test('T13: halaman bukti kosong tidak menyatakan pengisian selesai', () => {
+  const page = (ctx: PublicContextData, stored: storage.StoredReceipt | null = null) =>
+    render(createElement(respondent.ReceiptView, { token: 'tok_a', ctx, stored }));
+  const active = page(CTX);
+  assert.doesNotMatch(active, /Pengisian selesai|setelah transaksi final/);
+  assert.match(active, /Bila Anda belum mengirim jawaban/);
+  assert.match(active, /href="\/s\/tok_a"[^>]*>[^<]*Buka survei/);
+  assert.match(active, /Permintaan akses, koreksi/, 'hak responden tetap tersedia');
+
+  const used = page(invited('used'));
+  assert.match(used, /sudah dipakai untuk mengirim jawaban, tetapi buktinya tidak tersimpan di tab ini/);
+  assert.doesNotMatch(used, /Pengisian selesai|Buka survei/);
+
+  assert.match(page(CTX, { receipt: receipt('r_a', 'key-a-123'), key: 'key-a-123' }), /Pengisian selesai\. Anda dapat menutup halaman ini\./);
+});

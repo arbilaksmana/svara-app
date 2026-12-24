@@ -1052,10 +1052,40 @@ test('CFB-09: tabel undangan menampilkan tautan aktif dan fallback reissue untuk
   assert.match(source('src/screens/CreatorData.tsx'), /reissueInvitation/);
 });
 
+test('dialog terbit menampilkan tautan yang masih aktif dan tidak menyuruh menggantinya', async (t) => {
+  const publicLink = (extra: Partial<PublicLink>): PublicLink => ({
+    id: 'pl_terbit', survey_id: 's_terbit', version_id: 'v_terbit2', label: 'Umum', status: 'active', closed_reason: null, expires_at: null, ...extra,
+  } as PublicLink);
+  const result = async (links: PublicLink[], freshToken = '') => {
+    await hydrate(t.mock, {
+      surveys: [survey('s_terbit', { status: 'published', current_version_id: 'v_terbit2' })],
+      versions: [
+        version('v_terbit1', 's_terbit', { number: 1, status: 'closed', published_at: '2026-11-03T03:00:00Z' }),
+        version('v_terbit2', 's_terbit', { number: 2, status: 'published', published_at: '2026-11-04T03:00:00Z' }),
+      ],
+      publicLinks: links,
+    });
+    return render(createElement(WorkspaceModule.PublishedLinkResult, { id: 's_terbit', freshToken }), '/creator/surveys/s_terbit/susun');
+  };
+  const republished = await result([publicLink({ token: 'pl_lama' })]);
+  assert.match(republished, /aria-label="Tautan responden"[^>]*value="\/s\/pl_lama"|value="\/s\/pl_lama"[^>]*aria-label="Tautan responden"/);
+  assert.match(republished, /Bagikan tautan responden berikut/);
+
+  assert.match(await result([publicLink({})], 'pl_baru'), /value="\/s\/pl_baru"/);
+
+  const hidden = await result([publicLink({})]);
+  assert.match(hidden, /Tautan yang sudah Anda bagikan tetap berlaku/);
+  assert.doesNotMatch(hidden, /tautan responden berikut|[Tt]oken|menerbitkan token|ganti/);
+
+  const none = await result([publicLink({ status: 'revoked', token: 'pl_mati' })]);
+  assert.doesNotMatch(none, /pl_mati|tetap berlaku/);
+  assert.match(none, /Belum ada tautan umum yang aktif/);
+});
+
 test('CFB-05: chrome sticky memakai lebar dan padding yang sama dengan konten workspace', async (t) => {
   await hydrateSusun(t.mock);
   const html = render(createElement(SurveyWorkspaceChrome, { id: 's_demo1', activeTab: 'share' }), '/creator/surveys/s_demo1/share');
-  assert.match(html, /data-survey-workspace="chrome" class="sticky top-0 z-20 bg-canvas"/);
+  assert.match(html, /data-survey-workspace="chrome" class="sticky top-0 z-20 bg-canvas[ "]/);
   assert.doesNotMatch(html, /data-survey-workspace="chrome"[^>]*-mx-4/);
   assert.doesNotMatch(html, /<div class="mx-auto max-w-6xl">/, 'tidak ada kanvas chrome kedua yang berbeda dari konten');
 });

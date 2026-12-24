@@ -3,8 +3,15 @@ import assert from 'node:assert/strict';
 import { isValidElement, type ComponentProps, type ReactElement, type ReactNode } from 'react';
 import { compile } from 'tailwindcss';
 import { DialogContent } from '../../src/components/ui/dialog.tsx';
+import { SheetContent } from '../../src/components/ui/sheet.tsx';
 
-type Box = { className: string; children?: ReactNode; onKeyUp?: (event: unknown) => void };
+type Box = {
+  className: string;
+  children?: ReactNode;
+  onKeyUp?: (event: unknown) => void;
+  onOpenAutoFocus?: (event: unknown) => void;
+  onCloseAutoFocus?: (event: unknown) => void;
+};
 
 function findBox(node: ReactNode): ReactElement<Box> | null {
   if (Array.isArray(node)) {
@@ -15,7 +22,7 @@ function findBox(node: ReactNode): ReactElement<Box> | null {
     return null;
   }
   if (!isValidElement<Box & { 'data-slot'?: string }>(node)) return null;
-  return node.props['data-slot'] === 'dialog-content' ? node : findBox(node.props.children);
+  return /^(?:dialog|sheet)-content$/u.test(node.props['data-slot'] ?? '') ? node : findBox(node.props.children);
 }
 
 /** CSS yang benar-benar berlaku pada kotak dialog, dibuat oleh Tailwind dari kelas akhirnya. */
@@ -69,3 +76,78 @@ test('fokus yang dipindah dengan Tab selalu digulirkan ke dalam pandangan', () =
   box.props.onKeyUp({ key: 'a', target });
   assert.deepEqual(calls, ['pemanggil'], 'mengetik tidak boleh menggeser dialog');
 });
+
+/** Halaman tiruan: cukup elemen terfokus dan pencarian id, yaitu yang dipakai pengembalian fokus. */
+function fakePage(elements: Record<string, { gone?: boolean; closest?: () => unknown }>) {
+  const body = {};
+  const page: { body: object; activeElement: unknown; getElementById: (id: string) => unknown } = {
+    body,
+    activeElement: body,
+    getElementById: (id) => nodes[id] ?? null,
+  };
+  const nodes: Record<string, object> = Object.fromEntries(
+    Object.entries(elements).map(([id, options]) => {
+      const node = { id, closest: options.closest ?? (() => null), focus: () => { if (!options.gone) page.activeElement = node; } };
+      return [id, node];
+    }),
+  );
+  return { page, nodes };
+}
+
+const focusEvent = (currentTarget: object) => {
+  const event = { currentTarget, defaultPrevented: false, preventDefault: () => { event.defaultPrevented = true; } };
+  return event;
+};
+
+for (const [name, Content] of [['dialog', DialogContent], ['panel samping', SheetContent]] as const) {
+  /** Buka lalu tutup kotak; `during` berjalan setelah kotak hilang dan sebelum fokus dikembalikan. */
+  const openAndClose = (
+    { page, nodes }: ReturnType<typeof fakePage>,
+    opener: string,
+    during: () => void = () => {},
+    props: object = {},
+  ) => {
+    const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
+    Object.defineProperty(globalThis, 'document', { value: page, configurable: true });
+    try {
+      const box = findBox(Content({ children: 'isi', ...props }));
+      const container = {};
+      page.activeElement = nodes[opener];
+      box?.props.onOpenAutoFocus?.(focusEvent(container));
+      page.activeElement = page.body;
+      during();
+      const closing = focusEvent(container);
+      box?.props.onCloseAutoFocus?.(closing);
+      return { focused: (page.activeElement as { id?: string }).id ?? 'BODY', prevented: closing.defaultPrevented };
+    } finally {
+      if (original) Object.defineProperty(globalThis, 'document', original);
+      else Reflect.deleteProperty(globalThis, 'document');
+    }
+  };
+
+  test(`${name}: fokus kembali ke tombol yang membukanya`, () => {
+    assert.deepEqual(openAndClose(fakePage({ hapus: {}, 'konten-utama': {} }), 'hapus'), { focused: 'hapus', prevented: true });
+  });
+
+  test(`${name}: dibuka dari menu, fokus kembali ke tombol menu`, () => {
+    const fake = fakePage({
+      butir: { gone: true, closest: () => ({ getAttribute: () => 'tombol-menu' }) },
+      'tombol-menu': {},
+      'konten-utama': {},
+    });
+    assert.equal(openAndClose(fake, 'butir').focused, 'tombol-menu');
+  });
+
+  test(`${name}: tombol pembuka ikut terhapus, fokus ke isi halaman`, () => {
+    assert.equal(openAndClose(fakePage({ hapus: { gone: true }, 'konten-utama': {} }), 'hapus').focused, 'konten-utama');
+  });
+
+  test(`${name}: tujuan fokus dari halaman tidak ditimpa`, () => {
+    const fake = fakePage({ hapus: {}, hasil: {}, 'konten-utama': {} });
+    assert.equal(openAndClose(fake, 'hapus', () => { fake.page.activeElement = fake.nodes.hasil; }).focused, 'hasil');
+    const own = openAndClose(fake, 'hapus', undefined, {
+      onCloseAutoFocus: (event: Event) => { event.preventDefault(); (fake.nodes.hasil as { focus: () => void }).focus(); },
+    });
+    assert.equal(own.focused, 'hasil');
+  });
+}

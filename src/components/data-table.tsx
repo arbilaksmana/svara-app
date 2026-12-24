@@ -1,14 +1,14 @@
 "use client";
 
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
-  flexRender,
   getCoreRowModel,
   getFilteredRowModel,
   getPaginationRowModel,
   getSortedRowModel,
   useReactTable,
   type ColumnDef,
+  type ColumnDefTemplate,
   type SortingState,
   type VisibilityState,
 } from "@tanstack/react-table";
@@ -46,6 +46,35 @@ import {
   TableRow,
 } from "./ui/table";
 
+/** `meta` kolom yang dibaca DataTable. */
+export type DataTableColumnMeta = {
+  className?: string;
+  /** Pada kartu: `bare` tampil tanpa nama kolom (judul, status); `actions` menjadi baris tombol di bawah. */
+  card?: "bare" | "actions";
+};
+
+/**
+ * Kelas mode kartu. Kartu aktif ketika wadah tabel lebih sempit dari 42rem, bukan ketika layarnya sempit:
+ * tabel di dalam dialog atau di samping sidebar ikut menyesuaikan.
+ */
+const CARD_CLASS = {
+  frame: "border-0 @2xl/data-table:border",
+  table: "@max-2xl/data-table:block",
+  header: "@max-2xl/data-table:block @max-2xl/data-table:[&_tr]:border-0",
+  headerRow: "@max-2xl/data-table:flex @max-2xl/data-table:flex-wrap @max-2xl/data-table:items-center @max-2xl/data-table:gap-x-4",
+  sortHint: "@max-2xl/data-table:before:text-caption @max-2xl/data-table:before:text-muted-foreground @max-2xl/data-table:before:content-['Urutkan:']",
+  sortHead: "@max-2xl/data-table:h-auto @max-2xl/data-table:px-0",
+  plainHead: "@max-2xl/data-table:sr-only",
+  body: "@max-2xl/data-table:flex @max-2xl/data-table:flex-col @max-2xl/data-table:gap-3 @max-2xl/data-table:[&_tr:last-child]:border",
+  row: "@max-2xl/data-table:flex @max-2xl/data-table:flex-col @max-2xl/data-table:gap-2 @max-2xl/data-table:rounded-lg @max-2xl/data-table:border @max-2xl/data-table:border-border @max-2xl/data-table:p-3",
+  cell: "@max-2xl/data-table:flex @max-2xl/data-table:flex-wrap @max-2xl/data-table:items-baseline @max-2xl/data-table:gap-x-2 @max-2xl/data-table:p-0 @max-2xl/data-table:whitespace-normal",
+  actionsCell: "@max-2xl/data-table:border-t @max-2xl/data-table:border-border @max-2xl/data-table:pt-2",
+  label: "hidden text-caption text-muted-foreground @max-2xl/data-table:inline",
+  value: "contents @max-2xl/data-table:block @max-2xl/data-table:min-w-0 @max-2xl/data-table:max-w-full @max-2xl/data-table:wrap-anywhere",
+};
+
+const metaOf = (column: { columnDef: { meta?: unknown } }) => (column.columnDef.meta ?? {}) as DataTableColumnMeta;
+
 const PAGE_SIZES = [5, 10, 20];
 // Radix locks page scrolling until the select's exit animation ends.
 const PAGE_SIZE_MENU_CLASS = "data-[state=closed]:animate-none!";
@@ -56,6 +85,18 @@ const ArrowUpDownIcon = withIconClass(ArrowUpDown);
 const ChevronLeftIcon = withIconClass(ChevronLeft);
 const ChevronRightIcon = withIconClass(ChevronRight);
 const Columns3Icon = withIconClass(Columns3);
+
+/**
+ * Pages build their columns on every render. `flexRender` mounts a column function as a component, so a
+ * new function replaces the whole cell and a dialog can no longer return focus to the button in it.
+ * Calling the function keeps the cell mounted; column functions must therefore not use hooks.
+ */
+function renderColumnContent<TContext extends object>(
+  content: ColumnDefTemplate<TContext> | undefined,
+  context: TContext,
+): ReactNode {
+  return typeof content === "function" ? content(context) : content;
+}
 
 /**
  * Data table gaya shadcn (@tanstack/react-table): sorting per kolom, pagination, dan toggle
@@ -78,6 +119,7 @@ export function DataTable<TData, TValue>({
   cellClassName,
   fixedLayout = false,
   focusOnPageChange = false,
+  cards = false,
 }: {
   columns: ColumnDef<TData, TValue>[];
   data: TData[];
@@ -108,6 +150,8 @@ export function DataTable<TData, TValue>({
   fixedLayout?: boolean;
   /** Kembalikan fokus ke awal tabel setelah navigasi halaman. */
   focusOnPageChange?: boolean;
+  /** Tampilkan tiap baris sebagai kartu ketika wadahnya sempit; tabel lebar tidak berubah. */
+  cards?: boolean;
 }) {
   const [sorting, setSorting] = useState<SortingState>([]);
   const [columnVisibility, setColumnVisibility] = useState<VisibilityState>({});
@@ -153,7 +197,16 @@ export function DataTable<TData, TValue>({
   const visibleCount = visibleColumns.length;
   // 4 kolom (mis. antrean bukti) harus muat di 390px tanpa menggeser kolom aksi; mulai 5 kolom
   // tabel diberi lebar minimum dan digulir di dalam kontainernya.
-  const minWidth = visibleCount >= 6 ? "min-w-[44rem]" : visibleCount >= 5 ? "min-w-[36rem]" : "";
+  const wideMinWidth = visibleCount >= 6 ? "min-w-[44rem]" : visibleCount >= 5 ? "min-w-[36rem]" : "";
+  // Mulai 42rem tabel lima kolom sudah muat; hanya enam kolom ke atas yang masih butuh lebar minimum.
+  const cardMinWidth = visibleCount >= 6 ? "@2xl/data-table:min-w-[44rem]" : "";
+  const minWidth = cards ? cardMinWidth : wideMinWidth;
+  const fixedClass = cards ? "@2xl/data-table:table-fixed @2xl/data-table:min-w-(--table-min-width)" : "table-fixed";
+  const fixedStyle = cards
+    ? ({ "--table-min-width": `${table.getTotalSize()}px` } as CSSProperties)
+    : { minWidth: table.getTotalSize() };
+  const role = (name: string) => (cards ? name : undefined);
+  const sortable = visibleColumns.some((column) => column.getCanSort());
   const { pageIndex, pageSize } = table.getState().pagination;
   const pageCount = table.getPageCount();
   useLayoutEffect(() => {
@@ -181,7 +234,7 @@ export function DataTable<TData, TValue>({
   const filteredCount = table.getFilteredRowModel().rows.length;
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className={cn("flex flex-col gap-3", cards && "@container/data-table")}>
       <div
         className="relative z-10 flex flex-wrap items-center justify-between gap-x-3 gap-y-2"
         hidden={plain}
@@ -276,30 +329,40 @@ export function DataTable<TData, TValue>({
         tabIndex={focusOnPageChange ? -1 : undefined}
         role={focusOnPageChange ? "group" : undefined}
         aria-label={focusOnPageChange ? caption : undefined}
-        className="scroll-mt-4 rounded-md border border-border"
+        className={cn("scroll-mt-4 rounded-md border border-border", cards && CARD_CLASS.frame)}
       >
         <Table
-          className={fixedLayout ? "table-fixed" : minWidth}
-          style={fixedLayout ? { minWidth: table.getTotalSize() } : undefined}
+          role={role("table")}
+          className={cn(fixedLayout ? fixedClass : minWidth, cards && CARD_CLASS.table)}
+          style={fixedLayout ? fixedStyle : undefined}
           scrollRegionLabel={minWidth || fixedLayout ? caption : undefined}
         >
           <TableCaption className="sr-only">{caption}</TableCaption>
           {fixedLayout && (
-            <colgroup>
+            <colgroup className={cards ? "@max-2xl/data-table:hidden" : undefined}>
               {visibleColumns.map((column, index) => (
                 <col key={column.id} style={index === 0 ? undefined : { width: column.getSize() }} />
               ))}
             </colgroup>
           )}
-          <TableHeader>
+          <TableHeader role={role("rowgroup")} className={cards ? CARD_CLASS.header : undefined}>
             {table.getHeaderGroups().map((headerGroup) => (
-              <TableRow key={headerGroup.id} className="hover:bg-transparent">
+              <TableRow
+                key={headerGroup.id}
+                role={role("row")}
+                className={cn("hover:bg-transparent", cards && CARD_CLASS.headerRow, cards && sortable && CARD_CLASS.sortHint)}
+              >
                 {headerGroup.headers.map((header) => {
                   const sorted = header.column.getIsSorted();
                   return (
                     <TableHead
                       key={header.id}
-                      className={cn(cellClassName, (header.column.columnDef.meta as { className?: string } | undefined)?.className)}
+                      role={role("columnheader")}
+                      className={cn(
+                        cellClassName,
+                        metaOf(header.column).className,
+                        cards && (header.column.getCanSort() ? CARD_CLASS.sortHead : CARD_CLASS.plainHead),
+                      )}
                       aria-sort={
                         sorted === "asc"
                           ? "ascending"
@@ -314,7 +377,7 @@ export function DataTable<TData, TValue>({
                           onClick={header.column.getToggleSortingHandler()}
                           className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 font-bold text-muted-foreground transition-colors duration-fast hover:text-foreground"
                         >
-                          {flexRender(
+                          {renderColumnContent(
                             header.column.columnDef.header,
                             header.getContext(),
                           )}
@@ -336,7 +399,7 @@ export function DataTable<TData, TValue>({
                           )}
                         </button>
                       ) : (
-                        flexRender(
+                        renderColumnContent(
                           header.column.columnDef.header,
                           header.getContext(),
                         )
@@ -347,32 +410,44 @@ export function DataTable<TData, TValue>({
               </TableRow>
             ))}
           </TableHeader>
-          <TableBody>
+          <TableBody role={role("rowgroup")} className={cards ? CARD_CLASS.body : undefined}>
             {rows.length ? (
               rows.map((row) => (
                 <TableRow
                   key={row.id}
+                  role={role("row")}
+                  className={cards ? CARD_CLASS.row : undefined}
                   data-state={row.getIsSelected() ? "selected" : undefined}
                 >
-                  {row.getVisibleCells().map((cell) => (
-                    <TableCell
-                      key={cell.id}
-                      className={cn(
-                        cellClassName,
-                        (cell.column.columnDef.meta as { className?: string } | undefined)?.className,
-                      )}
-                    >
-                      {flexRender(
-                        cell.column.columnDef.cell,
-                        cell.getContext(),
-                      )}
-                    </TableCell>
-                  ))}
+                  {row.getVisibleCells().map((cell) => {
+                    const meta = metaOf(cell.column);
+                    const content = renderColumnContent(cell.column.columnDef.cell, cell.getContext());
+                    const header = cell.column.columnDef.header;
+                    return (
+                      <TableCell
+                        key={cell.id}
+                        role={role("cell")}
+                        className={cn(
+                          cellClassName,
+                          meta.className,
+                          cards && CARD_CLASS.cell,
+                          cards && meta.card === "actions" && CARD_CLASS.actionsCell,
+                        )}
+                      >
+                        {cards && !meta.card && typeof header === "string" ? (
+                          // Pembaca layar sudah mendapat nama kolom dari tajuk tabel.
+                          <span aria-hidden="true" className={CARD_CLASS.label}>{header}</span>
+                        ) : null}
+                        {cards ? <div className={CARD_CLASS.value}>{content}</div> : content}
+                      </TableCell>
+                    );
+                  })}
                 </TableRow>
               ))
             ) : (
-              <TableRow className="hover:bg-transparent">
+              <TableRow role={role("row")} className={cn("hover:bg-transparent", cards && CARD_CLASS.row)}>
                 <TableCell
+                  role={role("cell")}
                   colSpan={table.getVisibleLeafColumns().length}
                   className="py-8 text-center text-muted-foreground"
                 >

@@ -22,12 +22,13 @@ import { QuestionField, RespondentFormHeading, RespondentIntroPreview } from './
 import { CREATOR_MENU_OPEN, CREATOR_PRESS, CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog, CreatorFormDialog, IconActionLink } from './creator-ui';
 import { ApiError, managerSurveyImageUrl, previewSurveyChange, type SurveyPayload } from '../lib/api';
 import type { ApplyServerChange } from '../lib/draft-session';
-import { draftVersionFor, editorVersionFor, findSurvey, optionsFor, publishedVersionFor, questionsFor, surveyImages } from '../lib/fixtures/surveys';
-import { absoluteRespondentUrl, rememberPublicLinkToken } from '../lib/public-link-token';
+import { draftVersionFor, editorVersionFor, findSurvey, optionsFor, publishedVersionFor, questionsFor, surveyImages, versionsFor } from '../lib/fixtures/surveys';
+import { absoluteRespondentUrl, readPublicLinkToken, rememberPublicLinkToken } from '../lib/public-link-token';
+import { canonicalPublicLink } from '../lib/public-links';
 import { useNavigationGuard } from '../lib/navigation-guard';
 import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
 import { StateLink } from '../lib/state';
-import { archiveSurvey, canDuplicateAs, canManageAs, closeVersion, duplicateVersion, publishVersion, surveyNoticeOf, surveyProfileOf, useStore } from '../lib/store';
+import { allPublicLinks, archiveSurvey, canDuplicateAs, canManageAs, closeVersion, duplicateVersion, publishVersion, surveyNoticeOf, surveyProfileOf, useStore } from '../lib/store';
 import { SURVEY_FIELD_LIMIT } from '../lib/survey-field-limits';
 import type { IdentityFields } from '../lib/respondent-identity';
 import { cn } from '../lib/utils';
@@ -338,6 +339,34 @@ export function publishSubmitDisabled(publishInfo: { errors: string[]; affected:
   return errorCount > 0 || Boolean(publishInfo.changed && publishInfo.affected > 0 && !acknowledged);
 }
 
+/** Hasil terbit: tautan yang bisa langsung disalin, atau penjelasan bahwa tautan lama tetap berlaku. */
+export function PublishedLinkResult({ id, freshToken }: { id: string; freshToken: string }) {
+  const canonical = canonicalPublicLink({
+    links: allPublicLinks().filter((link) => link.survey_id === id),
+    versions: versionsFor(id),
+    survey: findSurvey(id),
+    latestPublishedVersion: publishedVersionFor(id),
+    stored: readPublicLinkToken(id),
+  });
+  // Server hanya mengirim token saat tautan baru dibuat; terbit ulang memakai tautan yang sudah ada.
+  const token = freshToken || canonical?.token;
+  if (token) {
+    return (
+      <>
+        <CreatorBanner tone="success" title="Siap dibagikan">Bagikan tautan responden berikut.</CreatorBanner>
+        <Input readOnly value={absoluteRespondentUrl(token)} aria-label="Tautan responden" onFocus={(event) => event.target.select()} />
+      </>
+    );
+  }
+  return (
+    <CreatorBanner tone="success" title="Versi baru sudah berlaku">
+      {canonical
+        ? 'Tautan yang sudah Anda bagikan tetap berlaku dan membuka versi terbaru. Kelola tautan di tab Bagikan.'
+        : 'Belum ada tautan umum yang aktif. Kelola tautan dan undangan di tab Bagikan.'}
+    </CreatorBanner>
+  );
+}
+
 export function SurveyWorkspaceChrome({
   id,
   activeTab,
@@ -472,7 +501,7 @@ export function SurveyWorkspaceChrome({
 
   return (
     <TooltipProvider>
-      <div data-survey-workspace="chrome" className="sticky top-0 z-20 bg-canvas">
+      <div data-survey-workspace="chrome" className="sticky top-0 z-20 bg-canvas [@media(max-height:500px)]:static">
         <div className="w-full">
           <div data-survey-workspace="header" className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2">
             <IconActionLink to={ROUTES.creator} label="Kembali ke daftar survei" icon={BackIcon} className="-ms-2 shrink-0" />
@@ -576,8 +605,7 @@ export function SurveyWorkspaceChrome({
       <CreatorFormDialog open={publishOpen} title={publishToken !== null ? 'Versi baru terbit' : published ? 'Terbitkan perubahan' : 'Terbitkan survei'} description={publishToken !== null ? 'Survei siap menerima jawaban.' : 'Penerbitan membuat versi baru yang dapat dibagikan kepada responden.'} onClose={() => setPublishOpen(false)} className="sm:max-w-xl">
         {publishToken !== null ? (
           <div className="flex flex-col gap-4">
-            <CreatorBanner tone="success" title="Siap dibagikan">Bagikan tautan responden berikut.</CreatorBanner>
-            {publishToken ? <Input readOnly value={absoluteRespondentUrl(publishToken)} aria-label="Tautan responden" onFocus={(event) => event.target.select()} /> : <p className="text-body-sm text-ink-muted">Token tidak ditampilkan lagi. Buka tab Bagikan untuk menerbitkan token baru.</p>}
+            <PublishedLinkResult id={id} freshToken={publishToken} />
             <DialogFooter><CreatorActionLink to={ROUTES.creatorShare(id)}>Buka Bagikan</CreatorActionLink><CreatorButton variant="secondary" onClick={() => setPublishOpen(false)}>Selesai</CreatorButton></DialogFooter>
           </div>
         ) : (
