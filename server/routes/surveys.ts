@@ -1761,6 +1761,31 @@ async function exportColumnsForVersions(versions: VersionRow[], includeText: boo
   return [...columns.values()];
 }
 
+/** Nilai dan label opsi seperti yang tertulis di CSV dan kodebook. */
+function exportOptionMeaning(option: OptionDbRow, index: number): { value: number; label: string } {
+  const value = option.value ?? index + 1;
+  return { value, label: option.label.trim() || String(value) };
+}
+
+/**
+ * Kelompokkan versi yang arti angkanya sama; kelompok versi terbaru ditulis terakhir. Urutan opsi tidak
+ * mengubah arti. Tiap kelompok memakai pertanyaan versi terbarunya karena `questionsByVersion` terbaru dulu.
+ */
+function codebookOptionGroups(column: ExportColumn): Array<{ question: QuestionDbRow; options: OptionDbRow[]; versionIds: string[] }> {
+  const groups = new Map<string, { question: QuestionDbRow; options: OptionDbRow[]; versionIds: string[] }>();
+  for (const [versionId, question] of column.questionsByVersion) {
+    const options = column.optionsByQuestion.get(question.id) ?? [];
+    const signature = JSON.stringify(options.map((option, index) => {
+      const { value, label } = exportOptionMeaning(option, index);
+      return JSON.stringify([value, label]);
+    }).sort());
+    const group = groups.get(signature);
+    if (group) group.versionIds.push(versionId);
+    else groups.set(signature, { question, options, versionIds: [versionId] });
+  }
+  return [...groups.values()].reverse();
+}
+
 function exportColumnChanged(column: ExportColumn): boolean {
   const signatures = new Set(
     [...column.questionsByVersion.values()].map((question) => {
@@ -1768,7 +1793,10 @@ function exportColumnChanged(column: ExportColumn): boolean {
       return JSON.stringify([
         question.label,
         question.type,
-        options.map((option, index) => [option.label.trim() || String(option.value ?? index + 1), option.value ?? index + 1]),
+        options.map((option, index) => {
+          const { value, label } = exportOptionMeaning(option, index);
+          return [label, value];
+        }),
       ]);
     }),
   );
@@ -2328,32 +2356,32 @@ surveysRouter.get('/surveys/:id/export', async (req: AuthedRequest, res: Respons
         ...identityCodebookRows(exportVersions, true),
       ];
       for (const column of combinedColumns) {
-        const present = [...column.questionsByVersion.keys()].map((id) => versionNumbers.get(id) ?? 0).sort((a, b) => a - b);
         const changed = exportColumnChanged(column);
-        const latestQuestion = column.questionsByVersion.get(version.id) ?? [...column.questionsByVersion.values()][0]!;
-        const options = column.optionsByQuestion.get(latestQuestion.id) ?? [];
-        const base = [
-          column.code,
-          column.label,
-          column.type,
-          column.required,
-          column.section,
-          column.group_code,
-          column.dimension_code,
-          column.direction,
-        ];
-        if (options.length === 0) {
-          rows.push([...base, '', '', includeText ? 'Tidak dijawab / kosong' : 'Tidak dijawab / kosong (teks dibatasi izin)', present.join('|'), changed]);
-        } else {
+        for (const { question, options, versionIds } of codebookOptionGroups(column)) {
+          const present = versionIds.map((id) => versionNumbers.get(id) ?? 0).sort((a, b) => a - b).join('|');
+          const base = [
+            question.code,
+            question.label,
+            question.type,
+            question.required,
+            question.section,
+            question.group_code,
+            question.dimension_code,
+            question.direction,
+          ];
+          if (options.length === 0) {
+            rows.push([...base, '', '', includeText ? 'Tidak dijawab / kosong' : 'Tidak dijawab / kosong (teks dibatasi izin)', present, changed]);
+          }
           for (const [index, option] of options.entries()) {
+            const { value, label } = exportOptionMeaning(option, index);
             rows.push([
               ...base,
-              option.value ?? index + 1,
-              option.label.trim() || String(option.value ?? index + 1),
+              value,
+              label,
               option.value === null
                 ? 'Tidak dijawab / kosong; nilai NULL legacy diekspor sebagai nilai posisional'
                 : 'Tidak dijawab / kosong',
-              present.join('|'),
+              present,
               changed,
             ]);
           }

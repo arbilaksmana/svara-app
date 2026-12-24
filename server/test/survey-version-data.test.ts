@@ -226,3 +226,49 @@ test('GAMBAR-05: mengembalikan versi, menduplikat, dan mengunggah banner tidak m
   assert.deepEqual(imageOwners(restored), []);
   assert.deepEqual(imageOwners(restored, version.id), ['Q09'], 'versi terbit tidak diubah');
 });
+
+/** Baris kodebook semua versi sebagai [label, nilai, arti, versions, changed]. */
+async function codebookRows(id: string, code: string): Promise<string[][]> {
+  const response = await request(`/surveys/${id}/export?version=all&format=codebook`);
+  assert.equal(response.status, 200, response.text);
+  const [header, ...lines] = response.text.replace(/^\uFEFF/, '').trim().split('\r\n').map((line) => line.split(','));
+  assert.deepEqual(header, ['code', 'label', 'type', 'required', 'section', 'group_code', 'dimension_code', 'direction', 'value', 'value_label', 'empty_meaning', 'versions', 'changed']);
+  return lines.filter((line) => line[0] === code).map((line) => [line[1]!, line[8]!, line[9]!, line[11]!, line[12]!]);
+}
+
+test('KODEBOOK-01: opsi yang diganti nama, dihapus, atau berubah nilai diterangkan per kelompok versi', async () => {
+  const { survey } = await create([choice('Q01', 'Warna', ['Merah', 'Hijau', 'Biru']), choice('Q02', 'Setuju')]);
+  await publish(survey.id);
+  // Versi 2 hanya mengganti urutan opsi Q01 dan teks Q02, jadi arti setiap angka tetap.
+  const reordered = choice('Q01', 'Warna', ['Merah', 'Hijau', 'Biru']);
+  reordered.options.reverse();
+  await save(survey.id, [reordered, choice('Q02', 'Anda setuju?')]);
+  await publish(survey.id);
+  await save(survey.id, [choice('Q01', 'Warna favorit', ['Merah', 'Biru']), choice('Q02', 'Anda setuju?')]);
+  await publish(survey.id);
+
+  assert.deepEqual(await codebookRows(survey.id, 'Q01'), [
+    ['Warna', '3', 'Biru', '1|2', 'true'],
+    ['Warna', '2', 'Hijau', '1|2', 'true'],
+    ['Warna', '1', 'Merah', '1|2', 'true'],
+    ['Warna favorit', '1', 'Merah', '3', 'true'],
+    ['Warna favorit', '2', 'Biru', '3', 'true'],
+  ]);
+  assert.deepEqual(await codebookRows(survey.id, 'Q02'), [
+    ['Anda setuju?', '1', 'Tidak', '1|2|3', 'true'],
+    ['Anda setuju?', '2', 'Ya', '1|2|3', 'true'],
+  ]);
+});
+
+test('KODEBOOK-02: pertanyaan yang berganti dari pilihan ke isian tetap menerangkan angka versi lama', async () => {
+  const { survey } = await create([choice('Q01', 'Alasan', ['Harga', 'Rasa']), shortText('Q02', 'Catatan')]);
+  await publish(survey.id);
+  await save(survey.id, [shortText('Q01', 'Alasan'), shortText('Q02', 'Catatan')]);
+  await publish(survey.id);
+  assert.deepEqual(await codebookRows(survey.id, 'Q01'), [
+    ['Alasan', '1', 'Harga', '1', 'true'],
+    ['Alasan', '2', 'Rasa', '1', 'true'],
+    ['Alasan', '', '', '2', 'true'],
+  ]);
+  assert.deepEqual(await codebookRows(survey.id, 'Q02'), [['Catatan', '', '', '1|2', 'false']]);
+});
