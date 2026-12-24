@@ -216,7 +216,7 @@ export function OrgSummaryPage() {
                         className="flex flex-wrap items-baseline justify-between gap-2 border-b border-n100 py-3 last:border-0"
                       >
                         <div className="min-w-0">
-                          <p className="text-body-sm text-ink">
+                          <p className="wrap-anywhere text-body-sm text-ink">
                             {row.action} — {row.object}
                           </p>
                           <p className="text-caption text-ink-muted">

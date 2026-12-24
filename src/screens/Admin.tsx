@@ -2256,7 +2256,7 @@ function OrgDetailDrawer({
             <TabsContent value="profil" className="flex flex-col gap-4">
               <dl className="grid gap-x-8 gap-y-4 sm:grid-cols-2">
                 <ProfileField label="Nama" className="sm:col-span-2">
-                  <span className="font-bold">{organization.name}</span>
+                  <span className="wrap-anywhere font-bold">{organization.name}</span>
                 </ProfileField>
                 <ProfileField label="ID organisasi">
                   <Code>{organization.id}</Code>
@@ -2863,7 +2863,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                   </BusyButton>
                 </div>
               </div>
-              <ul className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+              <ul className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
                 {organizationsOnPage.map((organization) => {
                   const memberCount =
                     accountsByOrganization[organization.id] ?? 0;
@@ -2884,7 +2884,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                           </AvatarFallback>
                         </Avatar>
                         <div className="min-w-0 flex-1">
-                          <p className="truncate font-bold text-foreground">
+                          <p className="wrap-anywhere font-bold text-foreground">
                             {organization.name}
                           </p>
                         </div>

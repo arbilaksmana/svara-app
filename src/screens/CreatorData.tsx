@@ -168,7 +168,7 @@ export function CombinedSummaryItemCard({ item, index, latestNumber, showPresenc
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           {sectionDisplayName(item.section) && <CreatorLabel>{sectionDisplayName(item.section)}</CreatorLabel>}
-          <p className="mt-1 text-body font-bold text-ink">{index + 1}. {item.label}</p>
+          <p className="mt-1 wrap-anywhere text-body font-bold text-ink">{index + 1}. {item.label}</p>
           {(showPresence || changedLabel) && (
             <div className="mt-2 flex flex-wrap gap-2">
               {showPresence && <CreatorBadge tone="neutral">{combinedPresenceLabel(item.present_in, latestNumber)}</CreatorBadge>}
@@ -190,7 +190,7 @@ export function CombinedSummaryItemCard({ item, index, latestNumber, showPresenc
           {item.options.map((option) => (
             <li key={option.option_id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-n200 py-2 last:border-0">
               <Code>{option.value ?? '—'}</Code>
-              <span className="min-w-0 flex-1 text-body-sm text-ink">{option.label}</span>
+              <span className="min-w-0 flex-1 wrap-anywhere text-body-sm text-ink">{option.label}</span>
               {option.legacy && <CreatorBadge tone="warning">opsi lama</CreatorBadge>}
               <span className="text-body-sm font-bold text-ink">{option.count}</span>
               <span className="w-12 text-right text-body-sm text-ink-muted">
@@ -957,7 +957,7 @@ export function ResultsPage({ id }: { id: string }) {
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">
                   {sectionDisplayName(item.section) && <CreatorLabel>{sectionDisplayName(item.section)}</CreatorLabel>}
-                  <p className="mt-1 text-body font-bold text-ink">{itemIndex + 1}. {item.label}</p>
+                  <p className="mt-1 wrap-anywhere text-body font-bold text-ink">{itemIndex + 1}. {item.label}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
                   <CreatorBadge tone="neutral">Terjawab {item.answered}</CreatorBadge>
@@ -989,7 +989,7 @@ export function ResultsPage({ id }: { id: string }) {
                   {item.options.map((option) => (
                     <li key={option.option_id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-n200 py-2 last:border-0">
                       <Code>{option.value ?? '—'}</Code>
-                      <span className="min-w-0 flex-1 text-body-sm text-ink">{option.label}</span>
+                      <span className="min-w-0 flex-1 wrap-anywhere text-body-sm text-ink">{option.label}</span>
                       <span className="text-body-sm font-bold text-ink">{option.count}</span>
                       <span className="w-12 text-right text-body-sm text-ink-muted">
                         {item.answered === 0 ? '—' : `${Math.round((option.count / item.answered) * 100)}%`}
