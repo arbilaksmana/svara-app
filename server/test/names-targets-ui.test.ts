@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createElement, type ReactNode } from 'react';
+import { createElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
@@ -19,6 +19,7 @@ import { HomePage } from '../../src/screens/Landing.tsx';
 import { OrgEvidencePage } from '../../src/screens/OrgEvidence.tsx';
 import { OrgSurveysPage } from '../../src/screens/OrgSurveys.tsx';
 import { LoginPage } from '../../src/screens/Public.tsx';
+import { UnsentAttemptChoice } from '../../src/screens/Respondent.tsx';
 import * as store from '../../src/lib/store.ts';
 import type { BootstrapData } from '../../src/lib/api.ts';
 import { surveys, versions } from '../../src/lib/fixtures/surveys.ts';
@@ -176,6 +177,41 @@ test('T21: setiap blok kode dokumentasi integrasi bisa difokus dan bernama', () 
     return /aria-label="([^"]+)"/u.exec(tag)?.[1];
   });
   assert.equal(new Set(names).size, blocks.length, 'nama tiap blok harus berbeda');
+});
+
+/* ---------------- T22 ---------------- */
+
+test('T22: setelah tombolnya hilang, fokus pindah ke konten utama halaman', () => {
+  const focused: string[] = [];
+  const original = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'document', {
+    configurable: true,
+    value: { getElementById: (id: string) => ({ focus: () => focused.push(id) }) },
+  });
+  try {
+    const props = new Map<string, () => void>();
+    // Pilihan responden dirender sekali untuk mengambil penangan tombol yang sebenarnya.
+    const View = () => {
+      const element = UnsentAttemptChoice({ token: 'tok_uji', onChoose: (choice) => focused.push(choice) }) as ReactElement<{ onResume: () => void }>;
+      props.set('resume', element.props.onResume);
+      return null;
+    };
+    renderToStaticMarkup(createElement(View));
+    props.get('resume')!();
+  } finally {
+    if (original) Object.defineProperty(globalThis, 'document', original);
+    else Reflect.deleteProperty(globalThis, 'document');
+  }
+  assert.deepEqual(focused, ['konten-utama', 'resume']);
+});
+
+test('T22: kode undangan baru dan hasil hapus akun menerima fokus', () => {
+  const members = readFileSync('src/screens/OrgMembers.tsx', 'utf8');
+  assert.match(members, /if \(freshInvitation\) freshCodeRef\.current\?\.focus\(\)/u);
+  assert.match(members, /ref=\{freshCodeRef\}\s+tabIndex=\{-1\}/u);
+  const deletion = readFileSync('src/screens/AccountDeletion.tsx', 'utf8');
+  assert.match(deletion, /if \(result\) resultRef\.current\?\.focus\(\)/u);
+  assert.match(deletion, /ref=\{resultRef\} tabIndex=\{-1\}/u);
 });
 
 /* ---------------- T20 dan T28: antrean bukti ---------------- */

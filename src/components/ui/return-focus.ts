@@ -10,8 +10,13 @@ function lastingOpener(element: Element | null): HTMLElement | null {
   return (trigger ?? element) as HTMLElement | null
 }
 
-function focusIsLost(): boolean {
+export function focusIsLost(): boolean {
   return !document.activeElement || document.activeElement === document.body
+}
+
+/** Use after an action that removes its own button, when there is no more specific place to go. */
+export function focusMain() {
+  document.getElementById("konten-utama")?.focus({ preventScroll: true })
 }
 
 /** Radix fires this just before it moves focus into the dialog. */
@@ -28,5 +33,5 @@ export function returnFocus(event: Event) {
   event.preventDefault()
   if (!focusIsLost()) return
   if (event.currentTarget) openers.get(event.currentTarget)?.focus()
-  if (focusIsLost()) document.getElementById("konten-utama")?.focus({ preventScroll: true })
+  if (focusIsLost()) focusMain()
 }

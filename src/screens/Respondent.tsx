@@ -29,6 +29,7 @@ import {
   TextArea,
   TextInput,
 } from '../components/ui';
+import { focusMain } from '../components/ui/return-focus';
 import { StateView, SuccessBanner } from '../components/StateView';
 import { useScreenState } from '../lib/state';
 import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
@@ -424,7 +425,11 @@ export function UnsentAttemptChoice({ token, onChoose }: { token: string; onChoo
   return (
     <UnsentAttemptChoiceView
       confirming={confirming}
-      onResume={() => onChoose('resume')}
+      onResume={() => {
+        // Tombol ini hilang bersama pilihannya; tanpa ini fokus jatuh ke body.
+        focusMain();
+        onChoose('resume');
+      }}
       onRequestRestart={() => {
         // Persetujuan atau kunci kirim saja tidak memuat jawaban, jadi tidak perlu konfirmasi.
         if (hasDraft(token)) setConfirming(true);

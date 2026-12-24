@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Shell } from '../components/Shell';
@@ -31,6 +31,14 @@ export function AccountDeletionConfirmPage() {
   const [understood, setUnderstood] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<AccountDeletionResult | null>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+
+  // Tombol konfirmasi hilang atau nonaktif setelah ditekan, jadi fokus pindah ke hasilnya.
+  useEffect(() => {
+    if (result) resultRef.current?.focus();
+    else if (error) errorRef.current?.focus();
+  }, [result, error]);
 
   useEffect(() => {
     if (!token) {
@@ -71,15 +79,17 @@ export function AccountDeletionConfirmPage() {
       <div className="mx-auto flex w-full max-w-[640px] flex-col gap-5">
         {result ? (
           <Card>
-            <Banner tone="success" title="Akun dihapus">
-              Penghapusan selesai. {result.surveys_deleted} survei individu dan {result.responses_deleted} respons telah dihapus.
-              {result.surveys_reassigned > 0
-                ? ` ${result.surveys_reassigned} survei organisasi dialihkan ke admin organisasi lain.`
-                : ''}
-              {result.export_artifacts > 0
-                ? ` ${result.export_artifacts} tautan unduh CSV dikirim ke email Anda dan tetap berlaku sampai masa berlakunya berakhir.`
-                : ''}
-            </Banner>
+            <div ref={resultRef} tabIndex={-1} className="outline-none">
+              <Banner tone="success" title="Akun dihapus">
+                Penghapusan selesai. {result.surveys_deleted} survei individu dan {result.responses_deleted} respons telah dihapus.
+                {result.surveys_reassigned > 0
+                  ? ` ${result.surveys_reassigned} survei organisasi dialihkan ke admin organisasi lain.`
+                  : ''}
+                {result.export_artifacts > 0
+                  ? ` ${result.export_artifacts} tautan unduh CSV dikirim ke email Anda dan tetap berlaku sampai masa berlakunya berakhir.`
+                  : ''}
+              </Banner>
+            </div>
             <p className="mt-4 text-body-sm text-ink-muted">
               Semua sesi akun ini sudah tidak berlaku. Riwayat audit tetap disimpan tanpa identitas akun.
             </p>
@@ -143,7 +153,7 @@ export function AccountDeletionConfirmPage() {
               </div>
             )}
 
-            {error && <div className="mt-4"><Banner tone="danger" title="Penghapusan gagal">{error}</Banner></div>}
+            {error && <div ref={errorRef} tabIndex={-1} className="mt-4 outline-none"><Banner tone="danger" title="Penghapusan gagal">{error}</Banner></div>}
 
             <label className="mt-4 flex cursor-pointer items-start gap-3 text-body-sm text-ink">
               <input

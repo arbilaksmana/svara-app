@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Shell } from '../components/Shell';
 import { Code } from '../components/ui';
 import { BusyButton } from '../components/BusyButton';
@@ -23,6 +23,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '../components/ui/dialog';
+import { focusIsLost } from '../components/ui/return-focus';
 import { Skeleton } from '../components/ui/skeleton';
 import { Check } from 'runeicons-react/icons/Check';
 import { Copy } from 'runeicons-react/icons/Copy';
@@ -319,6 +320,21 @@ export function AdminOrgMembersPage() {
   const [demoteTarget, setDemoteTarget] = useState<OrgMember | null>(null);
   const [removeTarget, setRemoveTarget] = useState<OrgMember | null>(null);
   const [freshInvitation, setFreshInvitation] = useState<OrgInvitation | null>(null);
+  const inviteButtonRef = useRef<HTMLButtonElement>(null);
+  const freshCodeRef = useRef<HTMLDivElement>(null);
+  const inviteAsked = useRef(false);
+
+  // Tombol buat kode nonaktif selama menunggu server, jadi fokusnya hilang: pindahkan ke kode barunya,
+  // atau kembali ke tombol bila gagal.
+  useEffect(() => {
+    if (freshInvitation) freshCodeRef.current?.focus();
+  }, [freshInvitation]);
+  useEffect(() => {
+    if (!invitationBusy && inviteAsked.current) {
+      inviteAsked.current = false;
+      if (focusIsLost()) inviteButtonRef.current?.focus();
+    }
+  }, [invitationBusy]);
 
   useEffect(() => {
     // Muat sekali saat halaman dibuka; aksi pengguna memuat ulang secara eksplisit.
@@ -405,6 +421,7 @@ export function AdminOrgMembersPage() {
   };
 
   const createInvitation = () => {
+    inviteAsked.current = true;
     setInvitationBusy(true);
     void inviteOrgMember()
       .then((invitation) => {
@@ -515,6 +532,7 @@ export function AdminOrgMembersPage() {
               </CardDescription>
               <CardAction>
                 <BusyButton
+                  ref={inviteButtonRef}
                   variant="secondary"
                   onClick={createInvitation}
                   loading={invitationBusy}
@@ -526,7 +544,11 @@ export function AdminOrgMembersPage() {
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               {freshInvitation && (
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2">
+                <div
+                  ref={freshCodeRef}
+                  tabIndex={-1}
+                  className="flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
                   <CheckIcon aria-hidden="true" className="size-4 shrink-0 text-emerald-700" />
                   <p className="min-w-0 flex-1 text-body-sm text-foreground">
                     Kode undangan baru:{' '}
@@ -547,7 +569,10 @@ export function AdminOrgMembersPage() {
                     size="icon"
                     className="size-8"
                     aria-label="Tutup pemberitahuan kode baru"
-                    onClick={() => setFreshInvitation(null)}
+                    onClick={() => {
+                      setFreshInvitation(null);
+                      inviteButtonRef.current?.focus();
+                    }}
                   >
                     <XIcon className="size-4" />
                   </BusyButton>
