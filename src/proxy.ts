@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { mayIndex } from './lib/indexing';
 
 /**
  * HSTS: hanya untuk permintaan HTTPS. `ENABLE_HSTS=1/0` menimpa default produksi
@@ -64,6 +65,8 @@ export function proxy(request: NextRequest): NextResponse {
   response.headers.set('X-Frame-Options', 'DENY');
   response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
   response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  // Berlaku untuk semua halaman yang tidak terdaftar, sehingga tautan responden tidak pernah masuk mesin pencari.
+  if (!mayIndex(request.nextUrl.pathname)) response.headers.set('X-Robots-Tag', 'noindex, nofollow');
   const forwardedProto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
   if (hstsEnabled(process.env, request.nextUrl.protocol === 'https:' || forwardedProto === 'https')) {
     response.headers.set('Strict-Transport-Security', HSTS_VALUE);
