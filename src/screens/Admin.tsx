@@ -575,7 +575,7 @@ export function AdminSummaryPage() {
               <StatCard label="Permintaan menunggu" value={stats.pendingRequests} icon={<PendingIcon aria-hidden="true" className="size-4" />} />
             </section>
 
-            <div className="grid gap-4 xl:grid-cols-5">
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-5">
               <Tabs
                 value={range}
                 onValueChange={(value) => setRange(value as ChartRange)}
@@ -631,7 +631,7 @@ export function AdminSummaryPage() {
                             className="flex items-start justify-between gap-3 py-3 first:pt-0 last:pb-0"
                           >
                             <div className="min-w-0">
-                              <p className="truncate text-body-sm font-bold text-foreground">
+                              <p className="wrap-anywhere text-body-sm font-bold text-foreground">
                                 {eventTypeLabel(event.type)}
                               </p>
                               <p className="mt-0.5 text-caption text-muted-foreground">

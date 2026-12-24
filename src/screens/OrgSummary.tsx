@@ -139,7 +139,7 @@ export function OrgSummaryPage() {
               />
             </section>
 
-            <div className="grid gap-4 xl:grid-cols-5">
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-5">
               <Tabs
                 value={range}
                 onValueChange={(value) => setRange(value as ChartRange)}
