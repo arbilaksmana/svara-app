@@ -215,7 +215,7 @@ export function RegisterPage() {
                               autoComplete="off"
                               value={inviteCode}
                               onChange={(event) => setInviteCode(event.target.value.toUpperCase())}
-                              placeholder="ORG-XXXX"
+                              placeholder="ORG-XXXX-XXXX-XXXX"
                             />
                           )}
                         </Field>

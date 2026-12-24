@@ -256,7 +256,7 @@ export function OnboardingPage() {
                         if (inlineError) setInlineError(null);
                         if (bannerError) setBannerError(null);
                       }}
-                      placeholder="ORG-XXXX"
+                      placeholder="ORG-XXXX-XXXX-XXXX"
                     />
                   )}
                 </Field>

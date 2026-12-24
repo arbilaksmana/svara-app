@@ -51,6 +51,7 @@ import { identitySchemaFor, type CustomIdentityKey, type IdentityFields, type Id
 import { sanitizeRichTextInput, sanitizeRichTextOrNull, stripRichText } from '../rich-text.ts';
 import { cleanupUnreferencedImageObjects, copySurveyImages, imageObjectKey, imagesForVersion, newImageId, publicImageShape, removeOrphanDraftImages, validateImageUpload, type SurveyImageRow } from '../survey-images.ts';
 import { objectStorage, pipeStoredObject } from '../storage.ts';
+import { withNewInvitationCode } from '../invitation-codes.ts';
 import { parseDeadline } from '../deadline.ts';
 import {
   createExportArtifact,
@@ -1278,14 +1279,12 @@ surveysRouter.post('/surveys/:id/invitations', async (req: AuthedRequest, res: R
     const recipientEmail = recipientEmailOrNull(rawRecipient);
     const assignmentId = newId('a');
     const invitationId = newId('inv');
-    // SEC-09: 4 byte = 32 bit; kode 3 byte (24 bit) dapat brute force dalam hitungan jam.
-    const code = `UND-${randomBytes(4).toString('hex').toUpperCase()}`;
     const token = randomBytes(18).toString('base64url');
     const tokenCiphertext = encryptLinkToken(token);
     if (recipientEmail && !tokenCiphertext) {
       fail(503, 'email_token_unavailable', 'Email undangan memerlukan PUBLIC_LINK_TOKEN_KEY agar tautan dapat dibuka aman saat pengiriman.');
     }
-    await withTx(async () => {
+    const code = await withNewInvitationCode('UND', (code) => withTx(async () => {
       await run(
         'INSERT INTO assignments (id, survey_id, version_id, label, participant_ref) VALUES (?, ?, ?, ?, ?)',
         assignmentId,
@@ -1323,7 +1322,8 @@ surveysRouter.post('/surveys/:id/invitations', async (req: AuthedRequest, res: R
           invitationId,
         });
       }
-    });
+      return code;
+    }));
     // Kode undangan ditukar resolver publik menjadi URL bertoken panjang; audit hanya memuat ID. Token
     // mentah juga keluar di respons ini; di basis data hanya hash untuk pencocokan dan ciphertext untuk pengelola/email/resolver.
     await audit(req, 'Buat undangan', `${survey.id} · ${invitationId}`, 'berhasil');
@@ -1377,8 +1377,8 @@ surveysRouter.post('/invitations/:id/revoke', async (req: AuthedRequest, res: Re
 surveysRouter.post('/invitations/:id/reissue', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
-    const invitation = await get<{ id: string; survey_id: string; assignment_id: string; expires_at: string | null }>(
-      'SELECT id, survey_id, assignment_id, expires_at FROM invitations WHERE id = ?',
+    const invitation = await get<{ id: string; survey_id: string; assignment_id: string; expires_at: string | null; recipient_email: string | null }>(
+      'SELECT id, survey_id, assignment_id, expires_at, recipient_email FROM invitations WHERE id = ?',
       req.params.id,
     );
     if (!invitation) fail(404, 'invitation_not_found', 'Undangan tidak ditemukan.');
@@ -1388,23 +1388,26 @@ surveysRouter.post('/invitations/:id/reissue', async (req: AuthedRequest, res: R
       invitation.assignment_id,
     );
     if (!assignment) fail(404, 'assignment_not_found', 'Penugasan undangan tidak ditemukan.');
-    const expiresAt = req.body?.expires_at === undefined ? invitation.expires_at : invitationExpiresAt(req.body.expires_at);
+    const keepsDeadline = req.body?.expires_at === undefined;
+    if (keepsDeadline && invitation.expires_at !== null && !(Date.parse(invitation.expires_at) > Date.now())) {
+      fail(422, 'validation_error', 'Batas waktu undangan ini sudah lewat. Pilih tanggal baru.', { field: 'expires_at' });
+    }
+    const expiresAt = keepsDeadline ? invitation.expires_at : invitationExpiresAt(req.body.expires_at);
     const nextId = newId('inv');
-    const code = `UND-${randomBytes(4).toString('hex').toUpperCase()}`;
     const token = randomBytes(18).toString('base64url');
-    const outcome = await withTx(async () => {
+    const { outcome, code } = await withNewInvitationCode('UND', (code) => withTx(async () => {
       const locked = await get<{ id: string }>('SELECT id FROM assignments WHERE id = ? FOR UPDATE', assignment.id);
-      if (!locked) return 'missing';
+      if (!locked) return { outcome: 'missing', code };
       const existingResponse = await get<{ id: string }>('SELECT id FROM responses WHERE assignment_id = ? LIMIT 1', assignment.id);
-      if (existingResponse) return 'submitted';
+      if (existingResponse) return { outcome: 'submitted', code };
       await run(
         "UPDATE invitations SET status = 'revoked', revoked_at = ?, token_ciphertext = NULL WHERE assignment_id = ? AND status = 'active'",
         nowIso(),
         assignment.id,
       );
       await run(
-        `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, token_ciphertext, status, expires_at, used_at, revoked_at, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, NULL, NULL, ?)`,
+        `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, token_ciphertext, status, expires_at, used_at, revoked_at, created_at, recipient_email)
+         VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, NULL, NULL, ?, ?)`,
         nextId,
         assignment.id,
         assignment.survey_id,
@@ -1414,15 +1417,16 @@ surveysRouter.post('/invitations/:id/reissue', async (req: AuthedRequest, res: R
         encryptLinkToken(token),
         expiresAt,
         nowIso(),
+        invitation.recipient_email,
       );
-      return 'created';
-    });
+      return { outcome: 'created', code };
+    }));
     if (outcome === 'missing') fail(404, 'assignment_not_found', 'Penugasan undangan tidak ditemukan.');
     if (outcome === 'submitted') fail(409, 'already_submitted', 'Penugasan ini sudah memiliki respons final.');
     await audit(req, 'Terbitkan ulang undangan', `${invitation.survey_id} · ${nextId}`, 'berhasil');
     res.status(201).json({
       data: {
-        invitation: { id: nextId, code, assignment_id: assignment.id, version_id: assignment.version_id, status: 'active', expires_at: expiresAt },
+        invitation: { id: nextId, code, assignment_id: assignment.id, version_id: assignment.version_id, status: 'active', expires_at: expiresAt, recipient_email: invitation.recipient_email },
         token,
         url: `/s/${token}`,
       },

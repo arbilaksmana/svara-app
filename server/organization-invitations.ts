@@ -1,5 +1,6 @@
 import { get, run } from './db.ts';
 import { ApiError } from './http.ts';
+import { invitationCodeCandidates } from './invitation-codes.ts';
 
 /**
  * Siklus hidup kode undangan organisasi: aktif, terpakai, dicabut, atau kedaluwarsa.
@@ -59,14 +60,14 @@ export async function validateOrganizationInvitationForUse(
   code: string,
   now: string,
 ): Promise<ValidatedOrganizationInvitation> {
-  const normalized = code.trim().toUpperCase();
-  const invitation = normalized
-    ? await get<OrganizationInvitationRow>(
-        `SELECT ${ORGANIZATION_INVITATION_COLUMNS} FROM organization_invitations WHERE code = ?`,
-        normalized,
-      )
-    : undefined;
-  if (!normalized || !invitation || invitationStatus(invitation, now) !== 'active') {
+  let invitation: OrganizationInvitationRow | undefined;
+  for (const candidate of invitationCodeCandidates('ORG', code)) {
+    invitation ??= await get<OrganizationInvitationRow>(
+      `SELECT ${ORGANIZATION_INVITATION_COLUMNS} FROM organization_invitations WHERE code = ?`,
+      candidate,
+    );
+  }
+  if (!invitation || invitationStatus(invitation, now) !== 'active') {
     throw invalidOrganizationInvitation();
   }
 

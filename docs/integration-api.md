@@ -41,7 +41,7 @@ pnpm integration:issue -- --consumer modul-15-paud --organization org_smk --expi
 pnpm integration:issue -- --consumer modul-13-becraft --survey s_demo1
 ```
 
-`--consumer` wajib (1-120 karakter), dan tepat satu dari `--organization` atau `--survey` wajib dipilih. `--expires` opsional; tanggal `YYYY-MM-DD` berarti akhir hari UTC, sedangkan tanggal-waktu harus memiliki zona waktu dan berada di masa depan. Token mentah dicetak sekali; salin langsung ke secret manager konsumen.
+`--consumer` wajib (1-120 karakter), dan tepat satu dari `--organization` atau `--survey` wajib dipilih. `--expires` opsional; tanggal `YYYY-MM-DD` berarti akhir hari itu WIB (23.59.59), sedangkan tanggal-waktu harus memiliki zona waktu dan berada di masa depan. Token mentah dicetak sekali; salin langsung ke secret manager konsumen.
 
 Token dapat dicabut kapan saja dari `/admin/integration`; pencabutan berlaku seketika — permintaan berikutnya dengan token itu dijawab `401` dan tercatat dalam audit.
 
@@ -150,7 +150,7 @@ Badan:
 
 - `participant_ref` wajib, string maksimal 200 karakter. Nilai ini unik per survei.
 - `label` wajib, string maksimal 200 karakter.
-- `expires_at` opsional: tanggal `YYYY-MM-DD` (akhir hari UTC) atau tanggal-waktu ISO-8601 dengan zona waktu; harus di masa depan.
+- `expires_at` opsional: tanggal `YYYY-MM-DD` (akhir hari itu WIB, 23.59.59) atau tanggal-waktu ISO-8601 dengan zona waktu; harus di masa depan.
 
 Respons `201`:
 
@@ -160,7 +160,7 @@ Respons `201`:
     "assignment_id": "a_9f34ddc0a256f5a1",
     "invitation_id": "inv_2dc5f7cf2ac59c8d",
     "version_id": "v_demo1_1",
-    "code": "UND-7F4A91C2",
+    "code": "UND-7F4A-91C2-K8QM",
     "token": "rT7sOcW4X0Jz0y6Jr0p8nK3m",
     "url": "/s/rT7sOcW4X0Jz0y6Jr0p8nK3m",
     "expires_at": "2027-01-01T00:00:00.000Z"
@@ -208,10 +208,10 @@ Respons `201` memakai shape yang sama dengan pembuatan undangan:
     "assignment_id": "a_9f34ddc0a256f5a1",
     "invitation_id": "inv_74d4a4ad2b4b1d62",
     "version_id": "v_demo1_1",
-    "code": "UND-19C4A77E",
+    "code": "UND-19C4-A77E-5XHT",
     "token": "m0h3i9N1o0S2yq8Jr7sL0pWd",
     "url": "/s/m0h3i9N1o0S2yq8Jr7sL0pWd",
-    "expires_at": "2027-02-01T23:59:59.000Z"
+    "expires_at": "2027-02-01T16:59:59.000Z"
   }
 }
 ```

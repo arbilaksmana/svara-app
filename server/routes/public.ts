@@ -29,6 +29,7 @@ import { enqueueResponseNotification } from '../email-events.ts';
 import { imagesForVersion, publicImageShape, type SurveyImageRow } from '../survey-images.ts';
 import { objectStorage, pipeStoredObject } from '../storage.ts';
 import { decryptLinkToken } from '../link-token-crypto.ts';
+import { invitationCodeCandidates } from '../invitation-codes.ts';
 import { respondentIdentityInput } from '../respondent-identity.ts';
 import { legacyNamelessRetry, visibleIdentityFields } from '../identity-schema.ts';
 
@@ -1028,12 +1029,12 @@ publicRouter.post('/public/invitations/resolve', async (req: AuthedRequest, res:
     if (!rateLimit({ key: `invite-code:${clientIp(req)}`, limit: 20, windowMs: 10 * 60 * 1000 })) {
       fail(429, 'rate_limited', 'Terlalu banyak percobaan. Coba lagi nanti.');
     }
-    const code = asString(req.body?.code ?? '', 'code', 80).toUpperCase();
-    if (!code) fail(422, 'validation_error', 'Kode undangan wajib diisi.');
-    const invitation = await get<{ id: string; status: string; expires_at: string | null; survey_id: string; token_ciphertext: string | null }>(
-      'SELECT id, status, expires_at, survey_id, token_ciphertext FROM invitations WHERE code = ?',
-      code,
-    );
+    const candidates = invitationCodeCandidates('UND', asString(req.body?.code ?? '', 'code', 80));
+    if (candidates.length === 0) fail(422, 'validation_error', 'Kode undangan wajib diisi.');
+    let invitation: { id: string; status: string; expires_at: string | null; survey_id: string; token_ciphertext: string | null } | undefined;
+    for (const candidate of candidates) {
+      invitation ??= await get('SELECT id, status, expires_at, survey_id, token_ciphertext FROM invitations WHERE code = ?', candidate);
+    }
     if (!invitation) fail(404, 'invitation_not_found', 'Kode undangan tidak dikenal.');
     if (invitation.status !== 'active') fail(409, 'invitation_inactive', 'Undangan ini tidak aktif.');
     if (invitationExpired(invitation.expires_at)) {

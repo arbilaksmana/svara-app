@@ -5,6 +5,7 @@ import { all, get, nowIso, run, withTx } from '../db.ts';
 import { asString, fail, newId, parseLimit, sendError, sha256Hex } from '../http.ts';
 import { rateLimit } from '../security.ts';
 import { encryptLinkToken } from '../link-token-crypto.ts';
+import { withNewInvitationCode } from '../invitation-codes.ts';
 import { parseDeadline } from '../deadline.ts';
 
 interface SurveyRow {
@@ -336,11 +337,9 @@ integrationRouter.post('/integration/v1/surveys/:id/invitations', async (req: Re
     const expiresAt = serviceInvitationExpiresAt(req.body?.expires_at);
     const assignmentId = newId('a');
     const invitationId = newId('inv');
-    // SEC-09: 4 byte = 32 bit; kode 3 byte (24 bit) dapat brute force dalam hitungan jam.
-    const code = `UND-${randomBytes(4).toString('hex').toUpperCase()}`;
     // SEC-10: token mentah hanya ada di respons ini; basis data menyimpan hash untuk pencocokan dan ciphertext untuk pengelola.
     const invitationToken = randomBytes(18).toString('base64url');
-    const created = await withTx(async () => {
+    const { created, code } = await withNewInvitationCode('UND', (code) => withTx(async () => {
       // ON CONFLICT menutup balapan retry: pre-check SELECT bisa lolos bersamaan, sedangkan indeks
       // unik membuat tepat satu penulis menang. Penulis yang kalah tidak membuat undangan.
       const inserted = await get<{ id: string }>(
@@ -354,7 +353,7 @@ integrationRouter.post('/integration/v1/surveys/:id/invitations', async (req: Re
         label,
         participantRef,
       );
-      if (!inserted) return false;
+      if (!inserted) return { created: false, code };
       await run(
         `INSERT INTO invitations (id, assignment_id, survey_id, version_id, code, token_hash, token_ciphertext, status, expires_at, used_at, revoked_at, created_at)
          VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, NULL, NULL, ?)`,
@@ -368,8 +367,8 @@ integrationRouter.post('/integration/v1/surveys/:id/invitations', async (req: Re
         expiresAt,
         nowIso(),
       );
-      return true;
-    });
+      return { created: true, code };
+    }));
     if (!created) {
       // ON CONFLICT hanya melepas baris setelah penulis bentrok commit, jadi baris itu pasti ada.
       const existing = await get<{ id: string }>(
@@ -436,18 +435,17 @@ integrationRouter.post('/integration/v1/assignments/:id/invitations', async (req
     const expiresAt = serviceInvitationExpiresAt(req.body?.expires_at);
     const invitationId = newId('inv');
     // SEC-09/SEC-10: kode dan token baru; token mentah hanya ada di balasan ini.
-    const code = `UND-${randomBytes(4).toString('hex').toUpperCase()}`;
     const invitationToken = randomBytes(18).toString('base64url');
-    const outcome = await withTx(async () => {
+    const { outcome, code } = await withNewInvitationCode('UND', (code) => withTx(async () => {
       // Serialkan penerbitan ulang pada assignment yang sama: yang kedua mencabut undangan aktif
       // yang dibuat yang pertama, bukan meninggalkan dua tautan aktif.
       const locked = await get<{ id: string }>('SELECT id FROM assignments WHERE id = ? FOR UPDATE', assignment.id);
-      if (!locked) return 'missing';
+      if (!locked) return { outcome: 'missing', code };
       const existingResponse = await get<{ id: string }>(
         'SELECT id FROM responses WHERE assignment_id = ? LIMIT 1',
         assignment.id,
       );
-      if (existingResponse) return 'submitted';
+      if (existingResponse) return { outcome: 'submitted', code };
       await run(
         "UPDATE invitations SET status = 'revoked', revoked_at = ?, token_ciphertext = NULL WHERE assignment_id = ? AND status = 'active'",
         nowIso(),
@@ -466,8 +464,8 @@ integrationRouter.post('/integration/v1/assignments/:id/invitations', async (req
         expiresAt,
         nowIso(),
       );
-      return 'created';
-    });
+      return { outcome: 'created', code };
+    }));
     if (outcome === 'missing') fail(404, 'not_found', 'Penugasan tidak ditemukan untuk cakupan layanan.');
     if (outcome === 'submitted') fail(409, 'already_submitted', 'Penugasan ini sudah memiliki respons final.');
     // Audit hanya memuat ID; token mentah tidak boleh masuk log.

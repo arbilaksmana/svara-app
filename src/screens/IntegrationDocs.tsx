@@ -219,7 +219,7 @@ const CREATE_RESPONSE = `{
     "assignment_id": "a_9f34ddc0a256f5a1",
     "invitation_id": "inv_2dc5f7cf2ac59c8d",
     "version_id": "v_demo1_1",
-    "code": "UND-7F4A91C2",
+    "code": "UND-7F4A-91C2-K8QM",
     "token": "rT7sOcW4X0Jz0y6Jr0p8nK3m",
     "url": "/s/rT7sOcW4X0Jz0y6Jr0p8nK3m",
     "expires_at": "2027-01-01T00:00:00.000Z"
@@ -239,10 +239,10 @@ const REISSUE_RESPONSE = `{
     "assignment_id": "a_9f34ddc0a256f5a1",
     "invitation_id": "inv_74d4a4ad2b4b1d62",
     "version_id": "v_demo1_1",
-    "code": "UND-19C4A77E",
+    "code": "UND-19C4-A77E-5XHT",
     "token": "m0h3i9N1o0S2yq8Jr7sL0pWd",
     "url": "/s/m0h3i9N1o0S2yq8Jr7sL0pWd",
-    "expires_at": "2027-02-01T23:59:59.000Z"
+    "expires_at": "2027-02-01T16:59:59.000Z"
   }
 }`;
 
@@ -453,7 +453,7 @@ Authorization: Bearer <token-integrasi>`}</CodeBlock>
               <ul className="list-inside list-disc text-body-sm text-ink-muted">
                 <li><InlineCode>participant_ref</InlineCode> wajib, maksimal 200 karakter, unik per survei.</li>
                 <li><InlineCode>label</InlineCode> wajib, maksimal 200 karakter.</li>
-                <li><InlineCode>expires_at</InlineCode> opsional: tanggal atau tanggal-waktu ISO-8601 berzona waktu, harus di masa depan.</li>
+                <li><InlineCode>expires_at</InlineCode> opsional: tanggal (berlaku sampai 23.59 WIB hari itu) atau tanggal-waktu ISO-8601 berzona waktu, harus di masa depan.</li>
               </ul>
               <p className="text-body-sm font-semibold text-ink">Respons 201</p>
               <CodeBlock>{CREATE_RESPONSE}</CodeBlock>
