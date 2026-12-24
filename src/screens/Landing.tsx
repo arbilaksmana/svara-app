@@ -653,11 +653,11 @@ export function HomePage({ feedbackToken }: { feedbackToken?: string | null }) {
                 Lihat contoh formulir
               </Link>
             </div>
-            <p className="mt-5 flex flex-wrap items-center justify-center gap-x-5 text-body-sm text-white">
-              <Link href={ROUTES.respondentCode} className="underline decoration-white/40 underline-offset-4 hover:text-white">
+            <p className="mt-2 flex flex-wrap items-center justify-center gap-x-5 text-body-sm text-white">
+              <Link href={ROUTES.respondentCode} className="inline-flex min-h-11 items-center underline decoration-white/40 underline-offset-4 hover:text-white">
                 Punya kode undangan?
               </Link>
-              <Link href={ROUTES.integrationDocs} className="underline decoration-white/40 underline-offset-4 hover:text-white">
+              <Link href={ROUTES.integrationDocs} className="inline-flex min-h-11 items-center underline decoration-white/40 underline-offset-4 hover:text-white">
                 Dokumentasi integrasi
               </Link>
             </p>

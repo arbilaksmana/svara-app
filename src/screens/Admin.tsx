@@ -839,7 +839,7 @@ function PaginationControls({
       <p className="text-caption tabular-nums text-muted-foreground" aria-live="polite">
         {label}
       </p>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <DashButton
           variant="outline"
           size="sm"
@@ -2824,7 +2824,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                 <button
                   type="button"
                   onClick={() => setCrossOrgFilter("active")}
-                  className="cursor-pointer rounded-md text-caption font-bold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  className="min-h-8 cursor-pointer rounded-md text-caption font-bold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   Lihat daftar &rarr;
                 </button>
@@ -2838,7 +2838,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
                 <button
                   type="button"
                   onClick={() => setCrossOrgFilter("expired")}
-                  className="cursor-pointer rounded-md text-caption font-bold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  className="min-h-8 cursor-pointer rounded-md text-caption font-bold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   Lihat daftar &rarr;
                 </button>
@@ -4891,7 +4891,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                       <div className="flex items-center justify-between gap-2">
                         <button
                           type="button"
-                          className="text-caption font-bold text-primary underline-offset-2 hover:underline"
+                          className="min-h-8 min-w-8 text-caption font-bold text-primary underline-offset-2 hover:underline"
                           onClick={() => setDetailEvent(event)}
                           aria-label={`Lihat detail ${event.event_id}`}
                         >
