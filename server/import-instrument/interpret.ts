@@ -232,7 +232,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
     proposal.title = document.template.title;
     proposal.questions = document.template.questions;
     proposal.unmappedBlocks = document.template.unmappedRows.map((row, index) => ({ ...row, id: `u${index + 1}`, kind: 'table' }));
-    if (!proposal.questions.length) warn('questions_missing', 'Belum ada baris pertanyaan yang valid. Periksa lembar instrumen, lalu unggah lagi.', '', {});
+    if (!proposal.questions.length) warn('questions_missing', 'Belum ada baris pertanyaan yang valid. Periksa lembar Instrumen, lalu unggah lagi.', '', {});
     return proposal;
   }
   const newerDocument = kind !== 'pdf' && kind !== 'docx' && kind !== 'text';
@@ -275,7 +275,7 @@ export function interpretInstrument(document: DecodedInstrument, kind: ImportSou
 
   function addQuestion(text: string, source: ImportLocation, ownOptions: ImportProposalOption[], unsupportedShape: boolean, declaredScale = false, questionSection = section) {
     if (proposal.questions.length >= IMPORT_MAX_QUESTIONS || ownOptions.length > IMPORT_MAX_OPTIONS) {
-      throw importLimit(`Instrumen maksimal ${IMPORT_MAX_QUESTIONS} pertanyaan dengan ${IMPORT_MAX_OPTIONS} pilihan per pertanyaan.`);
+      throw importLimit(`Survei maksimal ${IMPORT_MAX_QUESTIONS} pertanyaan dengan ${IMPORT_MAX_OPTIONS} pilihan per pertanyaan.`);
     }
     const isFree = freeText.test(text);
     const required = requiredText.test(text);

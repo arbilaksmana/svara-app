@@ -72,6 +72,12 @@ export function percentage(count: number, answered: number): string {
   return `${Math.round((count / answered) * 100)}%`;
 }
 
+const COUNT = new Intl.NumberFormat('id-ID');
+/** Jumlah yang dibaca pengguna memakai pemisah ribuan Indonesia: 1.257. */
+export function formatCount(count: number): string {
+  return COUNT.format(count);
+}
+
 const WIB = new Intl.DateTimeFormat('id-ID', {
   dateStyle: 'long',
   timeStyle: 'short',
@@ -131,10 +137,16 @@ export function deadlineIsEndOfDay(iso: string): boolean {
   return END_OF_DAY_WIB.test(iso) || END_OF_DAY_UTC.test(iso);
 }
 
+const MEGABYTES = new Intl.NumberFormat('id-ID', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 /** Ukuran berkas untuk unggahan bukti pendukung; server menolak di atas 5 MB. */
 export function formatBytes(bytes: number): string {
-  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024 * 1024) return `${MEGABYTES.format(bytes / (1024 * 1024))} MB`;
   return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+/** Tanggal berlaku pemberitahuan berupa `YYYY-MM-DD`; nilai lain dari penyelenggara tampil apa adanya. */
+export function formatPlainDate(value: string): string {
+  return /^\d{4}-\d{2}-\d{2}$/.test(value) && !Number.isNaN(Date.parse(value)) ? LONG_DATE_UTC.format(new Date(value)) : value;
 }
 
 export function formatDate(iso: string): string {

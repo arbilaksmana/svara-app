@@ -244,6 +244,13 @@ test('T7: riwayat versi menjadi kartu, tombol pengembalian tidak di luar layar',
   assert.match(tag(html, 'table'), /role="table"/u);
 });
 
+test('T7: nama pemilik yang panjang patah baris pada daftar survei organisasi', async () => {
+  await session('creator', { surveys: [{ ...SURVEY, owner_id: LONG }], versions: [VERSION] });
+  const html = render(createElement(OrgSurveysPage), '/creator/org');
+  assert.match(html, new RegExp(`>${LONG}<`, 'u'), 'nama pemilik tampil utuh');
+  assertLongTextWraps(html, 'pemilik survei');
+});
+
 test('T7: survei organisasi dan antrean bukti menampilkan judul utuh, status, lalu aksi pada kartu', async () => {
   await session('creator', { surveys: [{ ...SURVEY, title: LONG }], versions: [VERSION] });
   const list = render(createElement(OrgSurveysPage), '/creator/org');

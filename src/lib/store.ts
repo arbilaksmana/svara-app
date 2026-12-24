@@ -320,7 +320,7 @@ export async function loadBootstrap(): Promise<void> {
     ready = true;
   } catch (cause) {
     ready = true;
-    error = cause instanceof Error ? cause.message : 'Data workspace tidak dapat dimuat.';
+    error = cause instanceof Error ? cause.message : 'Data ruang kerja tidak dapat dimuat.';
     // Sesi tetap valid walau bootstrap gagal: `/auth/me` membaca cookie tanpa data workspace,
     // sehingga shell masih dapat menampilkan navigasi dan tombol Keluar.
     if (!session) {

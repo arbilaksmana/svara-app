@@ -44,6 +44,7 @@ import { passwordResetAttemptCopy, readPasswordResetAttempts, recordPasswordRese
 import type { PublicOrgPrivacy } from '../lib/types';
 import { DATA_REQUEST_TYPE_LABEL } from '../lib/labels';
 import { GoogleLogo } from '../components/icons-local';
+import { formatWIB } from '../lib/summary';
 
 /* ---------------- Login ---------------- */
 
@@ -95,7 +96,7 @@ export function LoginPage() {
   }, [mode]);
 
   return (
-    <Shell kind="public" title="Masuk ke workspace" chromeless>
+    <Shell kind="public" title="Masuk ke ruang kerja" chromeless>
       <div className="grid flex-1 lg:h-dvh lg:flex-none lg:grid-cols-[minmax(0,1fr)_minmax(0,1.08fr)] lg:overflow-hidden">
         <div className="relative z-10 flex min-w-0 flex-col bg-n0 lg:overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
           <div className="relative flex flex-1 flex-col px-5 pb-6 pt-5 lg:pb-3 lg:pt-3 sm:px-8 lg:px-14">
@@ -209,7 +210,7 @@ export function LoginPage() {
             ) : (
               <>
             <div className="flex flex-col gap-2 text-center">
-              <h1 className="text-h2 font-bold text-ink wrap-break-word">Masuk ke workspace</h1>
+              <h1 className="text-h2 font-bold text-ink wrap-break-word">Masuk ke ruang kerja</h1>
               <p className="text-body-sm text-ink-muted">Masukkan email Anda untuk masuk ke akun Anda</p>
             </div>
             {state === 'success' && <SuccessBanner title="Berhasil masuk">Sesi Anda aktif pada peramban ini.</SuccessBanner>}
@@ -233,7 +234,7 @@ export function LoginPage() {
                     ? 'Masa berlakunya sudah habis. Kirim ulang verifikasi email untuk mendapatkan tautan baru.'
                     : 'Alamatnya tidak lengkap atau tidak sah. Buka tautan langsung dari email, atau kirim ulang verifikasi.'}
                 </p>
-                <PlainLink to={ROUTES.resendVerification} className="mt-2 inline-flex min-h-[44px]">Kirim ulang verifikasi email</PlainLink>
+                <PlainLink to={ROUTES.resendVerification} className="mt-2 inline-flex min-h-[44px] text-ink hover:text-ink">Kirim ulang verifikasi email</PlainLink>
               </div>
             )}
             {state === 'validation' && <ValidationSummary items={['Email wajib diisi.', 'Kata sandi wajib diisi.']} />}
@@ -241,7 +242,7 @@ export function LoginPage() {
             {state === 'revoked' && <Banner tone="danger" title="Sesi tidak berlaku">Sesi ini sudah dicabut atau tidak lagi berlaku. Silakan masuk kembali.</Banner>}
             {state === 'error' && <Banner tone="danger" title="Tidak dapat masuk">Periksa kembali alamat email dan kata sandi Anda.</Banner>}
             {state === 'loading' && <Banner tone="neutral" title="Memeriksa kredensial">Tombol masuk dinonaktifkan sementara.</Banner>}
-            {state === 'permission-denied' && <Banner tone="danger" title="Peran tidak memadai">Akses workspace memerlukan peran pengelola.</Banner>}
+            {state === 'permission-denied' && <Banner tone="danger" title="Peran tidak memadai">Akses ruang kerja memerlukan peran pengelola.</Banner>}
 
             {authError && (
               <Banner tone="danger" title="Tidak dapat masuk">
@@ -338,7 +339,6 @@ export function LoginPage() {
                     autoComplete="current-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
-                    placeholder="••••••••"
                     aria-invalid={submitted && !password}
                     aria-describedby={submitted && !password ? 'login-password-error' : aria['aria-describedby']}
                   />
@@ -418,18 +418,18 @@ export function NotFoundPage() {
 
 const PRIVACY_SECTIONS = [
   { title: 'Identitas dan kontak', body: 'Pengendali data adalah organisasi yang menerbitkan survei. Kanal permintaan datanya tercatat pada pemberitahuan tiap survei dan dapat dibuka dari tautan survei.' },
-  { title: 'Tujuan dan dasar pemrosesan', body: 'Mengumpulkan tanggapan survei untuk diringkas per versi. Dasar pemrosesan, termasuk persetujuan disertai bukti pendukung bila diwajibkan survei, ditetapkan pengendali sebelum data nyata.' },
+  { title: 'Tujuan dan dasar pemrosesan', body: 'Mengumpulkan jawaban survei untuk diringkas per versi. Dasar pemrosesan, termasuk persetujuan disertai bukti pendukung bila diwajibkan survei, ditetapkan pengendali sebelum data nyata.' },
   { title: 'Kategori data', body: 'Nama dan alamat email responden, jawaban survei, kode acak peserta, waktu pengiriman, dan catatan persetujuan. Jenis kelamin dan usia ikut dikumpulkan hanya bila pembuat survei mengaktifkannya.' },
   { title: 'Penerima', body: 'Pembuat survei, petugas berizin, dan sistem mitra yang terhubung sesuai cakupan dan izin terpisah.' },
   { title: 'Retensi', body: 'Masa simpan mengikuti kebijakan retensi pengendali dan ditampilkan pada pemberitahuan tiap survei.' },
   { title: 'Hak subjek dan prosedur permintaan', body: 'Akses, koreksi, penarikan persetujuan, dan penghapusan melalui kanal resmi pengendali dengan verifikasi pemohon. Tindak lanjut dicatat tanpa memuat jawaban atau token.' },
   { title: 'Transfer lintas negara', body: 'Data diproses di dalam wilayah yang ditetapkan pengendali.' },
-  { title: 'Persetujuan dengan bukti pendukung', body: 'Bila survei mewajibkan bukti pendukung, kiriman baru ditolak sampai pernyataan persetujuan dan referensi buktinya diisi. Referensi dan berkas dicatat apa adanya dan tidak diverifikasi aplikasi.' },
+  { title: 'Persetujuan dengan bukti pendukung', body: 'Bila survei mewajibkan bukti pendukung, respons baru ditolak sampai pernyataan persetujuan dan referensi buktinya diisi. Referensi dan berkas dicatat apa adanya dan tidak diverifikasi aplikasi.' },
 ];
 
 const TERMS_SECTIONS = [
   { title: 'Aturan penggunaan', body: 'Gunakan layanan untuk menyusun survei, membagikan tautan, dan mengolah jawaban sesuai pemberitahuan yang berlaku.' },
-  { title: 'Tanggung jawab akun creator/admin', body: 'Pembuat survei bertanggung jawab atas instrumen, pemberitahuan, dan penerima data. Hak akses diberikan per survei.' },
+  { title: 'Tanggung jawab pembuat survei dan admin', body: 'Pembuat survei bertanggung jawab atas isi survei, pemberitahuan, dan penerima data. Hak akses diberikan per survei.' },
   { title: 'Kepemilikan konten', body: 'Konfigurasi survei milik pembuatnya. Respons final terkunci bagi responden, tetapi permintaan data oleh pihak berwenang tetap dapat diproses.' },
   { title: 'Ketersediaan', body: 'Ketersediaan layanan mengikuti kesepakatan dengan pengendali. Gangguan diumumkan melalui kanal resmi.' },
   { title: 'Batas tanggung jawab', body: 'Layanan diberikan sesuai ketentuan yang berlaku. Pertanyaan dan permintaan data disalurkan melalui kanal resmi pengendali.' },
@@ -682,7 +682,7 @@ function DataRequestTracker() {
           <div className="rounded-md border border-n200 bg-n50 p-3" data-testid="tracking-result">
             <p className="text-body-sm text-ink-muted">{DATA_REQUEST_TYPE_LABEL[result.type] ?? result.type}</p>
             <p className="mt-1 text-body font-bold text-ink">{DATA_REQUEST_TRACK_STATUS[result.status] ?? result.status}</p>
-            <p className="mt-1 text-caption text-ink-muted">Diajukan {new Date(result.created_at).toLocaleString('id-ID')}</p>
+            <p className="mt-1 text-caption text-ink-muted">Diajukan {formatWIB(result.created_at)}</p>
           </div>
         )}
       </div>
@@ -791,7 +791,7 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
   const isPrivacy = which === 'privacy';
   const title = isPrivacy ? 'Kebijakan privasi' : 'Ketentuan layanan';
   const sections = isPrivacy ? PRIVACY_SECTIONS : TERMS_SECTIONS;
-  const subtitle = 'Kebijakan dan ketentuan berlaku untuk seluruh survei pada workspace ini.';
+  const subtitle = 'Kebijakan dan ketentuan berlaku untuk seluruh survei pada layanan ini.';
   // UIX-08: kanal kontak deployment dibaca dari server; tidak ada alamat contoh yang ditebak di klien.
   const searchParams = useSearchParams();
   const rawOrgId = isPrivacy ? searchParams.get('org')?.trim() : null;
@@ -863,7 +863,7 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
                   {orgPrivacy?.type === 'text' ? (
                     <section data-legal-section="legal-org-document" aria-labelledby="legal-org-document" className="border-t border-n200 pt-10">
                       <h2 id="legal-org-document" className="scroll-mt-28 wrap-break-word text-h2 font-semibold tracking-tight text-ink">Kebijakan privasi {orgPrivacy.organization_name}</h2>
-                      <p className="mt-3 text-caption text-ink-muted">Versi {orgPrivacy.version} · diperbarui {orgPrivacy.updated_at ? new Date(orgPrivacy.updated_at).toLocaleString('id-ID') : '—'}</p>
+                      <p className="mt-3 text-caption text-ink-muted">Versi {orgPrivacy.version} · diperbarui {orgPrivacy.updated_at ? formatWIB(orgPrivacy.updated_at) : '—'}</p>
                       <p className="mt-5 max-w-[68ch] whitespace-pre-wrap text-pretty text-body text-ink-muted">{orgPrivacy.text}</p>
                     </section>
                   ) : orgPrivacy?.type === 'file' ? (

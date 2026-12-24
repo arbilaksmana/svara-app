@@ -695,7 +695,7 @@ export function Shell({
           <div className={`mx-auto flex max-w-[1200px] flex-col gap-2 px-4 lg:flex-row lg:items-center lg:justify-between lg:px-6 ${bottomInset ? 'pt-6 pb-24 lg:pb-6' : 'py-6'}`}>
             <div>
               <p className="text-body-sm font-bold text-ink">Svara</p>
-              <p className="text-caption text-ink-muted">Instrumen berskala dan isian singkat, dikelola per versi.</p>
+              <p className="text-caption text-ink-muted">Survei berskala dan isian singkat, dikelola per versi.</p>
             </div>
             <PolicyLinks privacyHref={effectivePrivacyHref} />
           </div>

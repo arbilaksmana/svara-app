@@ -306,7 +306,7 @@ async function questionCodesUsedBySurvey(surveyId: string): Promise<string[]> {
 
 function parseQuestions(raw: unknown, reservedCodes: Iterable<string> = []): QuestionInput[] {
   if (!Array.isArray(raw)) fail(422, 'validation_error', 'questions wajib berupa array.');
-  if (raw.length > 300) fail(422, 'validation_error', 'Instrumen maksimal 300 pertanyaan.');
+  if (raw.length > 300) fail(422, 'validation_error', 'Survei maksimal 300 pertanyaan.');
   const allocatedCodes = allocateQuestionCodes(raw, reservedCodes);
   return raw.map((item, index) => {
     if (!item || typeof item !== 'object') fail(422, 'validation_error', `Pertanyaan ${index + 1} tidak valid.`);
@@ -652,7 +652,7 @@ function importPlainRichText(value: unknown): unknown {
 function importedDraft(body: Record<string, unknown>) {
   const { questions: raw } = body;
   if (!Array.isArray(raw)) fail(422, 'validation_error', 'Daftar pertanyaan impor tidak valid.');
-  if (raw.length > 300) fail(422, 'validation_error', 'Instrumen maksimal 300 pertanyaan.');
+  if (raw.length > 300) fail(422, 'validation_error', 'Survei maksimal 300 pertanyaan.');
   const questions = parseQuestions(raw.map((item, index) => {
     if (!item || typeof item !== 'object' || !['short_text', 'single_choice', 'likert'].includes(item.type)) {
       fail(422, 'validation_error', `Pilih tipe pertanyaan ${index + 1}.`);
@@ -698,7 +698,7 @@ async function respondCreateDraft(req: AuthedRequest, res: Response, fromImport:
       fail(429, 'rate_limited', 'Terlalu banyak survei dibuat dalam satu jam. Coba lagi nanti.');
     }
     const titleInput = surveyTitleInput(req.body?.title ?? '');
-    if (fromImport && req.body?.confirmed !== true) fail(422, 'confirmation_required', 'Konfirmasi bahwa Anda ingin membuat draf baru dari instrumen.');
+    if (fromImport && req.body?.confirmed !== true) fail(422, 'confirmation_required', 'Konfirmasi bahwa Anda ingin membuat draf baru dari hasil impor.');
     if (fromImport && !titleInput) fail(422, 'validation_error', 'Isi judul survei sebelum membuat draf.');
     const instrument = fromImport ? importedDraft(req.body) : null;
     const importReview = instrument ? parseImportReview(req.body?.import_review, instrument.questions) : null;
@@ -1280,7 +1280,7 @@ surveysRouter.post('/surveys/:id/invitations', async (req: AuthedRequest, res: R
     const published = (await versionRows(survey.id)).find((version) => version.status === 'published');
     if (!published) fail(409, 'no_published_version', 'Terbitkan versi sebelum membuat undangan.');
     const label = asString(req.body?.label ?? '', 'label', 200);
-    if (!label) fail(422, 'validation_error', 'Label penugasan wajib diisi.');
+    if (!label) fail(422, 'validation_error', 'Nama kelompok penerima wajib diisi.');
     const expiresAt = invitationExpiresAt(req.body?.expires_at);
     const rawRecipient = req.body?.recipient_email;
     if (rawRecipient !== undefined && rawRecipient !== null && String(rawRecipient).trim() !== '' && !recipientEmailOrNull(rawRecipient)) {

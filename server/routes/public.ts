@@ -575,7 +575,7 @@ function submissionWindow(
 }
 
 function failSubmissionClosed(context: PublicContext, reason?: string): never {
-  fail(409, 'submission_closed', 'Versi ini sudah tidak menerima kiriman.', {
+  fail(409, 'submission_closed', 'Versi ini sudah tidak menerima respons.', {
     state: context.state,
     ...(reason ? { reason } : {}),
   });
@@ -875,8 +875,8 @@ const RESUBMIT_CODES = new Set(['survey_updated', 'consent_renewal_required']);
 /** Kalimat untuk responden saat tautan atau undangannya tidak bisa dipakai mengisi. */
 const UNAVAILABLE_MESSAGE: Record<Exclude<PublicContext['state'], 'active'>, string> = {
   closed: 'Survei ini sedang tidak menerima jawaban.',
-  expired: 'Masa berlaku tautan ini sudah habis. Minta tautan baru dari pengelola survei.',
-  revoked: 'Undangan ini sudah dicabut. Minta undangan baru dari pengelola survei.',
+  expired: 'Masa berlaku tautan ini sudah habis. Minta tautan baru dari pembuat survei.',
+  revoked: 'Undangan ini sudah dicabut. Minta undangan baru dari pembuat survei.',
   used: 'Undangan ini sudah dipakai untuk mengirim jawaban.',
 };
 
@@ -1099,13 +1099,13 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
   const addressKey = `submit:${clientIp(req)}`;
   try {
     if (!rateLimit({ key: addressKey, ...PUBLIC_LIMITS.submitPerAddress })) {
-      fail(429, 'rate_limited', 'Terlalu banyak kiriman. Coba lagi nanti.');
+      fail(429, 'rate_limited', 'Terlalu banyak pengiriman. Coba lagi nanti.');
     }
     const submittedConsent = typeof req.body?.consent_id === 'string' ? req.body.consent_id.trim() : '';
     if (submittedConsent && !rateLimit({ key: `submit-consent:${submittedConsent}`, ...PUBLIC_LIMITS.submitPerConsent })) {
       // Satu perangkat yang mengulang terus tidak boleh menghabiskan jatah teman-temannya.
       rateLimitRefund(addressKey);
-      fail(429, 'rate_limited', 'Terlalu banyak kiriman. Coba lagi nanti.');
+      fail(429, 'rate_limited', 'Terlalu banyak pengiriman. Coba lagi nanti.');
     }
     const key = req.get('idempotency-key')?.trim() ?? '';
     if (key.length < 8 || key.length > 128) {

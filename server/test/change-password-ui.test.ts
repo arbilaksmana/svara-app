@@ -61,23 +61,26 @@ function form(state: Partial<ChangePasswordFormState> = {}, handlers: Partial<Ch
   );
 }
 
+/** Nama tombol berasal dari isinya: keterangan tersembunyi, lalu nama akun yang terlihat. */
+const ACCOUNT_MENU = /<button[^>]*><span class="sr-only">Menu akun <\/span>(?:(?!<\/button>)[\s\S])*Akun Uji/u;
+
 test('dialog ganti sandi tersedia di menu akun sidebar admin dan organisasi', async (t) => {
   const adminHtml = render(createElement(Shell, { kind: 'admin', title: 'Ringkasan', children: 'isi' }),
     await signInAs('super_admin', t.mock, ROUTES.admin));
-  assert.match(adminHtml, /aria-label="Menu akun Akun Uji"/, 'super admin memakai dropdown akun sidebar');
+  assert.match(adminHtml, ACCOUNT_MENU, 'super admin memakai dropdown akun sidebar');
 
   const orgHtml = render(createElement(Shell, { kind: 'admin', title: 'Organisasi', children: 'isi' }),
     await signInAs('org_admin', t.mock, ROUTES.adminOrg));
-  assert.match(orgHtml, /aria-label="Menu akun Akun Uji"/, 'org_admin memakai dropdown akun sidebar yang sama');
+  assert.match(orgHtml, ACCOUNT_MENU, 'org_admin memakai dropdown akun sidebar yang sama');
 });
 
 test('workspace creator menempatkan menu akun di footer sidebar, pengunjung tidak melihat aksi akun', async (t) => {
   await signInAs('creator', t.mock, ROUTES.creator);
   for (const pathname of [ROUTES.creator, ROUTES.creatorEdit('s_demo1')]) {
     const creatorHtml = render(createElement(Shell, { kind: 'creator', title: 'Daftar survei', children: 'isi' }), pathname);
-    assert.match(creatorHtml, /aria-label="Navigasi kreator"/);
+    assert.match(creatorHtml, /aria-label="Navigasi pembuat survei"/);
     assert.match(creatorHtml, /<a\b(?=[^>]*\bhref="\/creator")(?=[^>]*\baria-current="page")[^>]*>/);
-    assert.match(creatorHtml, /data-sidebar="footer"[^>]*>[\s\S]*?aria-label="Menu akun Akun Uji"/);
+    assert.match(creatorHtml.slice(creatorHtml.indexOf('data-sidebar="footer"')), ACCOUNT_MENU);
     assert.doesNotMatch(creatorHtml, /Ganti kata sandi|>Keluar<\/button>/);
   }
 

@@ -1002,7 +1002,7 @@ export function SusunPage({ id }: { id: string }) {
       {survey.status === 'archived' && (
         <div className="mt-4">
           <CreatorBanner tone="warning" title="Survei diarsipkan">
-            Survei tidak menerima jawaban. Mengubah pertanyaan membuat draf baru dan mengeluarkannya dari arsip.
+            Survei tidak menerima respons. Mengubah pertanyaan membuat draf baru dan mengeluarkannya dari arsip.
             <div className="mt-2"><CreatorActionLink to={ROUTES.creatorHistory(id)} variant="secondary">Pulihkan di Riwayat versi</CreatorActionLink></div>
           </CreatorBanner>
         </div>

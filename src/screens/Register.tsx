@@ -164,7 +164,6 @@ export function RegisterPage() {
                       autoComplete="new-password"
                       value={password}
                       onChange={(event) => setPassword(event.target.value)}
-                      placeholder="••••••••"
                     />
                   )}
                 </Field>
@@ -176,7 +175,6 @@ export function RegisterPage() {
                       autoComplete="new-password"
                       value={confirmation}
                       onChange={(event) => setConfirmation(event.target.value)}
-                      placeholder="••••••••"
                     />
                   )}
                 </Field>

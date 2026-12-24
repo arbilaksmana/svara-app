@@ -13,6 +13,7 @@ process.env.GOOGLE_CLIENT_ID = 'google-test-client';
 process.env.GOOGLE_CLIENT_SECRET = 'google-test-secret';
 
 const { app } = await import('../app.ts');
+const { auth } = await import('../auth.ts');
 const { all, get, run } = await import('../db.ts');
 const { hashPassword } = await import('../password.ts');
 const { insertCredentialAccount } = await import('../account-store.ts');
@@ -115,6 +116,9 @@ async function auditActionRows(action: string): Promise<Array<{ actor: string; a
 async function verifyEmail(email: string): Promise<void> {
   const mail = await waitForAuthEmail(process.env.TEST_DATABASE_URL!, email, 'Verifikasi email');
   assert.match(mail.text_body, /callbackURL=%2Fauth%2Flogin%3Fverified%3D1/u, 'tautan email harus kembali ke login dengan status verifikasi');
+  // T25: masa berlaku di email mengikuti setelan, dan ada pada HTML maupun teks biasa.
+  assert.equal(auth.options.emailVerification.expiresIn, 3600);
+  for (const body of [mail.text_body, mail.html_body]) assert.match(body, /berlaku 1 jam, sampai /u);
   const token = verificationTokenFromEmail(mail.text_body);
   const verified = await request(`/api/auth/verify-email?token=${encodeURIComponent(token)}&callbackURL=${encodeURIComponent('/auth/login?verified=1')}`);
   assert.equal(verified.status, 302, `verifikasi: ${verified.text}`);
@@ -241,6 +245,8 @@ test('permintaan dan reset sandi diaudit berhasil/gagal tanpa token atau sandi',
   });
   assert.equal(requested.status, 200, requested.text);
   const mail = await waitForAuthEmail(process.env.TEST_DATABASE_URL!, 'reset-audit@example.test', 'Atur ulang');
+  assert.equal(auth.options.emailAndPassword.resetPasswordTokenExpiresIn, 3600);
+  for (const body of [mail.text_body, mail.html_body]) assert.match(body, /berlaku 1 jam, sampai /u);
   const token = resetTokenFromEmail(mail.text_body);
   const reset = await request('/api/auth/reset-password', { body: { token, newPassword: NEW_PASSWORD } });
   assert.equal(reset.status, 200, reset.text);

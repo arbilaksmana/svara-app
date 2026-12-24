@@ -44,7 +44,7 @@ export const COLLECTION_MODE_LABEL: Partial<Record<string, string>> = {
 export const GUARDIAN_EVIDENCE_STATUS_LABEL: Record<string, string> = {
   not_required: 'Tidak wajib',
   pending: 'Belum diunggah',
-  self_attested: 'Menunggu tinjauan',
+  self_attested: 'Menunggu',
   verified: 'Terverifikasi',
   rejected: 'Ditolak',
   revoked: 'Dicabut',
@@ -87,7 +87,7 @@ export const EMAIL_SEND_STATUS_TONE: Record<EmailSendStatus, 'success' | 'info' 
 export const ROLE_LABEL: Record<Role, string> = {
   super_admin: 'Super admin',
   org_admin: 'Admin organisasi',
-  creator: 'Creator',
+  creator: 'Pembuat survei',
 };
 
 export const ACCOUNT_STATUS_LABEL: Record<AccountStatus, string> = {

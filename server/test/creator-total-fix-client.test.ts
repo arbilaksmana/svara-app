@@ -829,7 +829,7 @@ test('SHARE-SIMPLE-01: undangan khusus kosong berada dalam satu kartu berisi for
   assert.doesNotMatch(html, /Lihat riwayat versi/);
 
   const titleAt = html.indexOf('Undangan khusus');
-  const labelAt = html.indexOf('Label penugasan');
+  const labelAt = html.indexOf('Nama kelompok penerima');
   const expiryAt = html.indexOf('Berlaku sampai');
   const createAt = html.indexOf('Buat kode undangan');
   const emptyAt = html.indexOf('Belum ada undangan khusus.');

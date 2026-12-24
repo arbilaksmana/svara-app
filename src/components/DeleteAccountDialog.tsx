@@ -22,6 +22,7 @@ import {
   type AccountDeletionSummary,
 } from '../lib/api';
 import { formErrorFrom, messageOf, useFormError } from '../lib/form-error';
+import { formatCount, formatWIB } from '../lib/summary';
 
 const CONFIRM_WORD = 'HAPUS';
 
@@ -120,10 +121,10 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
           <div className="flex flex-col gap-3">
             <Banner tone="success" title="Permintaan dikirim">
               Tautan konfirmasi dikirim ke {result.email_masked}. Buka tautan itu sebelum{' '}
-              {new Date(result.expires_at).toLocaleString('id-ID')} untuk menyelesaikan penghapusan.
+              {formatWIB(result.expires_at)} untuk menyelesaikan penghapusan.
               {result.mode === 'export_first'
                 ? ' Tautan unduh CSV juga dikirim ke email yang sama dan tetap berlaku setelah akun dihapus.'
-                : ' Pilih ekspor lebih dulu lain kali bila Anda masih membutuhkan salinan data.'}
+                : ' Data tidak akan dikirim ke email. Bila perlu salinan, buat permintaan baru dan pilih ekspor.'}
             </Banner>
             <p className="text-body-sm text-ink-muted">
               Tidak menerima email? Periksa folder spam, lalu ulangi permintaan dari menu akun. Tautan lama otomatis dibatalkan saat permintaan baru dibuat.
@@ -143,7 +144,7 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
               ) : (
                 <ul className="mt-2 flex list-disc flex-col gap-1 ps-5 text-body-sm text-ink-muted">
                   <li>
-                    {summary.individual_surveys} survei individu dan {summary.responses} respons beserta data respondennya dihapus permanen.
+                    {formatCount(summary.individual_surveys)} survei individu dan {formatCount(summary.responses)} respons beserta data respondennya dihapus permanen.
                   </li>
                   <li>
                     {summary.organization_surveys > 0
