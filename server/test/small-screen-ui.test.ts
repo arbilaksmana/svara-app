@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { createElement, type ReactElement, type ReactNode } from 'react';
+import { captureOwnerStack, createElement, type ReactElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { compile } from 'tailwindcss';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
@@ -271,5 +271,24 @@ test('T8: log audit dan event integrasi di ponsel dibagi per halaman', async () 
     assert.ok(list, `${path}: daftar ponsel harus ada`);
     assert.equal((list.match(/<li\b/gu) ?? []).length, 10, `${path}: satu halaman berisi 10 kartu`);
     assert.match(html, /1–10 dari 25/u, `${path}: posisi dan jumlah terlihat`);
+  }
+});
+
+/* ---------------- T2: tombol pemicu dialog di dalam tabel ---------------- */
+
+test('T2: isi sel tidak dipasang sebagai komponen, jadi tombolnya bertahan saat kolom dibuat ulang', () => {
+  const owners: string[] = [];
+  const look = () => {
+    owners.push(captureOwnerStack() ?? '');
+    return 'isi';
+  };
+  const Halaman = () => createElement(DataTable<{ id: string }, unknown>, {
+    columns: [{ id: 'aksi', header: look, cell: look }], data: [{ id: 'a' }], caption: 'Uji', emptyMessage: 'Kosong',
+  });
+  renderToStaticMarkup(createElement(Halaman));
+  assert.ok(owners.length >= 2, 'judul dan sel harus dirender');
+  assert.ok(owners.some((stack) => stack.includes('Halaman')), 'jejak pemilik harus terbaca');
+  for (const stack of owners) {
+    assert.doesNotMatch(stack, /DataTable/u, 'fungsi kolom yang baru akan membongkar tombol pemicu, lalu fokus hilang saat dialog ditutup');
   }
 });

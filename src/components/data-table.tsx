@@ -2,13 +2,13 @@
 
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
-  flexRender,
   getCoreRowModel,
   getFilteredRowModel,
   getPaginationRowModel,
   getSortedRowModel,
   useReactTable,
   type ColumnDef,
+  type ColumnDefTemplate,
   type SortingState,
   type VisibilityState,
 } from "@tanstack/react-table";
@@ -85,6 +85,18 @@ const ArrowUpDownIcon = withIconClass(ArrowUpDown);
 const ChevronLeftIcon = withIconClass(ChevronLeft);
 const ChevronRightIcon = withIconClass(ChevronRight);
 const Columns3Icon = withIconClass(Columns3);
+
+/**
+ * Pages build their columns on every render. `flexRender` mounts a column function as a component, so a
+ * new function replaces the whole cell and a dialog can no longer return focus to the button in it.
+ * Calling the function keeps the cell mounted; column functions must therefore not use hooks.
+ */
+function renderColumnContent<TContext extends object>(
+  content: ColumnDefTemplate<TContext> | undefined,
+  context: TContext,
+): ReactNode {
+  return typeof content === "function" ? content(context) : content;
+}
 
 /**
  * Data table gaya shadcn (@tanstack/react-table): sorting per kolom, pagination, dan toggle
@@ -365,7 +377,7 @@ export function DataTable<TData, TValue>({
                           onClick={header.column.getToggleSortingHandler()}
                           className="inline-flex min-h-[44px] cursor-pointer items-center gap-1.5 font-bold text-muted-foreground transition-colors duration-fast hover:text-foreground"
                         >
-                          {flexRender(
+                          {renderColumnContent(
                             header.column.columnDef.header,
                             header.getContext(),
                           )}
@@ -387,7 +399,7 @@ export function DataTable<TData, TValue>({
                           )}
                         </button>
                       ) : (
-                        flexRender(
+                        renderColumnContent(
                           header.column.columnDef.header,
                           header.getContext(),
                         )
@@ -409,7 +421,7 @@ export function DataTable<TData, TValue>({
                 >
                   {row.getVisibleCells().map((cell) => {
                     const meta = metaOf(cell.column);
-                    const content = flexRender(cell.column.columnDef.cell, cell.getContext());
+                    const content = renderColumnContent(cell.column.columnDef.cell, cell.getContext());
                     const header = cell.column.columnDef.header;
                     return (
                       <TableCell
