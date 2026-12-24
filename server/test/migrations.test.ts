@@ -77,6 +77,7 @@ const VERSIONS = [
   '050_survey_import_reviews.sql',
   '051_survey_version_text.sql',
   '052_survey_version_text_backfill.sql',
+  '056_responses_submitted_at_index.sql',
 ];
 
 test('migrasi membuat 42 tabel aplikasi dan mencatat versi', async () => {
@@ -133,7 +134,7 @@ test('051/052 mengisi teks versi yang pernah terbit dari survei dan tetap meneri
     await client.query(insertVersion, ['v3', 's_teks', 3, 'draft', '1.0', null, null]);
     await client.query(insertVersion, ['w1', 's_draf', 1, 'draft', '1.0', null, null]);
 
-    assert.deepEqual(await migrate(), ['051_survey_version_text.sql', '052_survey_version_text_backfill.sql']);
+    assert.deepEqual(await migrate({ to: '052' }), ['051_survey_version_text.sql', '052_survey_version_text_backfill.sql']);
     const text = { title: 'Judul', purpose: 'Tujuan', object_label: 'Objek', instructions: '' };
     const empty = { title: null, purpose: null, object_label: null, instructions: null };
     assert.deepEqual(await versionTexts(), [{ id: 'v1', ...text }, { id: 'v2', ...text }, { id: 'v3', ...empty }, { id: 'w1', ...empty }]);
