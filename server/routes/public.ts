@@ -821,9 +821,10 @@ async function receiptFor(responseId: string) {
     submitted_at: string;
     idempotency_key: string;
     number: number;
+    survey_title: string;
   }>(
-    `SELECT r.id, r.survey_id, r.submitted_at, r.idempotency_key, v.number
-       FROM responses r JOIN survey_versions v ON v.id = r.version_id
+    `SELECT r.id, r.survey_id, r.submitted_at, r.idempotency_key, v.number, COALESCE(v.title, s.title) AS survey_title
+       FROM responses r JOIN survey_versions v ON v.id = r.version_id JOIN surveys s ON s.id = r.survey_id
       WHERE r.id = ?`,
     responseId,
   );
@@ -831,6 +832,7 @@ async function receiptFor(responseId: string) {
   return {
     response_id: row.id,
     survey_id: row.survey_id,
+    survey_title: row.survey_title,
     version_number: row.number,
     submitted_at: row.submitted_at,
     status: 'submitted',

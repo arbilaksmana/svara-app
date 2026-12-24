@@ -164,6 +164,14 @@ test('UIX-20: bukti responden menampilkan status dengan label manusiawi, bukan e
   assert.match(html, /<dt[^>]*>Status<\/dt><dd[^>]*>Terkirim<\/dd>/, 'Baris Status memakai label "Terkirim"');
 });
 
+test('bukti menyebut judul versi yang dijawab; bukti lama tanpa judul memakai judul survei', () => {
+  const thanks = (extra: Partial<ReceiptData>) => visibleText(render(createElement(respondent.ReceiptView, {
+    token: 'pl_baca', ctx: PUBLIC_CTX, stored: { receipt: { ...receipt('r_8f2c', 'kunci-8f2c-0001'), ...extra }, key: 'kunci-8f2c-0001' },
+  }), '/s/pl_baca/receipt'));
+  assert.match(thanks({ survey_title: 'Judul saat dijawab' }), /mengisi\s+Judul saat dijawab/);
+  assert.ok(thanks({}).includes(PUBLIC_CTX.survey.title));
+});
+
 /* ---------------- Sisa UIX-22: heading hasil di luar cakupan ---------------- */
 
 test('UIX-22: halaman hasil untuk survei di luar cakupan memiliki tepat satu h1', () => {

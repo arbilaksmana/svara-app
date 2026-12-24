@@ -1000,6 +1000,8 @@ export interface AnswerPayload {
 export interface ReceiptData {
   response_id: string;
   survey_id: string;
+  /** Judul versi yang dijawab. Kosong pada bukti yang tersimpan di browser sebelum rilis ini. */
+  survey_title?: string;
   version_number: number;
   submitted_at: string;
   status: string;

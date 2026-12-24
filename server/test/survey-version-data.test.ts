@@ -412,3 +412,22 @@ test('TEKS-06: bukti persetujuan dan undangan terpakai menampilkan judul versi y
   assert.equal(submitted.status, 201, submitted.text);
   assert.deepEqual(await respondentText(token), REVISED);
 });
+
+test('TEKS-07: bukti dari tautan umum tetap menyebut judul versi yang dijawab setelah versi baru terbit', async () => {
+  const { id, token, questions } = await createPublished();
+  const intro = await data<{ consent_version: string }>(`/public/surveys/${token}`, 'GET', undefined, {});
+  const consent = await request(`/public/surveys/${token}/consent`, 'POST', { version_id: intro.consent_version, respondent_click: true, eligibility: true }, {});
+  assert.equal(consent.status, 201, consent.text);
+  const headers = { Cookie: consent.headers.get('set-cookie')!.split(';')[0]!, 'Idempotency-Key': 'isi-versi-bukti' };
+  const submitted = await data<{ response_id: string; survey_title: string }>(`/public/surveys/${token}/responses`, 'POST', {
+    consent_id: (consent.json.data as { consent_id: string }).consent_id, respondent_name: 'Peserta Uji', respondent_email: 'peserta@example.test',
+    version_id: intro.consent_version, answers: [{ question_code: 'Q01', text: 'Antre panjang' }],
+  }, headers);
+  assert.equal(submitted.survey_title, TEXT.title);
+  await save(id, questions, REVISED);
+  await publish(id);
+
+  const recovered = await data<{ survey_title: string }>(`/public/surveys/${token}/receipt/${submitted.response_id}`, 'GET', undefined, headers);
+  assert.equal(recovered.survey_title, TEXT.title);
+  assert.equal((await respondentText(token)).title, REVISED.title);
+});
