@@ -218,6 +218,11 @@ test('judul dokumen halaman creator akurat dan berbahasa Indonesia', async () =>
   }
 });
 
+test('R-03: layar 404 yang dimuat terpisah diekspor sebagai fungsi, bukan lazy yang ditolak browser', async () => {
+  const module = await import('../../src/components/NotFoundLazy.tsx');
+  assert.equal(typeof module.NotFoundPage, 'function');
+});
+
 test('UIX-24: semua CTA halaman 404 menuju rute publik', async () => {
   // Layar 404 dimuat terpisah (R-03); seperti server Next, tunggu sampai isinya selesai dirender.
   const { prelude } = await prerender(page(createElement(notFound.default), '/tidak-ada'));
