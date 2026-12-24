@@ -357,6 +357,9 @@ Semua konfigurasi dibaca dari environment. Contoh ada di `.env.example`; jangan 
 | `DATA_REQUEST_RETENTION_DAYS` | `365` | Masa simpan permintaan data dalam hari (bilangan bulat >= 1) untuk `pnpm retention:data-requests`; nilai tidak valid menghentikan skrip dengan exit code 1 |
 | `EXPORT_BATCH_SIZE` | `500` | Jumlah respons per batch saat ekspor CSV di-stream; hanya dapat menurunkan dari 500 dan dipakai test untuk memaksa banyak batch. Biarkan kosong di deployment |
 | `SEED_DEMO` | `0` | Harus `1` untuk memuat data demo; ditolak saat `NODE_ENV=production` |
+| `SVARA_NOINDEX` | kosong | `1` melarang mesin pencari mengindeks seluruh situs (dipasang di staging). Tanpa nilai ini hanya `/`, `/integration`, `/privacy`, dan `/terms` yang boleh diindeks, dan hanya bila `APP_ORIGIN` memuat origin https. Daftarnya ada di `src/lib/indexing.ts` |
+| `HEALTH_CHECK_TOKEN` | kosong | Token bearer untuk `GET /api/v1/health/detail` (database, storage, disk, antrean email), minimal 32 karakter. Kosong = endpoint mati. Cara memantau ada di `docs/deploy.md` bagian 13.2 |
+| `HEALTH_DISK_MIN_FREE_PERCENT` | `10` | Batas ruang disk kosong (persen) untuk pemeriksaan mendalam |
 | `SEED_PASSWORD` | kosong; wajib bila `SEED_DEMO=1` | Sandi akun sintetis. Tanpa nilai ini seed dan API berhenti sebelum menyentuh basis data. Nilai contoh `.env.example` (`ubah-sandi-seed-lokal`) ditolak saat API start (L-07) |
 | `AC15_ADMIN_DATABASE_URL` | `DATABASE_URL` | Koneksi berizin `CREATE DATABASE` untuk demo AC15 |
 

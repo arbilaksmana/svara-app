@@ -10,6 +10,7 @@ import { abortRunningExports } from './routes/surveys.ts';
 import { shutdownForceExitMs } from './shutdown-policy.ts';
 import { storageConfigurationProblem } from './storage.ts';
 import { startEmailWorker, stopEmailWorker } from './email-queue.ts';
+import { healthTokenWarning } from './health.ts';
 import { emailDisabledWarning, publicLinkKeyProblem, sessionTtlProblem } from './runtime-config.ts';
 
 // Larangan seed produksi dievaluasi sebelum validasi lain agar operator melihat kesalahan deployment
@@ -30,6 +31,8 @@ const httpsWarning = productionWithoutHttpsWarning();
 if (httpsWarning) console.warn(httpsWarning);
 const emailWarning = emailDisabledWarning();
 if (emailWarning) console.warn(emailWarning);
+const healthWarning = healthTokenWarning();
+if (healthWarning) console.warn(healthWarning);
 const forceExitMs = shutdownForceExitMs();
 // OPS-07: kegagalan migrasi berarti start harus berhenti dengan pesan yang bisa dibaca operator,
 // bukan stack trace. Penolakan karena DB berisi tabel asing / checksum berbeda sampai di sini.
