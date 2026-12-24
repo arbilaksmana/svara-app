@@ -23,7 +23,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/toolti
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
 import { MoreHorizontalLocal } from '../components/icons-local';
 import { QuestionChoiceOptions, SURVEY_TITLE_CLASS, groupQuestionsBySection, scalePointLabel, sectionDisplayName } from '../components/survey-render';
-import { RichTextEditor } from '../components/RichTextEditor';
+import { RichTextEditor } from '../components/RichTextEditorLazy';
 import { SurveyImageFigure } from '../components/SurveyImage';
 import { CreatorIdentityEditor } from './creator-identity-editor';
 import { identitySchemaFor } from '../../server/identity-schema';

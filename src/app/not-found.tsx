@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import { NotFoundPage } from '../screens/Public';
+import { NotFoundPage } from '../components/NotFoundLazy';
 
 export const metadata: Metadata = { title: 'Halaman tidak ditemukan' };
 

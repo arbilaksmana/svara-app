@@ -65,7 +65,8 @@ export function RichTextEditor({
       }),
     ],
     content: richTextEditorValue(value),
-    immediatelyRender: false,
+    // Berkas ini hanya dimuat di browser (lihat RichTextEditorLazy), jadi isi langsung ada di render pertama.
+    immediatelyRender: true,
     onUpdate: ({ editor: current }) => onChange(normalizedHtml(current)),
     editorProps: {
       attributes: {

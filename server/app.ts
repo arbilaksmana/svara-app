@@ -15,6 +15,7 @@ import { exportArtifactsRouter } from './routes/export-artifacts.ts';
 import { accountRouter } from './routes/account.ts';
 import { get } from './db.ts';
 import { sendError } from './http.ts';
+import { healthDetail } from './health.ts';
 import { HSTS_VALUE, hstsEnabled } from './security-headers.ts';
 
 const CONTENT_SECURITY_POLICY = [
@@ -47,6 +48,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 // Respons API memuat data sesi atau status token; jangan pernah disimpan cache browser/proxy.
 app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   next();
 });
 // Endpoint Better Auth harus dipasang sebelum express.json: body stream milik fetch handler tidak boleh
@@ -204,6 +206,8 @@ app.get('/api/v1/health', async (_req: Request, res: Response) => {
     res.status(503).json({ error: 'Basis data tidak siap.', code: 'unavailable' });
   }
 });
+// Pemeriksaan mendalam untuk pemantauan; bertoken, bukan untuk healthcheck container.
+app.get('/api/v1/health/detail', healthDetail);
 
 app.use('/api/v1', authRouter);
 app.use('/api/v1', publicRouter);

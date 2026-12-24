@@ -23,7 +23,11 @@ export function statsRange(raw: unknown): StatsRange {
  */
 export function statsChartSql(range: StatsRange, extraCondition = ''): string {
   const endExpr = range === 'today' ? "(start_wib + interval '1 day')" : 'end_wib';
-  const countsWhere = `submitted_at::timestamptz >= start_wib AT TIME ZONE 'Asia/Jakarta'
+  // Dua lapis saringan. Lapis teks memakai indeks ix_responses_submitted_at (migrasi 056) dan sengaja dilebihkan
+  // satu hari di kedua sisi supaya benar untuk offset zona waktu apa pun; lapis timestamptz menentukan batas WIB persis.
+  const countsWhere = `submitted_at COLLATE "C" >= to_char(start_wib - interval '1 day', 'YYYY-MM-DD')
+         AND submitted_at COLLATE "C" < to_char(${endExpr} + interval '1 day', 'YYYY-MM-DD')
+         AND submitted_at::timestamptz >= start_wib AT TIME ZONE 'Asia/Jakarta'
          AND submitted_at::timestamptz < ${endExpr} AT TIME ZONE 'Asia/Jakarta'${extraCondition}`;
   switch (range) {
     case 'today':

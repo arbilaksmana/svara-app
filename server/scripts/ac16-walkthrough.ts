@@ -7,12 +7,13 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { resetDemoDatabase, sourceBaseline, stopServer, waitForServer } from './demo-db.ts';
 import { evidenceProvenance } from './evidence-provenance.ts';
+import { demoSeedPassword } from '../seed-policy.ts';
 
 const PORT = 3198;
 const BASE = `http://127.0.0.1:${PORT}/api/v1`;
 const EVIDENCE_JSON = resolve('docs/test-evidence/ac16-walkthrough.json');
 const EVIDENCE_MD = resolve('docs/test-evidence/ac16-walkthrough.md');
-const SEED_PASSWORD = process.env.SEED_PASSWORD ?? 'SvaraDemo123!';
+const SEED_PASSWORD = demoSeedPassword();
 
 interface ApiResult {
   status: number;

@@ -23,6 +23,8 @@ sendiri tidak punya kode khusus staging.
   tautan staging tidak boleh bisa didekripsi produksi dan sebaliknya.
 - Jangan memakai bucket R2, API key Resend, atau kredensial Google produksi di staging.
 - Staging sengaja memakai `SEED_DEMO=0`; server produksi menolak seed demo.
+- Staging tidak diindeks mesin pencari: `deploy/compose.staging.yaml` memasang `SVARA_NOINDEX=1` pada `web`,
+  sehingga setiap halaman mengirim `X-Robots-Tag: noindex, nofollow` dan sitemap kosong.
 
 ## Jalur A — VPS Hostinger yang sama dengan produksi
 

@@ -7,7 +7,8 @@ import { recordQueries } from './query-log.ts';
 
 // Impor dinamis: test-db.ts wajib menetapkan DATABASE_URL sebelum app/db dimuat (batas pemuatan modul tes).
 const { app } = await import('../app.ts');
-const { run } = await import('../db.ts');
+const { pool, run } = await import('../db.ts');
+const { statsChartSql } = await import('../stats-chart.ts');
 const { seedDemoIfEmpty } = await import('../seed-data.ts');
 
 /*
@@ -223,5 +224,53 @@ test('chart: satu query agregat per rentang', async () => {
     assert.equal(result.status, 200);
     const chartQueries = queries.filter((query) => /generate_series/i.test(query.sql) && /\bFROM responses\b/i.test(query.sql));
     assert.equal(chartQueries.length, 1, `rentang ${range} harus memakai satu query deret`);
+  }
+});
+
+test('R-04: saringan indeks tidak mengubah hitungan di batas WIB untuk semua bentuk teks waktu', async () => {
+  // Tepat sebelum, pada, dan sesudah batas awal/akhir tiap rentang, dalam empat bentuk teks yang sah sebagai timestamptz.
+  const edges = [wibDaysAgo(0, 0, 0), wibDaysAgo(-1, 0, 0), wibDaysAgo(6, 0, 0), wibDaysAgo(29, 0, 0), wibMonthsAgo(5, 1, 0, 0), wibMonthsAgo(-1, 1, 0, 0)];
+  const shifted = (date: Date, hours: number, zone: string) => new Date(date.getTime() + hours * 3_600_000).toISOString().replace('Z', zone);
+  const forms = [
+    (date: Date) => date.toISOString(),
+    (date: Date) => shifted(date, 14, '+14:00'),
+    (date: Date) => shifted(date, -12, '-12:00'),
+    (date: Date) => shifted(date, 0, '+00').replace('T', ' '),
+  ];
+  let index = 0;
+  for (const edge of edges) {
+    for (const offsetMs of [-1, 0, 1]) {
+      const date = new Date(edge.getTime() + offsetMs);
+      for (const form of forms) {
+        index += 1;
+        submitted.push(date);
+        await run("INSERT INTO respondents (id, source, external_ref, created_at) VALUES (?, 'public_link', NULL, ?)", `p_edge_${index}`, date.toISOString());
+        await run(
+          `INSERT INTO responses (id, survey_id, version_id, assignment_id, respondent_id, collection_mode, identity_source, submitted_at, idempotency_key)
+           VALUES (?, 's_demo1', 'v_demo1_1', NULL, ?, 'standalone', 'local', ?, ?)`,
+          `r_edge_${index}`,
+          `p_edge_${index}`,
+          form(date),
+          `edge-key-${index}`,
+        );
+      }
+    }
+  }
+  for (const range of ['today', '7d', '30d', '6m']) assert.deepEqual(await chartFor(range), expectedChart(range), range);
+});
+
+test('R-04: rentang waktu grafik dilayani indeks submitted_at, bukan pemindaian seluruh responses', async () => {
+  const client = await pool.connect();
+  try {
+    // Tabel uji terlalu kecil untuk dipilihkan indeks oleh planner; yang diuji adalah kueri BISA memakainya.
+    await client.query('SET enable_seqscan = off');
+    for (const range of ['today', '7d', '30d', '6m'] as const) {
+      const plan = await client.query<{ 'QUERY PLAN': string }>(`EXPLAIN ${statsChartSql(range)}`);
+      const text = plan.rows.map((row) => row['QUERY PLAN']).join('\n');
+      assert.match(text, /ix_responses_submitted_at[\s\S]*Index Cond: \(+submitted_at\)?(::text)? >= to_char/, `${range}:\n${text}`);
+    }
+  } finally {
+    await client.query('RESET enable_seqscan');
+    client.release();
   }
 });

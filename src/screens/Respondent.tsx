@@ -2,14 +2,13 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { motion, useReducedMotion } from 'motion/react';
 import { ArrowLeft as ArrowLeftRune } from 'runeicons-react/icons/ArrowLeft';
 import { ArrowRight as ArrowRightRune } from 'runeicons-react/icons/ArrowRight';
 import { ChevronDown as ChevronDownRune } from 'runeicons-react/icons/ChevronDown';
 import { Copy as CopyRune } from 'runeicons-react/icons/Copy';
 import { withIconClass } from '../components/rune-icon';
 import { UploadLocal } from '../components/icons-local';
-import { Shell } from '../components/Shell';
+import { RespondentShell } from '../components/RespondentShell';
 import {
   ActionLink,
   Badge,
@@ -33,6 +32,7 @@ import { focusMain } from '../components/ui/return-focus';
 import { StateView, SuccessBanner } from '../components/StateView';
 import { useScreenState } from '../lib/state';
 import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
+import { createLazyPart } from '../lib/lazy-part';
 import { useToast } from '../components/Toast';
 import { GuardianEvidenceSummary } from '../components/GuardianEvidence';
 import { formatBytes, formatPlainDate, formatWIB } from '../lib/summary';
@@ -40,7 +40,6 @@ import { QuestionChoiceOptions, QuestionHeading, QuestionHint, SURVEY_TITLE_CLAS
 import { RichText } from '../components/RichText';
 import { SURVEY_BANNER_CLASS, SurveyImageFigure } from '../components/SurveyImage';
 import { RespondentIdentity } from '../components/RespondentIdentity';
-import { FeedbackPopup } from '../components/FeedbackPopup';
 import { CONSENT_BASIS_LABEL, RECEIPT_STATUS_LABEL } from '../lib/labels';
 import {
   attemptGateNeeded,
@@ -202,11 +201,11 @@ function serverState(ctx: PublicContextData): 'default' | 'closed' | 'expired' |
 
 function PublicLoading({ hideFooter = false }: { hideFooter?: boolean }) {
   return (
-    <Shell kind="respondent" title="Memuat tautan" hideFooter={hideFooter}>
+    <RespondentShell title="Memuat tautan" hideFooter={hideFooter}>
       <Card>
         <LoadingState label="Memeriksa tautan dan versi…" rows={2} />
       </Card>
-    </Shell>
+    </RespondentShell>
   );
 }
 
@@ -351,7 +350,7 @@ function loadFailure(error: Error): LoadFailure {
 export function PublicLoadError({ token, error, onRetry, hideFooter = false }: { token: string; error: Error; onRetry: () => void; hideFooter?: boolean }) {
   const failure = loadFailure(error);
   return (
-    <Shell kind="respondent" title={failure.retry ? 'Survei belum dapat dimuat' : 'Tautan tidak dapat dibuka'} hideFooter={hideFooter} hideProgress>
+    <RespondentShell title={failure.retry ? 'Survei belum dapat dimuat' : 'Tautan tidak dapat dibuka'} hideFooter={hideFooter} hideProgress>
       <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4">
         <ErrorState title={failure.title} detail={failure.detail} />
         <div className="flex flex-wrap gap-3">
@@ -361,13 +360,13 @@ export function PublicLoadError({ token, error, onRetry, hideFooter = false }: {
           <ActionLink to={ROUTES.home} variant="secondary">Kembali ke beranda</ActionLink>
         </div>
       </div>
-    </Shell>
+    </RespondentShell>
   );
 }
 
 function MissingToken({ hideFooter = false }: { hideFooter?: boolean }) {
   return (
-    <Shell kind="respondent" title="Tautan tidak dikenal" hideFooter={hideFooter} hideProgress>
+    <RespondentShell title="Tautan tidak dikenal" hideFooter={hideFooter} hideProgress>
       <div className="mx-auto w-full max-w-[720px]">
         <EmptyState
           title="Tautan tidak dikenal"
@@ -376,7 +375,7 @@ function MissingToken({ hideFooter = false }: { hideFooter?: boolean }) {
           Alamat ini tidak cocok dengan survei mana pun. Periksa lagi tautannya atau minta tautan baru dari pembuat survei.
         </EmptyState>
       </div>
-    </Shell>
+    </RespondentShell>
   );
 }
 
@@ -777,7 +776,7 @@ export function IntroView({
           : 'Pilih berkas bukti untuk melanjutkan.';
 
   return (
-    <Shell kind="respondent" title={survey.title} hideHeading hideFooter privacyHref={privacyHref}>
+    <RespondentShell title={survey.title} hideHeading hideFooter privacyHref={privacyHref}>
       <div className="flex flex-col gap-5 sm:gap-6">
         <PublicSurveyBanner token={token} images={ctx.images} />
         {isDemoSurveyToken(token) && (
@@ -997,7 +996,7 @@ export function IntroView({
           </div>
         </StateView>
       </div>
-    </Shell>
+    </RespondentShell>
   );
 }
 
@@ -1178,7 +1177,6 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   const { ctx, loading, loadError, reload } = usePublicPage(token, 'form', initialContext);
   const { state, link } = useScreenState('respondent-form');
   const router = useRouter();
-  const reducedMotion = useReducedMotion();
   const items = ctx ? [...ctx.questions].sort((a, b) => a.order - b.order) : [];
   const { draft, setOption, setText } = useDraft(token, ctx?.version.number ?? null, items.map((q) => q.code));
   const [identity, setIdentity] = useRespondentIdentity(token, ctx?.version);
@@ -1226,6 +1224,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
     const firstMissing = emptyRequired[0]?.q;
     if (!firstMissing) return;
     const target = document.getElementById(`question-${firstMissing.id}`);
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     target?.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'center' });
     target?.querySelector<HTMLElement>('input, textarea')?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1247,7 +1246,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
 
   if (attemptGate && consent && effectiveState === 'default') {
     return (
-      <Shell kind="respondent" title={`Formulir · ${survey.title}`} subtitle="Isian sebelumnya belum diselesaikan." hideFooter>
+      <RespondentShell title={`Formulir · ${survey.title}`} subtitle="Isian sebelumnya belum diselesaikan." hideFooter>
         <div className="mx-auto w-full max-w-[720px]">
           <UnsentAttemptChoice
             token={token}
@@ -1260,7 +1259,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
             }}
           />
         </div>
-      </Shell>
+      </RespondentShell>
     );
   }
 
@@ -1268,7 +1267,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
     return <PublicLoading hideFooter />;
   }
   return (
-    <Shell kind="respondent" title={survey.title} hideHeading hideFooter>
+    <RespondentShell title={survey.title} hideHeading hideFooter>
       <div className="flex flex-col gap-5 sm:gap-6">
         <PublicSurveyBanner token={token} images={ctx.images} />
         <RespondentFormHeading title={survey.title} instructions={survey.instructions} />
@@ -1386,7 +1385,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
           </div>
         </StateView>
       </div>
-    </Shell>
+    </RespondentShell>
   );
 }
 
@@ -1450,7 +1449,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
 
   if (attemptGate && consent && effectiveState === 'default') {
     return (
-      <Shell kind="respondent" title="Tinjau jawaban" subtitle="Isian sebelumnya belum diselesaikan." hideFooter>
+      <RespondentShell title="Tinjau jawaban" subtitle="Isian sebelumnya belum diselesaikan." hideFooter>
         <div className="mx-auto w-full max-w-[720px]">
           <UnsentAttemptChoice
             token={token}
@@ -1463,7 +1462,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
             }}
           />
         </div>
-      </Shell>
+      </RespondentShell>
     );
   }
 
@@ -1535,7 +1534,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
         : 'Setelah dikirim, jawaban bersifat final dan tidak bisa diubah.';
 
   return (
-    <Shell kind="respondent" title="Tinjau jawaban" hideHeading hideFooter>
+    <RespondentShell title="Tinjau jawaban" hideHeading hideFooter>
       <div className="flex flex-col gap-5 sm:gap-6">
         <PublicSurveyBanner token={token} images={ctx.images} />
         <section aria-labelledby="review-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
@@ -1676,7 +1675,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
           </div>
         </StateView>
       </div>
-    </Shell>
+    </RespondentShell>
   );
 }
 
@@ -1696,38 +1695,32 @@ export function ReceiptPage({ token, feedbackToken }: { token: string; feedbackT
   return <ReceiptView key={token} token={token} ctx={ctx} stored={stored} feedbackToken={feedbackToken} />;
 }
 
+/** Ajakan ini opsional dan muncul lima detik setelah bukti tampil; bila berkasnya gagal dimuat, ajakan dilewati. */
+const useFeedbackPopup = createLazyPart(() => import('../components/FeedbackPopup').then((module) => module.FeedbackPopup));
+
 /** Ilustrasi lencana sukses dengan centang SVG yang tergambar halus saat halaman bukti dibuka. */
 function ReceiptSuccessIllustration() {
-  const reduced = useReducedMotion();
   return (
     <div className="relative mx-auto flex size-20 items-center justify-center" aria-hidden="true">
-      <motion.span
-        initial={reduced ? false : { scale: 0.85, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        transition={{ duration: 0.35, ease: 'easeOut' }}
-        className="absolute inset-0 rounded-full bg-success-soft ring-8 ring-success-soft/45"
-      />
+      <span className="receipt-badge absolute inset-0 rounded-full bg-success-soft ring-8 ring-success-soft/45" />
       <svg viewBox="0 0 48 48" fill="none" className="relative size-11 text-success">
-        <motion.circle
+        <circle
+          className="receipt-ring"
           cx="24"
           cy="24"
           r="20"
           stroke="currentColor"
           strokeWidth="2.5"
           strokeOpacity="0.25"
-          initial={reduced ? false : { scale: 0.9, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ duration: 0.3, ease: 'easeOut' }}
         />
-        <motion.path
+        <path
+          className="receipt-check"
+          pathLength="1"
           d="M15 24.5L21.5 31L33.5 18"
           stroke="currentColor"
           strokeWidth="3.2"
           strokeLinecap="round"
           strokeLinejoin="round"
-          initial={reduced ? false : { pathLength: 0, opacity: 0 }}
-          animate={{ pathLength: 1, opacity: 1 }}
-          transition={{ duration: 0.4, ease: 'easeOut', delay: 0.12 }}
         />
       </svg>
     </div>
@@ -1737,7 +1730,6 @@ function ReceiptSuccessIllustration() {
 /** Halaman bukti untuk satu token; `stored` adalah bukti token ini yang tersimpan di tab, bila ada. */
 export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: string; ctx: PublicContextData; stored: StoredReceipt | null; feedbackToken?: string | null }) {
   const notify = useToast();
-  const reduced = useReducedMotion();
   const { state, link } = useScreenState('respondent-receipt');
   const [receipt, setReceipt] = useState<ReceiptData | null>(stored?.receipt ?? null);
   const [storedKey, setStoredKey] = useState(stored?.key ?? '');
@@ -1749,6 +1741,7 @@ export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: stri
   const [recoverKey, setRecoverKey] = useState('');
   const [recoverChecked, setRecoverChecked] = useState(false);
   const [feedbackIdentity, setFeedbackIdentity] = useState<FeedbackIdentity | null>(null);
+  const { part: FeedbackPopup } = useFeedbackPopup(feedbackIdentity !== null);
   const feedbackPending = useRef<FeedbackIdentity | null>(null);
   const feedbackTarget = feedbackToken?.trim();
   const receiptId = stored?.receipt.response_id;
@@ -1807,45 +1800,33 @@ export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: stri
   };
 
   return (
-    <Shell kind="respondent" title="Bukti pengiriman" hideHeading privacyHref={privacyRouteForContext(ctx)}>
+    <RespondentShell title="Bukti pengiriman" hideHeading privacyHref={privacyRouteForContext(ctx)}>
       <div className="flex flex-col gap-5 sm:gap-6">
         {receipt ? (
-          <motion.section
+          <section
             aria-labelledby="receipt-title"
-            initial={reduced ? { opacity: 0 } : { opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.3, ease: 'easeOut' }}
-            className="flex flex-col items-center rounded-2xl border border-n200 bg-n0 px-5 py-8 text-center sm:px-8 sm:py-10"
+            className="receipt-rise [--receipt-rise:12px] flex flex-col items-center rounded-2xl border border-n200 bg-n0 px-5 py-8 text-center sm:px-8 sm:py-10"
           >
             <ReceiptSuccessIllustration />
-            <motion.h1
+            <h1
               id="receipt-title"
-              initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, ease: 'easeOut', delay: 0.1 }}
-              className="mt-5 text-h1 font-bold text-ink"
+              className="receipt-rise [animation-delay:100ms] mt-5 text-h1 font-bold text-ink"
             >
               Jawaban Anda berhasil dikirim
-            </motion.h1>
-            <motion.p
-              initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, ease: 'easeOut', delay: 0.2 }}
-              className="mt-2 max-w-[46ch] text-body text-ink-muted"
+            </h1>
+            <p
+              className="receipt-rise [animation-delay:200ms] mt-2 max-w-[46ch] text-body text-ink-muted"
             >
               Terima kasih telah mengisi <span className="wrap-anywhere font-medium text-ink">{receipt.survey_title ?? ctx.survey.title}</span>. Jawaban final sudah tercatat dan tidak dapat diubah lagi.
-            </motion.p>
-            <motion.p
-              initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, ease: 'easeOut', delay: 0.28 }}
-              className="mt-4 inline-flex items-center gap-2 rounded-full bg-success-soft px-3.5 py-1 text-caption font-semibold text-success"
+            </p>
+            <p
+              className="receipt-rise [animation-delay:280ms] mt-4 inline-flex items-center gap-2 rounded-full bg-success-soft px-3.5 py-1 text-caption font-semibold text-success"
             >
               <span>Terkirim</span>
               <span aria-hidden="true">·</span>
               <span>{formatWIB(receipt.submitted_at)}</span>
-            </motion.p>
-          </motion.section>
+            </p>
+          </section>
         ) : (
           <section aria-labelledby="receipt-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -2043,13 +2024,13 @@ export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: stri
           </div>
         </StateView>
       </div>
-      {feedbackTarget && feedbackTarget !== token && feedbackIdentity && (
+      {FeedbackPopup && feedbackTarget && feedbackTarget !== token && feedbackIdentity && (
         <FeedbackPopup
           token={feedbackTarget}
           identity={feedbackIdentity}
           onClose={() => setFeedbackIdentity(null)}
         />
       )}
-    </Shell>
+    </RespondentShell>
   );
 }

@@ -29,7 +29,6 @@ import type {
   SurveyProfile,
   SurveyVersion,
 } from './types';
-import { mockResponse } from './mock-preview';
 import type { IdentityFields, RespondentIdentityPayload } from './respondent-identity';
 import type { IdentitySchema, IdentityValues } from '../../server/identity-schema';
 import type { ImportProposal, ImportUploadKind } from '../../server/import-instrument/types';
@@ -97,8 +96,12 @@ function emitPasswordChangeRequired(): void {
 }
 
 async function request(path: string, options: CallOptions = {}): Promise<unknown> {
-  const mocked = mockResponse(path, options.method ?? 'GET');
-  if (mocked !== null) return mocked;
+  if (process.env.NEXT_PUBLIC_UI_MOCK === '1') {
+    // Data preview hanya untuk pengembangan, jadi tidak ikut berkas yang diunduh pengguna.
+    const { mockResponse } = await import('./mock-preview');
+    const mocked = mockResponse(path, options.method ?? 'GET');
+    if (mocked !== null) return mocked;
+  }
   const headers = new Headers(options.headers);
   headers.set('Accept', 'application/json');
   headers.set('X-Svara-Client', 'web');

@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { prerender } from 'react-dom/static';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
 import { ToastProvider } from '../../src/components/Toast.tsx';
@@ -33,13 +34,15 @@ const router = {
   prefetch: unexpectedNavigation, bfcacheId: 'test',
 };
 
+function page(node: ReactNode, pathname: string, search = ''): ReactNode {
+  return createElement(AppRouterContext.Provider, { value: router },
+    createElement(PathnameContext.Provider, { value: pathname },
+      createElement(SearchParamsContext.Provider, { value: new URLSearchParams(search) },
+        createElement(ToastProvider, null, node))));
+}
+
 function render(node: ReactNode, pathname = '/', search = ''): string {
-  return renderToStaticMarkup(
-    createElement(AppRouterContext.Provider, { value: router },
-      createElement(PathnameContext.Provider, { value: pathname },
-        createElement(SearchParamsContext.Provider, { value: new URLSearchParams(search) },
-          createElement(ToastProvider, null, node)))),
-  );
+  return renderToStaticMarkup(page(node, pathname, search));
 }
 
 function count(html: string, pattern: RegExp): number {
@@ -215,8 +218,15 @@ test('judul dokumen halaman creator akurat dan berbahasa Indonesia', async () =>
   }
 });
 
-test('UIX-24: semua CTA halaman 404 menuju rute publik', () => {
-  const html = render(createElement(notFound.default), '/tidak-ada');
+test('R-03: layar 404 yang dimuat terpisah diekspor sebagai fungsi, bukan lazy yang ditolak browser', async () => {
+  const module = await import('../../src/components/NotFoundLazy.tsx');
+  assert.equal(typeof module.NotFoundPage, 'function');
+});
+
+test('UIX-24: semua CTA halaman 404 menuju rute publik', async () => {
+  // Layar 404 dimuat terpisah (R-03); seperti server Next, tunggu sampai isinya selesai dirender.
+  const { prelude } = await prerender(page(createElement(notFound.default), '/tidak-ada'));
+  const html = await new Response(prelude).text();
   const main = /<main\b[\s\S]*?<\/main>/.exec(html)?.[0] ?? '';
   const hrefs = [...main.matchAll(/<a\b[^>]*\bhref="([^"]*)"/g)].map(([, href]) => href!);
   assert.ok(hrefs.length >= 2, `Halaman 404 harus menawarkan CTA utama dan sekunder, ditemukan ${hrefs.length}`);

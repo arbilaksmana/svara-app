@@ -40,6 +40,11 @@ services:
       context: ..
       dockerfile: Dockerfile.api
     image: svara-api:prod
+    # SATU INSTANS SAJA. Pembatas percobaan (login, kode undangan, kirim respons, ekspor) tersimpan di memori
+    # proses ini (server/security.ts). Dua replika berarti setiap batas menjadi dua kali lebih longgar.
+    # Jangan memakai `--scale api=N` atau menaikkan nilai ini; naikkan CPU/memori service bila perlu.
+    deploy:
+      replicas: 1
     restart: unless-stopped
     stop_grace_period: 130s
     depends_on:
@@ -73,6 +78,8 @@ services:
       SESSION_TTL_HOURS: ${SESSION_TTL_HOURS:-8}
       SESSION_COOKIE_NAME: ${SESSION_COOKIE_NAME:-}
       SHUTDOWN_FORCE_EXIT_MS: ${SHUTDOWN_FORCE_EXIT_MS:-5000}
+      HEALTH_CHECK_TOKEN: ${HEALTH_CHECK_TOKEN:-}
+      HEALTH_DISK_MIN_FREE_PERCENT: ${HEALTH_DISK_MIN_FREE_PERCENT:-10}
       SEED_DEMO: ${SEED_DEMO:-0}
       GUARDIAN_EVIDENCE_DIR: /app/var/guardian-evidence
       ORG_PRIVACY_DIR: /app/var/org-privacy

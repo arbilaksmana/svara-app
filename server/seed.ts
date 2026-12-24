@@ -2,12 +2,20 @@ import { randomBytes } from 'node:crypto';
 import { closePool } from './db.ts';
 import { migrate, resetSchema } from './migrate.ts';
 import { seedDemoIfEmpty } from './seed-data.ts';
-import { demoSeedEnabled } from './seed-policy.ts';
+import { demoSeedEnabled, demoSeedPassword } from './seed-policy.ts';
 
 /** Reset hanya menyentuh schema Postgres lokal; tidak ada data nyata di repositori. */
 async function main() {
   if (!demoSeedEnabled()) {
     console.error('[seed] SEED_DEMO=1 wajib untuk seed/reset data demo.');
+    process.exitCode = 1;
+    return;
+  }
+  try {
+    // Diperiksa sebelum reset: jangan menghapus skema lalu gagal membuat akun.
+    demoSeedPassword();
+  } catch (error) {
+    console.error(`[seed] ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;
     return;
   }

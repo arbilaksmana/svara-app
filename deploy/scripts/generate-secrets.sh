@@ -43,6 +43,7 @@ postgres_admin_password=$(rand_hex 32)
 postgres_password=$(rand_hex 32)
 better_auth_secret=$(rand_base64 48)
 public_link_token_key=$(rand_base64 32)
+health_check_token=$(rand_hex 32)
 bootstrap_admin_password="Sv3$(rand_alnum 22)!"
 
 backup_image=$(awk '/^FROM / { print $2; exit }' "$deploy_dir/Dockerfile.backup")
@@ -80,6 +81,7 @@ while IFS= read -r line || [ -n "$line" ]; do
     DATABASE_URL=*) printf 'DATABASE_URL=%s\n' "$database_url" ;;
     BETTER_AUTH_SECRET=*) printf 'BETTER_AUTH_SECRET=%s\n' "$better_auth_secret" ;;
     PUBLIC_LINK_TOKEN_KEY=*) printf 'PUBLIC_LINK_TOKEN_KEY=%s\n' "$public_link_token_key" ;;
+    HEALTH_CHECK_TOKEN=*) printf 'HEALTH_CHECK_TOKEN=%s\n' "$health_check_token" ;;
     BOOTSTRAP_ADMIN_PASSWORD=*) printf 'BOOTSTRAP_ADMIN_PASSWORD=%s\n' "$bootstrap_admin_password" ;;
     BACKUP_AGE_PUBLIC_KEY=*) printf 'BACKUP_AGE_PUBLIC_KEY=%s\n' "$backup_age_public_key" ;;
     BACKUP_AGE_SECRET_KEY=*) printf 'BACKUP_AGE_SECRET_KEY=%s\n' "$backup_age_secret_key" ;;

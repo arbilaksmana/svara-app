@@ -21,20 +21,11 @@ echo "[deploy-staging] build image"
 "${DC[@]}" build api web
 
 echo "[deploy-staging] restart layanan"
-"${DC[@]}" up -d --no-build api web retention db
+WAJIB=(api web retention db)   # staging tidak menjalankan backup dan proxy
+"${DC[@]}" up -d --no-build "${WAJIB[@]}"
 
-echo "[deploy-staging] menunggu api sehat"
-SEHAT=0
-for i in $(seq 1 45); do
-  STATUS=$(docker inspect svara-staging-api-1 --format '{{.State.Health.Status}}' 2>/dev/null || echo hilang)
-  if [ "$STATUS" = "healthy" ]; then SEHAT=1; break; fi
-  sleep 2
-done
-
-if [ "$SEHAT" != "1" ]; then
-  echo "[deploy-staging] ERROR: api tidak sehat dalam 90 detik" >&2
-  docker logs svara-staging-api-1 --tail 20 >&2 || true
-  exit 1
-fi
+echo "[deploy-staging] menunggu layanan sehat"
+source deploy/scripts/tunggu-layanan.sh
+tunggu_layanan "[deploy-staging]" "${WAJIB[@]}"
 
 echo "[deploy-staging] $(date -u +%Y-%m-%dT%H:%M:%SZ) selesai — ${TARGET:0:7} live"

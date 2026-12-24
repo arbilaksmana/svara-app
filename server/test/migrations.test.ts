@@ -80,6 +80,7 @@ const VERSIONS = [
   '053_single_survey_draft.sql',
   '054_access_grant_expiry_utc.sql',
   '055_archived_invitations.sql',
+  '056_responses_submitted_at_index.sql',
 ];
 
 test('migrasi membuat 42 tabel aplikasi dan mencatat versi', async () => {
@@ -990,7 +991,7 @@ test('055 mematikan undangan belum terpakai pada survei yang sudah diarsipkan', 
           VALUES ($1, $1, $2, $3, $1, $1, 'rahasia', $4, $5, '2026-11-02T00:00:00.000Z')`, [id, survey, `v_${survey}`, invitationStatus, usedAt]);
       }
     }
-    assert.deepEqual(await migrate(), ['055_archived_invitations.sql']);
+    assert.deepEqual(await migrate({ to: '055' }), ['055_archived_invitations.sql']);
     const stored = await client.query('SELECT id, status, revoked_at, revoked_reason, token_ciphertext FROM invitations ORDER BY id');
     const untouched = (id: string, status: string) => ({ id, status, revoked_at: null, revoked_reason: null, token_ciphertext: 'rahasia' });
     assert.deepEqual(stored.rows, [
