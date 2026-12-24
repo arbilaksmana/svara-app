@@ -528,6 +528,13 @@ async function createDraft(surveyId: string, noticeVersion: string, fields: Iden
   };
 }
 
+/** Versi yang ditampilkan editor; harus sama dengan `editorVersionFor` di klien. `versions` urut nomor naik. */
+function editorVersion(versions: VersionDbRow[]): VersionDbRow | undefined {
+  return versions.find((version) => version.status === 'draft')
+    ?? versions.findLast((version) => version.status === 'published')
+    ?? versions.at(-1);
+}
+
 async function currentOrDraft(
   surveyId: string,
 ): Promise<{ draft: VersionDbRow | undefined; published: VersionDbRow | undefined }> {
@@ -826,12 +833,11 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
       const draft = versions.find((version) => version.status === 'draft');
       // Versi yang sudah ditutup tetap menjadi acuan bila survei pernah terbit.
       const published = versions.findLast((version) => version.published_at !== null);
-      const archivedReview = !draft && !published ? await importReviewForDraft(survey.id) : null;
-      const reviewSource = archivedReview ? versions.find((version) => version.id === archivedReview.versionId) : undefined;
-      const editableVersion = draft ?? reviewSource;
-      const draftQuestions = editableVersion ? await questionInputsFor(editableVersion.id) : undefined;
-      const baseline = published ? await questionInputsFor(published.id) : draftQuestions ?? [];
-      const storedQuestions = draftQuestions ?? baseline;
+      const source = editorVersion(versions);
+      // Draf yang ikut tertutup saat survei diarsipkan; suntingan berikutnya melanjutkan draf itu.
+      const archivedDraft = source?.status === 'closed' && source.published_at === null ? source : undefined;
+      const storedQuestions = source ? await questionInputsFor(source.id) : [];
+      const baseline = published && published.id !== source?.id ? await questionInputsFor(published.id) : storedQuestions;
       const rawQuestions = stale ? withStoredCodes(req.body?.questions ?? [], storedQuestions) : req.body?.questions ?? [];
       const questions = parseQuestions(rawQuestions, await questionCodesUsedBySurvey(survey.id));
       const signature = instrumentSignature(questions);
@@ -850,13 +856,12 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
         }
       }
       const change = { changed, affectedResponses };
-      const source = editableVersion ?? published;
       const currentFields = source ?? DEFAULT_IDENTITY_FIELDS;
       const fields = identitySettingsInput(req.body ?? {}, currentFields);
       const identityChanged = stableStringify(identitySchemaFor(fields)) !== stableStringify(identitySchemaFor(currentFields));
       const questionsChanged = JSON.stringify(questions) !== JSON.stringify(storedQuestions);
-      // Survei tertutup atau diarsipkan tidak dihidupkan kembali hanya karena teksnya berubah.
-      const textChanged = locked.status === 'published' && !sameSurveyText(text, source ? await versionTextFor(source.id) : locked);
+      // Versi terbit yang sudah ditutup tidak dilanjutkan sebagai draf hanya karena teksnya berubah.
+      const textChanged = (locked.status === 'published' || archivedDraft !== undefined) && !sameSurveyText(text, source ? await versionTextFor(source.id) : locked);
       // Kiriman yang isinya persis sama dengan isi server adalah ulangan dari simpan yang balasannya hilang;
       // tidak ada pekerjaan orang lain yang tertimpa.
       if (stale && (questionsChanged || identityChanged || !sameSurveyText(text, locked))) {
@@ -875,7 +880,7 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
       if (draft) {
         if (identityChanged) await updateDraftIdentity(draft.id, fields);
         if (questionsChanged) {
-          importReviewChanged = await reconcileImportScores(draft.id, draftQuestions ?? [], questions, retainedCodes, copiedFrom);
+          importReviewChanged = await reconcileImportScores(draft.id, storedQuestions, questions, retainedCodes, copiedFrom);
           await writeDraftQuestions(draft.id, questions);
         }
         orphanImageKeys = await removeOrphanDraftImages(draft.id);
@@ -883,9 +888,8 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
         target = await createDraft(survey.id, notice.notice_version, identityChanged ? fields : currentFields);
         await writeDraftQuestions(target.id, questions);
         if (source) await copySurveyImages(source.id, target.id, survey.id);
-        if (reviewSource) {
-          await moveImportReview(reviewSource.id, target.id);
-          await reconcileImportScores(target.id, draftQuestions ?? [], questions, retainedCodes, copiedFrom);
+        if (archivedDraft && await moveImportReview(archivedDraft.id, target.id)) {
+          await reconcileImportScores(target.id, storedQuestions, questions, retainedCodes, copiedFrom);
           importReviewChanged = true;
         }
       }
@@ -2802,19 +2806,17 @@ function failPublishedImageLocked(): never {
   fail(409, 'published_image_locked', 'Gambar ini sudah menjadi bagian versi yang pernah terbit dan tidak dapat dihapus atau diganti. Tambahkan gambar baru pada pertanyaan baru atau gunakan banner lain sebelum publikasi pertama.', { retryable: false });
 }
 
-async function ensureEditableImageDraft(survey: { id: string; current_version_id: string | null }, noticeVersion: string): Promise<string> {
-  const versions = await versionRows(survey.id);
-  const draft = versions.find((version) => version.status === 'draft');
-  if (draft) return draft.id;
-  const source = versions.findLast((version) => version.published_at !== null) ?? versions.find((version) => version.id === survey.current_version_id) ?? versions.at(-1);
+async function ensureEditableImageDraft(surveyId: string, noticeVersion: string): Promise<string> {
+  const source = editorVersion(await versionRows(surveyId));
   if (!source) fail(409, 'no_version', 'Survei belum memiliki versi.');
-  return copyImageDraft(survey.id, noticeVersion, source);
+  return source.status === 'draft' ? source.id : copyImageDraft(surveyId, noticeVersion, source);
 }
 
 async function copyImageDraft(surveyId: string, noticeVersion: string, source: VersionDbRow): Promise<string> {
   const target = await createDraft(surveyId, noticeVersion, source);
   await writeDraftQuestions(target.id, await questionInputsFor(source.id));
   await copySurveyImages(source.id, target.id, surveyId);
+  if (source.published_at === null) await moveImportReview(source.id, target.id);
   return target.id;
 }
 
@@ -2832,7 +2834,7 @@ surveysRouter.post('/surveys/:id/images', async (req: AuthedRequest, res: Respon
       // Serialkan dengan simpan draf agar gambar tidak menempel pada pertanyaan yang sedang dibuang.
       const locked = await lockSurvey(survey.id, 'NO KEY UPDATE');
       const now = nowIso();
-      const versionId = await ensureEditableImageDraft(survey, notice.notice_version);
+      const versionId = await ensureEditableImageDraft(survey.id, notice.notice_version);
       const exists = input.ownerType === 'survey'
         ? { id: 'survey' }
         : await get('SELECT id FROM questions WHERE version_id = ? AND code = ?', versionId, input.ownerKey);
@@ -2899,14 +2901,12 @@ surveysRouter.delete('/surveys/:id/images/:imageId', async (req: AuthedRequest, 
       const row = await get<SurveyImageRow>('SELECT * FROM survey_images WHERE id = ? AND survey_id = ?', req.params.imageId, survey.id);
       if (!row) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
       const isBanner = row.owner_type === 'survey' && row.owner_key === 'banner';
-      const versions = await versionRows(survey.id);
-      const draft = versions.find((version) => version.status === 'draft');
+      const source = editorVersion(await versionRows(survey.id));
       let target = row;
-      if (row.version_id !== draft?.id) {
-        const source = versions.find((version) => version.status === 'published') ?? versions.at(-1);
-        if (!isBanner || draft || !source?.published_at || row.version_id !== source.id) {
-          fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
-        }
+      if (!source || row.version_id !== source.id) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
+      if (source.status !== 'draft') {
+        // Dari versi yang pernah terbit hanya banner yang boleh dibuang; draf arsip dapat disunting seluruhnya.
+        if (!isBanner && source.published_at !== null) fail(404, 'image_not_found', 'Gambar draf tidak ditemukan.');
         const notice = await noticeVersionFor(survey.organization_id);
         const draftId = await copyImageDraft(survey.id, notice.notice_version, source);
         const copy = await get<SurveyImageRow>(
