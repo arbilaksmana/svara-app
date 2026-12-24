@@ -101,7 +101,7 @@ test('SSR baris berkas evidence memakai tombol pratinjau dan thumbnail 32px', as
   const row = previewRow();
   const html = render(createElement(OrgEvidencePage, { initialEvidence: [row], initialCounts: previewCounts }));
 
-  assert.match(html, /aria-label="Lihat pratinjau berkas surat-bukti\.png"/u);
+  assert.match(html, /aria-label="Lihat pratinjau berkas surat-bukti\.png[^"]*"/u);
   assert.ok(html.includes('src="/api/v1/org/guardian-evidence/c_previewimage/file"'), 'thumbnail tetap memakai URL berkas tersaji');
   assert.match(html, /width="32"/u);
   assert.match(html, /height="32"/u);

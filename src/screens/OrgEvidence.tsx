@@ -199,7 +199,7 @@ function evidenceColumns(
               <button
                 type="button"
                 onClick={() => onPreview(row.original)}
-                aria-label={`Lihat pratinjau berkas ${row.original.guardian_evidence_file ?? 'bukti pendukung'}`}
+                aria-label={`Lihat pratinjau berkas ${fileLabel(row.original)}`}
                 className="flex min-h-8 min-w-0 items-center gap-1.5 rounded-sm text-start focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
               >
                 {row.original.guardian_evidence_mime?.startsWith('image/') && (

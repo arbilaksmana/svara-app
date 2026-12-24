@@ -315,4 +315,5 @@ test('T28: tombol keputusan bukti menyebut survei dan pengirimannya, berkasnya c
   const file = html.indexOf('aria-label="Lihat pratinjau berkas');
   const button = html.slice(html.lastIndexOf('<button', file), html.indexOf('>', file) + 1);
   assert.ok(hasClass(button, TALL_ENOUGH), button);
+  assert.match(button, /aria-label="[^"]*surat\.pdf · 1 KB"/u, 'nama tombol memuat teks yang terlihat');
 });
