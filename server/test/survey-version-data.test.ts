@@ -307,6 +307,24 @@ test('TERBIT-02: simpanan yang tiba tepat saat terbit tidak mengembalikan status
   assert.deepEqual(saved.versions.map(({ status }) => status), ['published', 'draft']);
 });
 
+test('ISI-01: simpan yang tidak memuat seluruh isi ditolak dan tidak mengosongkan apa pun', async () => {
+  const { survey } = await create([shortText('', 'Apa pendapat Anda?')]);
+  await publish(survey.id);
+  const before = await data<Detail>(`/surveys/${survey.id}`);
+  const questions = before.questions.map(({ code, type, required, section, label, options }) => ({ code, type, required, section, label, options }));
+  const whole: Record<string, unknown> = { ...TEXT, title: 'Judul baru', questions };
+  for (const field of Object.keys(whole)) {
+    for (const partial of [Object.fromEntries(Object.entries(whole).filter(([key]) => key !== field)), { ...whole, [field]: null }]) {
+      const refused = await request(`/surveys/${survey.id}`, 'PUT', partial);
+      assert.equal(refused.status, 422, `tanpa ${field}: ${refused.text}`);
+      assert.deepEqual(refused.json.details, { fields: [field] });
+      assert.equal((await request(`/surveys/${survey.id}?preview=true`, 'PUT', partial)).status, 422);
+    }
+  }
+  assert.deepEqual(await data<Detail>(`/surveys/${survey.id}`), before);
+  assert.equal((await request(`/surveys/${survey.id}`, 'PUT', { ...whole, instructions: '' })).status, 200, 'bidang yang sengaja dikosongkan tetap boleh');
+});
+
 test('DRAF-01: dua unggahan serentak pada survei terbit memakai satu draf, dan basis data menolak draf kedua', async () => {
   const questions = [shortText('Q01', 'Satu'), shortText('Q02', 'Dua')];
   const { survey } = await create(questions);

@@ -795,15 +795,23 @@ surveysRouter.get('/surveys/:id', async (req: AuthedRequest, res: Response) => {
   }
 });
 
+/** `PUT /surveys/:id` mengganti seluruh isi draf, jadi bidang yang tidak dikirim berarti kiriman yang tidak utuh. */
+const SURVEY_CONTENT_FIELDS = ['title', 'purpose', 'object_label', 'instructions', 'questions'] as const;
+
 surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
   try {
     if (!req.account) fail(401, 'unauthenticated', 'Masuk kembali untuk melanjutkan.');
     const survey = await requireManageSurvey(req.account, req.params.id);
+    const missing = SURVEY_CONTENT_FIELDS.filter((field) => req.body?.[field] === undefined || req.body[field] === null);
+    if (missing.length > 0) {
+      console.warn(`[api] simpan survei ${survey.id} ditolak; bidang tidak dikirim: ${missing.join(', ')}`);
+      fail(422, 'incomplete_survey', 'Perubahan belum tersimpan karena isinya tidak lengkap. Muat ulang halaman, lalu coba lagi.', { fields: missing });
+    }
     const text: SurveyText = {
-      title: surveyTitleInput(req.body?.title ?? ''),
-      purpose: sanitizeRichTextInput(req.body?.purpose ?? '', 'purpose', SURVEY_FIELD_LIMIT.purpose),
-      object_label: asString(req.body?.object_label ?? '', 'object_label', SURVEY_FIELD_LIMIT.objectLabel),
-      instructions: sanitizeRichTextInput(req.body?.instructions ?? '', 'instructions', SURVEY_FIELD_LIMIT.instructions),
+      title: surveyTitleInput(req.body.title),
+      purpose: sanitizeRichTextInput(req.body.purpose, 'purpose', SURVEY_FIELD_LIMIT.purpose),
+      object_label: asString(req.body.object_label, 'object_label', SURVEY_FIELD_LIMIT.objectLabel),
+      instructions: sanitizeRichTextInput(req.body.instructions, 'instructions', SURVEY_FIELD_LIMIT.instructions),
     };
     const baseUpdatedAt = typeof req.body?.base_updated_at === 'string' ? req.body.base_updated_at : null;
     if (!rateLimit({ key: `survey-save:${req.account.id}`, limit: 600, windowMs: 60 * 1000 })) {
@@ -825,7 +833,7 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
       const archivedDraft = source?.status === 'closed' && source.published_at === null ? source : undefined;
       const storedQuestions = source ? await questionInputsFor(source.id) : [];
       const baseline = published && published.id !== source?.id ? await questionInputsFor(published.id) : storedQuestions;
-      const rawQuestions = stale ? withStoredCodes(req.body?.questions ?? [], storedQuestions) : req.body?.questions ?? [];
+      const rawQuestions = stale ? withStoredCodes(req.body.questions, storedQuestions) : req.body.questions;
       const questions = parseQuestions(rawQuestions, await questionCodesUsedBySurvey(survey.id));
       const signature = instrumentSignature(questions);
       const changed = signature !== instrumentSignature(baseline);

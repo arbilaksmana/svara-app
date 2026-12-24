@@ -195,7 +195,7 @@ test('SEC-16: ringkasan menyembunyikan hitungan kelompok kecil', async () => {
     },
     { code: 'Q2', type: 'short_text', required: false, section: 'Bagian A', label: 'Cerita' },
   ];
-  const saved = await call(`/surveys/${surveyId}`, { method: 'PUT', cookie: creator, body: { title: 'Survei k-anonim', purpose: 'Memantau mutu kelas', questions } });
+  const saved = await call(`/surveys/${surveyId}`, { method: 'PUT', cookie: creator, body: { title: 'Survei k-anonim', purpose: 'Memantau mutu kelas', object_label: '', instructions: '', questions } });
   assert.equal(saved.status, 200, saved.text);
   const settings = await call(`/surveys/${surveyId}/settings`, {
     method: 'PUT',
@@ -362,6 +362,8 @@ test('BR-06/SEC-14: grant lintas tenant mencatat pemberi, tujuan, dan kedaluwars
     cookie: owner,
     body: {
       title: 'Survei lintas tenant',
+      object_label: '',
+      instructions: '',
       purpose: 'Menguji grant lintas tenant',
       questions: [{ code: 'Q1', type: 'short_text', required: false, section: 'Bagian A', label: 'Catatan' }],
     },

@@ -3285,6 +3285,8 @@ test('Tautan umum stabil menyajikan versi terbit terbaru dan menyimpan respons p
       method: 'PUT', cookie, body: {
         title,
         purpose: 'Menguji perubahan instrumen.',
+        object_label: '',
+        instructions: '',
         questions: [{ code: questionCode, type: 'short_text', required: true, section: 'Uji', label: 'Tanggapan' }],
       },
     });

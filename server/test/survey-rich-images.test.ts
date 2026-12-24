@@ -143,7 +143,7 @@ async function publishBannerFixture(title: string) {
     code: 'Q01', type: 'single_choice', required: true, section: 'Bagian 1', section_key: 'sec_main',
     label: 'Pertanyaan sintetis', options: [{ label: 'Opsi sintetis A', value: 0 }, { label: 'Opsi sintetis B', value: 1 }],
   };
-  data(await req(surveyPath, { cookie, method: 'PUT', body: { title, purpose: 'Tujuan uji', object_label: 'Objek', questions: [question] } }));
+  data(await req(surveyPath, { cookie, method: 'PUT', body: { title, purpose: 'Tujuan uji', object_label: 'Objek', instructions: '', questions: [question] } }));
   const upload = async (owner_type: 'survey' | 'question', owner_key: string, alt_text: string) => {
     const result = data<any>(await req(`${surveyPath}/images`, {
       cookie, body: { owner_type, owner_key, alt_text, file_base64: PNG.toString('base64') },

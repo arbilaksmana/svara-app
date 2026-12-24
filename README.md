@@ -212,7 +212,7 @@ Daftar creator memberi label "Diberikan akses" pada survei bukan miliknya. Baris
 
 ### Perubahan pertanyaan setelah ada jawaban
 
-`PUT /surveys/:id` mengembalikan `data.instrumentChange: { changed, affectedResponses }`. Instrumen dibandingkan dengan versi terakhir yang pernah terbit (termasuk yang sudah ditutup), atau draf yang ada bila belum pernah terbit. Jumlah, kode, tipe, teks, wajib/tidak, serta label dan nilai opsi termasuk instrumen; urutan pertanyaan/opsi dan metadata survei (`title`, `purpose`, `object_label`, `instructions`) tidak termasuk.
+`PUT /surveys/:id` mengganti seluruh isi draf, jadi `title`, `purpose`, `object_label`, `instructions`, dan `questions` wajib dikirim (boleh kosong). Kiriman tanpa salah satunya ditolak `422 incomplete_survey` tanpa mengubah apa pun. Endpoint ini mengembalikan `data.instrumentChange: { changed, affectedResponses }`. Instrumen dibandingkan dengan versi terakhir yang pernah terbit (termasuk yang sudah ditutup), atau draf yang ada bila belum pernah terbit. Jumlah, kode, tipe, teks, wajib/tidak, serta label dan nilai opsi termasuk instrumen; urutan pertanyaan/opsi dan metadata survei (`title`, `purpose`, `object_label`, `instructions`) tidak termasuk.
 
 `affectedResponses` menghitung submission pada versi yang pernah terbit dengan instrumen berbeda dari pertanyaan yang dikirim, hanya ketika `changed` bernilai `true`. Versi historis yang instrumennya identik tidak dihitung. Jawaban dan versi terbit tidak dipindahkan, dihapus, atau ditulis ulang. Simpan ulang pertanyaan identik tidak membuat draf baru dan tidak mengganti ID pertanyaan; perubahan urutan tetap disimpan sebagai draf tanpa sinyal perubahan instrumen.
 
