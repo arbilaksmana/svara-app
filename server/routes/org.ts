@@ -473,9 +473,9 @@ async function activePrivacyFileOrFail(organizationId: string): Promise<{ row: O
   const row = await activeOrgPrivacyDocument(organizationId);
   if (!row || row.kind !== 'file') fail(404, 'privacy_file_not_found', 'Berkas kebijakan belum diunggah.');
   const buffer = await readOrgPrivacyFile(organizationId, row.id);
-  if (!buffer) fail(404, 'privacy_file_missing', 'Metadata berkas ada, tetapi berkas tidak ditemukan di penyimpanan.');
-  if (orgPrivacyHash(buffer) !== row.file_sha256) {
-    fail(409, 'privacy_file_mismatch', 'Isi berkas kebijakan tidak cocok dengan hash metadata.');
+  if (!buffer || orgPrivacyHash(buffer) !== row.file_sha256) {
+    console.error(`[api] berkas kebijakan ${row.id} ${buffer ? 'tidak cocok dengan hash tersimpan' : 'tidak ada di penyimpanan'}`);
+    fail(buffer ? 409 : 404, buffer ? 'privacy_file_mismatch' : 'privacy_file_missing', 'Berkas kebijakan tidak dapat dibuka. Unggah ulang berkasnya.');
   }
   return { row, buffer };
 }

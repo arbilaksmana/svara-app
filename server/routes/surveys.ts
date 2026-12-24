@@ -1282,7 +1282,8 @@ surveysRouter.post('/surveys/:id/invitations', async (req: AuthedRequest, res: R
     const token = randomBytes(18).toString('base64url');
     const tokenCiphertext = encryptLinkToken(token);
     if (recipientEmail && !tokenCiphertext) {
-      fail(503, 'email_token_unavailable', 'Email undangan memerlukan PUBLIC_LINK_TOKEN_KEY agar tautan dapat dibuka aman saat pengiriman.');
+      console.error('[api] email undangan ditolak: PUBLIC_LINK_TOKEN_KEY belum diatur, jadi tautan tidak dapat dibuka saat pengiriman');
+      fail(503, 'email_token_unavailable', 'Email undangan belum bisa dikirim. Kosongkan email, lalu bagikan tautan undangannya sendiri.');
     }
     const code = await withNewInvitationCode('UND', (code) => withTx(async () => {
       await run(
@@ -2934,7 +2935,10 @@ surveysRouter.get('/surveys/:id/images/:imageId/file', async (req: AuthedRequest
     if (!row) fail(404, 'image_not_found', 'Gambar tidak ditemukan.');
     const object = await objectStorage().get(row.storage_key);
     if (!object) fail(404, 'image_not_found', 'Berkas gambar tidak ditemukan.');
-    if (object.size !== null && object.size !== row.size_bytes) fail(409, 'image_mismatch', 'Ukuran berkas gambar tidak cocok dengan metadata.');
+    if (object.size !== null && object.size !== row.size_bytes) {
+      console.error(`[api] ukuran gambar ${row.id} tidak cocok dengan basis data`);
+      fail(409, 'image_mismatch', 'Gambar sedang tidak dapat ditampilkan.');
+    }
     res.setHeader('Content-Type', row.mime_type);
     res.setHeader('Content-Length', String(row.size_bytes));
     res.setHeader('Cache-Control', 'private, no-store');

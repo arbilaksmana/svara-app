@@ -136,7 +136,21 @@ scripts/         Smoke test web
 - Login menolak email yang formatnya tidak valid atau lebih dari 254 karakter dan kata sandi lebih dari 256 karakter dengan `422 validation_error` generik, sebelum rate limit, query akun, hashing, dan audit. Audit login gagal hanya menyimpan email ternormalisasi yang lolos batas itu.
 - Login dibatasi dua lapis per 15 menit: 8 percobaan per alamat klien + email, dan pengaman kasar 200 kredensial salah per alamat klien. Batas 8 per alamat + email inilah yang menahan brute-force satu akun, sehingga akun lain dari alamat yang sama (NAT/kantor, atau rewrite Next tanpa ingress) tetap bisa masuk; batas 200 hanya menahan banjir lintas akun dari satu alamat. Kedua kuota dipotong sebelum verifikasi (permintaan paralel ikut terhitung) lalu dikembalikan bila login berhasil, ditolak batas per email, atau gagal karena galat server. Setelah kuota habis, login dari alamat itu atau untuk akun itu, termasuk dengan sandi benar, mendapat `429 rate_limited` dengan pesan yang sama seperti batas per email, tanpa query akun, hashing, maupun audit (lihat [Header proxy dan `TRUST_PROXY`](#header-proxy-dan-trust_proxy)).
 - Body JSON lebih dari 512 KB ditolak `413 payload_too_large` dan JSON rusak `400 invalid_json` sebelum route berjalan; galat body 4xx lain dari body-parser memakai status aslinya dengan `invalid_body`. Log hanya mencatat satu baris peringatan berisi status dan jenis galat, tanpa stack dan tanpa path. Satu-satunya pengecualian adalah `POST /public/surveys/:token/consent` yang memakai batas 8 MB agar base64 bukti wali maksimal 5 MB dapat diterima; route lain tetap 512 KB.
-- Berkas gambar instrumen dialirkan dari object storage tanpa menampung seluruh isi di memori API. Unduhan dibatasi 300 kali per 10 menit: endpoint publik dihitung per alamat klien + token tautan, sedangkan endpoint pengelola dihitung per akun; batas ini menyisakan formulir dengan banyak gambar, dan permintaan berikutnya mendapat `429 rate_limited` dengan pesan standar.
+- Berkas gambar instrumen dialirkan dari object storage tanpa menampung seluruh isi di memori API. Unduhan dibatasi per 10 menit: 3000 kali per alamat klien + token tautan untuk endpoint publik dan 300 kali per akun untuk endpoint pengelola; permintaan berikutnya mendapat `429 rate_limited` dengan pesan standar.
+- Batas jalur responden (`PUBLIC_LIMITS` di `server/routes/public.ts`) dirancang agar beberapa kelas berisi 60 orang bisa mengisi bersamaan dari satu alamat internet:
+
+  | Yang dibatasi | Batas |
+  | --- | --- |
+  | Persetujuan, per alamat + tautan umum | 200 per menit |
+  | Persetujuan, per alamat + undangan khusus | 30 per menit |
+  | Persetujuan dengan berkas bukti, per alamat + tautan | 120 per 10 menit |
+  | Kiriman jawaban, per alamat | 600 per 10 menit |
+  | Kiriman jawaban, per persetujuan | 20 per 10 menit |
+  | Kode undangan yang salah, per alamat | 40 per 10 menit |
+  | `/public/policy` dan `/public/org-privacy/:orgId`, masing-masing per alamat | 300 per menit |
+  | Berkas kebijakan organisasi, per alamat | 120 per menit |
+
+  Kiriman yang ditolak karena survei baru diperbarui, dan kode undangan yang benar, tidak memotong jatah alamat.
 - Persetujuan wajib tercatat di server sebelum metadata formulir atau pengiriman diproses. `notice_version` diambil dari sumber kebijakan survei: `organizations` untuk survei berlingkup organisasi, `platform_profile` untuk survei individual.
 - Persetujuan responden hanya berlaku pada versi, tautan atau undangan, dan sesi browser saat persetujuan dicatat. Klien API perlu meneruskan cookie HttpOnly `svara_respondent` dari penerbitan persetujuan ke permintaan formulir dan kiriman.
 - Persetujuan mengizinkan satu respons final dalam 24 jam. Retry identik dari sesi yang sama tetap mengembalikan bukti yang sama. Jika persetujuan lama belum dipakai saat migrasi `012`, responden harus mencatat persetujuan baru; migrasi tidak mengubah bukti kiriman lama.
@@ -563,7 +577,7 @@ Karena itu `TRUST_PROXY` hanya aman bila semua trafik ke API melewati ingress te
 
 - Deployment HTTPS dengan `APP_ORIGIN` yang semuanya `https://` sudah memaksa cookie `Secure`; isi `COOKIE_SECURE=1` bila origin web tidak menandai HTTPS di `APP_ORIGIN`, apa pun nilai `TRUST_PROXY`.
 - Ingress paling depan sebaiknya menimpa header, mis. nginx `proxy_set_header X-Forwarded-For $remote_addr;` dan `proxy_set_header X-Forwarded-Proto $scheme;`. Bila ingress hanya menambahkan (`$proxy_add_x_forwarded_for`), klien yang alamatnya juga berada di jaringan `TRUST_PROXY`, mis. klien intranet dengan `uniquelocal`, ikut dianggap proxy dan bisa memalsukan alamatnya.
-- Tanpa ingress, semua klien yang lewat rewrite Next berbagi satu alamat di limiter, mis. kiriman publik 40 per 10 menit untuk seluruh kelas dan 30 login gagal per 15 menit untuk semua pengguna. Mengisi `TRUST_PROXY` untuk memisahkannya justru membuka pemalsuan di atas; pasang ingress bila limiter perlu menghitung per klien.
+- Tanpa ingress, semua klien yang lewat rewrite Next berbagi satu alamat di limiter, mis. 600 kiriman jawaban per 10 menit dan 200 login gagal per 15 menit untuk semua pengguna di semua sekolah. Dengan ingress yang benar pun, satu sekolah biasanya tetap satu alamat; batasnya sudah memperhitungkan itu. Mengisi `TRUST_PROXY` untuk memisahkannya justru membuka pemalsuan di atas; pasang ingress bila limiter perlu menghitung per klien.
 - `docker-compose.yml` tidak meneruskan `TRUST_PROXY` ke service `api`. Tambahkan sendiri hanya setelah ingress seperti di atas terpasang.
 
 ## Akun dan tautan demo
