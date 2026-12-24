@@ -574,7 +574,7 @@ function submissionWindow(
 }
 
 function failSubmissionClosed(context: PublicContext, reason?: string): never {
-  fail(409, 'submission_closed', 'Versi ini sudah tidak menerima kiriman.', {
+  fail(409, 'submission_closed', 'Versi ini sudah tidak menerima respons.', {
     state: context.state,
     ...(reason ? { reason } : {}),
   });
@@ -1058,7 +1058,7 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
   let auditObject = 'respons';
   try {
     if (!rateLimit({ key: `submit:${clientIp(req)}`, limit: 40, windowMs: 10 * 60 * 1000 })) {
-      fail(429, 'rate_limited', 'Terlalu banyak kiriman. Coba lagi nanti.');
+      fail(429, 'rate_limited', 'Terlalu banyak pengiriman. Coba lagi nanti.');
     }
     const key = req.get('idempotency-key')?.trim() ?? '';
     if (key.length < 8 || key.length > 128) {

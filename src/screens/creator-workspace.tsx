@@ -476,7 +476,7 @@ export function SurveyWorkspaceChrome({
   }
 
   const publishDisabled = !canManage || !draftVersion;
-  const publishDisabledReason = !canManage ? 'Hanya pengelola survei yang dapat menerbitkan.' : 'Tidak ada draf untuk diterbitkan.';
+  const publishDisabledReason = !canManage ? 'Hanya pembuat survei atau admin organisasinya yang dapat menerbitkan.' : 'Tidak ada draf untuk diterbitkan.';
   const publishLabel = published ? 'Terbitkan perubahan' : 'Terbitkan';
   const navigateWorkspace = (href: string) => {
     if (navigationGuard?.navigate) navigationGuard.navigate(href);
@@ -578,7 +578,7 @@ export function SurveyWorkspaceChrome({
         open={surveyAction !== null}
         title={surveyAction === 'close' ? 'Tutup survei ini?' : 'Arsipkan survei ini?'}
         detail={surveyAction === 'close'
-          ? 'Responden tidak dapat lagi mengirim jawaban ke versi aktif. Versi yang sudah ditutup tidak dapat dibuka kembali.'
+          ? 'Versi aktif tidak lagi menerima respons. Versi yang sudah ditutup tidak dapat dibuka kembali.'
           : 'Survei disembunyikan dari daftar bawaan dan semua tautan publiknya ditutup. Riwayat, respons, dan versi tetap tersimpan.'}
         confirmLabel={surveyAction === 'close' ? 'Tutup survei' : 'Arsipkan survei'}
         busy={actionBusy}
@@ -603,7 +603,7 @@ export function SurveyWorkspaceChrome({
         </div>
       </CreatorFormDialog>
 
-      <CreatorFormDialog open={publishOpen} title={publishToken !== null ? 'Versi baru terbit' : published ? 'Terbitkan perubahan' : 'Terbitkan survei'} description={publishToken !== null ? 'Survei siap menerima jawaban.' : 'Penerbitan membuat versi baru yang dapat dibagikan kepada responden.'} onClose={() => setPublishOpen(false)} className="sm:max-w-xl">
+      <CreatorFormDialog open={publishOpen} title={publishToken !== null ? 'Versi baru terbit' : published ? 'Terbitkan perubahan' : 'Terbitkan survei'} description={publishToken !== null ? 'Survei siap menerima respons.' : 'Penerbitan membuat versi baru yang dapat dibagikan kepada responden.'} onClose={() => setPublishOpen(false)} className="sm:max-w-xl">
         {publishToken !== null ? (
           <div className="flex flex-col gap-4">
             <PublishedLinkResult id={id} freshToken={publishToken} />

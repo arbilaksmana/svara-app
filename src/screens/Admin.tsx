@@ -564,7 +564,7 @@ export function AdminSummaryPage() {
           routeId="admin-summary"
           state={state}
           emptyTitle="Belum ada survei"
-          emptyDetail="Metrik akan muncul setelah survei dibuat dan menerima jawaban."
+          emptyDetail="Metrik akan muncul setelah survei dibuat dan menerima respons."
           permissionDetail="Akses ringkasan memerlukan peran super admin."
         >
           <div className="flex flex-col gap-5">
@@ -669,11 +669,11 @@ export function AdminSummaryPage() {
                 <CardHeader>
                   <CardTitle>Metrik detail</CardTitle>
                   <CardDescription>
-                    Agregat per creator dan per survei; tanpa data jawaban individual.
+                    Jumlah per pembuat survei dan per survei, tanpa jawaban individual.
                   </CardDescription>
                   <CardAction>
                     <TabsList aria-label="Tabel metrik">
-                      <TabsTrigger value="creators">Per creator</TabsTrigger>
+                      <TabsTrigger value="creators">Per pembuat survei</TabsTrigger>
                       <TabsTrigger value="surveys">Per survei</TabsTrigger>
                     </TabsList>
                   </CardAction>
@@ -684,8 +684,8 @@ export function AdminSummaryPage() {
                       cards
                       columns={creatorColumns}
                       data={stats.perCreator}
-                      caption="Jumlah survei dan respons per creator"
-                      emptyMessage="Belum ada creator."
+                      caption="Jumlah survei dan respons per pembuat survei"
+                      emptyMessage="Belum ada pembuat survei."
                     />
                   </TabsContent>
                   <TabsContent value="surveys">
@@ -1758,7 +1758,7 @@ function GrantsEditor({
             <Separator />
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-caption text-muted-foreground">
-                Perubahan berlaku pada workspace ini setelah disimpan.
+                Perubahan berlaku setelah disimpan.
                 {dirtyGrantCount > 0 ? ` ${dirtyGrantCount} perubahan belum disimpan.` : " Tidak ada perubahan belum disimpan."}
               </p>
               <div className="flex flex-wrap items-center gap-2">
@@ -1809,7 +1809,7 @@ function GrantsEditor({
             </div>
             {saved && dirtyGrantCount === 0 && (
               <SuccessBanner title="Izin tersimpan">
-                Perubahan berlaku pada workspace ini.
+                Perubahan izin sudah berlaku.
               </SuccessBanner>
             )}
     </div>
@@ -2283,7 +2283,7 @@ function OrgDetailDrawer({
                           </div>
                           <div className="flex flex-wrap gap-1">
                             {g.can_read_individual && (
-                              <Badge variant="outline">Baca respons</Badge>
+                              <Badge variant="outline">Baca jawaban individual</Badge>
                             )}
                             {g.can_export && (
                               <Badge variant="outline">Ekspor</Badge>
@@ -2419,7 +2419,7 @@ function CrossOrgGrantsDrawer({
       >
         <SheetHeader>
           <SheetTitle>
-            {filter === "expired" ? "Cakupan kedaluwarsa" : "Cakupan aktif"}
+            {filter === "expired" ? "Akses antarorganisasi kedaluwarsa" : "Akses antarorganisasi aktif"}
           </SheetTitle>
           <SheetDescription>
             Semua akses ke survei di luar organisasi pemegangnya. Ubah aksesnya dari kartu organisasi
@@ -2457,7 +2457,7 @@ function CrossOrgGrantsDrawer({
                   </p>
                   <div className="flex flex-wrap gap-1">
                     {g.can_read_individual && (
-                      <Badge variant="outline">Baca respons</Badge>
+                      <Badge variant="outline">Baca jawaban individual</Badge>
                     )}
                     {g.can_export && <Badge variant="outline">Ekspor</Badge>}
                     {g.can_read_free_text && (
@@ -3134,7 +3134,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
             <CardHeader>
               <CardTitle>Akun personal</CardTitle>
               <CardDescription>
-                Creator yang tidak tergabung dalam organisasi mana pun.
+                Pembuat survei yang tidak tergabung dalam organisasi mana pun.
               </CardDescription>
               <div>
                 <BusyButton
@@ -3179,7 +3179,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
               <SheetHeader>
                 <SheetTitle>Cakupan izin akun personal</SheetTitle>
                 <SheetDescription>
-                  Cakupan untuk creator yang tidak tergabung dalam organisasi.
+                  Cakupan untuk pembuat survei yang tidak tergabung dalam organisasi.
                 </SheetDescription>
               </SheetHeader>
               <div className="mt-4 px-4 pb-4">
@@ -3619,7 +3619,7 @@ function AdminAuditContent({ data }: { data: AdminData }) {
             <CardHeader>
               <CardTitle>Entri audit</CardTitle>
               <CardDescription>
-                Aktor dikenal tampil sebagai nama dan surel; entri publik atau sistem
+                Aktor dikenal tampil sebagai nama dan email; entri publik atau sistem
                 tampil sebagai label. Isi jawaban tidak pernah dicatat di sini.
               </CardDescription>
             </CardHeader>
@@ -5047,8 +5047,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                           mengirim daftar peserta.
                         </li>
                         <li>
-                          Layanan mitra mencatat tautan dibuka; platform ini mencatat jawaban
-                          tersimpan.
+                          Layanan mitra mencatat tautan dibuka; platform ini mencatat respons tersimpan.
                         </li>
                         <li>Tidak membuat identitas kedua secara otomatis.</li>
                       </ul>
@@ -5078,11 +5077,11 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                           <Code>collection_mode</Code> — nilai yang mungkin:
                           <ul className="mt-1 flex list-disc flex-col gap-0.5 ps-4">
                             <li>
-                              <Code>standalone</Code>: kiriman diproses platform ini sendiri
+                              <Code>standalone</Code>: respons diproses platform ini sendiri
                               (tautan umum atau undangan yang dibuat di sini).
                             </li>
                             <li>
-                              <Code>integrated</Code>: kiriman diproses lewat layanan
+                              <Code>integrated</Code>: respons diproses lewat layanan
                               terintegrasi (identitas dan penugasan dikelola layanan mitra).
                             </li>
                           </ul>

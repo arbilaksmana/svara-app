@@ -78,7 +78,7 @@ test('workspace creator menempatkan menu akun di footer sidebar, pengunjung tida
   await signInAs('creator', t.mock, ROUTES.creator);
   for (const pathname of [ROUTES.creator, ROUTES.creatorEdit('s_demo1')]) {
     const creatorHtml = render(createElement(Shell, { kind: 'creator', title: 'Daftar survei', children: 'isi' }), pathname);
-    assert.match(creatorHtml, /aria-label="Navigasi kreator"/);
+    assert.match(creatorHtml, /aria-label="Navigasi pembuat survei"/);
     assert.match(creatorHtml, /<a\b(?=[^>]*\bhref="\/creator")(?=[^>]*\baria-current="page")[^>]*>/);
     assert.match(creatorHtml.slice(creatorHtml.indexOf('data-sidebar="footer"')), ACCOUNT_MENU);
     assert.doesNotMatch(creatorHtml, /Ganti kata sandi|>Keluar<\/button>/);

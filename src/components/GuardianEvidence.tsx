@@ -9,14 +9,14 @@ import { Badge } from './ui';
 export function guardianEvidencePresentation(status: string): { text: string; badge: string } {
   switch (status) {
     case 'verified':
-      return { text: 'Pengelola telah memverifikasi bukti pendukung.', badge: 'Terverifikasi pengelola' };
+      return { text: 'Admin organisasi sudah memverifikasi bukti pendukung.', badge: 'Terverifikasi admin organisasi' };
     case 'self_attested':
       return { text: 'Dinyatakan sendiri, belum diverifikasi.', badge: 'Dinyatakan sendiri (belum diverifikasi)' };
     case 'pending':
       return { text: 'Bukti pendukung menunggu verifikasi.', badge: 'Menunggu verifikasi' };
     case 'rejected':
       // Keputusan operator tercatat, tetapi gelombang ini tidak memblokir respons yang sudah disetujui.
-      return { text: 'Bukti pendukung ditolak pengelola organisasi.', badge: 'Ditolak pengelola' };
+      return { text: 'Bukti pendukung ditolak admin organisasi.', badge: 'Ditolak admin organisasi' };
     case 'revoked':
       return { text: 'Bukti pendukung dicabut.', badge: 'Dicabut' };
     case 'not_required':

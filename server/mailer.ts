@@ -329,17 +329,17 @@ export function invitationEmail(input: {
   const expiry = input.expiresAt ? `Tautan ini berlaku sampai ${jakartaTime(input.expiresAt)}.` : 'Tautan ini tidak memiliki batas waktu.';
   const text = `Halo,
 
-Anda diundang mengisi survei "${input.surveyTitle}" untuk penugasan "${input.label}".
+Anda diundang mengisi survei "${input.surveyTitle}" untuk kelompok "${input.label}".
 
 Buka undangan: ${url}
 Kode undangan: ${input.code}
 ${expiry}
 
 Satu undangan hanya dapat dipakai untuk satu respons final.`;
-  const footer = 'Email ini dikirim karena pengelola survei memasukkan alamat Anda sebagai penerima undangan khusus.';
+  const footer = 'Email ini dikirim karena pembuat survei memasukkan alamat Anda sebagai penerima undangan khusus.';
   const body = `
       <p style="margin:0 0 12px">Halo,</p>
-      <p style="margin:0 0 12px">Anda diundang mengisi survei <strong>${escapeHtml(input.surveyTitle)}</strong> untuk penugasan <strong>${escapeHtml(input.label)}</strong>.</p>
+      <p style="margin:0 0 12px">Anda diundang mengisi survei <strong>${escapeHtml(input.surveyTitle)}</strong> untuk kelompok <strong>${escapeHtml(input.label)}</strong>.</p>
       ${button(url, 'Buka undangan')}
       <p style="margin:0 0 8px">Kode undangan: <strong>${escapeHtml(input.code)}</strong></p>
       <p style="margin:0 0 12px">${escapeHtml(expiry)}</p>

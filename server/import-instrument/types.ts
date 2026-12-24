@@ -182,7 +182,7 @@ export const IMPORT_DOCX_EXPANDED_MAX_BYTES = 6_000_000;
 export const IMPORT_PDF_MAX_PAGES = 80;
 export const IMPORT_PDF_MAX_ITEMS = 30_000;
 
-export function importLimit(message = 'Isi instrumen melampaui batas pengolahan. Bagi instrumen menjadi bagian yang lebih kecil.'): ImportInputError {
+export function importLimit(message = 'Isi survei melampaui batas pengolahan. Bagi survei menjadi bagian yang lebih kecil.'): ImportInputError {
   return new ImportInputError(413, 'input_too_large', message);
 }
 

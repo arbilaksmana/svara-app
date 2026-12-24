@@ -583,7 +583,7 @@ orgRouter.patch('/org/members/:id', async (req: AuthedRequest, res: Response) =>
     // 404 untuk akun di luar organisasi: jangan membocorkan keberadaan akun organisasi lain.
     if (!member || member.organization_id !== organizationId) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
     if (member.role !== 'creator') {
-      fail(403, 'forbidden_member_role', 'Hanya creator di organisasi ini yang dapat diubah.');
+      fail(403, 'forbidden_member_role', 'Hanya pembuat survei di organisasi ini yang dapat diubah.');
     }
 
     if (req.body?.organization_id !== undefined) {
@@ -627,10 +627,10 @@ orgRouter.post('/org/members/:id/promote', async (req: AuthedRequest, res: Respo
     // 404 untuk akun di luar organisasi: jangan membocorkan keberadaan akun organisasi lain.
     if (!member || member.organization_id !== organizationId) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
     if (member.role !== 'creator') {
-      fail(403, 'forbidden_member_role', 'Hanya creator di organisasi ini yang dapat diangkat menjadi admin organisasi.');
+      fail(403, 'forbidden_member_role', 'Hanya pembuat survei di organisasi ini yang dapat diangkat menjadi admin organisasi.');
     }
     if (member.status !== 'active') {
-      fail(409, 'invalid_member_status', 'Aktifkan creator terlebih dahulu sebelum mengangkatnya menjadi admin organisasi.');
+      fail(409, 'invalid_member_status', 'Aktifkan akun pembuat survei terlebih dahulu sebelum mengangkatnya menjadi admin organisasi.');
     }
     // UPDATE kondisional atomik: bila peran/status berubah sejak dibaca, 409 alih-alih menimpa.
     // Promosi + audit satu transaksi (pola PR30); tanpa advisory lock karena promote menambah
@@ -665,7 +665,7 @@ orgRouter.post('/org/members/:id/demote', async (req: AuthedRequest, res: Respon
     );
     if (!member || member.organization_id !== organizationId) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
     if (member.role !== 'org_admin') {
-      fail(403, 'forbidden_member_role', 'Hanya admin organisasi lain yang dapat diturunkan menjadi creator.');
+      fail(403, 'forbidden_member_role', 'Hanya admin organisasi lain yang dapat diturunkan menjadi pembuat survei.');
     }
     if (member.id === req.account!.id) {
       fail(403, 'forbidden_self_action', 'Anda tidak dapat menurunkan peran akun Anda sendiri.');
@@ -704,7 +704,7 @@ orgRouter.post('/org/members/:id/remove', async (req: AuthedRequest, res: Respon
     );
     if (!member || member.organization_id !== organizationId) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
     if (!['creator', 'org_admin'].includes(member.role)) {
-      fail(403, 'forbidden_member_role', 'Hanya creator atau admin organisasi di organisasi ini yang dapat dikeluarkan.');
+      fail(403, 'forbidden_member_role', 'Hanya pembuat survei atau admin organisasi di organisasi ini yang dapat dikeluarkan.');
     }
     if (member.id === req.account!.id) {
       fail(403, 'forbidden_self_action', 'Anda tidak dapat mengeluarkan akun Anda sendiri dari organisasi.');

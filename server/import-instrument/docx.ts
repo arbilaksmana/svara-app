@@ -331,7 +331,7 @@ export function decodeDocx(data: Uint8Array): DecodedInstrument {
   }
   if (units > IMPORT_MAX_BLOCKS || textSize > IMPORT_TEXT_MAX_CHARS) throw importLimit();
   if (!hasText) {
-    throw new ImportInputError(422, 'no_readable_text', 'DOCX ini tidak memiliki teks yang dapat dibaca. Tempelkan teks instrumen sebagai gantinya.');
+    throw new ImportInputError(422, 'no_readable_text', 'DOCX ini tidak memiliki teks yang dapat dibaca. Tempelkan teks survei sebagai gantinya.');
   }
   return { blocks };
 }

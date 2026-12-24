@@ -80,9 +80,9 @@ function decodePastedText(bytes: Uint8Array): DecodedInstrument {
   try {
     text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
   } catch {
-    throw new ImportInputError(422, 'invalid_input', 'Teks tidak dapat dibaca. Tempelkan ulang teks instrumen.');
+    throw new ImportInputError(422, 'invalid_input', 'Teks tidak dapat dibaca. Tempelkan ulang teks survei.');
   }
-  if (!text.trim()) throw new ImportInputError(422, 'no_readable_text', 'Tempelkan teks instrumen yang tidak kosong.');
+  if (!text.trim()) throw new ImportInputError(422, 'no_readable_text', 'Tempelkan teks survei yang tidak kosong.');
   return decodePlainText(text);
 }
 

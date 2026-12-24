@@ -62,17 +62,15 @@ test('SSR sidebar organisasi menampilkan badge pending numerik dan menyembunyika
   const requests = items.find((item) => item.includes('Permintaan data')) ?? '';
   assert.ok(evidence, 'nav harus memuat entri bukti pendukung');
   assert.ok(requests, 'nav harus memuat entri permintaan data');
-  assert.match(evidence, /aria-label="3 menunggu"/);
-  assert.match(evidence, />3<\/div>/);
+  assert.match(evidence, />3<span class="sr-only"> menunggu<\/span><\/div>/);
   assert.doesNotMatch(requests, /data-slot="sidebar-menu-badge"/, 'count nol tidak merender badge');
-  assert.doesNotMatch(requests, /aria-label="0 menunggu"/);
 });
 
 test('SSR filter evidence memakai count per status dari server pada label', async (t) => {
   await signIn(t.mock);
   const counts: OrgEvidenceCounts = { self_attested: 3, verified: 2, rejected: 1, pending: 4, all: 10 };
   const html = render(createElement(OrgEvidencePage, { initialEvidence: [], initialCounts: counts }));
-  assert.match(html, /Menunggu tinjauan \(3\)/);
+  assert.match(html, /Menunggu \(3\)/);
 });
 
 function previewRow(overrides: Partial<OrgGuardianEvidence> = {}): OrgGuardianEvidence {

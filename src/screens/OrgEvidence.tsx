@@ -58,7 +58,7 @@ const CheckIcon = withIconClass(Check);
 const XIcon = withIconClass(X);
 
 const FILTERS: Array<{ value: EvidenceFilter; label: string }> = [
-  { value: 'self_attested', label: 'Menunggu tinjauan' },
+  { value: 'self_attested', label: 'Menunggu' },
   { value: 'verified', label: 'Terverifikasi' },
   { value: 'rejected', label: 'Ditolak' },
   { value: 'all', label: 'Semua bukti' },
@@ -407,7 +407,7 @@ export function OrgEvidencePage(props: OrgEvidencePageProps) {
                   data={rows}
                   caption="Antrean bukti pendukung, status, dan keputusan"
                   emptyMessage={EMPTY_COPY[filter].title}
-                  filterPlaceholder="Cari survei atau kode"
+                  filterPlaceholder="Cari survei atau berkas"
                   filterText={(row) =>
                     `${row.survey_title} ${row.consent_id} ${row.guardian_evidence_file ?? ''} ${
                       row.guardian_evidence_ref ?? ''

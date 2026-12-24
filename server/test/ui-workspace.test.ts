@@ -216,7 +216,7 @@ test('UIX-18/UIX-20: Coba lagi yang berhasil memulihkan data dan peran anggota m
   assert.match(html, /Simpan profil/);
   assert.match(html, /Belum diputuskan/, 'cross_border_transfer null tidak boleh tampil sebagai Tidak');
   const membersHtml = renderOrgMembers();
-  assert.match(row(membersHtml, 'Anggota Creator'), />Creator<\/div><\/td>/);
+  assert.match(row(membersHtml, 'Anggota Creator'), />Pembuat survei<\/div><\/td>/);
   assert.match(row(membersHtml, 'Admin Sekolah'), />Admin organisasi<\/div><\/td>/);
   assert.match(row(membersHtml, 'Admin Sekolah'), /Dinonaktifkan/);
   assert.doesNotMatch(membersHtml, />(creator|org_admin|super_admin)<\/(?:div|td)>/, 'Enum peran mentah tidak boleh tampil');
@@ -540,7 +540,7 @@ test('AUDIT-H2-02: Bagikan hanya menampilkan tautan umum kanonik, bukan daftar t
       latestPublishedVersion: { id: 'v_linkstatus_2', status: 'published', number: 2 },
     });
     assert.equal(state.active, false, `${status}/${reason}`);
-    assert.equal(state.detail, 'Tautan nonaktif tidak menerima jawaban.');
+    assert.equal(state.detail, 'Tautan nonaktif tidak menerima respons.');
   }
 });
 

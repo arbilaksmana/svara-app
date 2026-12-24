@@ -124,7 +124,7 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
               {formatWIB(result.expires_at)} untuk menyelesaikan penghapusan.
               {result.mode === 'export_first'
                 ? ' Tautan unduh CSV juga dikirim ke email yang sama dan tetap berlaku setelah akun dihapus.'
-                : ' Pilih ekspor lebih dulu lain kali bila Anda masih membutuhkan salinan data.'}
+                : ' Data tidak akan dikirim ke email. Bila perlu salinan, buat permintaan baru dan pilih ekspor.'}
             </Banner>
             <p className="text-body-sm text-ink-muted">
               Tidak menerima email? Periksa folder spam, lalu ulangi permintaan dari menu akun. Tautan lama otomatis dibatalkan saat permintaan baru dibuat.

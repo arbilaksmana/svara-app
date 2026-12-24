@@ -226,14 +226,14 @@ export function OrgSurveysPage() {
     <Shell
       kind="creator"
       title="Daftar survei"
-      subtitle="Kelola seluruh instrumen Anda, dari draf hingga versi yang diterbitkan."
+      subtitle="Kelola semua survei Anda, dari draf hingga versi yang diterbitkan."
     >
       <StateView
         routeId="creator-list"
         state={state}
         emptyTitle="Belum memiliki survei"
         emptyDetail="Survei organisasi Anda akan tampil di sini."
-        permissionDetail="Daftar survei milik creator lain tidak dapat dibaca."
+        permissionDetail="Daftar survei milik orang lain tidak dapat dibaca."
       >
         <div className="flex flex-col gap-5">
           {state === 'success' && (
@@ -252,8 +252,8 @@ export function OrgSurveysPage() {
               </CardTitle>
               <CardDescription>
                 {session?.organizationId
-                  ? 'Admin organisasi melihat dan mengelola survei lingkup organisasi; survei lingkup individu tetap milik creator-nya.'
-                  : 'Daftar instrumen yang Anda kelola.'}
+                  ? 'Admin organisasi melihat dan mengelola survei lingkup organisasi; survei lingkup individu tetap milik pembuatnya.'
+                  : 'Daftar survei yang Anda kelola.'}
               </CardDescription>
             </CardHeader>
             <CardContent>

@@ -16,8 +16,8 @@ import { ROUTES } from '../lib/routes';
 import { formatCount, formatWIB } from '../lib/summary';
 
 const MODE_LABEL: Record<AccountDeletionPreview['mode'], string> = {
-  delete_now: 'Hapus tanpa ekspor',
-  export_first: 'Ekspor data lalu hapus',
+  delete_now: 'hapus akun tanpa ekspor data',
+  export_first: 'ekspor data, lalu hapus akun',
 };
 
 /**

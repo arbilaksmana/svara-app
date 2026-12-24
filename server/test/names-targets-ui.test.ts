@@ -11,7 +11,9 @@ import { AdminShell, ORG_NAV_GROUPS } from '../../src/components/AdminSidebar.ts
 import { DataTable } from '../../src/components/data-table.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import ErrorPage from '../../src/app/error.tsx';
-import { AdminAccountsPage, AdminAuditPage, AdminIntegrationPage } from '../../src/screens/Admin.tsx';
+import { AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, StatCard } from '../../src/screens/Admin.tsx';
+import { formatPlainDate } from '../../src/lib/summary.ts';
+import { CombinedSummaryItemCard, ResponsesPaginationControl } from '../../src/screens/CreatorData.tsx';
 import { CreatorListPage } from '../../src/screens/CreatorCore.tsx';
 import { SusunPage } from '../../src/screens/CreatorSusun.tsx';
 import { IntegrationDocsPage } from '../../src/screens/IntegrationDocs.tsx';
@@ -19,7 +21,7 @@ import { HomePage } from '../../src/screens/Landing.tsx';
 import { OrgEvidencePage } from '../../src/screens/OrgEvidence.tsx';
 import { OrgSurveysPage } from '../../src/screens/OrgSurveys.tsx';
 import { LoginPage } from '../../src/screens/Public.tsx';
-import { UnsentAttemptChoice } from '../../src/screens/Respondent.tsx';
+import { RespondentNoticeSection, UnsentAttemptChoice } from '../../src/screens/Respondent.tsx';
 import * as store from '../../src/lib/store.ts';
 import type { BootstrapData } from '../../src/lib/api.ts';
 import { surveys, versions } from '../../src/lib/fixtures/surveys.ts';
@@ -72,7 +74,7 @@ const TALL_ENOUGH = /^min-h-(?:[6-9]|1\d|\[(?:2[4-9]|[3-9]\d)px\])$/u;
 
 test('T15: tombol halaman tabel boleh turun baris', () => {
   const columns: ColumnDef<{ id: string }>[] = [{ accessorKey: 'id', header: 'ID' }];
-  const html = render(createElement(DataTable<{ id: string }, unknown>, { columns, data: [{ id: 'a' }], caption: 'Uji' }), '/');
+  const html = render(createElement(DataTable<{ id: string }, unknown>, { columns, data: [{ id: 'a' }], caption: 'Uji', emptyMessage: 'Kosong' }), '/');
   const button = html.lastIndexOf('<button', html.indexOf('aria-label="Halaman sebelumnya"'));
   const group = html.slice(html.lastIndexOf('<div', button), button);
   assert.ok(hasClass(group, /^flex-wrap$/u), group);
@@ -212,6 +214,63 @@ test('T22: kode undangan baru dan hasil hapus akun menerima fokus', () => {
   const deletion = readFileSync('src/screens/AccountDeletion.tsx', 'utf8');
   assert.match(deletion, /if \(result\) resultRef\.current\?\.focus\(\)/u);
   assert.match(deletion, /ref=\{resultRef\} tabIndex=\{-1\}/u);
+});
+
+/* ---------------- T23 ---------------- */
+
+test('T23: antrean bukti dan profil organisasi tidak menampilkan ID mentah', () => {
+  const html = render(createElement(OrgEvidencePage, {
+    initialCounts: { self_attested: 0 } as never,
+    initialEvidence: [{
+      consent_id: 'c_mentah', survey_id: 's_uji', survey_title: 'Survei Kantin', basis: 'uji', recorded_at: '2026-12-01T02:00:00Z',
+      guardian_evidence_status: 'verified', guardian_evidence_ref: null, guardian_evidence_file: null, guardian_evidence_mime: null,
+      guardian_evidence_size: null, guardian_evidence_uploaded_at: null, guardian_evidence_reviewed_by: 'u_mentah',
+      guardian_evidence_reviewed_at: '2026-12-02T02:00:00Z', guardian_evidence_review_note: null, has_file: false,
+    }],
+  }), '/admin/org/evidence');
+  assert.match(html, /Survei Kantin/u);
+  assert.doesNotMatch(html, /c_mentah|u_mentah/u);
+  assert.doesNotMatch(readFileSync('src/screens/Org.tsx', 'utf8'), /Kode organisasi/u);
+});
+
+/* ---------------- T24 ---------------- */
+
+test('T24: jumlah memakai pemisah ribuan dan tanggal pemberitahuan ditulis lengkap', () => {
+  const summary = render(createElement(CombinedSummaryItemCard, {
+    index: 0, showPresence: false,
+    item: {
+      question_id: 'q1', code: 'Q1', section: '', label: 'Uji', type: 'single_choice', required: true,
+      answered: 1257, skipped: 1100, total: 2357, free_text_count: 0,
+      options: [{ option_id: 'o1', label: 'Ya', value: 1, count: 1234 }], present_in: [1], changed: false, changed_at: null,
+    } as never,
+  }), '/creator');
+  for (const text of ['Terjawab 1.257', 'Dilewati 1.100', 'Total 2.357', '>1.234<']) assert.ok(summary.includes(text), text);
+  assert.match(render(createElement(StatCard, { label: 'Uji', value: 12345, icon: null }), '/admin'), />12\.345</u);
+  assert.match(render(createElement(ResponsesPaginationControl, { shown: 1000, total: 1234, busy: false, onLoadMore() {} }), '/creator'), /Menampilkan 1\.000 dari 1\.234/u);
+  assert.equal(formatPlainDate('2026-11-17'), '17 November 2026');
+  assert.equal(formatPlainDate('segera'), 'segera');
+  assert.match(render(createElement(RespondentNoticeSection, {
+    notice: { version: 'N-1', effective_date: '2026-11-17', purpose: '', data_categories: '', recipients: '', retention_text: '', rights: '', child_data_text: '', module15_usage: '', contact: '' } as never,
+    contact: null, privacyHref: '/privacy', identity: {} as never,
+  }), '/s/uji'), /berlaku 17 November 2026/u);
+});
+
+test('T24: tidak ada angka atau waktu yang diformat tanpa pemformat bersama', () => {
+  for (const file of ['AccountDeletion', 'Public', 'OrgPrivacyNoticePanel', 'CreatorData', 'Admin']) {
+    assert.doesNotMatch(readFileSync(`src/screens/${file}.tsx`, 'utf8'), /\.toLocale(?:Date|Time)?String\(/u, file);
+  }
+  assert.doesNotMatch(readFileSync('src/components/ui/chart.tsx', 'utf8'), /toLocaleString\(\)/u);
+});
+
+/* ---------------- Tabel ringkasan /admin ---------------- */
+
+test('tabel per pembuat dan per survei di /admin menjadi kartu, tanpa lebar minimum pada layar sempit', () => {
+  const admin = readFileSync('src/screens/Admin.tsx', 'utf8').replaceAll('\r\n', '\n');
+  for (const name of ['creatorColumns', 'surveyColumns']) {
+    assert.match(admin, new RegExp(`<DataTable\\n\\s+cards\\n\\s+columns=\\{${name}\\}`, 'u'), name);
+    const start = admin.indexOf(`const ${name}`);
+    assert.doesNotMatch(admin.slice(start, admin.indexOf('\n];', start)), /["' ]min-w-/u, name);
+  }
 });
 
 /* ---------------- T20 dan T28: antrean bukti ---------------- */

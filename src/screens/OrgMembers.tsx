@@ -181,8 +181,8 @@ function memberColumns({
                 variant="ghost"
                 size="icon"
                 className="text-amber-700 hover:bg-amber-50 hover:text-amber-800"
-                aria-label={`Turunkan ${member.display_name} menjadi creator`}
-                title={`Turunkan ${member.display_name} menjadi creator`}
+                aria-label={`Turunkan ${member.display_name} menjadi pembuat survei`}
+                title={`Turunkan ${member.display_name} menjadi pembuat survei`}
                 loading={demoteBusyId === member.id}
                 disabled={rowBusy}
                 onClick={() => askDemote(member)}
@@ -398,7 +398,7 @@ export function AdminOrgMembersPage() {
     setDemoteBusy(target.id);
     void demoteOrgMember(target.id)
       .then((updated) => {
-        notify(`${updated.display_name} kini menjadi creator.`);
+        notify(`${updated.display_name} kini menjadi pembuat survei.`);
         setDemoteTarget(null);
         return loadOrgWorkspace();
       })
@@ -495,8 +495,8 @@ export function AdminOrgMembersPage() {
             <CardHeader>
               <CardTitle>Anggota</CardTitle>
               <CardDescription>
-                Promosikan creator aktif menjadi admin organisasi, turunkan admin lain menjadi
-                creator, atau keluarkan anggota dari organisasi. Status akun creator dapat
+                Angkat pembuat survei aktif menjadi admin organisasi, turunkan admin lain menjadi pembuat
+                survei, atau keluarkan anggota dari organisasi. Status akun pembuat survei dapat
                 dinonaktifkan dan diaktifkan kembali.
               </CardDescription>
             </CardHeader>
@@ -525,7 +525,7 @@ export function AdminOrgMembersPage() {
 
           <Card>
             <CardHeader>
-              <CardTitle>Undangan creator</CardTitle>
+              <CardTitle>Undangan pembuat survei</CardTitle>
               <CardDescription>
                 Kode undangan dipakai sekali saat pendaftaran dan menautkan akun baru ke organisasi
                 ini. Setiap kode berlaku {invitationTtlDays} hari dan dapat dicabut sebelum dipakai.
@@ -582,7 +582,7 @@ export function AdminOrgMembersPage() {
                 cards
                 columns={invitationColumns((code) => void copyCode(code), setRevokeTarget, invitationBusy)}
                 data={invitations}
-                caption="Kode undangan creator: status, masa berlaku, dan aksi"
+                caption="Kode undangan pembuat survei: status, masa berlaku, dan aksi"
                 emptyMessage="Belum ada kode undangan."
                 filterPlaceholder="Cari kode undangan"
                 filterText={(row) => `${row.code} ${INVITATION_STATUS_LABEL[row.status]}`}
@@ -625,7 +625,7 @@ export function AdminOrgMembersPage() {
                 <DialogDescription>
                   Mereka akan mendapatkan akses administratif penuh terhadap organisasi ini, termasuk
                   mengelola survei organisasi, anggota, persetujuan, privasi, bukti pendukung, dan
-                  permintaan data. Mereka tidak lagi dapat membuat survei baru sebagai creator, tetapi
+                  permintaan data. Mereka tidak lagi dapat membuat survei baru, tetapi
                   survei yang sudah mereka buat tetap dapat mereka kelola. Admin organisasi lain dapat
                   menurunkan atau mengeluarkan mereka bila diperlukan.
                 </DialogDescription>
@@ -649,11 +649,11 @@ export function AdminOrgMembersPage() {
             <DialogContent className="sm:max-w-md">
               <DialogHeader>
                 <DialogTitle>
-                  {demoteTarget ? `Turunkan ${demoteTarget.display_name} menjadi creator?` : ''}
+                  {demoteTarget ? `Turunkan ${demoteTarget.display_name} menjadi pembuat survei?` : ''}
                 </DialogTitle>
                 <DialogDescription>
                   Mereka kehilangan akses admin organisasi pada permintaan berikutnya, tetapi tetap
-                  menjadi anggota organisasi dan dapat membuat serta mengelola survei sebagai creator.
+                  menjadi anggota organisasi dan dapat membuat serta mengelola survei.
                   Survei yang sudah mereka buat tetap ada. Mereka dapat diangkat kembali menjadi admin
                   organisasi nanti.
                 </DialogDescription>
@@ -667,7 +667,7 @@ export function AdminOrgMembersPage() {
                   loading={demoteTarget !== null && demoteBusy === demoteTarget.id}
                   onClick={confirmDemote}
                 >
-                  Turunkan menjadi creator
+                  Turunkan menjadi pembuat survei
                 </BusyButton>
               </DialogFooter>
             </DialogContent>
@@ -682,7 +682,7 @@ export function AdminOrgMembersPage() {
                 <DialogDescription>
                   {removeTarget
                     ? `${removeTarget.role === 'org_admin'
-                        ? 'Mereka juga diturunkan menjadi creator karena admin organisasi harus terikat organisasi. '
+                        ? 'Mereka juga diturunkan menjadi pembuat survei karena admin organisasi harus terikat organisasi. '
                         : ''}${removeTarget.status === 'active'
                         ? 'Akun mereka tetap aktif dan masih bisa masuk sebagai akun individual.'
                         : 'Status akun mereka tetap nonaktif.'} Survei individual tetap milik mereka. Survei organisasi yang mereka buat tetap milik organisasi, tetapi tidak lagi dapat mereka kelola. Izin akses khusus mereka ke survei organisasi juga dicabut. Mereka dapat bergabung kembali melalui undangan baru.`

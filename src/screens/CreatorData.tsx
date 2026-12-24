@@ -243,7 +243,9 @@ export function SharePage({ id }: { id: string }) {
   const [expiresAt, setExpiresAt] = useState(() => localDateInputValue(30));
   const [recipientEmail, setRecipientEmail] = useState('');
   const [busy, setBusy] = useState(false);
-  const [shareError, setShareError] = useState<string | null>(null);
+  const [shareError, setShareError] = useState<{ title: string; message: string } | null>(null);
+  const failShare = (title: string) => (error: unknown) =>
+    setShareError({ title, message: error instanceof Error ? error.message : 'Periksa koneksi, lalu coba lagi.' });
   const [newInvite, setNewInvite] = useState<{ code: string; token: string } | null>(null);
   const newInviteRef = useRef<HTMLDivElement | null>(null);
   const [revokeTarget, setRevokeTarget] = useState<{ id: string; code: string } | null>(null);
@@ -301,7 +303,7 @@ export function SharePage({ id }: { id: string }) {
                         setNewInvite(created);
                         notify(`Tautan undangan ${created.code} dibuat.`);
                       })
-                      .catch((error: unknown) => setShareError(error instanceof Error ? error.message : 'Tautan undangan gagal dibuat ulang.'))
+                      .catch(failShare('Tautan undangan belum dibuat ulang'))
                       .finally(() => setBusy(false));
                   }}
                 >
@@ -317,7 +319,7 @@ export function SharePage({ id }: { id: string }) {
     },
     {
       id: 'participant',
-      header: 'Label / peserta',
+      header: 'Kelompok / peserta',
       cell: ({ row }) => {
         const assignment = assignments.find((a) => a.id === row.original.assignment_id);
         return (
@@ -458,15 +460,15 @@ export function SharePage({ id }: { id: string }) {
         routeId="creator-share"
         state={state}
         emptyTitle="Belum ada tautan atau undangan"
-        emptyDetail="Buat tautan umum atau undangan khusus untuk mulai menerima jawaban."
+        emptyDetail="Buat tautan umum atau undangan khusus untuk mulai menerima respons."
         permissionDetail="Hanya pemilik atau admin organisasi survei yang dapat membuat dan mencabut undangan."
       >
         <div className="mt-5 flex flex-col gap-5">
           {state === 'success' && <SuccessBanner title="Tautan siap dibagikan">Salin tautan atau kirim kode undangan kepada peserta.</SuccessBanner>}
           {state === 'validation' && <ValidationSummary items={['Masa berlaku undangan harus diisi.', 'Kode undangan tidak boleh sama dengan kode yang sudah ada.']} />}
-          {state === 'expired' && <CreatorBanner tone="warning" title="Tautan kedaluwarsa">Tautan yang kedaluwarsa tidak menerima kiriman baru.</CreatorBanner>}
+          {state === 'expired' && <CreatorBanner tone="warning" title="Tautan kedaluwarsa">Tautan yang kedaluwarsa tidak menerima respons baru.</CreatorBanner>}
           {state === 'revoked' && <CreatorBanner tone="danger" title="Undangan dicabut">Kode yang dicabut tidak dapat dipakai lagi.</CreatorBanner>}
-          {shareError && <CreatorBanner tone="danger" title="Tindakan gagal">{shareError}</CreatorBanner>}
+          {shareError && <CreatorBanner tone="danger" title={shareError.title}>{shareError.message}</CreatorBanner>}
 
           <CreatorCard className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -481,7 +483,7 @@ export function SharePage({ id }: { id: string }) {
                 <p className="break-all font-mono text-body-sm font-bold tracking-mono text-foreground">{canonicalUrl}</p>
               ) : (
                 <p className="text-body-sm text-ink-muted">
-                  {canonicalLink ? 'Token tidak ditampilkan lagi setelah dibuat. Salin tautan segera setelah menggantinya.' : 'Belum ada tautan umum aktif. Terbitkan survei untuk membuatnya.'}
+                  {canonicalLink ? 'Tautan ini tidak bisa ditampilkan lagi. Pilih Ganti tautan untuk membuat yang baru.' : 'Belum ada tautan umum aktif. Terbitkan survei untuk membuatnya.'}
                 </p>
               )}
               {canonicalLinkState?.detail && <p className="mt-2 text-caption text-ink-muted">{canonicalLinkState.detail}</p>}
@@ -510,7 +512,7 @@ export function SharePage({ id }: { id: string }) {
               <p className="text-caption text-ink-muted">Survei sudah ditutup atau diarsipkan, sehingga undangan baru tidak dapat dibuat.</p>
             )}
             <div className="grid gap-3 @2xl/main:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_minmax(10rem,14rem)_auto]">
-              <Field id="penugasan-baru" label="Label penugasan" error={labelError ?? undefined}>
+              <Field id="penugasan-baru" label="Nama kelompok penerima" error={labelError ?? undefined}>
                 {(aria) => (
                   <UiInput
                     ref={labelInputRef}
@@ -520,7 +522,7 @@ export function SharePage({ id }: { id: string }) {
                       setLabel(e.target.value);
                       if (labelError) setLabelError(null);
                     }}
-                    placeholder="Nama kelas atau kelompok"
+                    placeholder="Kelas 7A"
                   />
                 )}
               </Field>
@@ -542,7 +544,7 @@ export function SharePage({ id }: { id: string }) {
               <div className="@2xl/main:pt-7">
                 <CreatorButton className="w-full @2xl/main:w-auto" disabled={state === 'loading' || !canInvite || busy} loading={busy} onClick={() => {
                   if (!label.trim()) {
-                    setLabelError('Isi label penugasan terlebih dahulu.');
+                    setLabelError('Isi nama kelompok penerima terlebih dahulu.');
                     labelInputRef.current?.focus();
                     return;
                   }
@@ -557,7 +559,7 @@ export function SharePage({ id }: { id: string }) {
                       setNewInvite(created);
                       notify(`Undangan ${created.code} dibuat.`);
                     })
-                    .catch((error: unknown) => setShareError(error instanceof Error ? error.message : 'Undangan gagal dibuat.'))
+                    .catch(failShare('Undangan belum dibuat'))
                     .finally(() => setBusy(false));
                 }}>Buat kode undangan</CreatorButton>
               </div>
@@ -635,7 +637,7 @@ export function SharePage({ id }: { id: string }) {
           setRevokeTarget(null);
           void revokeInvitation(target.id)
             .then(() => notify('Undangan dicabut.'))
-            .catch((error: unknown) => setShareError(error instanceof Error ? error.message : 'Undangan gagal dicabut.'));
+            .catch(failShare('Undangan belum dicabut'));
         }}
       />
     </>
@@ -896,7 +898,7 @@ export function ResultsPage({ id }: { id: string }) {
               action={canManage ? <CreatorActionLink to={ROUTES.creatorSusun(id)}>Lanjut ke Susun</CreatorActionLink> : undefined}
             >
               {canManage
-                ? 'Hasil dan ekspor tersedia setelah versi diterbitkan. Terbitkan draf dari halaman Susun untuk mulai menerima jawaban.'
+                ? 'Hasil dan ekspor tersedia setelah versi diterbitkan. Terbitkan draf dari halaman Susun untuk mulai menerima respons.'
                 : 'Hasil dan ekspor tersedia setelah pemilik atau admin organisasi menerbitkan versi.'}
             </EmptyState>
           </div>
@@ -928,7 +930,7 @@ export function ResultsPage({ id }: { id: string }) {
 
           <CreatorCard className="flex flex-col gap-4">
             <div className="flex flex-col gap-2">
-              <CreatorLabel>Total kiriman final</CreatorLabel>
+              <CreatorLabel>Total respons final</CreatorLabel>
               <p className="text-h2 font-bold text-ink">
                 {loading ? '…' : formatCount(summary?.total ?? 0)}
               </p>
@@ -999,7 +1001,7 @@ export function ResultsPage({ id }: { id: string }) {
             </CreatorCard>
           ))}
           {!loading && summary && summary.total === 0 && (
-            <CreatorBanner tone="neutral" title="Belum ada respons">Survei ini belum menerima kiriman final.</CreatorBanner>
+            <CreatorBanner tone="neutral" title="Belum ada respons">Survei ini belum menerima respons final.</CreatorBanner>
           )}
 
           <CreatorCard className="flex flex-col gap-3">
@@ -1026,7 +1028,7 @@ export function ResultsPage({ id }: { id: string }) {
               <CreatorBanner tone="danger" title="Jawaban individual gagal dimuat">{responsesError.message}</CreatorBanner>
             )}
             {responses && responses.length === 0 && (
-              <CreatorBanner tone="neutral" title="Belum ada jawaban">Survei ini belum memiliki respons final.</CreatorBanner>
+              <CreatorBanner tone="neutral" title="Belum ada respons">Survei ini belum memiliki respons final.</CreatorBanner>
             )}
             {responses && responses.length > 0 && (
               <>
@@ -1035,7 +1037,7 @@ export function ResultsPage({ id }: { id: string }) {
                     columns={responseColumns}
                     data={responses}
                     caption="Daftar jawaban individual survei"
-                    emptyMessage="Belum ada jawaban individual."
+                    emptyMessage="Belum ada respons."
                     compact
                     filterPlaceholder="Cari respons…"
                     filterText={(response) => `${response.id} v${response.version_number ?? ''} ${fieldsForResponse(response).map(({ key }) => identityDisplayValue(response, key) ?? '').join(' ')} ${response.collection_mode} ${response.answers.map((answer) => answer.question_code).join(' ')}`}
@@ -1322,8 +1324,8 @@ export function SettingsPage({ id }: { id: string }) {
               )}
             </Field>
             <p className="text-caption text-ink-muted">
-              Bukti yang diunggah dicatat sebagai pernyataan responden, bukan verifikasi otomatis. Tanpa bukti, kiriman pada
-              survei yang mewajibkannya ditolak server.
+              Bukti yang diunggah dicatat sebagai pernyataan responden, bukan verifikasi otomatis. Tanpa
+              bukti, respons pada survei yang mewajibkannya ditolak.
             </p>
           </CreatorCard>
 
@@ -1448,7 +1450,7 @@ export function HistoryPage({ id }: { id: string }) {
         <div className="mt-5 flex flex-col gap-5">
           <p className="max-w-[70ch] text-body text-ink-muted">Versi adalah catatan perubahan survei. Anda dapat mengembalikan versi lama ke draf, lalu menerbitkannya kembali.</p>
           {state === 'success' && <SuccessBanner title="Status versi diperbarui">Riwayat tetap tersimpan.</SuccessBanner>}
-          {state === 'closed' && <CreatorBanner tone="warning" title="Versi lama ditutup">Kiriman baru ditolak; riwayat versi lama tetap dapat dibaca.</CreatorBanner>}
+          {state === 'closed' && <CreatorBanner tone="warning" title="Versi lama ditutup">Respons baru ditolak; riwayat versi lama tetap dapat dibaca.</CreatorBanner>}
 
           <CreatorCard className="flex flex-col gap-3">
             <CreatorSectionTitle>Log versi terbit</CreatorSectionTitle>
@@ -1466,7 +1468,7 @@ export function HistoryPage({ id }: { id: string }) {
             <CreatorSectionTitle>Aturan siklus hidup</CreatorSectionTitle>
             <ul className="flex list-inside list-disc flex-col gap-2 text-body-sm text-ink">
               <li>Satu tautan umum selalu membuka versi terbit terbaru.</li>
-              <li>Versi lama adalah catatan instrumen; jawaban lama tetap tergabung dalam hasil.</li>
+              <li>Versi lama adalah catatan isi survei; jawaban lama tetap tergabung dalam hasil.</li>
               <li>Responden yang sedang mengisi saat survei diperbarui diminta memeriksa ulang jawabannya pada versi terbaru.</li>
               <li>Menutup survei atau mengarsipkannya menghentikan semua penerimaan seketika.</li>
               <li>Pengarsipan mengatur visibilitas pengelolaan tanpa menghapus riwayat.</li>
@@ -1540,7 +1542,7 @@ export function HistoryPage({ id }: { id: string }) {
             ? 'Survei kembali berstatus Ditutup dan dapat diubah lalu diterbitkan ulang. Tautan lama tetap tidak aktif.'
             : pending === 'delete'
               ? 'Draf dan semua pertanyaannya dihapus permanen dan tidak dapat dipulihkan.'
-              : 'Responden tidak dapat lagi mengirim jawaban ke versi ini. Versi yang sudah ditutup tidak dapat dibuka kembali.'}
+              : 'Versi ini tidak lagi menerima respons. Versi yang sudah ditutup tidak dapat dibuka kembali.'}
         confirmLabel={pending === 'archive' ? 'Arsipkan survei' : pending === 'restore' ? 'Pulihkan survei' : pending === 'delete' ? 'Hapus draf' : 'Tutup versi'}
         busy={busy}
         onClose={() => setPending(null)}
@@ -1569,7 +1571,7 @@ export function HistoryPage({ id }: { id: string }) {
                   ? 'Survei diarsipkan. Riwayat tetap dapat dibaca.'
                   : action === 'restore'
                     ? 'Survei dipulihkan dengan status Ditutup.'
-                    : `Versi ${activeVersion?.number ?? ''} ditutup. Kiriman baru tidak diterima.`,
+                    : `Versi ${activeVersion?.number ?? ''} ditutup. Respons baru tidak diterima.`,
               );
               setPending(null);
             })

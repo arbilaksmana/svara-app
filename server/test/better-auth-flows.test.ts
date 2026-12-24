@@ -13,6 +13,7 @@ process.env.GOOGLE_CLIENT_ID = 'google-test-client';
 process.env.GOOGLE_CLIENT_SECRET = 'google-test-secret';
 
 const { app } = await import('../app.ts');
+const { auth } = await import('../auth.ts');
 const { all, get, run } = await import('../db.ts');
 const { hashPassword } = await import('../password.ts');
 const { insertCredentialAccount } = await import('../account-store.ts');

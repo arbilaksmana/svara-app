@@ -217,15 +217,15 @@ interface LoadFailure {
   next?: 'intro' | 'receipt';
 }
 
-const EXPIRED_DETAIL = 'Masa berlaku tautan ini sudah habis. Minta tautan baru dari pengelola survei.';
+const EXPIRED_DETAIL = 'Masa berlaku tautan ini sudah habis. Minta tautan baru dari pembuat survei.';
 
 /** Tautan yang tidak lagi menerima jawaban, beserta langkah berikutnya bagi responden. */
 const BLOCKED_DETAIL: Record<string, string> = {
-  link_revoked: 'Tautan ini sudah dinonaktifkan. Minta tautan baru dari pengelola survei.',
+  link_revoked: 'Tautan ini sudah dinonaktifkan. Minta tautan baru dari pembuat survei.',
   link_expired: EXPIRED_DETAIL,
-  submission_revoked: 'Undangan ini sudah dicabut. Minta undangan baru dari pengelola survei.',
+  submission_revoked: 'Undangan ini sudah dicabut. Minta undangan baru dari pembuat survei.',
   submission_expired: EXPIRED_DETAIL,
-  submission_closed: 'Survei ini sudah ditutup dan tidak menerima jawaban baru. Hubungi pengelola survei bila Anda masih perlu mengisinya.',
+  submission_closed: 'Survei ini sudah ditutup dan tidak menerima jawaban baru. Hubungi pembuat survei bila Anda masih perlu mengisinya.',
 };
 
 /** Bukti hanya bisa dibuka dari tab yang mengirimnya, jadi tautannya hanya tampil bila bukti ada di tab ini. */
@@ -235,13 +235,13 @@ function StoredReceiptLink({ token }: { token: string }) {
 }
 
 function OrganizerContact({ contact }: { contact: string | null }) {
-  return contact?.trim() ? <p className="mt-2">Kontak pengelola: <ContactChannel contact={contact} /></p> : null;
+  return contact?.trim() ? <p className="mt-2">Kontak penyelenggara: <ContactChannel contact={contact} /></p> : null;
 }
 
 function UsedInviteNotice({ token, contact }: { token: string; contact: string | null }) {
   return (
     <Banner tone="warning" title="Undangan sudah dipakai">
-      <p>Undangan ini sudah dipakai untuk mengirim jawaban. Bila bukan Anda yang mengirimnya, hubungi pengelola survei.</p>
+      <p>Undangan ini sudah dipakai untuk mengirim jawaban. Bila bukan Anda yang mengirimnya, hubungi pembuat survei.</p>
       <OrganizerContact contact={contact} />
       <div className="mt-3 empty:hidden"><StoredReceiptLink token={token} /></div>
     </Banner>
@@ -323,7 +323,7 @@ function loadFailure(error: Error): LoadFailure {
   if (error.status === 404) {
     return {
       title: 'Tautan tidak dikenal',
-      detail: 'Alamat ini tidak cocok dengan survei mana pun. Periksa kembali tautannya atau minta tautan baru dari pengelola survei.',
+      detail: 'Alamat ini tidak cocok dengan survei mana pun. Periksa kembali tautannya atau minta tautan baru dari pembuat survei.',
     };
   }
   const blockedDetail = BLOCKED_DETAIL[error.code];
@@ -331,7 +331,7 @@ function loadFailure(error: Error): LoadFailure {
   if (error.code === 'submission_used') {
     return {
       title: 'Undangan sudah dipakai',
-      detail: 'Undangan ini sudah dipakai untuk mengirim jawaban. Bila bukan Anda yang mengirimnya, hubungi pengelola survei.',
+      detail: 'Undangan ini sudah dipakai untuk mengirim jawaban. Bila bukan Anda yang mengirimnya, hubungi pembuat survei.',
       next: 'receipt',
     };
   }
@@ -344,7 +344,7 @@ function loadFailure(error: Error): LoadFailure {
   }
   return {
     title: 'Tautan tidak dapat dibuka',
-    detail: 'Tautan ini tidak dapat dipakai saat ini. Hubungi pengelola survei bila Anda yakin tautannya benar.',
+    detail: 'Tautan ini tidak dapat dipakai saat ini. Hubungi pembuat survei bila Anda yakin tautannya benar.',
   };
 }
 
@@ -609,7 +609,7 @@ export function RespondentNoticeSection({ notice, contact, privacyHref, identity
         <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">
           <p>{notice.rights}</p>
           <p className="mt-1.5 wrap-anywhere">
-            <ContactChannel contact={contact} empty="Hubungi pengelola survei melalui kanal resmi organisasi." />
+            <ContactChannel contact={contact} empty="Hubungi pembuat survei melalui kanal resmi organisasi." />
           </p>
         </dd>
       </div>
@@ -925,7 +925,7 @@ export function IntroView({
                         </Field>
                       </div>
                       <p className="border-t border-n200 pt-3 text-caption text-ink-muted">
-                        Penyelenggara menyimpan berkas apa adanya dan tidak memeriksa keasliannya. Pengelola organisasi meninjau berkas setelah persetujuan dicatat.
+                        Penyelenggara menyimpan berkas apa adanya dan tidak memeriksa keasliannya. Admin organisasi meninjau berkas setelah persetujuan dicatat.
                       </p>
                     </section>
                   )}
@@ -1882,8 +1882,8 @@ export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: stri
               <Banner tone="danger" title="Bukti belum terverifikasi di server">
                 <p>{retryError}</p>
                 <p className="mt-1">
-                  Simpan ID bukti dan kunci pengiriman Anda, lalu hubungi pengelola survei melalui kanal resmi:{' '}
-                  <ContactChannel contact={ctx.profile.data_request_contact} empty="kontak pengelola belum ditetapkan." />
+                  Simpan ID bukti dan kunci pengiriman Anda, lalu hubungi pembuat survei melalui kanal resmi:{' '}
+                  <ContactChannel contact={ctx.profile.data_request_contact} empty="kontak penyelenggara belum ditetapkan." />
                 </p>
               </Banner>
             )}
@@ -1958,7 +1958,7 @@ export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: stri
                         <div className="flex flex-col gap-1">
                           <p className="text-body-sm font-medium text-ink">Pastikan bukti tercatat di server</p>
                           <p className="text-caption text-ink-muted">
-                            Mengecek ulang ke server bahwa jawaban Anda benar-benar tersimpan. Bila tidak ditemukan di server, jawaban belum tercatat—simpan ID bukti dan kunci pengiriman di atas untuk memulihkan bukti, atau hubungi pengelola survei.
+                            Mengecek ulang ke server bahwa jawaban Anda benar-benar tersimpan. Bila tidak ditemukan di server, jawaban belum tercatat—simpan ID bukti dan kunci pengiriman di atas untuk memulihkan bukti, atau hubungi pembuat survei.
                           </p>
                         </div>
                         <Button
@@ -2016,8 +2016,8 @@ export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: stri
                     </div>
                   </form>
                   <p className="text-caption text-ink-muted">
-                    Bila pemulihan gagal, hubungi pengelola survei melalui kanal resmi organisasi:{' '}
-                    <ContactChannel contact={ctx.profile.data_request_contact} empty="kontak pengendali belum ditetapkan." />
+                    Bila pemulihan gagal, hubungi pembuat survei melalui kanal resmi organisasi:{' '}
+                    <ContactChannel contact={ctx.profile.data_request_contact} empty="kontak penyelenggara belum ditetapkan." />
                   </p>
                 </Card>
               </>

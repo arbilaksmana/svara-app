@@ -397,8 +397,8 @@ export function CreatorShell({ privacyHref = ROUTES.privacy, ...props }: AdminSh
     <AdminShell
       {...props}
       navGroups={[...CREATOR_NAV_GROUPS, legalNavGroup(privacyHref)]}
-      navLabel="Navigasi kreator"
-      brandLabel="Kreator"
+      navLabel="Navigasi pembuat survei"
+      brandLabel="Pembuat survei"
       homeTo={ROUTES.creator}
       crumbFallback="Survei"
     />
