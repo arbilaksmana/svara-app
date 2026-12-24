@@ -35,7 +35,7 @@ import { useScreenState } from '../lib/state';
 import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
 import { useToast } from '../components/Toast';
 import { GuardianEvidenceSummary } from '../components/GuardianEvidence';
-import { formatBytes, formatWIB } from '../lib/summary';
+import { formatBytes, formatPlainDate, formatWIB } from '../lib/summary';
 import { QuestionChoiceOptions, QuestionHeading, QuestionHint, SURVEY_TITLE_CLASS, SurveySectionHeader, groupQuestionsBySection } from '../components/survey-render';
 import { RichText } from '../components/RichText';
 import { SURVEY_BANNER_CLASS, SurveyImageFigure } from '../components/SurveyImage';
@@ -587,7 +587,7 @@ export function RespondentNoticeSection({ notice, contact, privacyHref, identity
   <section aria-labelledby="survey-notice-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-7">
     <div>
       <h2 id="survey-notice-title" className="text-h3 font-bold text-ink">Penggunaan data Anda</h2>
-      <p className="mt-1 text-caption text-ink-muted">Pemberitahuan versi {notice.version} · berlaku {notice.effective_date}</p>
+      <p className="mt-1 text-caption text-ink-muted">Pemberitahuan versi {notice.version} · berlaku {formatPlainDate(notice.effective_date)}</p>
     </div>
     <dl className="mt-5 grid gap-x-6 gap-y-4 border-t border-n200 pt-4 sm:grid-cols-2">
       <div className="min-w-0">

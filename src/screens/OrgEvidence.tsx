@@ -152,48 +152,39 @@ function evidenceColumns(
       header: 'Waktu',
       meta: { className: 'align-top' },
       cell: ({ row }) => (
-        <div className="min-w-0">
-          <p className="text-body-sm text-foreground">
-            {formatWIB(row.original.recorded_at)}
-          </p>
-          <span className="font-mono text-annotation tracking-mono text-muted-foreground">
-            <Code>{row.original.consent_id}</Code>
-          </span>
-        </div>
+        <span className="text-body-sm text-foreground">{formatWIB(row.original.recorded_at)}</span>
       ),
     },
     {
       id: 'status',
       header: 'Status',
       meta: { className: '@2xl/data-table:min-w-40', card: 'bare' },
-      cell: ({ row }) => (
-        <div className="min-w-0">
-          <Badge
-            variant={
-              GUARDIAN_EVIDENCE_STATUS_TONE[row.original.guardian_evidence_status] ?? 'secondary'
-            }
-          >
-            {GUARDIAN_EVIDENCE_STATUS_LABEL[row.original.guardian_evidence_status] ??
-              row.original.guardian_evidence_status}
-          </Badge>
-          {row.original.guardian_evidence_reviewed_at && (
-            <p className="mt-1 text-caption text-muted-foreground">
-              {formatWIB(row.original.guardian_evidence_reviewed_at)}
-              {row.original.guardian_evidence_reviewed_by && (
-                <>
-                  {' · '}
-                  <Code>{row.original.guardian_evidence_reviewed_by}</Code>
-                </>
-              )}
-            </p>
-          )}
-          {row.original.guardian_evidence_review_note && (
-            <p className="mt-1 break-words text-caption text-foreground">
-              {row.original.guardian_evidence_review_note}
-            </p>
-          )}
-        </div>
-      ),
+      cell: ({ row }) => {
+        const reviewer = memberNames.get(row.original.guardian_evidence_reviewed_by ?? '');
+        return (
+          <div className="min-w-0">
+            <Badge
+              variant={
+                GUARDIAN_EVIDENCE_STATUS_TONE[row.original.guardian_evidence_status] ?? 'secondary'
+              }
+            >
+              {GUARDIAN_EVIDENCE_STATUS_LABEL[row.original.guardian_evidence_status] ??
+                row.original.guardian_evidence_status}
+            </Badge>
+            {row.original.guardian_evidence_reviewed_at && (
+              <p className="mt-1 text-caption text-muted-foreground">
+                {formatWIB(row.original.guardian_evidence_reviewed_at)}
+                {reviewer && ` · oleh ${reviewer}`}
+              </p>
+            )}
+            {row.original.guardian_evidence_review_note && (
+              <p className="mt-1 break-words text-caption text-foreground">
+                {row.original.guardian_evidence_review_note}
+              </p>
+            )}
+          </div>
+        );
+      },
     },
     {
       accessorKey: 'survey_title',
@@ -448,7 +439,7 @@ export function OrgEvidencePage(props: OrgEvidencePageProps) {
               <DialogTitle>{target ? DECISION_COPY[target.decision].title : ''}</DialogTitle>
               <DialogDescription>
                 {target
-                  ? `${target.row.survey_title} · bukti dicatat ${formatWIB(target.row.recorded_at)}. Keputusan berlaku untuk catatan persetujuan ${target.row.consent_id} dan tercatat di audit organisasi.`
+                  ? `${target.row.survey_title} · bukti dicatat ${formatWIB(target.row.recorded_at)}. Keputusan ini tercatat di log aktivitas organisasi.`
                   : ''}
               </DialogDescription>
             </DialogHeader>

@@ -32,7 +32,7 @@ import { surveyNeverPublished } from './CreatorCore';
 import { ROUTES } from '../lib/routes';
 import type { ConsentRequired, Invitation } from '../lib/types';
 import { findSurvey, versionsFor, questionsFor, publishedVersionFor } from '../lib/fixtures/surveys';
-import { formatInvitationExpiry, formatWIB, formatWIBDate, formatWIBTime, invitationExpiryIsEndOfDay } from '../lib/summary';
+import { formatCount, formatInvitationExpiry, formatWIB, formatWIBDate, formatWIBTime, invitationExpiryIsEndOfDay } from '../lib/summary';
 import { getSummary, getResponses, downloadExport, printPublicLinkToken, ApiError, isAllVersionsSummary, type CombinedSummaryItem, type SummaryResult, type IndividualResponse, type ExcelExportFormat } from '../lib/api';
 import { identityDisplayValue, identityFieldLabel } from '../lib/respondent-identity';
 import { IDENTITY_LABELS, visibleIdentityFields, type IdentityKey } from '../../server/identity-schema';
@@ -177,14 +177,14 @@ export function CombinedSummaryItemCard({ item, index, latestNumber, showPresenc
           )}
         </div>
         <div className="flex flex-wrap gap-2">
-          <CreatorBadge tone="neutral">Terjawab {item.answered}</CreatorBadge>
-          <CreatorBadge tone="neutral">Dilewati {item.skipped}</CreatorBadge>
-          <CreatorBadge tone="info">Total {item.total}</CreatorBadge>
+          <CreatorBadge tone="neutral">Terjawab {formatCount(item.answered)}</CreatorBadge>
+          <CreatorBadge tone="neutral">Dilewati {formatCount(item.skipped)}</CreatorBadge>
+          <CreatorBadge tone="info">Total {formatCount(item.total)}</CreatorBadge>
         </div>
       </div>
       <CreatorDivider />
       {item.type === 'short_text' ? (
-        <p className="text-body-sm text-ink">{item.free_text_count > 0 ? `${item.free_text_count} isian teks dalam dataset gabungan.` : 'Belum ada jawaban'}</p>
+        <p className="text-body-sm text-ink">{item.free_text_count > 0 ? `${formatCount(item.free_text_count)} isian teks dalam dataset gabungan.` : 'Belum ada jawaban'}</p>
       ) : (
         <ul className="flex flex-col">
           {item.options.map((option) => (
@@ -192,7 +192,7 @@ export function CombinedSummaryItemCard({ item, index, latestNumber, showPresenc
               <Code>{option.value ?? '—'}</Code>
               <span className="min-w-0 flex-1 wrap-anywhere text-body-sm text-ink">{option.label}</span>
               {option.legacy && <CreatorBadge tone="warning">opsi lama</CreatorBadge>}
-              <span className="text-body-sm font-bold text-ink">{option.count}</span>
+              <span className="text-body-sm font-bold text-ink">{formatCount(option.count)}</span>
               <span className="w-12 text-right text-body-sm text-ink-muted">
                 {item.answered === 0 ? '—' : `${Math.round((option.count / item.answered) * 100)}%`}
               </span>
@@ -221,7 +221,7 @@ export function StackedWIB({ iso }: { iso: string }) {
 export function ResponsesPaginationControl({ shown, total, busy, onLoadMore }: { shown: number; total: number; busy: boolean; onLoadMore: () => void }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
-      <p className="text-body-sm text-ink-muted" role="status">Menampilkan {shown} dari {total}</p>
+      <p className="text-body-sm text-ink-muted" role="status">Menampilkan {formatCount(shown)} dari {formatCount(total)}</p>
       {shown < total ? <CreatorButton variant="secondary" loading={busy} disabled={busy} onClick={onLoadMore}>Muat lebih banyak</CreatorButton> : null}
     </div>
   );
@@ -498,7 +498,7 @@ export function SharePage({ id }: { id: string }) {
           <CreatorCard className="flex flex-col gap-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <CreatorSectionTitle>Undangan khusus</CreatorSectionTitle>
-              <CreatorBadge tone="neutral">{invites.length} kode</CreatorBadge>
+              <CreatorBadge tone="neutral">{formatCount(invites.length)} kode</CreatorBadge>
             </div>
             <p className="max-w-[70ch] text-body-sm text-ink-muted">
               Pakai undangan khusus bila setiap peserta hanya boleh mengisi sekali. Tiap orang mendapat kode dan tautan berbeda.
@@ -930,7 +930,7 @@ export function ResultsPage({ id }: { id: string }) {
             <div className="flex flex-col gap-2">
               <CreatorLabel>Total kiriman final</CreatorLabel>
               <p className="text-h2 font-bold text-ink">
-                {loading ? '…' : summary?.total ?? 0}
+                {loading ? '…' : formatCount(summary?.total ?? 0)}
               </p>
             </div>
             <p className="text-caption text-ink-muted">
@@ -955,9 +955,9 @@ export function ResultsPage({ id }: { id: string }) {
                   <p className="mt-1 wrap-anywhere text-body font-bold text-ink">{itemIndex + 1}. {item.label}</p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <CreatorBadge tone="neutral">Terjawab {item.answered}</CreatorBadge>
-                  <CreatorBadge tone="neutral">Dilewati {item.skipped}</CreatorBadge>
-                  <CreatorBadge tone="info">Total {item.total}</CreatorBadge>
+                  <CreatorBadge tone="neutral">Terjawab {formatCount(item.answered)}</CreatorBadge>
+                  <CreatorBadge tone="neutral">Dilewati {formatCount(item.skipped)}</CreatorBadge>
+                  <CreatorBadge tone="info">Total {formatCount(item.total)}</CreatorBadge>
                 </div>
               </div>
               <CreatorDivider />
@@ -967,14 +967,14 @@ export function ResultsPage({ id }: { id: string }) {
                     <>
                       <p className="text-body-sm text-ink-muted">Isian teks bebas hanya untuk penerima berizin.</p>
                       <p className="mt-2 text-body-sm text-ink">
-                        {item.free_text_count > 0 ? `${item.free_text_count} isian teks dalam dataset.` : 'Belum ada jawaban'}
+                        {item.free_text_count > 0 ? `${formatCount(item.free_text_count)} isian teks dalam dataset.` : 'Belum ada jawaban'}
                       </p>
                     </>
                   ) : (
                     <>
                       <p className="text-body-sm text-ink-muted">Isian teks bebas untuk penerima berizin.</p>
                       <p className="mt-2 text-body-sm text-ink">
-                        {item.free_text_count > 0 ? `${item.free_text_count} isian teks dalam dataset.` : 'Belum ada jawaban'}
+                        {item.free_text_count > 0 ? `${formatCount(item.free_text_count)} isian teks dalam dataset.` : 'Belum ada jawaban'}
                       </p>
                     </>
                   )}
@@ -985,7 +985,7 @@ export function ResultsPage({ id }: { id: string }) {
                     <li key={option.option_id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1 border-b border-n200 py-2 last:border-0">
                       <Code>{option.value ?? '—'}</Code>
                       <span className="min-w-0 flex-1 wrap-anywhere text-body-sm text-ink">{option.label}</span>
-                      <span className="text-body-sm font-bold text-ink">{option.count}</span>
+                      <span className="text-body-sm font-bold text-ink">{formatCount(option.count)}</span>
                       <span className="w-12 text-right text-body-sm text-ink-muted">
                         {item.answered === 0 ? '—' : `${Math.round((option.count / item.answered) * 100)}%`}
                       </span>

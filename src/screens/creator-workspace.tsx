@@ -33,6 +33,7 @@ import { SURVEY_FIELD_LIMIT } from '../lib/survey-field-limits';
 import type { IdentityFields } from '../lib/respondent-identity';
 import { cn } from '../lib/utils';
 import type { QuestionType, SurveyVersion } from '../lib/types';
+import { formatCount } from '../lib/summary';
 
 const EyeIcon = withIconClass(Eye);
 const CheckIcon = withIconClass(Check);
@@ -613,8 +614,8 @@ export function SurveyWorkspaceChrome({
             <div><h3 className="text-body font-bold text-ink">Checklist kesiapan</h3>
               <PublishChecklist problems={publishInfo?.errors.length ? publishInfo.errors : problems} />
             </div>
-            {publishInfo?.changed && publishInfo.affected > 0 && <CreatorBanner tone="warning" title="Perubahan instrumen memengaruhi respons lama">{publishInfo.affected} respons pada versi sebelumnya tidak sepenuhnya sebanding dengan versi baru.</CreatorBanner>}
-            {publishInfo?.changed && publishInfo.affected > 0 && <label className="flex min-h-11 items-center gap-2 text-body-sm"><Checkbox checked={acknowledged} onCheckedChange={(value) => setAcknowledged(value === true)} />Saya memahami perubahan instrumen ini.</label>}
+            {publishInfo?.changed && publishInfo.affected > 0 && <CreatorBanner tone="warning" title="Perubahan survei memengaruhi respons lama">{formatCount(publishInfo.affected)} respons pada versi sebelumnya tidak sepenuhnya sebanding dengan versi baru.</CreatorBanner>}
+            {publishInfo?.changed && publishInfo.affected > 0 && <label className="flex min-h-11 items-center gap-2 text-body-sm"><Checkbox checked={acknowledged} onCheckedChange={(value) => setAcknowledged(value === true)} />Saya memahami dampak perubahan ini.</label>}
             <DialogFooter>
               <CreatorButton variant="secondary" onClick={() => setPublishOpen(false)}>Batal</CreatorButton>
               <CreatorButton loading={publishing} disabled={publishSubmitDisabled(publishInfo, problems.length, acknowledged)} onClick={() => void doPublish()}>Terbitkan</CreatorButton>

@@ -44,7 +44,7 @@ import {
 } from '../lib/api';
 import { DATA_REQUEST_STATUS_LABEL, DATA_REQUEST_TYPE_LABEL } from '../lib/labels';
 import { requestChannelOptions } from '../lib/request-channels';
-import { formatWIBDate, formatWIBTime } from '../lib/summary';
+import { formatCount, formatWIBDate, formatWIBTime } from '../lib/summary';
 import { cn } from '../lib/utils';
 import type { ColumnDef } from '@tanstack/react-table';
 
@@ -371,7 +371,7 @@ export function OrgDataRequestsPage() {
                         const count = option.value === 'all' ? requests.length : counts[option.value as DataRequestStatus];
                         return (
                           <SelectItem key={option.value} value={option.value}>
-                            {`${option.label} (${count})`}
+                            {`${option.label} (${formatCount(count)})`}
                           </SelectItem>
                         );
                       })}

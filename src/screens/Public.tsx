@@ -44,6 +44,7 @@ import { passwordResetAttemptCopy, readPasswordResetAttempts, recordPasswordRese
 import type { PublicOrgPrivacy } from '../lib/types';
 import { DATA_REQUEST_TYPE_LABEL } from '../lib/labels';
 import { GoogleLogo } from '../components/icons-local';
+import { formatWIB } from '../lib/summary';
 
 /* ---------------- Login ---------------- */
 
@@ -682,7 +683,7 @@ function DataRequestTracker() {
           <div className="rounded-md border border-n200 bg-n50 p-3" data-testid="tracking-result">
             <p className="text-body-sm text-ink-muted">{DATA_REQUEST_TYPE_LABEL[result.type] ?? result.type}</p>
             <p className="mt-1 text-body font-bold text-ink">{DATA_REQUEST_TRACK_STATUS[result.status] ?? result.status}</p>
-            <p className="mt-1 text-caption text-ink-muted">Diajukan {new Date(result.created_at).toLocaleString('id-ID')}</p>
+            <p className="mt-1 text-caption text-ink-muted">Diajukan {formatWIB(result.created_at)}</p>
           </div>
         )}
       </div>
@@ -863,7 +864,7 @@ function LegalPage({ which, initialOrgPrivacy }: { which: 'privacy' | 'terms'; i
                   {orgPrivacy?.type === 'text' ? (
                     <section data-legal-section="legal-org-document" aria-labelledby="legal-org-document" className="border-t border-n200 pt-10">
                       <h2 id="legal-org-document" className="scroll-mt-28 wrap-break-word text-h2 font-semibold tracking-tight text-ink">Kebijakan privasi {orgPrivacy.organization_name}</h2>
-                      <p className="mt-3 text-caption text-ink-muted">Versi {orgPrivacy.version} · diperbarui {orgPrivacy.updated_at ? new Date(orgPrivacy.updated_at).toLocaleString('id-ID') : '—'}</p>
+                      <p className="mt-3 text-caption text-ink-muted">Versi {orgPrivacy.version} · diperbarui {orgPrivacy.updated_at ? formatWIB(orgPrivacy.updated_at) : '—'}</p>
                       <p className="mt-5 max-w-[68ch] whitespace-pre-wrap text-pretty text-body text-ink-muted">{orgPrivacy.text}</p>
                     </section>
                   ) : orgPrivacy?.type === 'file' ? (

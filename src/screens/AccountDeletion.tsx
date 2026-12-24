@@ -13,6 +13,7 @@ import {
   type AccountDeletionResult,
 } from '../lib/api';
 import { ROUTES } from '../lib/routes';
+import { formatCount, formatWIB } from '../lib/summary';
 
 const MODE_LABEL: Record<AccountDeletionPreview['mode'], string> = {
   delete_now: 'Hapus tanpa ekspor',
@@ -81,7 +82,7 @@ export function AccountDeletionConfirmPage() {
           <Card>
             <div ref={resultRef} tabIndex={-1} className="outline-none">
               <Banner tone="success" title="Akun dihapus">
-                Penghapusan selesai. {result.surveys_deleted} survei individu dan {result.responses_deleted} respons telah dihapus.
+                Penghapusan selesai. {formatCount(result.surveys_deleted)} survei individu dan {formatCount(result.responses_deleted)} respons telah dihapus.
                 {result.surveys_reassigned > 0
                   ? ` ${result.surveys_reassigned} survei organisasi dialihkan ke admin organisasi lain.`
                   : ''}
@@ -115,13 +116,13 @@ export function AccountDeletionConfirmPage() {
           <Card>
             <h2 className="text-h3 font-bold text-ink">Hapus akun {preview.email_masked}?</h2>
             <p className="mt-2 text-body-sm text-ink-muted">
-              Tautan ini berlaku sampai {new Date(preview.expires_at).toLocaleString('id-ID')}. Mode yang dipilih: <strong>{MODE_LABEL[preview.mode]}</strong>.
+              Tautan ini berlaku sampai {formatWIB(preview.expires_at)}. Pilihan Anda: <strong>{MODE_LABEL[preview.mode]}</strong>.
             </p>
 
             <section aria-labelledby="confirm-impact" className="mt-4 rounded-md border border-n200 bg-n50 p-4">
               <h3 id="confirm-impact" className="text-body-sm font-bold text-ink">Dampak penghapusan</h3>
               <ul className="mt-2 flex list-disc flex-col gap-1 ps-5 text-body-sm text-ink-muted">
-                <li>{preview.summary.individual_surveys} survei individu dan {preview.summary.responses} respons dihapus permanen, termasuk data respondennya.</li>
+                <li>{formatCount(preview.summary.individual_surveys)} survei individu dan {formatCount(preview.summary.responses)} respons dihapus permanen, termasuk data respondennya.</li>
                 <li>
                   {preview.summary.organization_surveys > 0
                     ? `${preview.summary.organization_surveys} survei organisasi dialihkan ke admin organisasi lain yang aktif.`

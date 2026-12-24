@@ -16,6 +16,7 @@ import {
   uploadOrgPrivacyFile,
 } from '../lib/api';
 import type { OrgNoticeInput, OrgNoticeVersion, OrgProfile } from '../lib/types';
+import { formatWIB } from '../lib/summary';
 
 const NOTICE_FIELDS: Array<{ key: keyof OrgNoticeInput; label: string }> = [
   { key: 'purpose', label: 'Tujuan pemrosesan' },
@@ -110,7 +111,7 @@ export function OrgPrivacyNoticePanel({
           {document ? (
             <div className="rounded-md border border-border px-3 py-2 text-body-sm">
               <p>
-                Versi {document.version} · {document.kind === 'file' ? 'PDF' : 'Teks'} · diperbarui {new Date(document.updated_at).toLocaleString('id-ID')}
+                Versi {document.version} · {document.kind === 'file' ? 'PDF' : 'Teks'} · diperbarui {formatWIB(document.updated_at)}
               </p>
               <p className="mt-1 break-all text-caption text-muted-foreground">SHA-256 {document.sha256}</p>
               {document.kind === 'file' && (

@@ -42,7 +42,7 @@ import {
 import { StateLink, useScreenState } from "../lib/state";
 import { cn } from "../lib/utils";
 import { ROUTES, privacyRouteForOrganization } from "../lib/routes";
-import { formatWIBDate, formatWIBTime } from "../lib/summary";
+import { formatCount, formatWIBDate, formatWIBTime } from "../lib/summary";
 import { useToast } from "../components/Toast";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -730,7 +730,7 @@ export function StatCard({
       <CardHeader>
         <CardDescription>{label}</CardDescription>
         <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-          {value}
+          {formatCount(value)}
         </CardTitle>
         <CardAction stack={false}>
           <span
@@ -774,15 +774,15 @@ const creatorColumns: ColumnDef<CreatorRow>[] = [
       </>
     ),
   },
-  { accessorKey: "surveys", header: "Survei" },
-  { accessorKey: "responses", header: "Respons" },
+  { accessorKey: "surveys", header: "Survei", cell: ({ row }) => formatCount(row.original.surveys) },
+  { accessorKey: "responses", header: "Respons", cell: ({ row }) => formatCount(row.original.responses) },
 ];
 
 const surveyColumns: ColumnDef<SurveyRow>[] = [
-  { accessorKey: "title", header: "Survei", meta: { className: "min-w-40 whitespace-normal wrap-anywhere" } },
-  { accessorKey: "owner", header: "Pemilik", meta: { className: "min-w-40 whitespace-normal wrap-anywhere" } },
-  { accessorKey: "versions", header: "Versi" },
-  { accessorKey: "responses", header: "Respons" },
+  { accessorKey: "title", header: "Survei", meta: { card: "bare", className: "@2xl/data-table:min-w-40 whitespace-normal wrap-anywhere" } },
+  { accessorKey: "owner", header: "Pemilik", meta: { className: "@2xl/data-table:min-w-40 whitespace-normal wrap-anywhere" } },
+  { accessorKey: "versions", header: "Versi", cell: ({ row }) => formatCount(row.original.versions) },
+  { accessorKey: "responses", header: "Respons", cell: ({ row }) => formatCount(row.original.responses) },
 ];
 
 /* ---------------- Data admin dari bootstrap ---------------- */
@@ -905,7 +905,7 @@ function PagedCards<T>({
           pageIndex={page}
           pageCount={pageCount}
           onPageIndexChange={goTo}
-          label={`${start + 1}–${start + rows.length} dari ${items.length}`}
+          label={`${formatCount(start + 1)}–${formatCount(start + rows.length)} dari ${formatCount(items.length)}`}
         />
       )}
     </div>
@@ -3365,7 +3365,7 @@ function AuditOutcomeSelect({
           const count = filter.value === "all" ? total : counts[filter.value];
           return (
             <SelectItem key={filter.value} value={filter.value}>
-              {`${filter.label} (${count})`}
+              {`${filter.label} (${formatCount(count)})`}
             </SelectItem>
           );
         })}
@@ -3845,7 +3845,7 @@ function EventStatusSelect({
           const count = filter.value === "all" ? total : counts[filter.value];
           return (
             <SelectItem key={filter.value} value={filter.value}>
-              {`${filter.label} (${count})`}
+              {`${filter.label} (${formatCount(count)})`}
             </SelectItem>
           );
         })}
@@ -5190,7 +5190,7 @@ function RequestStatusSelect({
           const count = filter.value === "all" ? total : counts[filter.value];
           return (
             <SelectItem key={filter.value} value={filter.value}>
-              {`${filter.label} (${count})`}
+              {`${filter.label} (${formatCount(count)})`}
             </SelectItem>
           );
         })}
