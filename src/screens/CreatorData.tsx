@@ -265,12 +265,13 @@ export function SharePage({ id }: { id: string }) {
       accessorKey: 'code',
       header: 'Tautan undangan',
       enableHiding: false,
+      meta: { card: 'bare' },
       cell: ({ row }) => {
         const invite = row.original;
         const active = invitationEffectiveStatus(invite) === 'active';
         const url = invite.token ? absoluteRespondentUrl(invite.token) : null;
         return (
-          <div className="flex min-w-52 flex-col gap-1">
+          <div className="flex flex-col gap-1 @2xl/data-table:min-w-52">
             {active && url ? (
               <span className="flex min-w-0 items-center gap-1">
                 <PlainLink to={ROUTES.respondentIntro(invite.token ?? '')} className="min-h-[44px] min-w-0 flex-1 truncate font-mono text-caption" aria-label={`Buka undangan ${invite.code}`}>
@@ -320,7 +321,7 @@ export function SharePage({ id }: { id: string }) {
       cell: ({ row }) => {
         const assignment = assignments.find((a) => a.id === row.original.assignment_id);
         return (
-          <span className="min-w-40">{assignment?.label ?? 'Tanpa label'}</span>
+          <span className="block whitespace-normal wrap-anywhere @2xl/data-table:min-w-40">{assignment?.label ?? 'Tanpa label'}</span>
         );
       },
     },
@@ -331,7 +332,7 @@ export function SharePage({ id }: { id: string }) {
         const invite = row.original;
         if (!invite.recipient_email) return <span className="text-muted-foreground">—</span>;
         return (
-          <div className="flex min-w-44 flex-col gap-1">
+          <div className="flex flex-col gap-1 @2xl/data-table:min-w-44">
             <span className="break-all text-body-sm">{invite.recipient_email}</span>
             {invite.email_status ? (
               <UiBadge variant={EMAIL_SEND_STATUS_TONE[invite.email_status]}>{EMAIL_SEND_STATUS_LABEL[invite.email_status]}</UiBadge>
@@ -343,6 +344,7 @@ export function SharePage({ id }: { id: string }) {
     {
       accessorKey: 'status',
       header: 'Status',
+      meta: { card: 'bare' },
       cell: ({ row }) => {
         const effectiveStatus = invitationEffectiveStatus(row.original);
         return <UiBadge variant={INVITATION_STATUS_TONE[effectiveStatus]}>{INVITATION_STATUS_LABEL[effectiveStatus]}</UiBadge>;
@@ -373,8 +375,9 @@ export function SharePage({ id }: { id: string }) {
       header: 'Aksi',
       enableSorting: false,
       enableHiding: false,
+      meta: { card: 'actions' },
       cell: ({ row }) => invitationEffectiveStatus(row.original) === 'active' ? (
-        <div className="flex justify-end">
+        <div className="flex @2xl/data-table:justify-end">
           <IconActionButton
             label={`Cabut undangan ${row.original.code}`}
             icon={XIcon}
@@ -588,6 +591,7 @@ export function SharePage({ id }: { id: string }) {
               <div className="flex flex-col gap-3 pt-2">
                 <TooltipProvider>
                   <DataTable
+                    cards
                     columns={invitationColumns}
                     data={invites}
                     caption="Daftar undangan khusus survei"

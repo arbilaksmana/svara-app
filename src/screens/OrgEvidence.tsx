@@ -47,7 +47,7 @@ import { GUARDIAN_EVIDENCE_STATUS_LABEL, GUARDIAN_EVIDENCE_STATUS_TONE } from '.
 import { Check } from 'runeicons-react/icons/Check';
 import { X } from 'runeicons-react/icons/X';
 import { withIconClass } from '../components/rune-icon';
-import { formatBytes, formatWIB, formatWIBCompact } from '../lib/summary';
+import { formatBytes, formatWIB } from '../lib/summary';
 import type { ColumnDef } from '@tanstack/react-table';
 import type { OrgGuardianEvidence } from '../lib/types';
 
@@ -150,14 +150,13 @@ function evidenceColumns(
     {
       accessorKey: 'recorded_at',
       header: 'Waktu',
-      meta: { className: 'hidden sm:table-cell align-top' },
+      meta: { className: 'align-top' },
       cell: ({ row }) => (
         <div className="min-w-0">
           <p className="text-body-sm text-foreground">
-            <span className="sm:hidden">{formatWIBCompact(row.original.recorded_at)}</span>
-            <span className="hidden sm:inline">{formatWIB(row.original.recorded_at)}</span>
+            {formatWIB(row.original.recorded_at)}
           </p>
-          <span className="hidden font-mono text-annotation tracking-mono text-muted-foreground sm:inline">
+          <span className="font-mono text-annotation tracking-mono text-muted-foreground">
             <Code>{row.original.consent_id}</Code>
           </span>
         </div>
@@ -166,28 +165,16 @@ function evidenceColumns(
     {
       id: 'status',
       header: 'Status',
-      meta: { className: 'min-w-40' },
+      meta: { className: '@2xl/data-table:min-w-40', card: 'bare' },
       cell: ({ row }) => (
         <div className="min-w-0">
           <Badge
             variant={
               GUARDIAN_EVIDENCE_STATUS_TONE[row.original.guardian_evidence_status] ?? 'secondary'
             }
-            aria-label={
-              GUARDIAN_EVIDENCE_STATUS_LABEL[row.original.guardian_evidence_status] ??
-              row.original.guardian_evidence_status
-            }
           >
-            <span className="sm:hidden" aria-hidden="true">
-              {row.original.guardian_evidence_status === 'self_attested'
-                ? 'Tunggu'
-                : (GUARDIAN_EVIDENCE_STATUS_LABEL[row.original.guardian_evidence_status] ??
-                  row.original.guardian_evidence_status)}
-            </span>
-            <span className="hidden sm:inline" aria-hidden="true">
-              {GUARDIAN_EVIDENCE_STATUS_LABEL[row.original.guardian_evidence_status] ??
-                row.original.guardian_evidence_status}
-            </span>
+            {GUARDIAN_EVIDENCE_STATUS_LABEL[row.original.guardian_evidence_status] ??
+              row.original.guardian_evidence_status}
           </Badge>
           {row.original.guardian_evidence_reviewed_at && (
             <p className="mt-1 text-caption text-muted-foreground">
@@ -211,9 +198,10 @@ function evidenceColumns(
     {
       accessorKey: 'survey_title',
       header: 'Survei',
+      meta: { card: 'bare' },
       cell: ({ row }) => (
-        <div className="min-w-0">
-          <p className="min-w-0 truncate font-bold text-foreground">{row.original.survey_title}</p>
+        <div className="min-w-0 whitespace-normal">
+          <p className="wrap-anywhere font-bold text-foreground">{row.original.survey_title}</p>
           <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             {row.original.has_file ? (
               <button
@@ -251,34 +239,33 @@ function evidenceColumns(
     {
       id: 'decision',
       header: '',
-      /** Aksi tetap terjangkau saat tabel bergulir horizontal di layar sempit. */
-      meta: { className: 'sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0' },
+      meta: { card: 'actions' },
       cell: ({ row }) =>
         row.original.guardian_evidence_status === 'self_attested' ? (
-          <div className="flex flex-nowrap items-center justify-end gap-1 whitespace-nowrap">
+          <div className="flex flex-wrap items-center gap-1 @2xl/data-table:justify-end">
             <BusyButton
               variant="ghost"
-              size="icon"
               aria-label="Verifikasi bukti"
               title="Verifikasi"
-              className="text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:hover:bg-emerald-500/15"
+              className="@2xl/data-table:px-3 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:hover:bg-emerald-500/15"
               onClick={() => onDecide(row.original, 'verified')}
             >
               <CheckIcon className="size-4" />
+              <span className="@2xl/data-table:hidden">Verifikasi</span>
             </BusyButton>
             <BusyButton
               variant="ghost"
-              size="icon"
               aria-label="Tolak bukti"
               title="Tolak"
-              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              className="@2xl/data-table:px-3 text-destructive hover:bg-destructive/10 hover:text-destructive"
               onClick={() => onDecide(row.original, 'rejected')}
             >
               <XIcon className="size-4" />
+              <span className="@2xl/data-table:hidden">Tolak</span>
             </BusyButton>
           </div>
         ) : (
-          <span className="block text-end text-caption text-muted-foreground">
+          <span className="block @2xl/data-table:text-end text-caption text-muted-foreground">
             {row.original.guardian_evidence_status === 'pending' ? 'Belum diunggah' : '—'}
           </span>
         ),
@@ -415,6 +402,7 @@ export function OrgEvidencePage(props: OrgEvidencePageProps) {
                 </div>
               ) : (
                 <DataTable
+                  cards
                   columns={evidenceColumns(openDecision, setPreview)}
                   data={rows}
                   caption="Antrean bukti pendukung, status, dan keputusan"

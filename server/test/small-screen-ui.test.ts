@@ -6,15 +6,24 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { compile } from 'tailwindcss';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
+import type { ColumnDef } from '@tanstack/react-table';
+import { DataTable } from '../../src/components/data-table.tsx';
 import { CardAction } from '../../src/components/ui/card.tsx';
 import { Tabs, TabsList, TabsTrigger } from '../../src/components/ui/tabs.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import { AdminAccountsPage } from '../../src/screens/Admin.tsx';
+import { CreatorListPage } from '../../src/screens/CreatorCore.tsx';
 import { CombinedSummaryItemCard } from '../../src/screens/CreatorData.tsx';
+import { OrgEvidencePage } from '../../src/screens/OrgEvidence.tsx';
+import { OrgSurveysPage } from '../../src/screens/OrgSurveys.tsx';
 import { SurveyWorkspaceChrome } from '../../src/screens/creator-workspace.tsx';
 import * as store from '../../src/lib/store.ts';
 import type { BootstrapData } from '../../src/lib/api.ts';
 import { surveys, versions } from '../../src/lib/fixtures/surveys.ts';
+
+// Store mengisi ulang larik fixture ini di tempat, jadi barisnya disalin sebelum tes berjalan.
+const SURVEY = { ...surveys[0]!, owner_id: 'u_uji', id: 's_uji' };
+const VERSION = { ...versions[0]!, survey_id: 's_uji' };
 
 const LONG = 'Panjang'.repeat(28);
 const GLOBALS = readFileSync('src/app/globals.css', 'utf8');
@@ -93,7 +102,7 @@ test('T5: nama organisasi panjang di halaman Akun tampil utuh dan turun baris', 
 async function css(classes: string): Promise<string> {
   const theme = GLOBALS.slice(GLOBALS.indexOf('@theme {'), GLOBALS.indexOf('\n}', GLOBALS.indexOf('@theme {')) + 2);
   const { build } = await compile(`${theme}
-@theme inline { --color-muted: var(--color-n100); --color-muted-foreground: var(--color-ink-muted); --color-foreground: var(--color-ink); --container-md: 28rem; }
+@theme inline { --color-muted: var(--color-n100); --color-muted-foreground: var(--color-ink-muted); --color-foreground: var(--color-ink); --container-md: 28rem; --container-2xl: 42rem; }
 @tailwind utilities;`);
   return build(classes.split(/\s+/u));
 }
@@ -149,10 +158,93 @@ test('T10: tidak ada aturan CSS yang menghapus garis fokus editor teks', () => {
 /* ---------------- T14: kepala halaman survei ---------------- */
 
 test('T14: kepala halaman survei ikut bergulir pada layar pendek', async () => {
-  const survey = { ...surveys[0]!, id: 's_uji', owner_id: 'u_uji' };
-  await session('creator', { surveys: [survey], versions: [{ ...versions[0]!, survey_id: 's_uji' }] });
+  await session('creator', { surveys: [SURVEY], versions: [VERSION] });
   const html = render(createElement(SurveyWorkspaceChrome, { id: 's_uji', activeTab: 'share' }), '/creator/surveys/s_uji/share');
   const chrome = /data-survey-workspace="chrome" class="([^"]*)"/u.exec(html)![1]!;
   assert.match(await css(chrome), /@media \(max-height:\s*500px\) \{[^}]*position: static;/u);
   assert.match(chrome, /(?:^|\s)sticky(?:\s|$)/u, 'tetap menempel pada layar yang cukup tinggi');
+});
+
+/* ---------------- T7: tabel menjadi kartu ---------------- */
+
+type Row = { title: string; status: string; owner: string };
+const CARD_COLUMNS: ColumnDef<Row>[] = [
+  { accessorKey: 'title', header: 'Judul', meta: { card: 'bare' }, cell: ({ row }) => row.original.title },
+  { accessorKey: 'status', header: 'Status', meta: { card: 'bare' }, cell: ({ row }) => row.original.status },
+  { accessorKey: 'owner', header: 'Pemilik', enableSorting: false, cell: ({ row }) => row.original.owner },
+  { id: 'actions', header: 'Aksi', enableSorting: false, meta: { card: 'actions' }, cell: () => createElement('button', null, 'Cabut') },
+];
+const cardTable = (cards: boolean) => renderToStaticMarkup(createElement(DataTable<Row, unknown>, {
+  columns: CARD_COLUMNS, data: [{ title: LONG, status: 'Terbit', owner: 'Dewi' }], caption: 'Uji', emptyMessage: 'Kosong', cards,
+}));
+const tag = (html: string, name: string, nth = 0) => [...html.matchAll(new RegExp(`<${name}\\b[^>]*>`, 'gu'))][nth]![0];
+const classes = (markup: string) => (/class="([^"]*)"/u.exec(markup)?.[1] ?? '').replaceAll('&amp;', '&').replaceAll('&gt;', '>');
+
+test('T7: tabel sempit menjadi kartu, tetapi pembaca layar tetap mengenalinya sebagai tabel', async () => {
+  const html = cardTable(true);
+  // display:block menghapus peran bawaan elemen tabel, jadi perannya harus tertulis.
+  assert.match(tag(html, 'table'), /role="table"/u);
+  assert.match(tag(html, 'thead'), /role="rowgroup"/u);
+  assert.match(tag(html, 'tbody'), /role="rowgroup"/u);
+  assert.match(tag(html, 'tr'), /role="row"/u);
+  assert.match(tag(html, 'th'), /role="columnheader"/u);
+  assert.match(tag(html, 'td'), /role="cell"/u);
+  const narrow = async (name: string, nth = 0) => {
+    const sheet = await css(classes(tag(html, name, nth)));
+    const at = sheet.indexOf('@container data-table (width < 42rem)');
+    assert.ok(at >= 0, `${name}: harus punya aturan untuk wadah sempit`);
+    return sheet.slice(at);
+  };
+  assert.match(await narrow('table'), /display: block/u);
+  assert.match(await narrow('tbody'), /display: flex/u);
+  assert.match(await narrow('tr', 1), /display: flex/u);
+  assert.match(await narrow('td'), /display: flex/u);
+  assert.match(await narrow('td'), /white-space: normal/u);
+});
+
+test('T7: kartu memberi nama isian hanya pada data yang tidak jelas sendiri', () => {
+  const cells = [...cardTable(true).matchAll(/<td\b[\s\S]*?<\/td>/gu)].map(([cell]) => cell);
+  const label = (text: string) => new RegExp(`<span aria-hidden="true"[^>]*>${text}</span>`, 'u');
+  assert.doesNotMatch(cells[0]!, label('Judul'));
+  assert.doesNotMatch(cells[1]!, label('Status'));
+  assert.match(cells[2]!, label('Pemilik'));
+  assert.doesNotMatch(cells[3]!, label('Aksi'));
+});
+
+test('T7: tabel lain tidak berubah', () => {
+  const html = cardTable(false);
+  assert.doesNotMatch(html, /data-table|role="(?:table|row|cell)"/u);
+});
+
+test('T7: daftar survei creator menjadi kartu dengan judul utuh dan tanpa kolom aksi menempel', async () => {
+  await session('creator', { surveys: [{ ...SURVEY, title: LONG }], versions: [VERSION] });
+  const html = render(createElement(CreatorListPage), '/creator');
+  assert.match(tag(html, 'table'), /role="table"/u);
+  assert.match(tag(html, 'table'), /@2xl\/data-table:table-fixed/u, 'lebar minimum hanya berlaku dalam bentuk tabel');
+  assert.doesNotMatch(html, /sticky right-0/u);
+  const bareSlots = [...html.matchAll(/<span aria-hidden="true" class="([^"]*size-11[^"]*)"><\/span>/gu)];
+  for (const [, names] of bareSlots) assert.match(names!, /(?:^|\s)hidden(?:\s|$)/u, 'slot kosong tidak memakan tempat pada kartu');
+});
+
+test('T7: survei organisasi dan antrean bukti menampilkan judul utuh, status, lalu aksi pada kartu', async () => {
+  await session('creator', { surveys: [{ ...SURVEY, title: LONG }], versions: [VERSION] });
+  const list = render(createElement(OrgSurveysPage), '/creator/org');
+  assertLongTextWraps(list.replaceAll(/ title="[^"]*"/gu, ''), 'survei organisasi');
+  const evidence = render(createElement(OrgEvidencePage, {
+    initialCounts: { self_attested: 1 } as never,
+    initialEvidence: [{
+      consent_id: 'c_uji', survey_id: 's_uji', survey_title: LONG, basis: 'uji', recorded_at: '2026-12-01T00:00:00Z',
+      guardian_evidence_status: 'self_attested', guardian_evidence_ref: null, guardian_evidence_file: null, guardian_evidence_mime: null,
+      guardian_evidence_size: null, guardian_evidence_uploaded_at: null, guardian_evidence_reviewed_by: null,
+      guardian_evidence_reviewed_at: null, guardian_evidence_review_note: null, has_file: false,
+    }],
+  }), '/admin/org/evidence');
+  assertLongTextWraps(evidence, 'antrean bukti');
+  for (const html of [list, evidence]) {
+    assert.match(tag(html, 'table'), /role="table"/u);
+    assert.doesNotMatch(html, /sticky right-0/u);
+  }
+  const body = evidence.slice(evidence.indexOf('<tbody'));
+  assert.ok(body.indexOf('Verifikasi bukti') > body.indexOf(LONG), 'judul dibaca sebelum tombol keputusan');
+  assert.match(body, /<span class="@2xl\/data-table:hidden">Verifikasi<\/span>/u, 'pada kartu tombol keputusan bertulisan');
 });

@@ -1084,6 +1084,7 @@ export function grantColumns({
       accessorFn: (g) =>
         accountById.get(g.account_id)?.display_name ?? g.account_id,
       header: "Akun",
+      meta: { card: "bare" },
       cell: ({ row }) => {
         const g = row.original;
         const acc = accountById.get(g.account_id);
@@ -1095,7 +1096,7 @@ export function grantColumns({
               </AvatarFallback>
             </Avatar>
             <div className="min-w-0">
-              <p className="truncate font-bold text-foreground">
+              <p className="whitespace-normal wrap-anywhere font-bold text-foreground">
                 {acc?.display_name ?? g.account_id}
               </p>
               <p className="text-caption text-muted-foreground">
@@ -1120,7 +1121,7 @@ export function grantColumns({
           : "Tanpa survei";
         return (
           <span
-            className="block max-w-52 whitespace-normal text-body-sm"
+            className="block whitespace-normal wrap-anywhere text-body-sm @2xl/data-table:max-w-52"
             title={title}
           >
             {title}
@@ -1178,7 +1179,7 @@ export function grantColumns({
         return (
           <div className="flex min-w-0 flex-col gap-0.5">
             <span
-              className="block max-w-52 whitespace-normal text-body-sm text-muted-foreground"
+              className="block whitespace-normal wrap-anywhere text-body-sm text-muted-foreground @2xl/data-table:max-w-52"
               title={g.purpose ?? undefined}
             >
               {g.purpose ?? "—"}
@@ -1198,10 +1199,7 @@ export function grantColumns({
       header: "Aksi",
       enableSorting: false,
       enableHiding: false,
-      meta: {
-        className:
-          "sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0",
-      },
+      meta: { card: "actions" },
       cell: ({ row }) => {
         const g = row.original;
         const acc = accountById.get(g.account_id);
@@ -1209,7 +1207,7 @@ export function grantColumns({
           ? (surveyById.get(g.survey_id)?.title ?? g.survey_id)
           : "tanpa survei";
         return (
-          <div className="flex justify-end">
+          <div className="flex @2xl/data-table:justify-end">
             <Tooltip>
               <TooltipTrigger asChild>
                 <BusyButton
@@ -1404,6 +1402,7 @@ function GrantsEditor({
             )}
             {accessGrants.length > 0 && (
               <DataTable
+                cards
                 columns={grantColumns({
                   accounts,
                   surveys,
