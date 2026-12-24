@@ -148,6 +148,20 @@ test('ringkasan berhasil hanya merender angka dari respons server beserta grafik
   assert.match(html, /href="\/admin\/org\/evidence"/u);
 });
 
+test('objek panjang tanpa spasi di Aktivitas terakhir turun baris, tidak melebarkan halaman', async () => {
+  await orgAdminSession();
+  const object = 'Panjang'.repeat(28);
+  orgFetch(async (url) => {
+    if (url.includes('/org/profile')) return Response.json({ data: { source: 'organization', profile: PROFILE, notices: [] } });
+    if (url.includes('/org/members')) return Response.json({ data: { members: MEMBERS } });
+    if (url.includes('/org/invitations')) return Response.json({ data: { invitations: [], ttl_days: 21 } });
+    if (url.includes('/org/audit')) return Response.json({ data: { rows: [{ ...AUDIT[0]!, object }] } });
+    return Response.json({ data: ORG_STATS });
+  });
+  await Promise.all([store.loadOrgWorkspace(), store.loadOrgStats()]);
+  assert.match(renderSummary(), new RegExp(`<p class="[^"]*wrap-anywhere[^"]*">Ubah profil — ${object}`, 'u'));
+});
+
 test('ringkasan tanpa survei menampilkan pesan kosong pada grafik per survei', async () => {
   await orgAdminSession();
   orgFetch(async (url) => {

@@ -109,22 +109,6 @@ export function formatWIBTime(iso: string): string {
   return `${WIB_TIME.format(new Date(iso))} WIB`;
 }
 
-const WIB_DAY = new Intl.DateTimeFormat('id-ID', { day: 'numeric', timeZone: 'Asia/Jakarta' });
-const WIB_MONTH_YEAR = new Intl.DateTimeFormat('id-ID', {
-  month: 'short',
-  year: 'numeric',
-  timeZone: 'Asia/Jakarta',
-});
-
-/**
- * Satu baris untuk sel sempit: `9 Nov 2026 · 11.58 WIB`, tanpa kata "pukul", tetap WIB.
- * Menggabungkan dua formatter karena Intl tak menyediakan pemisah khusus setelah tahun.
- */
-export function formatWIBCompact(iso: string): string {
-  const date = new Date(iso);
-  return `${WIB_DAY.format(date)} ${WIB_MONTH_YEAR.format(date)} · ${WIB_TIME.format(date)} WIB`;
-}
-
 const LONG_DATE_UTC = new Intl.DateTimeFormat('id-ID', { dateStyle: 'long', timeZone: 'UTC' });
 const LONG_DATE_WIB = new Intl.DateTimeFormat('id-ID', { dateStyle: 'long', timeZone: 'Asia/Jakarta' });
 /** Server menormalkan tanggal saja (`YYYY-MM-DD`) menjadi 23.59.59 WIB; baris lama masih 23:59:59 UTC. */

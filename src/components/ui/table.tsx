@@ -8,13 +8,26 @@ function Table({
   scrollRegionLabel,
   ...props
 }: React.ComponentProps<"table"> & { scrollRegionLabel?: string }) {
+  const containerRef = React.useRef<HTMLDivElement>(null)
+  // Wilayah gulir hanya perlu fokus keyboard selama isinya memang melebihi lebar.
+  const [scrolls, setScrolls] = React.useState(true)
+  React.useEffect(() => {
+    const container = containerRef.current
+    if (!container || !scrollRegionLabel) return
+    const observer = new ResizeObserver(() => setScrolls(container.scrollWidth > container.clientWidth))
+    observer.observe(container)
+    if (container.firstElementChild) observer.observe(container.firstElementChild)
+    return () => observer.disconnect()
+  }, [scrollRegionLabel])
+  const regionLabel = scrolls ? scrollRegionLabel : undefined
   return (
     <div
+      ref={containerRef}
       data-slot="table-container"
       className="relative w-full overflow-x-auto"
-      role={scrollRegionLabel ? "region" : undefined}
-      aria-label={scrollRegionLabel}
-      tabIndex={scrollRegionLabel ? 0 : undefined}
+      role={regionLabel ? "region" : undefined}
+      aria-label={regionLabel}
+      tabIndex={regionLabel ? 0 : undefined}
     >
       <table
         data-slot="table"

@@ -356,7 +356,7 @@ test('AUTH-UX-01: halaman masuk menampilkan sukses verifikasi dan galat token de
   assert.match(success, /role="status"[^>]*>Email terverifikasi\. Silakan masuk\.</u);
   const invalid = render(createElement(LoginPage), '/auth/login', 'verified=1&error=INVALID_TOKEN');
   assert.match(invalid, /Tautan verifikasi tidak berlaku/);
-  assert.match(invalid, /kedaluwarsa atau tidak valid/);
+  assert.match(invalid, /tidak lengkap atau tidak sah/);
   assert.match(invalid, /Kirim ulang verifikasi email/);
   assert.match(invalid, /href="\/auth\/resend-verification"/);
 });

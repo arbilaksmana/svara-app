@@ -84,8 +84,9 @@ export function surveyNeverPublished(versionList: ReadonlyArray<{ published_at?:
   return versionList.every((version) => !version.published_at);
 }
 
+/** Menjaga ikon sejajar antarbaris tabel; pada kartu tidak ada kolom untuk disejajarkan. */
 function ActionSlot() {
-  return <span aria-hidden="true" className="size-11 shrink-0" />;
+  return <span aria-hidden="true" className="hidden size-11 shrink-0 @2xl/data-table:block" />;
 }
 
 export function CreatorListPage() {
@@ -131,6 +132,7 @@ export function CreatorListPage() {
       header: 'Judul',
       size: 224,
       enableHiding: false,
+      meta: { card: 'bare' },
       cell: ({ row }) => {
         const s = row.original;
         const canManage = canManageAs(session, s);
@@ -149,6 +151,7 @@ export function CreatorListPage() {
       accessorKey: 'status',
       header: 'Status',
       size: 96,
+      meta: { card: 'bare' },
       cell: ({ row }) => <UiBadge variant={STATUS_VARIANT[row.original.status]}>{STATUS_LABEL[row.original.status]}</UiBadge>,
     },
     {
@@ -168,7 +171,7 @@ export function CreatorListPage() {
       id: 'actions',
       header: 'Aksi',
       size: 208,
-      meta: { className: 'text-center sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0' },
+      meta: { className: 'text-center', card: 'actions' },
       enableSorting: false,
       enableHiding: false,
       cell: ({ row }) => {
@@ -176,7 +179,7 @@ export function CreatorListPage() {
         const canManage = canManageAs(session, s);
         const canDuplicate = canDuplicateAs(session, s);
         return (
-          <div className="flex items-center justify-center gap-1">
+          <div className="flex items-center gap-1 @2xl/data-table:justify-center">
             {canManage ? <IconActionLink to={link(ROUTES.creatorSusun(s.id))} label="Buka Susun" icon={PencilIcon} /> : anyManageable && <ActionSlot />}
             <IconActionLink to={link(ROUTES.creatorResults(s.id))} label="Lihat hasil" icon={ChartLineIcon} />
             {canDuplicate ? (
@@ -308,6 +311,7 @@ export function CreatorListPage() {
               caption="Daftar survei yang dapat Anda kelola atau baca"
               emptyMessage={listEmptyMessage}
               title="Survei"
+              cards
               compact
               fixedLayout
               focusOnPageChange

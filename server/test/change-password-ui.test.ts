@@ -99,11 +99,11 @@ test('formulir memakai tiga kolom sandi berlabel, hint kebijakan, dan tombol bat
   assert.doesNotMatch(html, /Gagal menyimpan/, 'tanpa galat, banner tidak dirender');
 });
 
-test('galat server ditampilkan apa adanya lewat banner', () => {
-  const html = form({ error: 'Kata sandi saat ini tidak cocok.' });
+test('galat umum server ditampilkan apa adanya lewat banner', () => {
+  const html = form({ error: { id: null, message: 'Terlalu banyak percobaan. Coba lagi nanti.' } });
   assert.match(html, /role="status"/);
   assert.match(html, /Gagal menyimpan/);
-  assert.match(html, /Kata sandi saat ini tidak cocok\./);
+  assert.match(html, /Terlalu banyak percobaan\. Coba lagi nanti\./);
 });
 
 test('saat mengirim, tombol simpan sibuk dan batal tidak bisa ditekan', () => {
@@ -121,9 +121,9 @@ test('mode forced tidak menyediakan jalan batal sebelum sandi baru tersimpan', (
 });
 
 test('mismatch konfirmasi dan sandi kosong ditolak di klien sebelum kirim', () => {
-  assert.equal(changePasswordClientError({ current: '', next: '', confirm: '' }), 'Kata sandi saat ini wajib diisi.');
+  assert.equal(changePasswordClientError({ current: '', next: '', confirm: '' })?.message, 'Kata sandi saat ini wajib diisi.');
   assert.equal(
-    changePasswordClientError({ current: 'lama', next: 'SandiBaru!2026kuat', confirm: 'SandiBaru!2026kuat-beda' }),
+    changePasswordClientError({ current: 'lama', next: 'SandiBaru!2026kuat', confirm: 'SandiBaru!2026kuat-beda' })?.message,
     'Ulangi kata sandi baru tidak cocok.',
   );
   assert.equal(changePasswordClientError({ current: 'lama', next: 'SandiBaru!2026kuat', confirm: 'SandiBaru!2026kuat' }), null);

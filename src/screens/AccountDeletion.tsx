@@ -132,7 +132,7 @@ export function AccountDeletionConfirmPage() {
             {preview.summary.blockers.length > 0 && (
               <div className="mt-4">
                 <Banner tone="warning" title="Penghapusan belum dapat dilakukan">
-                  <ul className="flex list-disc flex-col gap-1 ps-5">
+                  <ul className="flex list-disc flex-col gap-1 ps-5 wrap-anywhere">
                     {preview.summary.blockers.map((blocker) => (
                       <li key={blocker.organization_id}>
                         {blocker.organization_name} belum memiliki admin organisasi lain yang aktif. Angkat admin pengganti lalu minta tautan baru.

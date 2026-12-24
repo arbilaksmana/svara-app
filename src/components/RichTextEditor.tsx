@@ -95,7 +95,7 @@ export function RichTextEditor({
       }}
     >
       {focused && editor ? (
-        <div role="toolbar" aria-label={`Format ${ariaLabel}`} className="sticky top-14 z-10 mb-1 flex w-fit max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-n200 bg-n0 p-1 shadow-raised">
+        <div role="toolbar" aria-label={`Format ${ariaLabel}`} className="sticky top-14 z-10 [@media(max-height:500px)]:top-2 mb-1 flex w-fit max-w-full flex-wrap items-center gap-0.5 rounded-lg border border-n200 bg-n0 p-1 shadow-raised">
           <ToolbarButton label="Tebal" pressed={editor.isActive('bold')} onClick={() => editor.chain().focus().toggleBold().run()} />
           <ToolbarButton label="Miring" pressed={editor.isActive('italic')} onClick={() => editor.chain().focus().toggleItalic().run()} />
           <ToolbarButton label="Garis bawah" pressed={editor.isActive('underline')} onClick={() => editor.chain().focus().toggleUnderline().run()} />
