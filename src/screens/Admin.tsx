@@ -5038,7 +5038,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                       terverifikasi lewat API integrasi.
                     </p>
                     <details className="mt-2">
-                      <summary className="cursor-pointer text-caption font-bold text-foreground">
+                      <summary className="cursor-pointer py-1 text-caption font-bold text-foreground">
                         Catatan kontrak
                       </summary>
                       <ul className="mt-2 flex list-disc flex-col gap-1 ps-4 text-caption text-muted-foreground">
@@ -5064,7 +5064,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                       audit.
                     </p>
                     <details className="mt-2">
-                      <summary className="cursor-pointer text-caption font-bold text-foreground">
+                      <summary className="cursor-pointer py-1 text-caption font-bold text-foreground">
                         Catatan kontrak
                       </summary>
                       <ul className="mt-2 flex list-disc flex-col gap-1 ps-4 text-caption text-muted-foreground">

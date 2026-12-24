@@ -163,6 +163,9 @@ test('T20: tombol dan tautan kecil punya tinggi minimal 24 px', async () => {
   const details = [...events.matchAll(/<button[^>]*>Detail</gu)].map(([tag]) => tag);
   assert.ok(details.length > 0);
   for (const tag of details) assert.ok(hasClass(tag, TALL_ENOUGH) || hasClass(tag, /^h-(?:8|11)$/u), tag);
+  const notes = [...events.matchAll(/<summary[^>]*>/gu)].map(([tag]) => tag);
+  assert.equal(notes.length, 2);
+  for (const tag of notes) assert.ok(hasClass(tag, /^py-1$/u), tag);
   const home = render(createElement(HomePage), '/');
   for (const text of ['Punya kode undangan?', 'Dokumentasi integrasi']) assert.ok(hasClass(tagAround(home, text), TALL_ENOUGH), text);
 });
