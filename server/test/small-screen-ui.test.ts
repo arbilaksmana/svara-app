@@ -8,12 +8,12 @@ import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
 import type { ColumnDef } from '@tanstack/react-table';
 import { DataTable } from '../../src/components/data-table.tsx';
-import { CardAction } from '../../src/components/ui/card.tsx';
+import { CardAction, CardHeader } from '../../src/components/ui/card.tsx';
 import { Tabs, TabsList, TabsTrigger } from '../../src/components/ui/tabs.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
 import { AdminAccountsPage, AdminAuditPage, AdminIntegrationPage } from '../../src/screens/Admin.tsx';
 import { CreatorListPage } from '../../src/screens/CreatorCore.tsx';
-import { CombinedSummaryItemCard } from '../../src/screens/CreatorData.tsx';
+import { CombinedSummaryItemCard, HistoryPage } from '../../src/screens/CreatorData.tsx';
 import { OrgEvidencePage } from '../../src/screens/OrgEvidence.tsx';
 import { OrgSurveysPage } from '../../src/screens/OrgSurveys.tsx';
 import { AuditActor } from '../../src/screens/AuditDetail.tsx';
@@ -113,7 +113,7 @@ async function css(classes: string): Promise<string> {
   return build(classes.split(/\s+/u));
 }
 
-const classOf = (node: ReactElement) => /class="([^"]*)"/u.exec(renderToStaticMarkup(node))?.[1]?.replaceAll('&amp;', '&') ?? '';
+const classOf = (node: ReactElement) => /class="([^"]*)"/u.exec(renderToStaticMarkup(node))?.[1]?.replaceAll('&gt;', '>').replaceAll('&amp;', '&') ?? '';
 
 test('T6: aksi kartu turun ke bawah judul ketika kartunya sempit', async () => {
   const stacked = await css(classOf(createElement(CardAction)));
@@ -122,6 +122,11 @@ test('T6: aksi kartu turun ke bawah judul ketika kartunya sempit', async () => {
   assert.match(rules, /grid-row-start: 3/u, 'aksi berada di bawah judul dan keterangan');
   // Ikon KPI bukan tombol: tetap di pojok kartu.
   assert.doesNotMatch(await css(classOf(createElement(CardAction, { stack: false }))), /@container card-header/u);
+});
+
+test('T6: judul dan keterangan kartu tetap di kolom pertama, tidak bersebelahan saat aksi turun', async () => {
+  const rules = await css(classOf(createElement(CardHeader)));
+  assert.match(rules, /> ?:not\(\[data-slot=card-action\]\)[^{]*\{\s*grid-column-start: 1/u);
 });
 
 test('T6: daftar tab boleh turun baris dan tingginya ikut isi', () => {
@@ -230,6 +235,13 @@ test('T7: daftar survei creator menjadi kartu dengan judul utuh dan tanpa kolom 
   assert.doesNotMatch(html, /sticky right-0/u);
   const bareSlots = [...html.matchAll(/<span aria-hidden="true" class="([^"]*size-11[^"]*)"><\/span>/gu)];
   for (const [, names] of bareSlots) assert.match(names!, /(?:^|\s)hidden(?:\s|$)/u, 'slot kosong tidak memakan tempat pada kartu');
+});
+
+test('T7: riwayat versi menjadi kartu, tombol pengembalian tidak di luar layar', async () => {
+  await session('creator', { surveys: [{ ...SURVEY }], versions: [VERSION] });
+  const html = render(createElement(HistoryPage, { id: 's_uji' }), '/creator');
+  assert.match(html, /Kembalikan ke versi ini/u);
+  assert.match(tag(html, 'table'), /role="table"/u);
 });
 
 test('T7: survei organisasi dan antrean bukti menampilkan judul utuh, status, lalu aksi pada kartu', async () => {

@@ -311,6 +311,7 @@ export function accountColumns({
     {
       accessorKey: "display_name",
       header: "Akun",
+      meta: { card: "bare" },
       cell: ({ row }) => (
         <div className="flex min-w-0 items-center gap-3">
           <Avatar className="size-9 bg-muted">
@@ -320,7 +321,7 @@ export function accountColumns({
           </Avatar>
           <div className="min-w-0">
             <p className="flex items-center gap-2 font-bold text-foreground">
-              <span className="truncate">{row.original.display_name}</span>
+              <span className="min-w-32 whitespace-normal wrap-anywhere">{row.original.display_name}</span>
               {sessionId === row.original.id && (
                 <Badge variant="outline" className="px-1.5 text-annotation">
                   Anda
@@ -417,6 +418,7 @@ export function accountColumns({
     {
       accessorKey: "status",
       header: "Status",
+      meta: { card: "bare" },
       cell: ({ row }) => (
         <Badge
           variant={row.original.status === "active" ? "success" : "secondary"}
@@ -435,7 +437,7 @@ export function accountColumns({
           ) : (
             <SuspendedAccountsIcon className="size-3" />
           )}
-          <span className="sr-only">{ACCOUNT_STATUS_LABEL[row.original.status]}</span>
+          <span className="sr-only @max-2xl/data-table:not-sr-only">{ACCOUNT_STATUS_LABEL[row.original.status]}</span>
         </Badge>
       ),
     },
@@ -449,6 +451,7 @@ export function accountColumns({
     {
       id: "action",
       header: "Aksi",
+      meta: { card: "actions" },
       cell: ({ row }) => {
         const account = row.original;
         return (
@@ -759,6 +762,7 @@ const creatorColumns: ColumnDef<CreatorRow>[] = [
   {
     accessorKey: "display_name",
     header: "Creator",
+    meta: { className: "min-w-40 whitespace-normal wrap-anywhere" },
     cell: ({ row }) => (
       <>
         {row.original.display_name}
@@ -775,8 +779,8 @@ const creatorColumns: ColumnDef<CreatorRow>[] = [
 ];
 
 const surveyColumns: ColumnDef<SurveyRow>[] = [
-  { accessorKey: "title", header: "Survei" },
-  { accessorKey: "owner", header: "Pemilik" },
+  { accessorKey: "title", header: "Survei", meta: { className: "min-w-40 whitespace-normal wrap-anywhere" } },
+  { accessorKey: "owner", header: "Pemilik", meta: { className: "min-w-40 whitespace-normal wrap-anywhere" } },
   { accessorKey: "versions", header: "Versi" },
   { accessorKey: "responses", header: "Respons" },
 ];
@@ -1886,6 +1890,7 @@ function memberSurveyColumns({
       id: "account",
       accessorFn: (row) => row.account.display_name,
       header: "Anggota",
+      meta: { card: "bare" },
       cell: ({ row }) => {
         const { account } = row.original;
         return (
@@ -1896,7 +1901,7 @@ function memberSurveyColumns({
               </AvatarFallback>
             </Avatar>
             <div className="min-w-0">
-              <p className="truncate font-bold text-foreground">
+              <p className="truncate font-bold text-foreground @max-2xl/data-table:whitespace-normal @max-2xl/data-table:wrap-anywhere">
                 {account.display_name}
               </p>
               <p className="text-caption text-muted-foreground">
@@ -1917,7 +1922,7 @@ function memberSurveyColumns({
         return (
           <div className="flex min-w-0 flex-col gap-0.5">
             <span
-              className="block max-w-64 whitespace-normal text-body-sm"
+              className="block whitespace-normal wrap-anywhere text-body-sm @2xl/data-table:max-w-64"
               title={survey.title}
             >
               {survey.title}
@@ -2173,6 +2178,7 @@ function OrgDetailDrawer({
                 })}
                 data={members}
                 compact
+                cards
                 filterPlaceholder="Cari nama atau peran"
                 filterText={(account) =>
                   `${account.display_name} ${account.id} ${ROLE_LABEL[account.role]} ${ACCOUNT_STATUS_LABEL[account.status]}`
@@ -2193,6 +2199,7 @@ function OrgDetailDrawer({
                 columns={memberSurveyColumns({ allAccounts: accounts })}
                 data={memberSurveyRows}
                 compact
+                cards
                 filterPlaceholder="Cari anggota atau survei"
                 filterText={(row) => {
                   const owner = accounts.find(
@@ -3406,7 +3413,7 @@ function auditColumnDefs(
                 </AvatarFallback>
               </Avatar>
             ) : null}
-            <span className="min-w-0 font-bold text-foreground">
+            <span className="min-w-32 font-bold text-foreground">
               <AuditActor actor={row.original.actor} names={names} emails={emails} />
             </span>
           </div>

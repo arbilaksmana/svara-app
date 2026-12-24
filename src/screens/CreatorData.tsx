@@ -1384,12 +1384,14 @@ export function HistoryPage({ id }: { id: string }) {
     {
       accessorKey: 'number',
       header: 'Versi',
+      meta: { card: 'bare' },
       enableHiding: false,
       cell: ({ row }) => <Code>v{row.original.number}</Code>,
     },
     {
       accessorKey: 'status',
       header: 'Status',
+      meta: { card: 'bare' },
       cell: ({ row }) => <UiBadge variant={VERSION_STATUS_VARIANT[row.original.status]}>{STATUS_LABEL[row.original.status]}</UiBadge>,
     },
     {
@@ -1410,6 +1412,7 @@ export function HistoryPage({ id }: { id: string }) {
     {
       id: 'actions',
       header: 'Aksi',
+      meta: { card: 'actions' },
       enableSorting: false,
       enableHiding: false,
       cell: ({ row }) => row.original.published_at ? (
@@ -1452,6 +1455,7 @@ export function HistoryPage({ id }: { id: string }) {
             <DataTable
               columns={versionColumns}
               data={versionList}
+              cards
               caption="Log versi terbit survei"
               emptyMessage="Belum ada versi."
               compact
