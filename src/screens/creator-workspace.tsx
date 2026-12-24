@@ -33,6 +33,7 @@ import { SURVEY_FIELD_LIMIT } from '../lib/survey-field-limits';
 import type { IdentityFields } from '../lib/respondent-identity';
 import { cn } from '../lib/utils';
 import type { QuestionType, SurveyVersion } from '../lib/types';
+import { formatCount } from '../lib/summary';
 
 const EyeIcon = withIconClass(Eye);
 const CheckIcon = withIconClass(Check);
@@ -224,7 +225,7 @@ export function PreviewCanvas({ draft, surveyId, initialStep = 'intro' }: { draf
 
       {step === 'intro' ? (
         notice && survey ? (
-          <div aria-label="Pratinjau pengantar responden" className="flex flex-col gap-5 sm:gap-6">
+          <div role="group" aria-label="Pratinjau pengantar responden" className="flex flex-col gap-5 sm:gap-6">
             {renderBanner}
             <RespondentIntroPreview
               title={draft.title || survey.title}
@@ -475,7 +476,7 @@ export function SurveyWorkspaceChrome({
   }
 
   const publishDisabled = !canManage || !draftVersion;
-  const publishDisabledReason = !canManage ? 'Hanya pengelola survei yang dapat menerbitkan.' : 'Tidak ada draf untuk diterbitkan.';
+  const publishDisabledReason = !canManage ? 'Hanya pembuat survei atau admin organisasinya yang dapat menerbitkan.' : 'Tidak ada draf untuk diterbitkan.';
   const publishLabel = published ? 'Terbitkan perubahan' : 'Terbitkan';
   const navigateWorkspace = (href: string) => {
     if (navigationGuard?.navigate) navigationGuard.navigate(href);
@@ -511,7 +512,7 @@ export function SurveyWorkspaceChrome({
                   rows={1}
                   value={effectiveDraft.title}
                   maxLength={SURVEY_FIELD_LIMIT.title}
-                  aria-label="Judul survei"
+                  aria-label="Judul survei di bilah atas"
                   onChange={(event) => onTitleChange(event.target.value)}
                   className="block min-h-10 resize-none wrap-break-word border-transparent bg-transparent px-2 text-body font-bold shadow-none [field-sizing:content] focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-body"
                 />
@@ -577,8 +578,8 @@ export function SurveyWorkspaceChrome({
         open={surveyAction !== null}
         title={surveyAction === 'close' ? 'Tutup survei ini?' : 'Arsipkan survei ini?'}
         detail={surveyAction === 'close'
-          ? 'Responden tidak dapat lagi mengirim jawaban ke versi aktif. Versi yang sudah ditutup tidak dapat dibuka kembali.'
-          : 'Survei disembunyikan dari daftar bawaan dan semua tautan publiknya ditutup. Riwayat, respons, dan versi tetap tersimpan.'}
+          ? 'Versi aktif tidak lagi menerima respons. Versi yang sudah ditutup tidak dapat dibuka kembali.'
+          : 'Survei disembunyikan dari daftar bawaan dan semua tautan umumnya ditutup. Undangan yang belum terpakai ikut mati dan tidak hidup lagi saat survei diterbitkan ulang. Riwayat, respons, dan versi tetap tersimpan.'}
         confirmLabel={surveyAction === 'close' ? 'Tutup survei' : 'Arsipkan survei'}
         busy={actionBusy}
         onClose={() => setSurveyAction(null)}
@@ -602,7 +603,7 @@ export function SurveyWorkspaceChrome({
         </div>
       </CreatorFormDialog>
 
-      <CreatorFormDialog open={publishOpen} title={publishToken !== null ? 'Versi baru terbit' : published ? 'Terbitkan perubahan' : 'Terbitkan survei'} description={publishToken !== null ? 'Survei siap menerima jawaban.' : 'Penerbitan membuat versi baru yang dapat dibagikan kepada responden.'} onClose={() => setPublishOpen(false)} className="sm:max-w-xl">
+      <CreatorFormDialog open={publishOpen} title={publishToken !== null ? 'Versi baru terbit' : published ? 'Terbitkan perubahan' : 'Terbitkan survei'} description={publishToken !== null ? 'Survei siap menerima respons.' : 'Penerbitan membuat versi baru yang dapat dibagikan kepada responden.'} onClose={() => setPublishOpen(false)} className="sm:max-w-xl">
         {publishToken !== null ? (
           <div className="flex flex-col gap-4">
             <PublishedLinkResult id={id} freshToken={publishToken} />
@@ -613,8 +614,8 @@ export function SurveyWorkspaceChrome({
             <div><h3 className="text-body font-bold text-ink">Checklist kesiapan</h3>
               <PublishChecklist problems={publishInfo?.errors.length ? publishInfo.errors : problems} />
             </div>
-            {publishInfo?.changed && publishInfo.affected > 0 && <CreatorBanner tone="warning" title="Perubahan instrumen memengaruhi respons lama">{publishInfo.affected} respons pada versi sebelumnya tidak sepenuhnya sebanding dengan versi baru.</CreatorBanner>}
-            {publishInfo?.changed && publishInfo.affected > 0 && <label className="flex min-h-11 items-center gap-2 text-body-sm"><Checkbox checked={acknowledged} onCheckedChange={(value) => setAcknowledged(value === true)} />Saya memahami perubahan instrumen ini.</label>}
+            {publishInfo?.changed && publishInfo.affected > 0 && <CreatorBanner tone="warning" title="Perubahan survei memengaruhi respons lama">{formatCount(publishInfo.affected)} respons pada versi sebelumnya tidak sepenuhnya sebanding dengan versi baru.</CreatorBanner>}
+            {publishInfo?.changed && publishInfo.affected > 0 && <label className="flex min-h-11 items-center gap-2 text-body-sm"><Checkbox checked={acknowledged} onCheckedChange={(value) => setAcknowledged(value === true)} />Saya memahami dampak perubahan ini.</label>}
             <DialogFooter>
               <CreatorButton variant="secondary" onClick={() => setPublishOpen(false)}>Batal</CreatorButton>
               <CreatorButton loading={publishing} disabled={publishSubmitDisabled(publishInfo, problems.length, acknowledged)} onClick={() => void doPublish()}>Terbitkan</CreatorButton>

@@ -34,7 +34,7 @@ let mine = '';
 let other = '';
 
 /** Penghalang jaringan antara klien web dan API; tiap tes boleh menyela permintaan. */
-type Intercept = (path: string, method: string, go: () => Promise<Response>) => Promise<Response>;
+type Intercept = (path: string, method: string, go: () => Promise<Response>, init: RequestInit) => Promise<Response>;
 let intercept: Intercept = (_path, _method, go) => go();
 
 async function login(email: string): Promise<string> {
@@ -55,12 +55,12 @@ async function call<T>(cookie: string, path: string, method = 'GET', body?: unkn
 }
 
 const question = (label: string) => ({ code: 'Q01', type: 'short_text', label, options: [] });
-const savedBySomeoneElse = (id: string) => call<Detail>(other, `/surveys/${id}`, 'PUT', { title: 'Judul orang lain', purpose: 'Uji.', questions: [question('Label orang lain')] });
+const savedBySomeoneElse = (id: string) => call<Detail>(other, `/surveys/${id}`, 'PUT', { title: 'Judul orang lain', purpose: 'Uji.', object_label: '', instructions: '', questions: [question('Label orang lain')] });
 
 /** Editor tanpa tampilan: sesi, store, dan payload yang sama dengan halaman Susun. */
 async function openEditor() {
   const { survey } = await call<Detail>(mine, '/surveys', 'POST', { title: 'Autosave', owner_scope: 'organization' });
-  await call(mine, `/surveys/${survey.id}`, 'PUT', { title: 'Autosave', purpose: 'Uji.', questions: [question('Awal')] });
+  await call(mine, `/surveys/${survey.id}`, 'PUT', { title: 'Autosave', purpose: 'Uji.', object_label: '', instructions: '', questions: [question('Awal')] });
   await store.refreshBootstrap();
   let draft: Draft = loadDraft(survey.id);
   const session = createDraftSession({
@@ -106,7 +106,7 @@ before(async () => {
     const path = input.slice('/api/v1'.length);
     const headers = new Headers(init.headers);
     headers.set('Cookie', mine);
-    return intercept(path, init.method ?? 'GET', () => realFetch(`${base}${path}`, { ...init, headers }));
+    return intercept(path, init.method ?? 'GET', () => realFetch(`${base}${path}`, { ...init, headers }), init);
   };
 });
 
@@ -218,4 +218,38 @@ test('SESI-05: balasan hilang lalu orang lain menyimpan tetap bentrok', async ()
   await assert.rejects(editor.save());
   await conflicts(editor.save());
   assert.equal((await editor.stored()).title, 'Judul orang lain');
+});
+
+test('SESI-06: simpan draf tetap dikirim browser walau halaman ditutup, selama ukurannya di bawah 64 KB', async () => {
+  const editor = await openEditor();
+  const sent: Array<{ keepalive: boolean | undefined; bytes: number }> = [];
+  intercept = (_path, method, go, init) => {
+    if (method === 'PUT') sent.push({ keepalive: init.keepalive, bytes: Buffer.byteLength(String(init.body)) });
+    return go();
+  };
+  editor.type('Ketikan terakhir');
+  await editor.save();
+  // Huruf di luar ASCII memakan lebih dari satu byte; batas browser dihitung dalam byte.
+  for (let index = 0; index < 40; index += 1) editor.add('é'.repeat(900));
+  await editor.save();
+  assert.deepEqual(sent.map(({ keepalive, bytes }) => [keepalive, bytes < 64 * 1024]), [[true, true], [false, false]]);
+});
+
+test('SESI-07: ketikan dikirim saat halaman disembunyikan maupun ditutup', async () => {
+  const { onPageExit } = await import('../../src/lib/page-exit.ts');
+  const page = Object.assign(new EventTarget(), { visibilityState: 'visible' });
+  const view = new EventTarget();
+  let sent = 0;
+  const stop = onPageExit(() => { sent += 1; }, view as Window, page as unknown as Document);
+  page.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(sent, 0, 'kembali ke halaman tidak mengirim apa pun');
+  page.visibilityState = 'hidden';
+  page.dispatchEvent(new Event('visibilitychange'));
+  assert.equal(sent, 1, 'berpindah aplikasi di HP');
+  view.dispatchEvent(new Event('pagehide'));
+  assert.equal(sent, 2, 'tab ditutup');
+  stop();
+  page.dispatchEvent(new Event('visibilitychange'));
+  view.dispatchEvent(new Event('pagehide'));
+  assert.equal(sent, 2);
 });

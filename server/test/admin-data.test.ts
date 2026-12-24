@@ -231,8 +231,8 @@ test('NEW-UX-A/D: bootstrap berhasil hanya merender baris server dan aktor audit
   // Struktur baru: ringkasan cakupan + section akun pengelola/personal ter-render dari data server.
   // Kartu cakupan (tujuan/masa berlaku) kini berada di dalam drawer organisasi yang hanya dirender
   // saat dibuka di klien, sehingga verifikasinya dilakukan lewat verifikasi browser.
-  assert.match(accountsHtml, /Cakupan lintas-org aktif/, 'kartu ringkasan cakupan aktif harus tampil');
-  assert.match(accountsHtml, /Cakupan lintas-org kedaluwarsa/, 'kartu ringkasan cakupan kedaluwarsa harus tampil');
+  assert.match(accountsHtml, /Akses antarorganisasi aktif/, 'kartu ringkasan cakupan aktif harus tampil');
+  assert.match(accountsHtml, /Akses antarorganisasi kedaluwarsa/, 'kartu ringkasan cakupan kedaluwarsa harus tampil');
   assert.match(accountsHtml, /Akun pengelola/, 'section akun pengelola harus tampil');
   assert.match(accountsHtml, /Akun personal/, 'section akun personal harus tampil');
 });

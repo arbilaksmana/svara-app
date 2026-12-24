@@ -278,7 +278,7 @@ test('POST layanan membuat undangan per peserta dan menyimpan participant_ref ap
   assert.match(data.invitation_id, /^inv_[0-9a-f]{16}$/);
   // s_demo1 punya draf v2 sebagai current_version_id; undangan harus memakai versi terbit terbaru.
   assert.equal(data.version_id, 'v_demo1_1');
-  assert.match(data.code, /^UND-[0-9A-F]{8}$/);
+  assert.match(data.code, /^UND(-[0-9A-HJKMNP-TV-Z]{4}){3}$/);
   assert.match(data.token, /^[A-Za-z0-9_-]{24}$/);
   assert.equal(data.url, `/s/${data.token}`);
   assert.equal(data.expires_at, '2099-01-01T00:00:00.000Z');

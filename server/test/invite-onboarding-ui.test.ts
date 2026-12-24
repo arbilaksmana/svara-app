@@ -23,7 +23,7 @@ const router = {
   bfcacheId: 'test',
 };
 
-function render(node: ReactNode, pathname = ROUTES.onboarding, search = ''): string {
+function render(node: ReactNode, pathname: string = ROUTES.onboarding, search = ''): string {
   return renderToStaticMarkup(
     createElement(
       AppRouterContext.Provider,
@@ -201,7 +201,7 @@ test('OnboardingPage: merender label input terlihat, tombol Gabung, dan aksi Lew
   assert.doesNotMatch(label[1]!, /\bsr-only\b/, 'Label input onboarding harus terlihat, bukan sr-only');
 
   const input = tagById(html, 'onboarding-invite-code');
-  assert.equal(attr(input, 'placeholder'), 'ORG-XXXX');
+  assert.equal(attr(input, 'placeholder'), 'ORG-XXXX-XXXX-XXXX');
   assert.equal(attr(input, 'aria-invalid'), 'false');
 
   assert.match(html, /<button\b[^>]*type="submit"[^>]*>[\s\S]*?Gabung[\s\S]*?<\/button>/);
@@ -354,4 +354,11 @@ test('beginGoogleSignIn mengirim errorCallbackURL login yang membawa next sama',
     callbackURL: '/?next=%2Fcreator%2Fsurveys%2Fs_demo1%2Fedit',
     errorCallbackURL: '/auth/login?next=%2Fcreator%2Fsurveys%2Fs_demo1%2Fedit',
   });
+});
+
+test('contoh kode di layar responden sama dengan bentuk kode yang dibuat server', async () => {
+  const { RespondentCodePage } = await import('../../src/screens/RespondentCode.tsx');
+  const html = render(createElement(RespondentCodePage), ROUTES.respondentCode);
+  assert.equal(attr(tagById(html, 'respondent-code'), 'placeholder'), 'UND-XXXX-XXXX-XXXX');
+  assert.match(html, /Contoh format: UND-XXXX-XXXX-XXXX\./);
 });

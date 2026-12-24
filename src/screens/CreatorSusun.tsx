@@ -35,6 +35,7 @@ import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../lib/ed
 import { appendImportedInstructions, importSourceLabel, useImportReview } from '../lib/import-review';
 import { createDraftSession } from '../lib/draft-session';
 import { NavigationGuardProvider } from '../lib/navigation-guard';
+import { onPageExit } from '../lib/page-exit';
 import { SURVEY_FIELD_LIMIT } from '../lib/survey-field-limits';
 import { cn } from '../lib/utils';
 import {
@@ -742,9 +743,9 @@ export function SusunPage({ id }: { id: string }) {
       if (!saver.hasUnsaved() || saveStateRef.current === 'conflict') return;
       void saver.flush(() => draftRef.current).catch(() => undefined);
     };
-    window.addEventListener('pagehide', flushPendingSave);
+    const stopWatching = onPageExit(flushPendingSave);
     return () => {
-      window.removeEventListener('pagehide', flushPendingSave);
+      stopWatching();
       flushPendingSave();
     };
   }, [saver]);
@@ -1001,7 +1002,7 @@ export function SusunPage({ id }: { id: string }) {
       {survey.status === 'archived' && (
         <div className="mt-4">
           <CreatorBanner tone="warning" title="Survei diarsipkan">
-            Survei tidak menerima jawaban. Mengubah pertanyaan membuat draf baru dan mengeluarkannya dari arsip.
+            Survei tidak menerima respons. Mengubah pertanyaan membuat draf baru dan mengeluarkannya dari arsip.
             <div className="mt-2"><CreatorActionLink to={ROUTES.creatorHistory(id)} variant="secondary">Pulihkan di Riwayat versi</CreatorActionLink></div>
           </CreatorBanner>
         </div>

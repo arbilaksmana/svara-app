@@ -829,7 +829,7 @@ test('SHARE-SIMPLE-01: undangan khusus kosong berada dalam satu kartu berisi for
   assert.doesNotMatch(html, /Lihat riwayat versi/);
 
   const titleAt = html.indexOf('Undangan khusus');
-  const labelAt = html.indexOf('Label penugasan');
+  const labelAt = html.indexOf('Nama kelompok penerima');
   const expiryAt = html.indexOf('Berlaku sampai');
   const createAt = html.indexOf('Buat kode undangan');
   const emptyAt = html.indexOf('Belum ada undangan khusus.');
@@ -1050,6 +1050,29 @@ test('CFB-09: tabel undangan menampilkan tautan aktif dan fallback reissue untuk
   assert.match(html, /Tautan tidak tersedia/);
   assert.match(html, /aria-label="Buat ulang tautan undangan UND-OLD"/);
   assert.match(source('src/screens/CreatorData.tsx'), /reissueInvitation/);
+});
+
+test('CFB-10: undangan yang mati karena arsip menyebut alasannya dan bisa diterbitkan ulang', async (t) => {
+  const invitation = { survey_id: 's_inv_arsip', version_id: 'v_inv_1', expires_at: null, used_at: null, revoked_at: null, token_hash: '' };
+  const revokedAt = '2026-11-20T03:00:00Z';
+  await hydrate(t.mock, {
+    surveys: [survey('s_inv_arsip', { status: 'published', current_version_id: 'v_inv_2' })],
+    versions: [
+      version('v_inv_1', 's_inv_arsip', { status: 'closed', published_at: '2026-11-03T03:00:00Z' }),
+      version('v_inv_2', 's_inv_arsip', { number: 2, status: 'published', published_at: '2026-11-21T03:00:00Z' }),
+    ],
+    assignments: ['arsip', 'cabut', 'pakai'].map((name) => ({ id: `asg_${name}`, survey_id: 's_inv_arsip', version_id: 'v_inv_1', label: name, participant_ref: name })),
+    invitations: [
+      { ...invitation, id: 'inv_ganti', assignment_id: 'asg_cabut', code: 'UND-GANTI', status: 'active', token: 'tok_ganti' },
+      { ...invitation, id: 'inv_arsip', assignment_id: 'asg_arsip', code: 'UND-ARSIP', status: 'revoked', revoked_at: revokedAt, revoked_reason: 'survey_archived' },
+      { ...invitation, id: 'inv_cabut', assignment_id: 'asg_cabut', code: 'UND-CABUT', status: 'revoked', revoked_at: revokedAt, revoked_reason: null },
+      { ...invitation, id: 'inv_pakai', assignment_id: 'asg_pakai', code: 'UND-PAKAI', status: 'used', used_at: revokedAt },
+    ],
+  });
+  const html = render(createElement(SharePage, { id: 's_inv_arsip' }), '/creator/surveys/s_inv_arsip/share');
+  assert.match(html, /Tidak aktif<\/[^>]+>(<[^>]+>)*Survei diarsipkan/);
+  assert.match(html, /aria-label="Terbitkan ulang undangan UND-ARSIP"/);
+  assert.doesNotMatch(html, /Terbitkan ulang undangan UND-(CABUT|PAKAI|GANTI)/, 'yang sudah diganti atau terpakai tidak ditawarkan');
 });
 
 test('dialog terbit menampilkan tautan yang masih aktif dan tidak menyuruh menggantinya', async (t) => {

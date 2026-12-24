@@ -42,7 +42,7 @@ import {
 import { StateLink, useScreenState } from "../lib/state";
 import { cn } from "../lib/utils";
 import { ROUTES, privacyRouteForOrganization } from "../lib/routes";
-import { formatWIBDate, formatWIBTime } from "../lib/summary";
+import { deadlineIsEndOfDay, formatCount, formatDeadline, formatWIBDate, formatWIBTime } from "../lib/summary";
 import { useToast } from "../components/Toast";
 import type { ColumnDef } from "@tanstack/react-table";
 import {
@@ -564,7 +564,7 @@ export function AdminSummaryPage() {
           routeId="admin-summary"
           state={state}
           emptyTitle="Belum ada survei"
-          emptyDetail="Metrik akan muncul setelah survei dibuat dan menerima jawaban."
+          emptyDetail="Metrik akan muncul setelah survei dibuat dan menerima respons."
           permissionDetail="Akses ringkasan memerlukan peran super admin."
         >
           <div className="flex flex-col gap-5">
@@ -669,11 +669,11 @@ export function AdminSummaryPage() {
                 <CardHeader>
                   <CardTitle>Metrik detail</CardTitle>
                   <CardDescription>
-                    Agregat per creator dan per survei; tanpa data jawaban individual.
+                    Jumlah per pembuat survei dan per survei, tanpa jawaban individual.
                   </CardDescription>
                   <CardAction>
                     <TabsList aria-label="Tabel metrik">
-                      <TabsTrigger value="creators">Per creator</TabsTrigger>
+                      <TabsTrigger value="creators">Per pembuat survei</TabsTrigger>
                       <TabsTrigger value="surveys">Per survei</TabsTrigger>
                     </TabsList>
                   </CardAction>
@@ -681,14 +681,16 @@ export function AdminSummaryPage() {
                 <CardContent>
                   <TabsContent value="creators">
                     <DataTable
+                      cards
                       columns={creatorColumns}
                       data={stats.perCreator}
-                      caption="Jumlah survei dan respons per creator"
-                      emptyMessage="Belum ada creator."
+                      caption="Jumlah survei dan respons per pembuat survei"
+                      emptyMessage="Belum ada pembuat survei."
                     />
                   </TabsContent>
                   <TabsContent value="surveys">
                     <DataTable
+                      cards
                       columns={surveyColumns}
                       data={stats.perSurvey}
                       caption="Jumlah versi dan respons per survei"
@@ -727,12 +729,12 @@ export function StatCard({
 }) {
   const card = (
     <Card className={`@container/card h-full ${to ? "transition-shadow hover:shadow-md" : ""}`}>
-      <CardHeader>
+      <CardHeader className="@max-[220px]/card:gap-x-0 @max-[220px]/card:px-4">
         <CardDescription>{label}</CardDescription>
         <CardTitle className="text-2xl font-semibold tabular-nums @[250px]/card:text-3xl">
-          {value}
+          {formatCount(value)}
         </CardTitle>
-        <CardAction stack={false}>
+        <CardAction stack={false} className="@max-[220px]/card:hidden">
           <span
             aria-hidden="true"
             className="flex size-8 items-center justify-center rounded-md bg-muted text-muted-foreground"
@@ -741,7 +743,7 @@ export function StatCard({
           </span>
         </CardAction>
       </CardHeader>
-      {action ? <CardFooter className="mt-auto pt-0">{action}</CardFooter> : null}
+      {action ? <CardFooter className="mt-auto pt-0 @max-[220px]/card:px-4">{action}</CardFooter> : null}
     </Card>
   );
   if (!to) return card;
@@ -761,8 +763,8 @@ type SurveyRow = AdminStats["perSurvey"][number];
 const creatorColumns: ColumnDef<CreatorRow>[] = [
   {
     accessorKey: "display_name",
-    header: "Creator",
-    meta: { className: "min-w-40 whitespace-normal wrap-anywhere" },
+    header: "Pembuat survei",
+    meta: { card: "bare", className: "@2xl/data-table:min-w-40 whitespace-normal wrap-anywhere" },
     cell: ({ row }) => (
       <>
         {row.original.display_name}
@@ -774,15 +776,15 @@ const creatorColumns: ColumnDef<CreatorRow>[] = [
       </>
     ),
   },
-  { accessorKey: "surveys", header: "Survei" },
-  { accessorKey: "responses", header: "Respons" },
+  { accessorKey: "surveys", header: "Survei", cell: ({ row }) => formatCount(row.original.surveys) },
+  { accessorKey: "responses", header: "Respons", cell: ({ row }) => formatCount(row.original.responses) },
 ];
 
 const surveyColumns: ColumnDef<SurveyRow>[] = [
-  { accessorKey: "title", header: "Survei", meta: { className: "min-w-40 whitespace-normal wrap-anywhere" } },
-  { accessorKey: "owner", header: "Pemilik", meta: { className: "min-w-40 whitespace-normal wrap-anywhere" } },
-  { accessorKey: "versions", header: "Versi" },
-  { accessorKey: "responses", header: "Respons" },
+  { accessorKey: "title", header: "Survei", meta: { card: "bare", className: "@2xl/data-table:min-w-40 whitespace-normal wrap-anywhere" } },
+  { accessorKey: "owner", header: "Pemilik", meta: { className: "@2xl/data-table:min-w-40 whitespace-normal wrap-anywhere" } },
+  { accessorKey: "versions", header: "Versi", cell: ({ row }) => formatCount(row.original.versions) },
+  { accessorKey: "responses", header: "Respons", cell: ({ row }) => formatCount(row.original.responses) },
 ];
 
 /* ---------------- Data admin dari bootstrap ---------------- */
@@ -839,7 +841,7 @@ function PaginationControls({
       <p className="text-caption tabular-nums text-muted-foreground" aria-live="polite">
         {label}
       </p>
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <DashButton
           variant="outline"
           size="sm"
@@ -905,7 +907,7 @@ function PagedCards<T>({
           pageIndex={page}
           pageCount={pageCount}
           onPageIndexChange={goTo}
-          label={`${start + 1}–${start + rows.length} dari ${items.length}`}
+          label={`${formatCount(start + 1)}–${formatCount(start + rows.length)} dari ${formatCount(items.length)}`}
         />
       )}
     </div>
@@ -915,6 +917,8 @@ function PagedCards<T>({
 /* ---------- Daftar akun bersama (dipakai pengelola, personal, dan anggota organisasi) ---------- */
 
 type AccountListProps = {
+  /** Membedakan dua daftar akun di halaman yang sama bagi pembaca layar. */
+  name: string;
   accounts: AdminData["accounts"];
   organizations: OrganizationSummary[];
   grantCounts: Record<string, number>;
@@ -935,6 +939,7 @@ type AccountListProps = {
 };
 
 function AccountList({
+  name,
   accounts,
   organizations,
   grantCounts,
@@ -969,13 +974,13 @@ function AccountList({
                       )?.name ?? "";
                     return `${account.display_name} ${account.email ?? ""} ${ROLE_LABEL[account.role]} ${organization} ${ACCOUNT_STATUS_LABEL[account.status]}`;
                   }}
-                  caption="Akun pengelola: peran, organisasi, status, cakupan, dan aksi"
+                  caption={`${name}: peran, organisasi, status, cakupan, dan aksi`}
                   emptyMessage="Belum ada akun."
                   cellClassName="px-3"
                 />
               </div>
 
-              <PagedCards items={accounts} label="Daftar akun">
+              <PagedCards items={accounts} label={name}>
               {(a) => (
                 <li
                   key={a.id}
@@ -1683,7 +1688,7 @@ function GrantsEditor({
                     can_read_free_text: scopeText,
                     purpose,
                     expires_at: scopeExpiry
-                      ? new Date(scopeExpiry + "T23:59:59").toISOString()
+                      ? new Date(scopeExpiry + "T23:59:59+07:00").toISOString()
                       : null,
                   });
                   setScopeBusy(true);
@@ -1756,7 +1761,7 @@ function GrantsEditor({
             <Separator />
             <div className="flex flex-wrap items-center justify-between gap-3">
               <p className="text-caption text-muted-foreground">
-                Perubahan berlaku pada workspace ini setelah disimpan.
+                Perubahan berlaku setelah disimpan.
                 {dirtyGrantCount > 0 ? ` ${dirtyGrantCount} perubahan belum disimpan.` : " Tidak ada perubahan belum disimpan."}
               </p>
               <div className="flex flex-wrap items-center gap-2">
@@ -1807,7 +1812,7 @@ function GrantsEditor({
             </div>
             {saved && dirtyGrantCount === 0 && (
               <SuccessBanner title="Izin tersimpan">
-                Perubahan berlaku pada workspace ini.
+                Perubahan izin sudah berlaku.
               </SuccessBanner>
             )}
     </div>
@@ -2281,7 +2286,7 @@ function OrgDetailDrawer({
                           </div>
                           <div className="flex flex-wrap gap-1">
                             {g.can_read_individual && (
-                              <Badge variant="outline">Baca respons</Badge>
+                              <Badge variant="outline">Baca jawaban individual</Badge>
                             )}
                             {g.can_export && (
                               <Badge variant="outline">Ekspor</Badge>
@@ -2417,11 +2422,11 @@ function CrossOrgGrantsDrawer({
       >
         <SheetHeader>
           <SheetTitle>
-            {filter === "expired" ? "Cakupan kedaluwarsa" : "Cakupan aktif"}
+            {filter === "expired" ? "Akses antarorganisasi kedaluwarsa" : "Akses antarorganisasi aktif"}
           </SheetTitle>
           <SheetDescription>
-            Daftar baca-saja seluruh cakupan lintas organisasi. Perubahan
-            dilakukan dari kartu organisasi masing-masing.
+            Semua akses ke survei di luar organisasi pemegangnya. Ubah aksesnya dari kartu organisasi
+            masing-masing.
           </SheetDescription>
         </SheetHeader>
         {rows.length === 0 ? (
@@ -2455,7 +2460,7 @@ function CrossOrgGrantsDrawer({
                   </p>
                   <div className="flex flex-wrap gap-1">
                     {g.can_read_individual && (
-                      <Badge variant="outline">Baca respons</Badge>
+                      <Badge variant="outline">Baca jawaban individual</Badge>
                     )}
                     {g.can_export && <Badge variant="outline">Ekspor</Badge>}
                     {g.can_read_free_text && (
@@ -2817,28 +2822,28 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
               icon={<OrganizationsIcon aria-hidden="true" className="size-4" />}
             />
             <StatCard
-              label="Cakupan lintas-org aktif"
+              label="Akses antarorganisasi aktif"
               value={activeGrantCount}
               icon={<ActiveAccountsIcon aria-hidden="true" className="size-4" />}
               action={
                 <button
                   type="button"
                   onClick={() => setCrossOrgFilter("active")}
-                  className="cursor-pointer rounded-md text-caption font-bold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  className="min-h-8 cursor-pointer rounded-md text-caption font-bold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   Lihat daftar &rarr;
                 </button>
               }
             />
             <StatCard
-              label="Cakupan lintas-org kedaluwarsa"
+              label="Akses antarorganisasi kedaluwarsa"
               value={expiredGrantCount}
               icon={<SuspendedAccountsIcon aria-hidden="true" className="size-4" />}
               action={
                 <button
                   type="button"
                   onClick={() => setCrossOrgFilter("expired")}
-                  className="cursor-pointer rounded-md text-caption font-bold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                  className="min-h-8 cursor-pointer rounded-md text-caption font-bold text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   Lihat daftar &rarr;
                 </button>
@@ -2856,6 +2861,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
             </CardHeader>
             <CardContent>
             <AccountList
+              name="Akun pengelola"
               accounts={pengelolaAccounts}
               organizations={organizations}
               grantCounts={grantCounts}
@@ -3132,7 +3138,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
             <CardHeader>
               <CardTitle>Akun personal</CardTitle>
               <CardDescription>
-                Creator yang tidak tergabung dalam organisasi mana pun.
+                Pembuat survei yang tidak tergabung dalam organisasi mana pun.
               </CardDescription>
               <div>
                 <BusyButton
@@ -3146,6 +3152,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
             </CardHeader>
             <CardContent>
               <AccountList
+                name="Akun personal"
                 accounts={personalAccounts}
                 organizations={organizations}
                 grantCounts={grantCounts}
@@ -3177,7 +3184,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
               <SheetHeader>
                 <SheetTitle>Cakupan izin akun personal</SheetTitle>
                 <SheetDescription>
-                  Cakupan untuk creator yang tidak tergabung dalam organisasi.
+                  Cakupan untuk pembuat survei yang tidak tergabung dalam organisasi.
                 </SheetDescription>
               </SheetHeader>
               <div className="mt-4 px-4 pb-4">
@@ -3365,7 +3372,7 @@ function AuditOutcomeSelect({
           const count = filter.value === "all" ? total : counts[filter.value];
           return (
             <SelectItem key={filter.value} value={filter.value}>
-              {`${filter.label} (${count})`}
+              {`${filter.label} (${formatCount(count)})`}
             </SelectItem>
           );
         })}
@@ -3617,7 +3624,7 @@ function AdminAuditContent({ data }: { data: AdminData }) {
             <CardHeader>
               <CardTitle>Entri audit</CardTitle>
               <CardDescription>
-                Aktor dikenal tampil sebagai nama dan surel; entri publik atau sistem
+                Aktor dikenal tampil sebagai nama dan email; entri publik atau sistem
                 tampil sebagai label. Isi jawaban tidak pernah dicatat di sini.
               </CardDescription>
             </CardHeader>
@@ -3751,7 +3758,7 @@ function eventTypeLabel(type: string): string {
  */
 const INTEGRATION_TARGET_LABEL: Record<string, string> = {
   module_13: "Layanan mitra (identitas)",
-  module_15: "Layanan mitra (konsumen data)",
+  module_15: "Layanan mitra (penerima data)",
 };
 
 function integrationTargetLabel(target: string): string {
@@ -3845,7 +3852,7 @@ function EventStatusSelect({
           const count = filter.value === "all" ? total : counts[filter.value];
           return (
             <SelectItem key={filter.value} value={filter.value}>
-              {`${filter.label} (${count})`}
+              {`${filter.label} (${formatCount(count)})`}
             </SelectItem>
           );
         })}
@@ -3883,6 +3890,7 @@ function IntegrationTokenStatusBadge({ status }: { status: IntegrationTokenStatu
 
 function integrationTokenExpiryText(credential: IntegrationTokenCredential): string {
   if (!credential.expires_at) return "Tanpa batas (sampai dicabut)";
+  if (deadlineIsEndOfDay(credential.expires_at)) return formatDeadline(credential.expires_at);
   return `${formatWIBDate(credential.expires_at)} · ${formatWIBTime(credential.expires_at)}`;
 }
 
@@ -3898,7 +3906,7 @@ function integrationTokenColumns({
   return [
     {
       accessorKey: "consumer",
-      header: "Consumer",
+      header: "Aplikasi",
       cell: ({ row }) => (
         <div className="flex min-w-0 flex-col gap-1">
           <span className="font-bold text-foreground">{row.original.consumer}</span>
@@ -4014,7 +4022,7 @@ function IssueIntegrationTokenDialog({
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const problems: string[] = [];
-    if (!consumer.trim()) problems.push("Nama consumer wajib diisi.");
+    if (!consumer.trim()) problems.push("Nama aplikasi penerima data wajib diisi.");
     if (scopeType === "organization" && !organizationId) problems.push("Pilih organisasi cakupan.");
     if (scopeType === "survey" && !surveyId) problems.push("Pilih survei cakupan.");
     if (!neverExpires && !expiresAt) problems.push("Tanggal kedaluwarsa wajib diisi.");
@@ -4041,7 +4049,7 @@ function IssueIntegrationTokenDialog({
     <FormDialog
       open={open}
       title="Terbitkan token integrasi"
-      description="Token hanya untuk satu consumer dan tepat satu cakupan: satu organisasi atau satu survei."
+      description="Satu token hanya untuk satu aplikasi dan satu cakupan: satu organisasi atau satu survei."
       onClose={() => {
         if (!busy) onClose();
       }}
@@ -4049,7 +4057,7 @@ function IssueIntegrationTokenDialog({
       <form className="mt-4 flex flex-col gap-4" onSubmit={submit}>
         <Field
           id="integration-token-consumer"
-          label="Nama consumer"
+          label="Nama aplikasi penerima data"
           required
           hint="Nama ini tampil pada daftar kredensial dan log audit, mis. modul-15-paud."
         >
@@ -4130,8 +4138,8 @@ function IssueIntegrationTokenDialog({
           required={!neverExpires}
           hint={
             neverExpires
-              ? "Token tanpa batas waktu tetap hidup sampai dicabut. Gunakan hanya bila consumer tidak bisa mengelola rotasi token."
-              : "Tanggal saja dipahami sebagai akhir hari UTC; pilih satu hari setelah batas terakhir pemakaian bila ragu."
+              ? "Token tanpa batas waktu tetap hidup sampai dicabut. Gunakan hanya bila aplikasi penerima tidak bisa mengganti token secara berkala."
+              : "Token berlaku sampai akhir hari itu, pukul 23.59 WIB."
           }
         >
           {(aria) => (
@@ -4218,8 +4226,8 @@ function IssuedIntegrationTokenDialog({
           <Alert variant="destructive">
             <AlertTitle>Token ini tidak akan ditampilkan lagi.</AlertTitle>
             <AlertDescription>
-              Salin sekarang dan simpan di secret manager. Server hanya menyimpan hash, jadi token yang hilang
-              tidak dapat dibaca ulang; Anda harus menerbitkan token baru.
+              Salin dan simpan sekarang di tempat aman. Token tidak bisa ditampilkan lagi. Bila hilang,
+              terbitkan token baru.
             </AlertDescription>
           </Alert>
           <div className="rounded-lg border border-border bg-muted p-3">
@@ -4265,13 +4273,12 @@ function RevokeIntegrationTokenDialog({
       {target ? (
         <div className="mt-4 flex flex-col gap-4">
           <p className="text-body-sm text-muted-foreground">
-            Begitu dicabut, consumer ini <strong className="font-bold text-foreground">langsung tidak dapat mengakses
-            endpoint integrasi</strong>. Permintaan berikutnya yang memakai token tersebut ditolak sebagai kredensial
-            tidak valid.
+            Begitu dicabut, aplikasi ini <strong className="font-bold text-foreground">langsung kehilangan
+            akses ke data</strong>. Permintaan berikutnya yang memakai token ini ditolak.
           </p>
           <p className="text-body-sm text-muted-foreground">
-            Pencabutan tercatat di log audit dan tidak dapat dipulihkan. Bila akses masih diperlukan, terbitkan token
-            baru lalu pasang di layanan consumer.
+            Pencabutan tercatat di log audit dan tidak dapat dipulihkan. Bila akses masih diperlukan, terbitkan
+            token baru lalu pasang di aplikasi penerimanya.
           </p>
           <div className="flex flex-wrap justify-end gap-2">
             <DashButton type="button" variant="outline" onClick={onClose} disabled={busy}>
@@ -4311,8 +4318,8 @@ function DeleteIntegrationTokenDialog({
       {target ? (
         <div className="mt-4 flex flex-col gap-4">
           <p className="text-body-sm text-muted-foreground">
-            Baris token yang sudah dicabut ini dihapus dari daftar. Consumer tetap tidak dapat memakai token
-            tersebut, dan riwayat penerbitan/pencabutannya tetap ada di log audit.
+            Token yang sudah dicabut ini dihapus dari daftar. Aplikasi penerimanya tetap tidak dapat
+            memakainya, dan riwayat penerbitan/pencabutannya tetap ada di log audit.
           </p>
           <div className="flex flex-wrap justify-end gap-2">
             <DashButton type="button" variant="outline" onClick={onClose} disabled={busy}>
@@ -4453,7 +4460,7 @@ export function AdminIntegrationPage() {
     <Shell
       kind="admin"
       title="Status integrasi"
-      subtitle="Pantau status pertukaran data dengan layanan identitas dan konsumen analitik."
+      subtitle="Pantau status pertukaran data dengan layanan identitas dan aplikasi penerima data."
     >
       <AdminDataGate subject="Event integrasi">
         {(data) => <AdminIntegrationContent data={data} />}
@@ -4591,7 +4598,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
           ),
         );
         setRevokeTarget(null);
-        notify(`Token untuk ${target.consumer} dicabut. Akses integrasi consumer itu berhenti segera.`);
+        notify(`Token untuk ${target.consumer} dicabut. Akses aplikasi itu langsung berhenti.`);
       })
       .catch((error: unknown) => {
         notify(error instanceof Error ? error.message : "Token integrasi gagal dicabut.", "danger");
@@ -4663,8 +4670,8 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
             <CardHeader>
               <CardTitle>Kredensial integrasi</CardTitle>
               <CardDescription>
-                Token layanan untuk consumer eksternal. Token mentah hanya tampil sekali saat diterbitkan;
-                daftar ini tidak memuat material token.
+                Token untuk aplikasi di luar Svara yang membaca data survei. Isi token hanya tampil sekali
+                saat diterbitkan.
               </CardDescription>
               <CardAction>
                 <BusyButton
@@ -4698,12 +4705,12 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                         onDelete: setDeleteTarget,
                       })}
                       data={tokens}
-                      caption="Kredensial integrasi: consumer, cakupan, masa berlaku, status, dan aksi"
+                      caption="Kredensial integrasi: aplikasi, cakupan, masa berlaku, status, dan aksi"
                       emptyMessage={emptyTokens}
                       compact
                       filter={tokenQuery}
                       onFilterChange={setTokenQuery}
-                      filterPlaceholder="Cari consumer atau cakupan"
+                      filterPlaceholder="Cari aplikasi atau cakupan"
                       filterText={tokenHaystack}
                     />
                   </div>
@@ -4712,7 +4719,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                       type="search"
                       value={tokenQuery}
                       onChange={(event) => setTokenQuery(event.target.value)}
-                      placeholder="Cari consumer atau cakupan"
+                      placeholder="Cari aplikasi atau cakupan"
                       aria-label="Cari kredensial integrasi"
                       className="w-full"
                     />
@@ -4891,7 +4898,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                       <div className="flex items-center justify-between gap-2">
                         <button
                           type="button"
-                          className="text-caption font-bold text-primary underline-offset-2 hover:underline"
+                          className="min-h-8 min-w-8 text-caption font-bold text-primary underline-offset-2 hover:underline"
                           onClick={() => setDetailEvent(event)}
                           aria-label={`Lihat detail ${event.event_id}`}
                         >
@@ -5037,7 +5044,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                       terverifikasi lewat API integrasi.
                     </p>
                     <details className="mt-2">
-                      <summary className="cursor-pointer text-caption font-bold text-foreground">
+                      <summary className="cursor-pointer py-1 text-caption font-bold text-foreground">
                         Catatan kontrak
                       </summary>
                       <ul className="mt-2 flex list-disc flex-col gap-1 ps-4 text-caption text-muted-foreground">
@@ -5046,8 +5053,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                           mengirim daftar peserta.
                         </li>
                         <li>
-                          Layanan mitra mencatat tautan dibuka; platform ini mencatat jawaban
-                          tersimpan.
+                          Layanan mitra mencatat tautan dibuka; platform ini mencatat respons tersimpan.
                         </li>
                         <li>Tidak membuat identitas kedua secara otomatis.</li>
                       </ul>
@@ -5057,14 +5063,14 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                 </li>
                 <li className="flex items-start justify-between gap-3 py-4">
                   <div className="min-w-0">
-                    <p className="font-bold text-foreground">Konsumen data</p>
+                    <p className="font-bold text-foreground">Aplikasi penerima data</p>
                     <p className="mt-1 text-caption text-muted-foreground">
                       Layanan mitra yang membaca data survei lewat API integrasi dengan
-                      kredensial per cakupan; nama consumer dan tujuan pembacaan tercatat di
+                      kredensial per cakupan; nama aplikasi dan tujuan pembacaan tercatat di
                       audit.
                     </p>
                     <details className="mt-2">
-                      <summary className="cursor-pointer text-caption font-bold text-foreground">
+                      <summary className="cursor-pointer py-1 text-caption font-bold text-foreground">
                         Catatan kontrak
                       </summary>
                       <ul className="mt-2 flex list-disc flex-col gap-1 ps-4 text-caption text-muted-foreground">
@@ -5077,11 +5083,11 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                           <Code>collection_mode</Code> — nilai yang mungkin:
                           <ul className="mt-1 flex list-disc flex-col gap-0.5 ps-4">
                             <li>
-                              <Code>standalone</Code>: kiriman diproses platform ini sendiri
+                              <Code>standalone</Code>: respons diproses platform ini sendiri
                               (tautan umum atau undangan yang dibuat di sini).
                             </li>
                             <li>
-                              <Code>integrated</Code>: kiriman diproses lewat layanan
+                              <Code>integrated</Code>: respons diproses lewat layanan
                               terintegrasi (identitas dan penugasan dikelola layanan mitra).
                             </li>
                           </ul>
@@ -5190,7 +5196,7 @@ function RequestStatusSelect({
           const count = filter.value === "all" ? total : counts[filter.value];
           return (
             <SelectItem key={filter.value} value={filter.value}>
-              {`${filter.label} (${count})`}
+              {`${filter.label} (${formatCount(count)})`}
             </SelectItem>
           );
         })}

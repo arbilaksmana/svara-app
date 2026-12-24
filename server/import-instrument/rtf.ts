@@ -1,14 +1,14 @@
 import { cell, corruptDocument, DocumentBlocks, MAX_COLUMNS, unsafeDocument } from './document-blocks.ts';
-import type { ImportTableCell, ImportTableRow } from './types.ts';
+import type { ImportListMarker, ImportTableCell, ImportTableRow } from './types.ts';
 import { IMPORT_MAX_BLOCKS, IMPORT_TEXT_MAX_CHARS, ImportInputError, importLimit } from './types.ts';
 
-interface Group { skip: boolean; uc: number; heading?: number }
+interface Group { skip: boolean; uc: number; heading?: number; listLabel?: boolean; listLevel?: number }
 interface Merge { across?: 'start' | 'continue'; down?: 'start' | 'continue' }
 interface Row { values: string[]; layout: Merge[]; next: Merge }
 
 const destinations = new Set([
   'fonttbl', 'colortbl', 'stylesheet', 'info', 'pict', 'filetbl', 'listtable', 'listoverridetable',
-  'listtext', 'pntext', 'fldinst', 'header', 'headerl', 'headerr', 'headerf', 'footer', 'footerl', 'footerr',
+  'fldinst', 'header', 'headerl', 'headerr', 'headerf', 'footer', 'footerl', 'footerr',
   'footerf', 'footnote', 'annotation', 'shp', 'shpinst', 'shppict', 'nonshppict', 'datastore', 'themedata',
 ]);
 const textControls = new Map([
@@ -17,6 +17,14 @@ const textControls = new Map([
   ['enspace', '\u2002'], ['emspace', '\u2003'], ['qmspace', '\u2005'],
   ['ltrmark', '\u200e'], ['rtlmark', '\u200f'], ['zwj', '\u200d'], ['zwnj', '\u200c'],
 ]);
+
+/** Nomor atau tanda butir yang ditulis pengolah kata di `listtext`; selain nomor dan huruf dianggap butir biasa. */
+function listMarker(raw: string, level: number): ImportListMarker | undefined {
+  const label = raw.trim();
+  if (!label) return undefined;
+  const ordered = /^\(?(?:\d{1,3}|[a-z]|[ivxlc]{2,6})[.)]{0,2}$/iu.test(label);
+  return { label: ordered ? label : '-', ordered, level };
+}
 
 export function decodeRtf(input: string) {
   const source = input.trim();
@@ -27,6 +35,7 @@ export function decodeRtf(input: string) {
   let table: ImportTableRow[] = [];
   let vertical = new Map<number, ImportTableCell>();
   let field = '';
+  let listLabel = '';
   let fallback = 0;
   let chars = 0;
   let units = 0;
@@ -37,7 +46,8 @@ export function decodeRtf(input: string) {
     if (isFallback && fallback) { fallback--; return; }
     chars += value.length;
     if (chars > IMPORT_TEXT_MAX_CHARS) throw importLimit();
-    field += value;
+    if (group.listLabel) listLabel += value;
+    else field += value;
   }
   function flushTable() {
     if (table.length) output.table(table);
@@ -48,15 +58,16 @@ export function decodeRtf(input: string) {
     if (row) append('\n', false);
     else if (field.trim()) {
       flushTable();
-      output.paragraph(field, {}, group.heading);
+      output.paragraph(field, {}, group.heading, listMarker(listLabel, group.listLevel ?? 0));
       field = '';
     }
+    listLabel = '';
   }
   function endCell() {
     if (!row || row.values.length >= MAX_COLUMNS) throw corruptDocument();
     if (++units > IMPORT_MAX_BLOCKS) throw importLimit();
     row.values.push(field);
-    field = '';
+    field = listLabel = '';
   }
   function endRow() {
     if (!row || field.trim()) throw corruptDocument();
@@ -106,8 +117,10 @@ export function decodeRtf(input: string) {
         throw new ImportInputError(422, 'unsupported_file', 'Pengodean teks RTF tidak didukung. Simpan sebagai DOCX atau ODT, lalu unggah lagi.');
       }
       decoder = new TextDecoder(`windows-${number}`);
-    } else if (word === 'outlinelevel') group.heading = number !== undefined && number >= 0 && number < 6 ? number + 1 : undefined;
-    else if (word === 'pard') group.heading = undefined;
+    } else if (word === 'listtext' || word === 'pntext') group.listLabel = true;
+    else if (word === 'ilvl' && number !== undefined) group.listLevel = Math.max(0, Math.min(8, number));
+    else if (word === 'outlinelevel') group.heading = number !== undefined && number >= 0 && number < 6 ? number + 1 : undefined;
+    else if (word === 'pard') group.heading = group.listLevel = undefined;
     else if (word === 'par') paragraph();
     else if (word === 'line') append('\n', false);
     else if (word === 'tab') append('\t', false);

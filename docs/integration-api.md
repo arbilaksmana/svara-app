@@ -41,7 +41,7 @@ pnpm integration:issue -- --consumer modul-15-paud --organization org_smk --expi
 pnpm integration:issue -- --consumer modul-13-becraft --survey s_demo1
 ```
 
-`--consumer` wajib (1-120 karakter), dan tepat satu dari `--organization` atau `--survey` wajib dipilih. `--expires` opsional; tanggal `YYYY-MM-DD` berarti akhir hari UTC, sedangkan tanggal-waktu harus memiliki zona waktu dan berada di masa depan. Token mentah dicetak sekali; salin langsung ke secret manager konsumen.
+`--consumer` wajib (1-120 karakter), dan tepat satu dari `--organization` atau `--survey` wajib dipilih. `--expires` opsional; tanggal `YYYY-MM-DD` berarti akhir hari itu WIB (23.59.59), sedangkan tanggal-waktu harus memiliki zona waktu dan berada di masa depan. Token mentah dicetak sekali; salin langsung ke secret manager konsumen.
 
 Token dapat dicabut kapan saja dari `/admin/integration`; pencabutan berlaku seketika — permintaan berikutnya dengan token itu dijawab `401` dan tercatat dalam audit.
 
@@ -74,6 +74,7 @@ Kesalahan umum memakai objek:
 | 404 | `not_found` | Survei/assignment tidak ada atau di luar cakupan. Untuk survei, bentuknya sengaja tak terbedakan. |
 | 404 | `version_not_found` | Versi yang diminta tidak ada, masih draf, atau tidak pernah terbit. |
 | 409 | `no_published_version` | Undangan diminta sebelum survei memiliki versi terbit. |
+| 409 | `survey_archived` | Undangan diminta atau diterbitkan ulang saat survei diarsipkan. |
 | 409 | `assignment_exists` | `participant_ref` sudah memiliki assignment pada survei itu. |
 | 409 | `already_submitted` | Reissue diminta untuk assignment yang sudah memiliki respons final. |
 | 422 | `validation_error` | Badan/query tidak valid. |
@@ -150,7 +151,7 @@ Badan:
 
 - `participant_ref` wajib, string maksimal 200 karakter. Nilai ini unik per survei.
 - `label` wajib, string maksimal 200 karakter.
-- `expires_at` opsional: tanggal `YYYY-MM-DD` (akhir hari UTC) atau tanggal-waktu ISO-8601 dengan zona waktu; harus di masa depan.
+- `expires_at` opsional: tanggal `YYYY-MM-DD` (akhir hari itu WIB, 23.59.59) atau tanggal-waktu ISO-8601 dengan zona waktu; harus di masa depan.
 
 Respons `201`:
 
@@ -160,7 +161,7 @@ Respons `201`:
     "assignment_id": "a_9f34ddc0a256f5a1",
     "invitation_id": "inv_2dc5f7cf2ac59c8d",
     "version_id": "v_demo1_1",
-    "code": "UND-7F4A91C2",
+    "code": "UND-7F4A-91C2-K8QM",
     "token": "rT7sOcW4X0Jz0y6Jr0p8nK3m",
     "url": "/s/rT7sOcW4X0Jz0y6Jr0p8nK3m",
     "expires_at": "2027-01-01T00:00:00.000Z"
@@ -208,15 +209,17 @@ Respons `201` memakai shape yang sama dengan pembuatan undangan:
     "assignment_id": "a_9f34ddc0a256f5a1",
     "invitation_id": "inv_74d4a4ad2b4b1d62",
     "version_id": "v_demo1_1",
-    "code": "UND-19C4A77E",
+    "code": "UND-19C4-A77E-5XHT",
     "token": "m0h3i9N1o0S2yq8Jr7sL0pWd",
     "url": "/s/m0h3i9N1o0S2yq8Jr7sL0pWd",
-    "expires_at": "2027-02-01T23:59:59.000Z"
+    "expires_at": "2027-02-01T16:59:59.000Z"
   }
 }
 ```
 
 Reissue mencabut undangan aktif lama pada assignment yang sama. `version_id` tetap versi yang tercatat pada assignment, bukan versi terbit terbaru saat reissue. Assignment yang sudah memiliki respons final ditolak `409 already_submitted`.
+
+Mengarsipkan survei mencabut semua undangan yang belum terpakai (`invitation_status` = `revoked`). Undangan itu tidak hidup lagi setelah survei diterbitkan ulang; terbitkan ulang undangannya setelah survei terbit. Selama survei masih diarsipkan, reissue ditolak `409 survey_archived`.
 
 ## 4. Status satu assignment
 

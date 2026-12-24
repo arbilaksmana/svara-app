@@ -11,6 +11,7 @@ import { insertCredentialAccount } from '../account-store.ts';
 import { enqueueDataRequestOutcomeEmail, enqueueDataRequestRejectionEmail } from '../email-events.ts';
 import { integrationEventsPage, normalizeIntegrationEvent, type IntegrationEventRecord } from '../integration-events-page.ts';
 import { recipientEmailOrNull } from '../mailer.ts';
+import { parseDeadline } from '../deadline.ts';
 import { statsChartSql, statsRange } from '../stats-chart.ts';
 import {
   asBoolean,
@@ -51,17 +52,16 @@ interface GrantInput {
  * BR-06: `expires_at` masa lalu ditolak â€” super admin yang ingin mencabut grant menghapus barisnya.
  * Nilai tak-terurai atau tanpa zona waktu ditolak agar kedaluwarsa tidak ambigu antar zona.
  */
-function grantExpiry(raw: unknown, allowPast = false): string | null {
+function grantExpiry(raw: unknown): string | null {
   if (raw === undefined || raw === null || raw === '') return null;
   const value = typeof raw === 'string' ? raw.trim() : '';
   const at = Date.parse(value);
   if (!value || Number.isNaN(at) || !/[zZ]|[+-]\d{2}:?\d{2}$/u.test(value)) {
     fail(422, 'validation_error', 'expires_at harus waktu ISO-8601 dengan zona waktu, atau null.');
   }
-  // Kedaluwarsa yang tidak berubah dari baris yang sudah ada bukan pemberian izin baru: replace
-  // semantics menulis ulang seluruh baris, jadi menolaknya di sini membuat grant kedaluwarsa mustahil disunting.
-  if (!allowPast && at <= Date.now()) fail(422, 'validation_error', 'expires_at harus di masa depan; hapus grant untuk mencabutnya.');
-  return value;
+  if (at <= Date.now()) fail(422, 'validation_error', 'expires_at harus di masa depan; hapus grant untuk mencabutnya.');
+  // Daftar survei membandingkan nilai ini sebagai teks, jadi semua baris harus memakai bentuk UTC yang sama.
+  return new Date(at).toISOString();
 }
 
 interface EventRow {
@@ -149,22 +149,13 @@ function optionalIntegrationScopeId(raw: unknown, field: string): string | null 
   return asString(raw, field, 200) || null;
 }
 
-/** Sama dengan parser CLI: tanggal saja berarti akhir hari UTC; waktu wajib membawa zona. */
-const INTEGRATION_TOKEN_EXPIRY = /^(\d{4})-(\d{2})-(\d{2})(?:T(\d{2}):(\d{2})(?::(\d{2})(?:\.\d{1,3})?)?(?:Z|[+-](\d{2}):(\d{2})))?$/;
-const INTEGRATION_TOKEN_EXPIRY_ERROR = 'expires_at harus tanggal YYYY-MM-DD atau tanggal-waktu ISO-8601 dengan zona waktu.';
-
+/** Sama dengan parser CLI: tanggal saja berarti akhir hari itu WIB; waktu wajib membawa zona. */
 function integrationTokenExpiry(raw: unknown): string | null {
   if (raw === undefined || raw === null || raw === '') return null;
-  const value = typeof raw === 'string' ? raw.trim() : '';
-  const match = INTEGRATION_TOKEN_EXPIRY.exec(value);
-  if (!match) fail(422, 'validation_error', INTEGRATION_TOKEN_EXPIRY_ERROR, { field: 'expires_at' });
-  const part = (index: number) => Number(match[index] ?? 0);
-  const day = new Date(Date.UTC(part(1), part(2) - 1, part(3)));
-  const real =
-    day.getUTCFullYear() === part(1) && day.getUTCMonth() === part(2) - 1 && day.getUTCDate() === part(3) &&
-    part(4) <= 23 && part(5) <= 59 && part(6) <= 59 && part(7) <= 23 && part(8) <= 59;
-  const at = Date.parse(match[4] === undefined ? `${value}T23:59:59.000Z` : value);
-  if (!real || Number.isNaN(at)) fail(422, 'validation_error', INTEGRATION_TOKEN_EXPIRY_ERROR, { field: 'expires_at' });
+  const at = parseDeadline(raw);
+  if (at === null) {
+    fail(422, 'validation_error', 'expires_at harus tanggal YYYY-MM-DD atau tanggal-waktu ISO-8601 dengan zona waktu.', { field: 'expires_at' });
+  }
   if (at <= Date.now()) {
     fail(422, 'validation_error', 'expires_at harus di masa depan.', { field: 'expires_at' });
   }
@@ -787,7 +778,7 @@ function parseGrant(
     stored !== undefined &&
     typeof row.expires_at === 'string' &&
     row.expires_at.trim() === (stored.expires_at ?? '');
-  const expiresAt = grantExpiry(row.expires_at, expiryUnchanged);
+  const expiresAt = expiryUnchanged ? stored.expires_at : grantExpiry(row.expires_at);
   const rowUnchanged =
     stored !== undefined &&
     purpose === stored.purpose &&

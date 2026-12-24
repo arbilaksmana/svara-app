@@ -152,7 +152,7 @@ export function OnboardingPage() {
 
               {joined && (
                 <Banner tone="success" title="Berhasil bergabung ke organisasi">
-                  Akun Anda kini tergabung ke organisasi. Anda akan diarahkan ke workspace.
+                  Akun Anda kini tergabung ke organisasi. Anda akan diarahkan ke ruang kerja.
                 </Banner>
               )}
 
@@ -256,7 +256,7 @@ export function OnboardingPage() {
                         if (inlineError) setInlineError(null);
                         if (bannerError) setBannerError(null);
                       }}
-                      placeholder="ORG-XXXX"
+                      placeholder="ORG-XXXX-XXXX-XXXX"
                     />
                   )}
                 </Field>

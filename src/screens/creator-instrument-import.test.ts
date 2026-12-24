@@ -313,6 +313,30 @@ test('suggested scores are included in the draft without guessing an unsupported
   assert.deepEqual(pending.map(({ key }) => key), ['q2', 'u1', 'u4']);
 });
 
+test('IMPOR-01: skor usulan pada butir yang belum siap tidak dicatat sebagai skor dari sumber', () => {
+  const options = [{ label: 'Setuju', value: 1 }, { label: 'Setuju', value: 2 }];
+  const unfinished = (code: 'scores_suggested' | 'question_direction') => prepareImportedDraft({
+    ...proposal,
+    questions: [{ ...question, type: 'likert', options }],
+    warnings: [{ id: 'w1', code, message: '', excerpt: '', location: {}, questionKey: question.key }],
+    unmappedBlocks: [],
+  }).pending[0]!;
+  assert.deepEqual(unfinished('scores_suggested').options?.map(({ value }) => value), [null, null]);
+  assert.match(unfinished('scores_suggested').reason, /Skor tidak tercetak di sumber/);
+  assert.deepEqual(unfinished('question_direction').options?.map(({ value }) => value), [1, 2], 'skor yang tercetak tetap dicatat');
+});
+
+test('IMPOR-02: butir dengan skor kembar masuk Catatan impor, bukan draf', () => {
+  const imported = (values: number[]) => prepareImportedDraft({
+    ...proposal, warnings: [], unmappedBlocks: [],
+    questions: [{ ...question, type: 'likert', options: values.map((value, index) => ({ label: `Pilihan ${index + 1}`, value })) }],
+  });
+  const twin = imported([1, 2, 2]);
+  assert.equal(twin.draft.questions.length, 0);
+  assert.deepEqual(twin.pending.map(({ key }) => key), [question.key]);
+  assert.equal(imported([1, 2, 3]).draft.questions.length, 1);
+});
+
 test('catatan panjang dipisah tanpa menghilangkan akhir cuplikan atau lokasi sumber', () => {
   const text = `${'x'.repeat(3999)}\u{1F331}\n${'y'.repeat(4500)}\nAkhir cuplikan`;
   const input = importReviewInput(proposal, [{ key: 'u1', text, source: { page: 3 }, reason: 'Periksa sumber.' }]);

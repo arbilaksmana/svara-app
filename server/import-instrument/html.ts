@@ -10,6 +10,7 @@ const containers = new Set(['div', 'section', 'article', 'main', 'header', 'foot
 const paragraphs = new Set(['p', 'pre', 'caption', 'br', 'hr']);
 const tableGroups = new Set(['thead', 'tbody', 'tfoot']);
 const lists = new Set(['ul', 'ol']);
+const lineBlocks = new Set([...containers, 'p', 'pre', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
 const forbidden = ['script', 'style', 'iframe', 'object', 'embed', 'template', 'textarea', 'option', 'svg', 'math', 'head'];
 const htmlTag = /<(?:!doctype\s+html\b|\/?(?:html|body|head|table|p|div|section|article|main|blockquote|ol|ul|h[1-6]|script|style|iframe)\b)/iu;
 
@@ -17,11 +18,19 @@ export function looksLikeHtml(input: string): boolean {
   return htmlTag.test(input);
 }
 
-function htmlText(element: XmlNode): string {
-  if (tag(element) === '#text') return text(element);
-  if (tag(element) === 'br') return '\n';
-  if (lists.has(tag(element)) || tag(element) === 'table') return '';
-  return children(element).map(htmlText).join('');
+/** Seperti di browser: baris baru di sumber HTML hanya spasi, kecuali di dalam `pre`. */
+function sourceText(element: XmlNode, pre = false): string {
+  return pre ? text(element) : text(element).replace(/[\r\n]+/gu, ' ');
+}
+
+/** Baris baru di hasilnya hanya berasal dari `br`, batas blok, atau `pre`. */
+function htmlText(element: XmlNode, insidePre = false): string {
+  const name = tag(element);
+  if (name === '#text') return sourceText(element, insidePre);
+  if (name === 'br') return '\n';
+  if (lists.has(name) || name === 'table') return '';
+  const content = children(element).map((item) => htmlText(item, insidePre || name === 'pre')).join('');
+  return lineBlocks.has(name) ? `\n${content}\n` : content;
 }
 
 function compact(value: string): string {
@@ -80,7 +89,7 @@ export function decodeHtml(input: string): DecodedInstrument {
       const number = start + index;
       const label = !ordered ? '-' : lettered ? `${String.fromCharCode(97 + (number - 1) % 26)}.` : `${number}.`;
       const marker: ImportListMarker = { label, ordered, level };
-      output.paragraph(compact(children(item).map((part) => tag(part) === 'p' ? `${htmlText(part)}\n` : htmlText(part)).join('')), {}, undefined, marker);
+      output.paragraph(compact(htmlText(item)), {}, undefined, marker);
       for (const sub of children(item)) {
         if (lists.has(tag(sub))) list(sub, level + 1);
         else if (tag(sub) === 'table') output.table(tableRows(sub));
@@ -94,7 +103,7 @@ export function decodeHtml(input: string): DecodedInstrument {
     for (const item of children(element)) {
       const name = tag(item);
       if (name === 'br') { pending += '\n'; continue; }
-      if (name === '#text') { pending += text(item); continue; }
+      if (name === '#text') { pending += sourceText(item); continue; }
       flush();
       if (headings.test(name)) output.paragraph(compact(htmlText(item)), {}, Number(name[1]));
       else if (name === 'table') {
@@ -115,9 +124,31 @@ function markdownCells(row: string): string[] {
   return row.trim().replace(/^\||(?<!\\)\|$/gu, '').split(/(?<!\\)\|/u).map((value) => value.replaceAll('\\|', '|').trim());
 }
 
+/** Simbol yang di-escape (`\*`, `\[`) disisihkan dulu ke area privat Unicode agar tidak dibaca sebagai format. */
 function plainMarkdown(value: string): string {
-  return value.replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/gu, '$1')
-    .replace(/(\*\*|__|\*|`)(?=\S)(.+?\S|\S)\1/gu, '$2');
+  return value.replace(/\\([!-/:-@[-`{-~])/gu, (_match, symbol: string) => String.fromCharCode(0xe000 + symbol.charCodeAt(0)))
+    .replace(/!?\[([^\]\n]*)\]\([^)\n]*\)/gu, '$1')
+    .replace(/(\*\*|__|\*|`)(?=\S)(.+?\S|\S)\1/gu, '$2')
+    .replace(/[\ue021-\ue07e]/gu, (symbol) => String.fromCharCode(symbol.charCodeAt(0) - 0xe000));
+}
+
+/** Alat seperti pandoc melipat di kolom 72; penyunting lain di 70 sampai 100. */
+const WRAP_COLUMN = 66;
+/** Awal baris yang punya arti sendiri: daftar, judul, kutipan, blok kode, tabel, huruf pilihan, atau `Label:`. */
+const startsOwnLine = /^(?:[-*+>|]|#{1,6}\s|`{3}|~{3}|={3}|\d{1,3}[.)]\s|\(?[a-z][.)]\s|[^\s:?.]+(?:\s[^\s:?.]+){0,3}:)/iu;
+const choiceLine = /^[^\s/()?]+(?:\s[^\s/()?]+){0,2}(?:\s\/\s[^\s/()?]+(?:\s[^\s/()?]+){0,2})+$/u;
+
+/**
+ * Apakah `next` lanjutan `previous` yang dilipat. Markdown sendiri menyambung setiap baris dalam satu
+ * paragraf, tetapi instrumen sering ditulis satu butir atau satu pilihan per baris; karena itu baris
+ * hanya disambung bila memang tidak muat di baris sebelumnya, atau menjorok di bawah butir yang belum selesai.
+ */
+function continuesLine(previous: string, next: string | undefined, listItem: boolean): boolean {
+  const following = next?.trim();
+  if (!following || following.includes('|') || / {2}$|\\$/u.test(previous) || startsOwnLine.test(following)) return false;
+  const wrapped = previous.length + 1 + following.split(/\s/u)[0].length > WRAP_COLUMN;
+  if (listItem) return wrapped || (/^\s{2}/u.test(next!) && !/[.?!:;)\]]\s*$/u.test(previous) && !choiceLine.test(following));
+  return wrapped && !(/[.?!]\s*$/u.test(previous) && /^\p{Lu}/u.test(following));
 }
 
 export function decodeMarkdown(source: string): DecodedInstrument {
@@ -157,7 +188,9 @@ export function decodeMarkdown(source: string): DecodedInstrument {
       continue;
     }
     const marker = /^(\d{1,3}[.)]|[-*+])\s+(.*)$/u.exec(line);
-    output.paragraph(plainMarkdown(marker?.[2] ?? line), {}, undefined, marker
+    let content = marker?.[2] ?? line;
+    while (continuesLine(lines[i], lines[i + 1], Boolean(marker))) content += ` ${lines[++i].trim()}`;
+    output.paragraph(plainMarkdown(content.replace(/\\$/u, '')), {}, undefined, marker
       ? { label: marker[1], ordered: /^\d/u.test(marker[1]), level: 0 } : undefined);
   }
   return output.finish();

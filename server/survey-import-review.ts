@@ -1,4 +1,4 @@
-import { get, run } from './db.ts';
+import { all, get, run } from './db.ts';
 import { fail } from './http.ts';
 import { IMPORT_REVIEW_LIMIT as LIMIT, type ImportQuestionNote, type ImportQuestionReview, type ImportReview, type ImportReviewAction, type StoredImportReview } from './import-review-model.ts';
 import { IMPORT_MAX_OPTIONS, isImportQuestionNoteCode, type ImportLocation } from './import-instrument/types.ts';
@@ -122,8 +122,10 @@ export async function importReviewForDraft(surveyId: string): Promise<ImportRevi
   return row?.review ? { ...row.review, versionId: row.version_id } : null;
 }
 
-export async function moveImportReview(fromVersionId: string, toVersionId: string): Promise<void> {
-  await run('UPDATE survey_import_reviews SET version_id = ? WHERE version_id = ?', toVersionId, fromVersionId);
+/** Mengembalikan false bila versi asal tidak punya catatan impor. */
+export async function moveImportReview(fromVersionId: string, toVersionId: string): Promise<boolean> {
+  const moved = await all('UPDATE survey_import_reviews SET version_id = ? WHERE version_id = ? RETURNING version_id', toVersionId, fromVersionId);
+  return moved.length > 0;
 }
 
 export async function saveImportReview(versionId: string, review: StoredImportReview): Promise<void> {

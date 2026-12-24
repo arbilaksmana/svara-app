@@ -239,7 +239,7 @@ export function AdminOrgPage() {
     if (!form || !profile) return;
     const payload = payloadFrom(form, profile);
     const nextRetention = payload.retention_days === undefined ? profile.retention_days : payload.retention_days;
-    // BF-06: memperpendek masa simpan menghapus data lama pada run retensi berikutnya, jadi
+    // BF-06: memperpendek masa simpan menghapus data lama saat pembersihan data berikutnya, jadi
     // konfirmasi destruktif dimuka; server tetap menjadi penjaga terakhir lewat confirm_retention_shrink.
     if (isRetentionShrink(profile.retention_days, nextRetention ?? null)) {
       setShrinkPayload(payload);
@@ -307,13 +307,6 @@ export function AdminOrgPage() {
                 Data ini tampil pada halaman survei dan dipakai saat responden meminta akses atau
                 penghapusan data.
               </CardDescription>
-              {profile && (
-                <CardAction>
-                  <span className="text-caption text-muted-foreground">
-                    Kode organisasi: <Code>{profile.id}</Code>
-                  </span>
-                </CardAction>
-              )}
             </CardHeader>
             <CardContent className="flex flex-col gap-4">
               {saved && (
@@ -372,7 +365,7 @@ export function AdminOrgPage() {
                   <Field
                     id="org-retention"
                     label="Masa retensi (hari)"
-                    hint="Kosongkan bila masih menunggu keputusan pengendali. Memperpendek masa simpan menghapus data yang lebih tua pada run retensi berikutnya dan meminta konfirmasi."
+                    hint="Kosongkan bila organisasi Anda belum menentukan. Memperpendek masa simpan menghapus data yang lebih tua saat pembersihan data berikutnya dan meminta konfirmasi."
                     error={fieldErrors.retention_days}
                   >
                     {(aria) => (
@@ -473,7 +466,7 @@ export function AdminOrgPage() {
                 <DialogTitle>Perpendek masa retensi?</DialogTitle>
                 <DialogDescription>
                   {shrinkPayload && profile
-                    ? `Masa retensi berubah dari ${retentionLabel(profile.retention_days)} menjadi ${retentionLabel(shrinkPayload.retention_days ?? null)}. Data yang lebih tua dari batas baru akan dihapus pada run retensi berikutnya dan tidak dapat dikembalikan.`
+                    ? `Masa retensi berubah dari ${retentionLabel(profile.retention_days)} menjadi ${retentionLabel(shrinkPayload.retention_days ?? null)}. Data yang lebih tua dari batas baru akan dihapus saat pembersihan data berikutnya dan tidak dapat dikembalikan.`
                     : ''}
                 </DialogDescription>
               </DialogHeader>

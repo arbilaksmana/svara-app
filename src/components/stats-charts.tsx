@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { Button } from './ui/button';
 import type { ChartRange } from '../lib/api';
 import { createLazyPart } from '../lib/lazy-part';
+import { formatCount } from "../lib/summary";
 
 /**
  * Grafik statistik bersama untuk ringkasan super admin dan ringkasan organisasi.
@@ -72,7 +73,7 @@ function ResponsesAreaChart({
   }
   const total = data.reduce((sum, row) => sum + row.responses, 0);
   const windowLabel = RANGE_LABEL[range];
-  const summary = `Respons ${windowLabel} (total ${total}): ${data.map((row) => `${row.label} ${row.responses}`).join(", ")}.`;
+  const summary = `Respons ${windowLabel} (total ${formatCount(total)}): ${data.map((row) => `${row.label} ${formatCount(row.responses)}`).join(", ")}.`;
   return (
     <>
       <div role="img" aria-label={summary} className="flex flex-1 flex-col">
@@ -100,7 +101,7 @@ function ResponsesPerSurveyChart({ rows }: { rows: Array<{ name: string; respons
   const [page, setPage] = useState(0);
   const total = sorted.reduce((sum, row) => sum + row.responses, 0);
   const max = sorted[0]?.responses ?? 0;
-  const summary = `Respons per survei: ${sorted.map((row) => `${row.name} ${row.responses}`).join(", ")}.`;
+  const summary = `Respons per survei: ${sorted.map((row) => `${row.name} ${formatCount(row.responses)}`).join(", ")}.`;
   const pageCount = Math.max(1, Math.ceil(sorted.length / SURVEYS_PER_PAGE));
   const safePage = Math.min(page, pageCount - 1);
   const start = safePage * SURVEYS_PER_PAGE;
@@ -127,7 +128,7 @@ function ResponsesPerSurveyChart({ rows }: { rows: Array<{ name: string; respons
             <div key={`${row.name}-${start + index}`} className="grid grid-cols-[1fr_auto] content-start gap-x-4 gap-y-1.5 border-b border-border py-3">
               <span className="min-w-0 break-words text-body-sm font-bold text-foreground">{row.name}</span>
               <span className="whitespace-nowrap text-right text-body-sm tabular-nums text-foreground">
-                {row.responses}
+                {formatCount(row.responses)}
                 <span className="ms-1 text-caption font-normal text-muted-foreground">· {share}%</span>
               </span>
               <div className="col-span-2 h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
@@ -140,7 +141,7 @@ function ResponsesPerSurveyChart({ rows }: { rows: Array<{ name: string; respons
       {pageCount > 1 && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
           <p className="text-caption tabular-nums text-muted-foreground" aria-live="polite">
-            Menampilkan {start + 1}–{end} dari {sorted.length} survei
+            Menampilkan {formatCount(start + 1)}–{formatCount(end)} dari {formatCount(sorted.length)} survei
           </p>
           <div className="flex items-center gap-2">
             <Button

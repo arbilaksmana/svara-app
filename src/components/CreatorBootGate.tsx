@@ -13,16 +13,16 @@ export function CreatorBootGate({ children }: { children: ReactNode }) {
   if (!ready) {
     return (
       <div className="mx-auto w-full max-w-[1200px] px-4 py-8 lg:px-6">
-        <LoadingState label="Memuat workspace…" rows={4} />
+        <LoadingState label="Memuat ruang kerja…" rows={4} />
       </div>
     );
   }
 
   if (error) {
     return (
-      <Shell kind="creator" title="Workspace creator" subtitle="Data workspace belum tersedia dari server.">
+      <Shell kind="creator" title="Ruang kerja" subtitle="Data ruang kerja belum tersedia dari server.">
         <ErrorState
-          title="Workspace tidak dapat dimuat"
+          title="Ruang kerja tidak dapat dimuat"
           detail={error}
           action={<Button variant="secondary" onClick={() => void loadBootstrap()}>Coba lagi</Button>}
         />

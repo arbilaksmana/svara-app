@@ -303,6 +303,14 @@ test('Pilihan tunggal memakai opsi radio, dan teks lama tetap dianggap belum dij
   });
 });
 
+test('SKALA-01: jawaban skala hanya ikut ke versi baru bila skor pilihannya sama', () => {
+  const question = { id: 'q_v2', code: 'SK1', type: 'likert' } as Parameters<typeof respondent.resolveRespondentAnswer>[0];
+  const answered = { optionId: 'opt_v1', text: '', questionType: 'likert', optionLabel: 'Setuju', optionValue: 4 };
+  const latest = (value: number) => [{ id: 'opt_v2', question_id: 'q_v2', label: 'Setuju', value }] as Parameters<typeof respondent.resolveRespondentAnswer>[2];
+  assert.deepEqual(respondent.resolveRespondentAnswer(question, answered, latest(4)).answer, { question_code: 'SK1', option_id: 'opt_v2' });
+  assert.equal(respondent.resolveRespondentAnswer(question, answered, latest(2)).answer, null, 'skor berubah: responden memilih lagi');
+});
+
 function DraftProbe({ token, version }: { token: string; version: number }) {
   const { draft } = storage.useDraft(token, version, ['SK1', 'SR1']);
   return createElement('output', null, `${draft.SK1?.optionId ?? ''}|${draft.SR1?.text ?? ''}`);

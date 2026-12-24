@@ -223,7 +223,7 @@ export function CreatorListPage() {
         emptyTitle="Belum memiliki survei"
         emptyDetail="Buat draf pertama untuk mulai menyusun pertanyaan dan skala."
         emptyAction={<CreatorActionLink to={ROUTES.creatorSusun('s_demo1')}>Buka Susun</CreatorActionLink>}
-        permissionDetail="Daftar survei milik creator lain tidak dapat dibaca."
+        permissionDetail="Daftar survei milik orang lain tidak dapat dibaca."
       >
         <div className="flex flex-col gap-5">
           {state === 'success' && (
@@ -284,7 +284,7 @@ export function CreatorListPage() {
                   }}
                 >
                   <PlusIcon aria-hidden="true" className="size-4" />
-                  {canCreate ? 'Buat draf baru' : 'Hanya creator dapat membuat survei'}
+                  {canCreate ? 'Buat draf baru' : 'Hanya pembuat survei yang dapat membuat draf'}
                 </BusyButton>
                 {canCreate && state !== 'closed' && (
                   <CreatorInstrumentImport scope={scope} disabled={busy} router={router} link={link} onCreated={(pendingCount, hasNotes) => {
@@ -293,7 +293,7 @@ export function CreatorListPage() {
                     } else if (hasNotes) {
                       notify('Draf dibuat. Tinjau Catatan impor di halaman Susun.', 'info');
                     } else {
-                      notify('Draf baru dibuat dari instrumen.');
+                      notify('Draf baru dibuat dari hasil impor.');
                     }
                   }} />
                 )}
@@ -304,39 +304,40 @@ export function CreatorListPage() {
           {/* Bilah kontrol (pencarian, filter status, kolom) hidup di dalam DataTable dan harus selalu
               ter-render — termasuk saat filter menghasilkan nol baris — agar pengguna tidak terjebak
               di layar kosong tanpa cara mengembalikan filternya. */}
-          <TooltipProvider>
-            <DataTable
-              columns={columns}
-              data={rows}
-              caption="Daftar survei yang dapat Anda kelola atau baca"
-              emptyMessage={listEmptyMessage}
-              title="Survei"
-              cards
-              compact
-              fixedLayout
-              focusOnPageChange
-              filter={query}
-              onFilterChange={setQuery}
-              filterPlaceholder="Cari judul…"
-              filterText={(s) => s.title}
-              toolbarExtra={(
-                <Select value={filter} onValueChange={(value) => setFilter(value as typeof filter)}>
-                  <SelectTrigger aria-label="Filter status" className="h-11 w-40">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="aktif">Aktif</SelectItem>
-                    <SelectItem value="draft">Draf</SelectItem>
-                    <SelectItem value="published">Terbit</SelectItem>
-                    <SelectItem value="closed">Ditutup</SelectItem>
-                    <SelectItem value="archived">Arsip</SelectItem>
-                    <SelectItem value="semua">Semua</SelectItem>
-                  </SelectContent>
-                </Select>
-              )}
-            />
-          </TooltipProvider>
-          <div ref={listFocusRef} tabIndex={-1} aria-label="Daftar survei" className="outline-none" />
+          <div ref={listFocusRef} role="group" tabIndex={-1} aria-label="Daftar survei" className="min-w-0 outline-none">
+            <TooltipProvider>
+              <DataTable
+                columns={columns}
+                data={rows}
+                caption="Daftar survei yang dapat Anda kelola atau baca"
+                emptyMessage={listEmptyMessage}
+                title="Survei"
+                cards
+                compact
+                fixedLayout
+                focusOnPageChange
+                filter={query}
+                onFilterChange={setQuery}
+                filterPlaceholder="Cari judul…"
+                filterText={(s) => s.title}
+                toolbarExtra={(
+                  <Select value={filter} onValueChange={(value) => setFilter(value as typeof filter)}>
+                    <SelectTrigger aria-label="Filter status" className="h-11 w-40">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="aktif">Aktif</SelectItem>
+                      <SelectItem value="draft">Draf</SelectItem>
+                      <SelectItem value="published">Terbit</SelectItem>
+                      <SelectItem value="closed">Ditutup</SelectItem>
+                      <SelectItem value="archived">Arsip</SelectItem>
+                      <SelectItem value="semua">Semua</SelectItem>
+                    </SelectContent>
+                  </Select>
+                )}
+              />
+            </TooltipProvider>
+          </div>
           <CreatorConfirmDialog
             open={deleteTarget !== null}
             tone="danger"

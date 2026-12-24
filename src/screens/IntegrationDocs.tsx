@@ -20,9 +20,10 @@ function InlineCode({ children }: { children: ReactNode }) {
   return <code className="rounded-md bg-n100 px-1.5 py-0.5 font-mono text-caption font-medium text-ink">{children}</code>;
 }
 
-function CodeBlock({ children }: { children: string }) {
+/** Blok dapat digulir ke samping, jadi harus bisa difokus agar pengguna papan ketik dapat menggulirnya. */
+function CodeBlock({ label, children }: { label: string; children: string }) {
   return (
-    <pre className="overflow-x-auto rounded-2xl bg-dark p-5 font-mono text-caption leading-relaxed text-n0 ring-1 ring-black/5">
+    <pre tabIndex={0} role="region" aria-label={label} className="overflow-x-auto rounded-2xl bg-dark p-5 font-mono text-caption leading-relaxed text-n0 ring-1 ring-black/5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-action">
       <code>{children}</code>
     </pre>
   );
@@ -66,10 +67,10 @@ function EndpointHeading({ method, path, children }: { method: 'GET' | 'POST'; p
 }
 
 /* Tabel dokumentasi memakai komponen Table shadcn/ui dengan token warna Svara. */
-function Table({ head, rows }: { head: string[]; rows: ReactNode[][] }) {
+function Table({ label, head, rows }: { label: string; head: string[]; rows: ReactNode[][] }) {
   return (
     <div className="overflow-hidden rounded-2xl border border-n200 bg-white">
-      <UiTable className="min-w-[560px] text-body-sm">
+      <UiTable scrollRegionLabel={label} className="min-w-[560px] text-body-sm">
         <TableHeader className="bg-n50">
           <TableRow className="border-n200 hover:bg-transparent">
             {head.map((cell) => (
@@ -219,7 +220,7 @@ const CREATE_RESPONSE = `{
     "assignment_id": "a_9f34ddc0a256f5a1",
     "invitation_id": "inv_2dc5f7cf2ac59c8d",
     "version_id": "v_demo1_1",
-    "code": "UND-7F4A91C2",
+    "code": "UND-7F4A-91C2-K8QM",
     "token": "rT7sOcW4X0Jz0y6Jr0p8nK3m",
     "url": "/s/rT7sOcW4X0Jz0y6Jr0p8nK3m",
     "expires_at": "2027-01-01T00:00:00.000Z"
@@ -239,10 +240,10 @@ const REISSUE_RESPONSE = `{
     "assignment_id": "a_9f34ddc0a256f5a1",
     "invitation_id": "inv_74d4a4ad2b4b1d62",
     "version_id": "v_demo1_1",
-    "code": "UND-19C4A77E",
+    "code": "UND-19C4-A77E-5XHT",
     "token": "m0h3i9N1o0S2yq8Jr7sL0pWd",
     "url": "/s/m0h3i9N1o0S2yq8Jr7sL0pWd",
-    "expires_at": "2027-02-01T23:59:59.000Z"
+    "expires_at": "2027-02-01T16:59:59.000Z"
   }
 }`;
 
@@ -352,7 +353,7 @@ export function IntegrationDocsPage() {
                 Semua endpoint memakai bearer token dan dipanggil dari server mitra. Token bukan sesi pengelola, tidak memerlukan
                 header <InlineCode>X-Svara-Client</InlineCode>, dan tidak boleh dipakai dari browser. Server Svara hanya menyimpan SHA-256 token.
               </p>
-              <CodeBlock>{`Authorization: Bearer <token-integrasi>`}</CodeBlock>
+              <CodeBlock label="Contoh header otorisasi">{`Authorization: Bearer <token-integrasi>`}</CodeBlock>
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="rounded-2xl border border-n200 bg-white p-5">
                   <p className="text-body font-semibold text-ink">Cakupan organisasi</p>
@@ -374,7 +375,7 @@ export function IntegrationDocsPage() {
                   menerbitkan token dari seksi Kredensial integrasi di <InlineCode>/admin/integration</InlineCode>, atau menjalankan
                   perintah berikut dari server yang memiliki akses database:
                 </p>
-                <CodeBlock>{`pnpm integration:issue -- --consumer modul-15-paud --organization org_smk --expires 2027-01-01T00:00:00Z
+                <CodeBlock label="Perintah penerbitan token">{`pnpm integration:issue -- --consumer modul-15-paud --organization org_smk --expires 2027-01-01T00:00:00Z
 # atau cakupan satu survei:
 pnpm integration:issue -- --consumer modul-13-becraft --survey s_demo1`}</CodeBlock>
                 <p className="max-w-[76ch] text-body-sm text-ink-muted">
@@ -391,6 +392,7 @@ pnpm integration:issue -- --consumer modul-13-becraft --survey s_demo1`}</CodeBl
                 live yang memerlukan masa transisi. Path lama menjawab <InlineCode>404 not_found</InlineCode>.
               </p>
               <Table
+                label="Path aktif dan path lama"
                 head={['Status', 'Path']}
                 rows={[
                   ['Aktif', <InlineCode key="new">/api/v1/integration/v1/…</InlineCode>],
@@ -403,6 +405,7 @@ pnpm integration:issue -- --consumer modul-13-becraft --survey s_demo1`}</CodeBl
 
             <Section id="rate-limit" title="Rate limit dan polling">
               <Table
+                label="Batas permintaan per kelompok"
                 head={['Kelompok', 'Endpoint', 'Batas']}
                 rows={[
                   ['Pembacaan', 'GET /integration/v1/surveys, GET /integration/v1/survey-data, GET /integration/v1/surveys/{id}/assignments/{assignmentId}', '120 permintaan per 10 menit per token'],
@@ -421,11 +424,12 @@ pnpm integration:issue -- --consumer modul-13-becraft --survey s_demo1`}</CodeBl
                 Token bercakupan organisasi melihat semua survei organisasi itu; token bercakupan survei hanya melihat survei tersebut.
                 Tidak ada parameter untuk memilih survei lintas-cakupan.
               </EndpointHeading>
-              <CodeBlock>{`GET /api/v1/integration/v1/surveys
+              <CodeBlock label="Permintaan daftar survei">{`GET /api/v1/integration/v1/surveys
 Authorization: Bearer <token-integrasi>`}</CodeBlock>
               <p className="text-body-sm font-semibold text-ink">Respons 200</p>
-              <CodeBlock>{DISCOVERY_RESPONSE}</CodeBlock>
+              <CodeBlock label="Respons daftar survei">{DISCOVERY_RESPONSE}</CodeBlock>
               <Table
+                label="Field respons daftar survei"
                 head={['Field', 'Tipe', 'Arti']}
                 rows={[
                   [<InlineCode key="id">id</InlineCode>, 'string', 'ID survei yang dipakai pada endpoint lain.'],
@@ -445,30 +449,30 @@ Authorization: Bearer <token-integrasi>`}</CodeBlock>
               <EndpointHeading method="POST" path="/api/v1/integration/v1/surveys/{survey_id}/invitations">
                 Membuat assignment dan undangan individual untuk satu peserta pada versi terbit terbaru.
               </EndpointHeading>
-              <CodeBlock>{`POST /api/v1/integration/v1/surveys/{survey_id}/invitations
+              <CodeBlock label="Permintaan buat undangan">{`POST /api/v1/integration/v1/surveys/{survey_id}/invitations
 Content-Type: application/json
 Authorization: Bearer <token-integrasi>`}</CodeBlock>
               <p className="text-body-sm font-semibold text-ink">Badan</p>
-              <CodeBlock>{CREATE_REQUEST}</CodeBlock>
+              <CodeBlock label="Badan permintaan buat undangan">{CREATE_REQUEST}</CodeBlock>
               <ul className="list-inside list-disc text-body-sm text-ink-muted">
                 <li><InlineCode>participant_ref</InlineCode> wajib, maksimal 200 karakter, unik per survei.</li>
                 <li><InlineCode>label</InlineCode> wajib, maksimal 200 karakter.</li>
-                <li><InlineCode>expires_at</InlineCode> opsional: tanggal atau tanggal-waktu ISO-8601 berzona waktu, harus di masa depan.</li>
+                <li><InlineCode>expires_at</InlineCode> opsional: tanggal (berlaku sampai 23.59 WIB hari itu) atau tanggal-waktu ISO-8601 berzona waktu, harus di masa depan.</li>
               </ul>
               <p className="text-body-sm font-semibold text-ink">Respons 201</p>
-              <CodeBlock>{CREATE_RESPONSE}</CodeBlock>
+              <CodeBlock label="Respons buat undangan">{CREATE_RESPONSE}</CodeBlock>
               <p className="max-w-[76ch] text-body-sm text-ink-muted">
                 Token mentah hanya muncul pada respons ini; server hanya menyimpan hash-nya. Bila participant_ref sudah memiliki assignment,
                 respons 409 adalah:
               </p>
-              <CodeBlock>{CONFLICT_RESPONSE}</CodeBlock>
+              <CodeBlock label="Respons penugasan sudah ada">{CONFLICT_RESPONSE}</CodeBlock>
             </Section>
 
             <Section id="reissue" title="3. Reissue undangan assignment">
               <EndpointHeading method="POST" path="/api/v1/integration/v1/assignments/{assignment_id}/invitations">
                 Mencabut undangan aktif lama dan menerbitkan token baru untuk assignment yang sama.
               </EndpointHeading>
-              <CodeBlock>{`POST /api/v1/integration/v1/assignments/{assignment_id}/invitations
+              <CodeBlock label="Permintaan undangan ulang">{`POST /api/v1/integration/v1/assignments/{assignment_id}/invitations
 Content-Type: application/json
 Authorization: Bearer <token-integrasi>
 
@@ -476,7 +480,7 @@ Authorization: Bearer <token-integrasi>
   "expires_at": "2027-02-01"
 }`}</CodeBlock>
               <p className="text-body-sm font-semibold text-ink">Respons 201</p>
-              <CodeBlock>{REISSUE_RESPONSE}</CodeBlock>
+              <CodeBlock label="Respons undangan ulang">{REISSUE_RESPONSE}</CodeBlock>
               <p className="max-w-[76ch] text-body-sm text-ink-muted">
                 <InlineCode>version_id</InlineCode> tetap versi yang tercatat pada assignment. Assignment yang sudah memiliki respons final ditolak
                 <InlineCode>409 already_submitted</InlineCode>.
@@ -487,10 +491,10 @@ Authorization: Bearer <token-integrasi>
               <EndpointHeading method="GET" path="/api/v1/integration/v1/surveys/{survey_id}/assignments/{assignment_id}">
                 Membaca status undangan dan bukti respons final untuk satu assignment.
               </EndpointHeading>
-              <CodeBlock>{`GET /api/v1/integration/v1/surveys/{survey_id}/assignments/{assignment_id}
+              <CodeBlock label="Permintaan status penugasan">{`GET /api/v1/integration/v1/surveys/{survey_id}/assignments/{assignment_id}
 Authorization: Bearer <token-integrasi>`}</CodeBlock>
               <p className="text-body-sm font-semibold text-ink">Respons 200</p>
-              <CodeBlock>{STATUS_RESPONSE}</CodeBlock>
+              <CodeBlock label="Respons status penugasan">{STATUS_RESPONSE}</CodeBlock>
               <ul className="list-inside list-disc text-body-sm text-ink-muted">
                 <li><InlineCode>version_id</InlineCode>: versi yang tercatat pada assignment saat undangan dibuat.</li>
                 <li><InlineCode>answered_version_id</InlineCode>: versi yang benar-benar dijawab; null sebelum submit.</li>
@@ -503,9 +507,10 @@ Authorization: Bearer <token-integrasi>`}</CodeBlock>
               <EndpointHeading method="GET" path="/api/v1/integration/v1/survey-data?survey_id=s_demo1&version=1&limit=500&offset=0">
                 Membaca jawaban dalam format long: satu objek untuk satu jawaban pada satu pertanyaan.
               </EndpointHeading>
-              <CodeBlock>{`GET /api/v1/integration/v1/survey-data?survey_id=s_demo1&version=1&limit=500&offset=0
+              <CodeBlock label="Permintaan data survei">{`GET /api/v1/integration/v1/survey-data?survey_id=s_demo1&version=1&limit=500&offset=0
 Authorization: Bearer <token-integrasi>`}</CodeBlock>
               <Table
+                label="Parameter permintaan data survei"
                 head={['Parameter', 'Wajib', 'Arti']}
                 rows={[
                   [<InlineCode key="sid">survey_id</InlineCode>, 'ya', 'ID survei. Di luar cakupan dijawab 404 not_found yang sama dengan survei tidak ada.'],
@@ -516,7 +521,7 @@ Authorization: Bearer <token-integrasi>`}</CodeBlock>
                 ]}
               />
               <p className="text-body-sm font-semibold text-ink">Respons 200</p>
-              <CodeBlock>{SURVEY_DATA_RESPONSE}</CodeBlock>
+              <CodeBlock label="Respons data survei">{SURVEY_DATA_RESPONSE}</CodeBlock>
               <SubSection id="kontrak-data" title="Kontrak schema_version 2">
                 <p className="max-w-[76ch] text-body text-ink-muted">
                   <InlineCode>schema_version</InlineCode> adalah 2. Tiga jawaban pada satu respons muncul sebagai tiga baris dengan
@@ -524,6 +529,7 @@ Authorization: Bearer <token-integrasi>`}</CodeBlock>
                   respons di tengah jawaban.
                 </p>
                 <Table
+                  label="Field baris data survei"
                   head={['Field', 'Tipe', 'Arti']}
                   rows={[
                     [<InlineCode key="rid">response_id</InlineCode>, 'string', 'ID respons final.'],
@@ -554,11 +560,12 @@ Authorization: Bearer <token-integrasi>`}</CodeBlock>
             </Section>
 
             <Section id="kesalahan" title="Bentuk kesalahan umum">
-              <CodeBlock>{`{
+              <CodeBlock label="Contoh respons kesalahan">{`{
   "error": "Survei tidak ditemukan untuk cakupan layanan.",
   "code": "not_found"
 }`}</CodeBlock>
               <Table
+                label="Daftar kode kesalahan"
                 head={['Status', 'Code', 'Arti']}
                 rows={[
                   ['401', <InlineCode key="e401">unauthenticated_service</InlineCode>, 'Bearer tidak ada atau tidak dikenal.'],
@@ -566,6 +573,7 @@ Authorization: Bearer <token-integrasi>`}</CodeBlock>
                   ['404', <InlineCode key="e404">not_found</InlineCode>, 'Survei/assignment tidak ada atau di luar cakupan.'],
                   ['404', <InlineCode key="e404v">version_not_found</InlineCode>, 'Versi tidak ada, masih draf, atau tidak pernah terbit.'],
                   ['409', <InlineCode key="e409a">no_published_version</InlineCode>, 'Undangan diminta sebelum survei memiliki versi terbit.'],
+                  ['409', <InlineCode key="e409arsip">survey_archived</InlineCode>, 'Undangan diminta atau diterbitkan ulang saat survei diarsipkan.'],
                   ['409', <InlineCode key="e409b">assignment_exists</InlineCode>, 'participant_ref sudah memiliki assignment pada survei itu.'],
                   ['409', <InlineCode key="e409c">already_submitted</InlineCode>, 'Reissue diminta untuk assignment yang sudah memiliki respons final.'],
                   ['422', <InlineCode key="e422">validation_error</InlineCode>, 'Badan atau query tidak valid.'],

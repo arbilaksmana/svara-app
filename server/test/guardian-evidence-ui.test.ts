@@ -26,7 +26,7 @@ test('UIX-04: status lain tetap jujur dan lengkap', () => {
   assert.doesNotMatch(render('pending'), FORBIDDEN);
   assert.match(guardianEvidencePresentation('revoked').text, /dicabut/i);
   assert.match(guardianEvidencePresentation('rejected').badge, /ditolak/i);
-  assert.match(guardianEvidencePresentation('verified').badge, /pengelola/i);
+  assert.match(guardianEvidencePresentation('verified').badge, /admin organisasi/i);
 });
 
 /* ---------------- Layar moderasi org_admin ---------------- */
@@ -48,7 +48,7 @@ test('SEC-04: layar moderasi bukti wali merender antrean dan filter status', () 
   assert.match(html, /Bukti pendukung/);
   assert.match(html, /Antrean tinjauan/);
   assert.match(html, /aria-label="Filter status bukti"/);
-  assert.match(html, /Menunggu tinjauan/);
+  assert.match(html, />Menunggu</);
   assert.match(html, /Memuat bukti pendukung/);
   // Istilah netral: layar tidak menyebut umur, anak, atau wali.
   assert.doesNotMatch(html, /wali|anak|orang tua/i);
