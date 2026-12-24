@@ -46,7 +46,7 @@ import { applyImportReviewAction, importReviewForDraft, moveImportReview, parseI
 import { identitySettingsInput, RESPONDENT_GENDER_LABELS } from '../respondent-identity.ts';
 import { identitySchemaFor, type CustomIdentityKey, type IdentityFields, type IdentityValues } from '../identity-schema.ts';
 import { sanitizeRichTextInput, sanitizeRichTextOrNull, stripRichText } from '../rich-text.ts';
-import { cleanupUnreferencedImageObjects, copySurveyImages, imageObjectKey, imagesForVersion, newImageId, publicImageShape, validateImageUpload, type SurveyImageRow } from '../survey-images.ts';
+import { cleanupUnreferencedImageObjects, copySurveyImages, imageObjectKey, imagesForVersion, newImageId, publicImageShape, removeOrphanDraftImages, validateImageUpload, type SurveyImageRow } from '../survey-images.ts';
 import { objectStorage, pipeStoredObject } from '../storage.ts';
 import {
   createExportArtifact,
@@ -776,6 +776,7 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
     const notice = await noticeVersionFor(survey.organization_id);
     const preview = req.query.preview === 'true';
     let importReviewChanged = false;
+    let orphanImageKeys: string[] = [];
     const instrumentChange = await withTx(async () => {
       const locked = await get<{ id: string; updated_at: string }>('SELECT id, updated_at FROM surveys WHERE id = ? FOR UPDATE', survey.id);
       if (baseUpdatedAt && locked?.updated_at !== baseUpdatedAt) {
@@ -828,6 +829,7 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
           importReviewChanged = await reconcileImportScores(draft.id, draftQuestions ?? [], questions, retainedCodes, copiedFrom);
           await writeDraftQuestions(draft.id, questions);
         }
+        orphanImageKeys = await removeOrphanDraftImages(draft.id);
       } else if (questionsChanged || identityChanged) {
         target = await createDraft(survey.id, notice.notice_version, identityChanged ? fields : currentFields);
         await writeDraftQuestions(target.id, questions);
@@ -852,6 +854,7 @@ surveysRouter.put('/surveys/:id', async (req: AuthedRequest, res: Response) => {
       );
       return change;
     });
+    if (orphanImageKeys.length > 0) await cleanupUnreferencedImageObjects(orphanImageKeys);
     if (!preview) await audit(req, 'Simpan draf', survey.id, 'berhasil');
     res.json({ data: { ...await detailFor(survey.id), instrumentChange, ...(importReviewChanged ? { importReviewChanged } : {}) } });
   } catch (error) {
@@ -880,6 +883,8 @@ surveysRouter.post('/surveys/:id/duplicate', async (req: AuthedRequest, res: Res
     const id = newId('s');
     const now = nowIso();
     await withTx(async () => {
+      // Tahan simpan draf sumber agar berkas gambar yang sedang disalin tidak keburu dibersihkan.
+      await get('SELECT id FROM surveys WHERE id = ? FOR SHARE', source.id);
       await run(
         `INSERT INTO surveys (id, owner_id, profile_id, title, purpose, object_label, instructions, status, created_at, updated_at, current_version_id, organization_id, consent_required)
          VALUES (?, ?, ?, ?, ?, ?, ?, 'draft', ?, ?, NULL, ?, ?)`,
@@ -2735,6 +2740,8 @@ surveysRouter.post('/surveys/:id/images', async (req: AuthedRequest, res: Respon
     const storageKey = imageObjectKey(imageId, inspected.mimeType);
     const now = nowIso();
     const row = await withTx(async () => {
+      // Serialkan dengan simpan draf agar gambar tidak menempel pada pertanyaan yang sedang dibuang.
+      await get('SELECT id FROM surveys WHERE id = ? FOR NO KEY UPDATE', survey.id);
       const versionId = await ensureEditableImageDraft(survey, notice.notice_version);
       const exists = input.ownerType === 'survey'
         ? { id: 'survey' }

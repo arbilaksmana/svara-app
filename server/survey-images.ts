@@ -111,7 +111,28 @@ export function publicImageShape(row: SurveyImageRow) {
   };
 }
 
-/** Salin metadata gambar lintas versi. Object storage immutable per unggahan, jadi key boleh dipakai bersama. */
+/**
+ * Buang gambar draf yang pertanyaan atau bagiannya sudah tidak ada; banner tidak bergantung pada keduanya.
+ * Mengembalikan storage key yang dilepas agar pemanggil membersihkan berkasnya sesudah transaksi selesai.
+ */
+export async function removeOrphanDraftImages(versionId: string): Promise<string[]> {
+  const rows = await all<{ storage_key: string }>(
+    `DELETE FROM survey_images i
+      USING survey_versions v
+      WHERE i.version_id = ? AND v.id = i.version_id AND v.status = 'draft' AND (
+        (i.owner_type = 'question' AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.version_id = i.version_id AND q.code = i.owner_key))
+        OR (i.owner_type = 'section' AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.version_id = i.version_id AND q.section_key = i.owner_key))
+      )
+      RETURNING i.storage_key`,
+    versionId,
+  );
+  return rows.map((row) => row.storage_key);
+}
+
+/**
+ * Salin metadata gambar lintas versi. Object storage immutable per unggahan, jadi key boleh dipakai bersama.
+ * Pertanyaan versi tujuan harus sudah ditulis: hanya gambar milik pertanyaan dan bagian itu yang dipertahankan.
+ */
 export async function copySurveyImages(sourceVersionId: string, targetVersionId: string, surveyId: string): Promise<void> {
   await run('DELETE FROM survey_images WHERE version_id = ?', targetVersionId);
   const rows = await imagesForVersion(sourceVersionId);
@@ -124,6 +145,7 @@ export async function copySurveyImages(sourceVersionId: string, targetVersionId:
       row.mime_type, row.size_bytes, row.width, row.height, row.alt_text, row.sha256, now, now,
     );
   }
+  await removeOrphanDraftImages(targetVersionId);
 }
 
 /** Hapus object hanya setelah tidak ada versi lain yang memakai key yang sama. */

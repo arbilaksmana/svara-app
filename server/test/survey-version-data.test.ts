@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
+import { readdir, rm } from 'node:fs/promises';
 import type { Server } from 'node:http';
+import { resolve } from 'node:path';
 import { after, before, beforeEach, test } from 'node:test';
 import { closeTestDatabase, resetTestDatabase } from './test-db.ts';
 
@@ -10,6 +12,7 @@ process.env.SEED_PASSWORD = 'SvaraDemo123!';
 process.env.SURVEY_IMAGES_DIR = 'server/test/.tmp-survey-version-data';
 
 const { app } = await import('../app.ts');
+const { get, run } = await import('../db.ts');
 const { seedDemoIfEmpty } = await import('../seed-data.ts');
 const { resetRateLimits } = await import('../security.ts');
 
@@ -21,6 +24,7 @@ interface QuestionInput {
   label: string;
   options: Array<{ label: string; value: number | null }>;
   copied_from_code?: string;
+  section_key?: string;
 }
 interface VersionShape { id: string; number: number; status: string; published_at: string | null }
 interface QuestionShape extends QuestionInput { id: string; version_id: string }
@@ -104,6 +108,7 @@ after(async () => {
   server.close((error) => error ? closed.reject(error) : closed.resolve());
   server.closeAllConnections();
   await closed.promise;
+  await rm(resolve(process.env.SURVEY_IMAGES_DIR!), { recursive: true, force: true });
   await closeTestDatabase();
 });
 
@@ -144,4 +149,80 @@ test('KODE-03: survei baru mulai dari Q01 dan duplikat mempertahankan kodenya se
   assert.deepEqual(codesOf(duplicate), { Kedua: 'Q02' });
   const added = await save(duplicate.survey.id, [shortText('', 'Baru'), shortText('Q02', 'Kedua')]);
   assert.deepEqual(codesOf(added), { Baru: 'Q01', Kedua: 'Q02' }, 'riwayat kode survei asal tidak ikut ke duplikat');
+});
+
+const PNG = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/Q842iQAAAABJRU5ErkJggg==';
+
+async function upload(id: string, ownerType: 'question' | 'survey', ownerKey: string): Promise<ImageShape> {
+  const { image_id, detail } = await data<{ image_id: string; detail: Detail }>(`/surveys/${id}/images`, 'POST', { owner_type: ownerType, owner_key: ownerKey, file_base64: PNG });
+  const image = detail.images.find((row) => row.id === image_id);
+  assert.ok(image, 'gambar yang diunggah harus ada di balasan');
+  return image;
+}
+
+const imageOwners = (detail: Detail, versionId = draftOf(detail).id) =>
+  detail.images.filter((image) => image.version_id === versionId).map((image) => image.owner_key).sort();
+const fileStatus = async (id: string, imageId: string) => (await request(`/surveys/${id}/images/${imageId}/file`)).status;
+const storedFiles = async () => (await readdir(resolve(process.env.SURVEY_IMAGES_DIR!), { recursive: true })).filter((name) => name.endsWith('.png')).length;
+
+test('GAMBAR-01: menyimpan draf membuang gambar pertanyaan yang sudah tidak ada beserta berkasnya', async () => {
+  const { survey } = await create([shortText('', 'Tetap'), shortText('', 'Dibuang')]);
+  await upload(survey.id, 'survey', 'banner');
+  await upload(survey.id, 'question', 'Q01');
+  const before = await storedFiles();
+  const removed = await upload(survey.id, 'question', 'Q02');
+  assert.equal(await storedFiles(), before + 1);
+
+  const saved = await save(survey.id, [shortText('Q01', 'Tetap')]);
+  assert.deepEqual(imageOwners(saved), ['Q01', 'banner']);
+  assert.equal(await fileStatus(survey.id, removed.id), 404);
+  assert.equal(await storedFiles(), before, 'berkas yang tidak dipakai versi mana pun ikut dihapus');
+});
+
+test('GAMBAR-02: draf lanjutan tidak membawa gambar pertanyaan yang dibuang dan versi terbit tetap utuh', async () => {
+  const { survey } = await create([shortText('', 'Tetap'), shortText('', 'Dibuang')]);
+  await upload(survey.id, 'question', 'Q01');
+  const publishedImage = await upload(survey.id, 'question', 'Q02');
+  const { version } = await publish(survey.id);
+
+  const saved = await save(survey.id, [shortText('Q01', 'Tetap'), shortText('', 'Pengganti')]);
+  assert.deepEqual(imageOwners(saved), ['Q01']);
+  assert.deepEqual(imageOwners(saved, version.id), ['Q01', 'Q02']);
+  assert.equal(await fileStatus(survey.id, publishedImage.id), 200, 'gambar versi terbit tetap dapat dibuka');
+  const replacementImage = await upload(survey.id, 'question', 'Q03');
+  assert.equal(replacementImage.owner_key, 'Q03', 'pertanyaan pengganti dapat diberi gambar sendiri');
+});
+
+test('GAMBAR-03: gambar yatim peninggalan versi aplikasi lama bersih pada simpan berikutnya, sekalipun pertanyaan tidak berubah', async () => {
+  const questions = [shortText('Q01', 'Tetap')];
+  const { survey } = await create(questions);
+  const image = await upload(survey.id, 'question', 'Q01');
+  await run("UPDATE survey_images SET owner_key = 'Q09' WHERE id = ?", image.id);
+  const kept = await upload(survey.id, 'question', 'Q01');
+  await run("UPDATE survey_images SET owner_type = 'section', owner_key = 'sec_lama' WHERE id = ?", kept.id);
+  const saved = await save(survey.id, questions);
+  assert.deepEqual(imageOwners(saved), []);
+});
+
+test('GAMBAR-04: gambar bagian lama bertahan selama bagiannya masih ada', async () => {
+  const questions = [{ ...shortText('Q01', 'Tetap'), section_key: 'sec_utama' }];
+  const { survey } = await create(questions);
+  const image = await upload(survey.id, 'question', 'Q01');
+  await run("UPDATE survey_images SET owner_type = 'section', owner_key = 'sec_utama' WHERE id = ?", image.id);
+  assert.deepEqual(imageOwners(await save(survey.id, questions)), ['sec_utama']);
+  assert.deepEqual(imageOwners(await save(survey.id, [{ ...questions[0]!, section_key: 'sec_lain' }])), []);
+});
+
+test('GAMBAR-05: mengembalikan versi, menduplikat, dan mengunggah banner tidak menyalin gambar yatim', async () => {
+  const { survey } = await create([shortText('', 'Tetap')]);
+  await upload(survey.id, 'question', 'Q01');
+  const { version } = await publish(survey.id);
+  // Versi terbit dari aplikasi lama dapat membawa gambar milik kode yang sudah tidak ada.
+  await run("UPDATE survey_images SET owner_key = 'Q09' WHERE version_id = ?", version.id);
+  assert.deepEqual(imageOwners(await data<Detail>(`/surveys/${survey.id}/duplicate`, 'POST')), []);
+  await upload(survey.id, 'survey', 'banner');
+  assert.deepEqual(imageOwners(await data<Detail>(`/surveys/${survey.id}`)), ['banner']);
+  const restored = await data<Detail>(`/surveys/${survey.id}/versions/${version.id}/restore`, 'POST', {});
+  assert.deepEqual(imageOwners(restored), []);
+  assert.deepEqual(imageOwners(restored, version.id), ['Q09'], 'versi terbit tidak diubah');
 });
