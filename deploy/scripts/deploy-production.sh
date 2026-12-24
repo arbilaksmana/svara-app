@@ -22,18 +22,11 @@ echo "[deploy-prod] build image"
 echo "[deploy-prod] restart layanan"
 "${DC[@]}" up -d
 
-echo "[deploy-prod] menunggu api sehat"
-SEHAT=0
-for i in $(seq 1 45); do
-  STATUS=$(docker inspect svara-prod-api-1 --format '{{.State.Health.Status}}' 2>/dev/null || echo hilang)
-  if [ "$STATUS" = "healthy" ]; then SEHAT=1; break; fi
-  sleep 2
-done
-
-if [ "$SEHAT" != "1" ]; then
-  echo "[deploy-prod] ERROR: api tidak sehat dalam 90 detik" >&2
-  docker logs svara-prod-api-1 --tail 20 >&2 || true
-  exit 1
-fi
+echo "[deploy-prod] menunggu layanan sehat"
+# Daftar mengikuti profil Compose yang aktif: proxy hanya ikut bila memang dijalankan di lingkungan ini.
+mapfile -t WAJIB < <("${DC[@]}" config --services)
+[ "${#WAJIB[@]}" -gt 0 ] || { echo "[deploy-prod] ERROR: daftar layanan Compose kosong" >&2; exit 1; }
+source deploy/scripts/tunggu-layanan.sh
+tunggu_layanan "[deploy-prod]" "${WAJIB[@]}"
 
 echo "[deploy-prod] $(date -u +%Y-%m-%dT%H:%M:%SZ) selesai — ${TARGET:0:7} live"
