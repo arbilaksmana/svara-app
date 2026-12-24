@@ -248,7 +248,7 @@ orgRouter.put('/org/profile', async (req: AuthedRequest, res: Response) => {
         // yang dikumpulkan di bawah kebijakan lama pada run retensi berikutnya. Wajib dikonfirmasi eksplisit.
         const shortened = next !== null && (current.retention_days === null || next < current.retention_days);
         if (shortened && body.confirm_retention_shrink !== true) {
-          fail(409, 'retention_shrink_confirmation_required', 'Memperpendek retention_days akan menghapus data yang lebih tua dari batas baru pada run retensi berikutnya. Kirim confirm_retention_shrink: true untuk melanjutkan.');
+          fail(409, 'retention_shrink_confirmation_required', 'Memperpendek retention_days akan menghapus data yang lebih tua dari batas baru saat pembersihan data berikutnya. Kirim confirm_retention_shrink: true untuk melanjutkan.');
         }
         retentionDays = next;
       }

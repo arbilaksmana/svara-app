@@ -104,7 +104,7 @@ export function OrgPrivacyNoticePanel({
         <CardHeader>
           <CardTitle>Dokumen privasi organisasi</CardTitle>
           <CardDescription>
-            Dokumen ini menggantikan kebijakan platform pada tautan privasi survei organisasi. Setiap simpan membuat versi baru dengan hash dan waktu.
+            Dokumen ini menggantikan kebijakan platform pada tautan privasi survei organisasi. Setiap kali disimpan, versi baru dibuat dan waktunya dicatat.
           </CardDescription>
         </CardHeader>
         <CardContent className="flex flex-col gap-4">

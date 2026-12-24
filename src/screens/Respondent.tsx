@@ -373,7 +373,7 @@ function MissingToken({ hideFooter = false }: { hideFooter?: boolean }) {
           title="Tautan tidak dikenal"
           action={<ActionLink to={ROUTES.home} variant="secondary">Kembali ke beranda</ActionLink>}
         >
-          Token pada URL tidak cocok dengan tautan aktif mana pun.
+          Alamat ini tidak cocok dengan survei mana pun. Periksa lagi tautannya atau minta tautan baru dari pembuat survei.
         </EmptyState>
       </div>
     </Shell>
@@ -1872,10 +1872,10 @@ export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: stri
           conflictTo={ROUTES.respondentReceipt(token)}
         >
           <div className="flex flex-col gap-5 sm:gap-6">
-            {state === 'success' && <SuccessBanner title="Bukti berhasil dipulihkan">Retry identik mengembalikan bukti yang sama, bukan respons kedua.</SuccessBanner>}
+            {state === 'success' && <SuccessBanner title="Bukti berhasil dipulihkan">Jawaban Anda sudah tersimpan sebelumnya. Tidak ada respons kedua yang dibuat.</SuccessBanner>}
             {state === 'conflict' && (
-              <Banner tone="warning" title="Retry dengan kunci yang sama">
-                Kunci yang sama dan isi sama mengembalikan bukti lama. Kunci sama dengan isi berubah ditolak.
+              <Banner tone="warning" title="Jawaban ini pernah dikirim">
+                Bila isinya sama, bukti lama ditampilkan. Bila isinya berubah, pengiriman kedua ditolak.
               </Banner>
             )}
             {retryError && (

@@ -2422,8 +2422,8 @@ function CrossOrgGrantsDrawer({
             {filter === "expired" ? "Cakupan kedaluwarsa" : "Cakupan aktif"}
           </SheetTitle>
           <SheetDescription>
-            Daftar baca-saja seluruh cakupan lintas organisasi. Perubahan
-            dilakukan dari kartu organisasi masing-masing.
+            Semua akses ke survei di luar organisasi pemegangnya. Ubah aksesnya dari kartu organisasi
+            masing-masing.
           </SheetDescription>
         </SheetHeader>
         {rows.length === 0 ? (
@@ -2819,7 +2819,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
               icon={<OrganizationsIcon aria-hidden="true" className="size-4" />}
             />
             <StatCard
-              label="Cakupan lintas-org aktif"
+              label="Akses antarorganisasi aktif"
               value={activeGrantCount}
               icon={<ActiveAccountsIcon aria-hidden="true" className="size-4" />}
               action={
@@ -2833,7 +2833,7 @@ function AdminAccountsContent({ data }: { data: AdminData }) {
               }
             />
             <StatCard
-              label="Cakupan lintas-org kedaluwarsa"
+              label="Akses antarorganisasi kedaluwarsa"
               value={expiredGrantCount}
               icon={<SuspendedAccountsIcon aria-hidden="true" className="size-4" />}
               action={
@@ -3753,7 +3753,7 @@ function eventTypeLabel(type: string): string {
  */
 const INTEGRATION_TARGET_LABEL: Record<string, string> = {
   module_13: "Layanan mitra (identitas)",
-  module_15: "Layanan mitra (konsumen data)",
+  module_15: "Layanan mitra (penerima data)",
 };
 
 function integrationTargetLabel(target: string): string {
@@ -3900,7 +3900,7 @@ function integrationTokenColumns({
   return [
     {
       accessorKey: "consumer",
-      header: "Consumer",
+      header: "Aplikasi",
       cell: ({ row }) => (
         <div className="flex min-w-0 flex-col gap-1">
           <span className="font-bold text-foreground">{row.original.consumer}</span>
@@ -4016,7 +4016,7 @@ function IssueIntegrationTokenDialog({
   const submit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const problems: string[] = [];
-    if (!consumer.trim()) problems.push("Nama consumer wajib diisi.");
+    if (!consumer.trim()) problems.push("Nama aplikasi penerima data wajib diisi.");
     if (scopeType === "organization" && !organizationId) problems.push("Pilih organisasi cakupan.");
     if (scopeType === "survey" && !surveyId) problems.push("Pilih survei cakupan.");
     if (!neverExpires && !expiresAt) problems.push("Tanggal kedaluwarsa wajib diisi.");
@@ -4043,7 +4043,7 @@ function IssueIntegrationTokenDialog({
     <FormDialog
       open={open}
       title="Terbitkan token integrasi"
-      description="Token hanya untuk satu consumer dan tepat satu cakupan: satu organisasi atau satu survei."
+      description="Satu token hanya untuk satu aplikasi dan satu cakupan: satu organisasi atau satu survei."
       onClose={() => {
         if (!busy) onClose();
       }}
@@ -4051,7 +4051,7 @@ function IssueIntegrationTokenDialog({
       <form className="mt-4 flex flex-col gap-4" onSubmit={submit}>
         <Field
           id="integration-token-consumer"
-          label="Nama consumer"
+          label="Nama aplikasi penerima data"
           required
           hint="Nama ini tampil pada daftar kredensial dan log audit, mis. modul-15-paud."
         >
@@ -4132,7 +4132,7 @@ function IssueIntegrationTokenDialog({
           required={!neverExpires}
           hint={
             neverExpires
-              ? "Token tanpa batas waktu tetap hidup sampai dicabut. Gunakan hanya bila consumer tidak bisa mengelola rotasi token."
+              ? "Token tanpa batas waktu tetap hidup sampai dicabut. Gunakan hanya bila aplikasi penerima tidak bisa mengganti token secara berkala."
               : "Tanggal saja dipahami sebagai akhir hari UTC; pilih satu hari setelah batas terakhir pemakaian bila ragu."
           }
         >
@@ -4220,8 +4220,8 @@ function IssuedIntegrationTokenDialog({
           <Alert variant="destructive">
             <AlertTitle>Token ini tidak akan ditampilkan lagi.</AlertTitle>
             <AlertDescription>
-              Salin sekarang dan simpan di secret manager. Server hanya menyimpan hash, jadi token yang hilang
-              tidak dapat dibaca ulang; Anda harus menerbitkan token baru.
+              Salin dan simpan sekarang di tempat aman. Token tidak bisa ditampilkan lagi. Bila hilang,
+              terbitkan token baru.
             </AlertDescription>
           </Alert>
           <div className="rounded-lg border border-border bg-muted p-3">
@@ -4267,13 +4267,12 @@ function RevokeIntegrationTokenDialog({
       {target ? (
         <div className="mt-4 flex flex-col gap-4">
           <p className="text-body-sm text-muted-foreground">
-            Begitu dicabut, consumer ini <strong className="font-bold text-foreground">langsung tidak dapat mengakses
-            endpoint integrasi</strong>. Permintaan berikutnya yang memakai token tersebut ditolak sebagai kredensial
-            tidak valid.
+            Begitu dicabut, aplikasi ini <strong className="font-bold text-foreground">langsung kehilangan
+            akses ke data</strong>. Permintaan berikutnya yang memakai token ini ditolak.
           </p>
           <p className="text-body-sm text-muted-foreground">
-            Pencabutan tercatat di log audit dan tidak dapat dipulihkan. Bila akses masih diperlukan, terbitkan token
-            baru lalu pasang di layanan consumer.
+            Pencabutan tercatat di log audit dan tidak dapat dipulihkan. Bila akses masih diperlukan, terbitkan
+            token baru lalu pasang di aplikasi penerimanya.
           </p>
           <div className="flex flex-wrap justify-end gap-2">
             <DashButton type="button" variant="outline" onClick={onClose} disabled={busy}>
@@ -4313,8 +4312,8 @@ function DeleteIntegrationTokenDialog({
       {target ? (
         <div className="mt-4 flex flex-col gap-4">
           <p className="text-body-sm text-muted-foreground">
-            Baris token yang sudah dicabut ini dihapus dari daftar. Consumer tetap tidak dapat memakai token
-            tersebut, dan riwayat penerbitan/pencabutannya tetap ada di log audit.
+            Token yang sudah dicabut ini dihapus dari daftar. Aplikasi penerimanya tetap tidak dapat
+            memakainya, dan riwayat penerbitan/pencabutannya tetap ada di log audit.
           </p>
           <div className="flex flex-wrap justify-end gap-2">
             <DashButton type="button" variant="outline" onClick={onClose} disabled={busy}>
@@ -4455,7 +4454,7 @@ export function AdminIntegrationPage() {
     <Shell
       kind="admin"
       title="Status integrasi"
-      subtitle="Pantau status pertukaran data dengan layanan identitas dan konsumen analitik."
+      subtitle="Pantau status pertukaran data dengan layanan identitas dan aplikasi penerima data."
     >
       <AdminDataGate subject="Event integrasi">
         {(data) => <AdminIntegrationContent data={data} />}
@@ -4593,7 +4592,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
           ),
         );
         setRevokeTarget(null);
-        notify(`Token untuk ${target.consumer} dicabut. Akses integrasi consumer itu berhenti segera.`);
+        notify(`Token untuk ${target.consumer} dicabut. Akses aplikasi itu langsung berhenti.`);
       })
       .catch((error: unknown) => {
         notify(error instanceof Error ? error.message : "Token integrasi gagal dicabut.", "danger");
@@ -4665,8 +4664,8 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
             <CardHeader>
               <CardTitle>Kredensial integrasi</CardTitle>
               <CardDescription>
-                Token layanan untuk consumer eksternal. Token mentah hanya tampil sekali saat diterbitkan;
-                daftar ini tidak memuat material token.
+                Token untuk aplikasi di luar Svara yang membaca data survei. Isi token hanya tampil sekali
+                saat diterbitkan.
               </CardDescription>
               <CardAction>
                 <BusyButton
@@ -4700,12 +4699,12 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                         onDelete: setDeleteTarget,
                       })}
                       data={tokens}
-                      caption="Kredensial integrasi: consumer, cakupan, masa berlaku, status, dan aksi"
+                      caption="Kredensial integrasi: aplikasi, cakupan, masa berlaku, status, dan aksi"
                       emptyMessage={emptyTokens}
                       compact
                       filter={tokenQuery}
                       onFilterChange={setTokenQuery}
-                      filterPlaceholder="Cari consumer atau cakupan"
+                      filterPlaceholder="Cari aplikasi atau cakupan"
                       filterText={tokenHaystack}
                     />
                   </div>
@@ -4714,7 +4713,7 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                       type="search"
                       value={tokenQuery}
                       onChange={(event) => setTokenQuery(event.target.value)}
-                      placeholder="Cari consumer atau cakupan"
+                      placeholder="Cari aplikasi atau cakupan"
                       aria-label="Cari kredensial integrasi"
                       className="w-full"
                     />
@@ -5059,10 +5058,10 @@ function AdminIntegrationContent({ data }: { data: AdminData }) {
                 </li>
                 <li className="flex items-start justify-between gap-3 py-4">
                   <div className="min-w-0">
-                    <p className="font-bold text-foreground">Konsumen data</p>
+                    <p className="font-bold text-foreground">Aplikasi penerima data</p>
                     <p className="mt-1 text-caption text-muted-foreground">
                       Layanan mitra yang membaca data survei lewat API integrasi dengan
-                      kredensial per cakupan; nama consumer dan tujuan pembacaan tercatat di
+                      kredensial per cakupan; nama aplikasi dan tujuan pembacaan tercatat di
                       audit.
                     </p>
                     <details className="mt-2">

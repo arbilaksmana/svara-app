@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { Shell } from '../components/Shell';
-import { Code } from '../components/ui';
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert';
 import { BusyButton } from '../components/BusyButton';
 import { Badge } from '../components/ui/badge';
@@ -47,6 +46,7 @@ import { GUARDIAN_EVIDENCE_STATUS_LABEL, GUARDIAN_EVIDENCE_STATUS_TONE } from '.
 import { Check } from 'runeicons-react/icons/Check';
 import { X } from 'runeicons-react/icons/X';
 import { withIconClass } from '../components/rune-icon';
+import { cancelOrgWorkspaceLoad, loadOrgWorkspace, useStore } from '../lib/store';
 import { formatBytes, formatWIB } from '../lib/summary';
 import type { ColumnDef } from '@tanstack/react-table';
 import type { OrgGuardianEvidence } from '../lib/types';
@@ -145,6 +145,7 @@ export function EvidencePreviewContent({ row }: { row: OrgGuardianEvidence }) {
 function evidenceColumns(
   onDecide: (row: OrgGuardianEvidence, decision: Decision) => void,
   onPreview: (row: OrgGuardianEvidence) => void,
+  memberNames: ReadonlyMap<string, string>,
 ): ColumnDef<OrgGuardianEvidence>[] {
   return [
     {
@@ -282,6 +283,14 @@ export function OrgEvidencePage(props: OrgEvidencePageProps) {
   const [preview, setPreview] = useState<OrgGuardianEvidence | null>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const { org } = useStore();
+  const memberNames = new Map((org?.members ?? []).map((member) => [member.id, member.display_name]));
+
+  useEffect(() => {
+    // Hanya untuk nama peninjau; antrean tetap tampil bila daftar anggota gagal dimuat.
+    void loadOrgWorkspace();
+    return cancelOrgWorkspaceLoad;
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -394,7 +403,7 @@ export function OrgEvidencePage(props: OrgEvidencePageProps) {
               ) : (
                 <DataTable
                   cards
-                  columns={evidenceColumns(openDecision, setPreview)}
+                  columns={evidenceColumns(openDecision, setPreview, memberNames)}
                   data={rows}
                   caption="Antrean bukti pendukung, status, dan keputusan"
                   emptyMessage={EMPTY_COPY[filter].title}
