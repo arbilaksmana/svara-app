@@ -198,6 +198,7 @@ export function RegisterPage() {
                   </button>
                   <div
                     id="register-invite-panel"
+                    inert={!inviteOpen}
                     className={`grid transition-[grid-template-rows] duration-300 ${inviteOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
                   >
                     <div className="overflow-hidden">
