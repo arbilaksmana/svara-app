@@ -297,6 +297,12 @@ test('Auth: input kata sandi di halaman masuk dan daftar memiliki toggle tampil/
   assert.equal(registerToggles.length, 2, 'Halaman daftar harus memiliki toggle untuk kata sandi dan konfirmasi');
 });
 
+test('Halaman daftar: isian kode undangan yang terlipat tidak bisa difokus atau dibaca pembaca layar', () => {
+  const html = render(createElement(RegisterPage), ROUTES.register);
+  assert.match(html, /<button\b[^>]*\baria-expanded="false"[^>]*\baria-controls="register-invite-panel"/);
+  assert.match(html, /<div\b[^>]*\bid="register-invite-panel"[^>]*\binert=""/);
+});
+
 test('Landing contoh formulir: token link-umum-demo berjalan client-side tanpa perlu server DB', async () => {
   const ctx = await publicContext(DEMO_SURVEY_TOKEN);
   assert.equal(ctx.state, 'active');
