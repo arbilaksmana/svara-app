@@ -18,7 +18,7 @@ const { sanitizeRichTextInput, stripRichText } = await import('../rich-text.ts')
 const { inspectSurveyImage, validateImageUpload } = await import('../survey-images.ts');
 const { respondentQuestionSignature } = await import('../routes/public.ts');
 const { all, get, run } = await import('../db.ts');
-const { resetRateLimits } = await import('../security.ts');
+const { rateLimit, resetRateLimits } = await import('../security.ts');
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/Q842iQAAAABJRU5ErkJggg==','base64');
 let server: Server | undefined;
@@ -143,7 +143,7 @@ async function publishBannerFixture(title: string) {
     code: 'Q01', type: 'single_choice', required: true, section: 'Bagian 1', section_key: 'sec_main',
     label: 'Pertanyaan sintetis', options: [{ label: 'Opsi sintetis A', value: 0 }, { label: 'Opsi sintetis B', value: 1 }],
   };
-  data(await req(surveyPath, { cookie, method: 'PUT', body: { title, purpose: 'Tujuan uji', object_label: 'Objek', questions: [question] } }));
+  data(await req(surveyPath, { cookie, method: 'PUT', body: { title, purpose: 'Tujuan uji', object_label: 'Objek', instructions: '', questions: [question] } }));
   const upload = async (owner_type: 'survey' | 'question', owner_key: string, alt_text: string) => {
     const result = data<any>(await req(`${surveyPath}/images`, {
       cookie, body: { owner_type, owner_key, alt_text, file_base64: PNG.toString('base64') },
@@ -224,7 +224,7 @@ test('Hapus banner tanpa draf membuat draf tanpa mengubah versi terbit sampai pu
   assert.deepEqual(historicalFile.bytes, PNG);
 });
 
-test('berkas gambar dibatasi 300 per 10 menit per IP+token publik dan per akun pengelola', async()=>{
+test('berkas gambar dibatasi 3000 per 10 menit per IP+token publik dan 300 per akun pengelola', async()=>{
   resetRateLimits();
   const publishImageSurvey=async(title:string)=>{
     const created=await req('/surveys',{cookie,body:{title,owner_scope:'organization'}}); const survey=data<any>(created).survey;
@@ -243,10 +243,11 @@ test('berkas gambar dibatasi 300 per 10 menit per IP+token publik dan per akun p
     return results;
   };
   const first=await publishImageSurvey('Rate gambar satu');
+  for(let used=0;used<2700;used+=1) rateLimit({key:`survey-image-public:127.0.0.1:${first.token}`,limit:3000,windowMs:600_000});
   const publicResults=await burst(`/public/surveys/${first.token}/images/${first.image.id}`);
   assert.equal(publicResults.filter((row)=>row.status===200).length,300);
   const publicLimited=publicResults.find((row)=>row.status===429);
-  assert.ok(publicLimited,'request publik ke-301 harus ditolak');
+  assert.ok(publicLimited,'request publik ke-3001 harus ditolak');
   assert.equal(publicLimited?.json.code,'rate_limited');
   assert.equal(publicLimited?.json.error,'Terlalu banyak permintaan. Coba lagi nanti.');
   const publicOk=publicResults.find((row)=>row.status===200);

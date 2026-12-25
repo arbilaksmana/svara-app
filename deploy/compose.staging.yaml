@@ -28,6 +28,9 @@ services:
 
   web:
     image: svara-web:staging
+    environment:
+      # Staging tidak boleh masuk mesin pencari; ditulis literal agar tidak bergantung pada .env.staging.
+      SVARA_NOINDEX: "1"
     ports:
       - "127.0.0.1:3200:3000"
 

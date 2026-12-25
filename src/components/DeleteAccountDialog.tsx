@@ -21,6 +21,8 @@ import {
   type AccountDeletionRequestResult,
   type AccountDeletionSummary,
 } from '../lib/api';
+import { formErrorFrom, messageOf, useFormError } from '../lib/form-error';
+import { formatCount, formatWIB } from '../lib/summary';
 
 const CONFIRM_WORD = 'HAPUS';
 
@@ -35,7 +37,8 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
   const [mode, setMode] = useState<AccountDeletionMode>('export_first');
   const [password, setPassword] = useState('');
   const [typed, setTyped] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useFormError();
+  const generalError = messageOf(error, null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<AccountDeletionRequestResult | null>(null);
 
@@ -75,7 +78,7 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
     return () => {
       cancelled = true;
     };
-  }, [open]);
+  }, [open, setError]);
 
   const blocked = Boolean(summary && (!summary.can_delete || summary.blockers.length > 0));
   const confirmMatches = typed.trim().toUpperCase() === CONFIRM_WORD;
@@ -85,7 +88,7 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
     setError(null);
     if (!summary || blocked) return;
     if (!confirmMatches) {
-      setError(`Ketik ${CONFIRM_WORD} untuk mengonfirmasi permintaan.`);
+      setError({ id: 'delete-account-confirm', message: `Ketik ${CONFIRM_WORD} untuk mengonfirmasi permintaan.` });
       return;
     }
     setBusy(true);
@@ -96,7 +99,11 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
       })
       .catch((cause: unknown) => {
         setBusy(false);
-        setError(cause instanceof ApiError ? cause.message : 'Permintaan tidak dapat dikirim. Coba lagi.');
+        setError(formErrorFrom(
+          cause,
+          { invalid_current_password: 'delete-account-password', current_password_required: 'delete-account-password' },
+          'Permintaan tidak dapat dikirim. Coba lagi.',
+        ));
       });
   };
 
@@ -114,10 +121,10 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
           <div className="flex flex-col gap-3">
             <Banner tone="success" title="Permintaan dikirim">
               Tautan konfirmasi dikirim ke {result.email_masked}. Buka tautan itu sebelum{' '}
-              {new Date(result.expires_at).toLocaleString('id-ID')} untuk menyelesaikan penghapusan.
+              {formatWIB(result.expires_at)} untuk menyelesaikan penghapusan.
               {result.mode === 'export_first'
                 ? ' Tautan unduh CSV juga dikirim ke email yang sama dan tetap berlaku setelah akun dihapus.'
-                : ' Pilih ekspor lebih dulu lain kali bila Anda masih membutuhkan salinan data.'}
+                : ' Data tidak akan dikirim ke email. Bila perlu salinan, buat permintaan baru dan pilih ekspor.'}
             </Banner>
             <p className="text-body-sm text-ink-muted">
               Tidak menerima email? Periksa folder spam, lalu ulangi permintaan dari menu akun. Tautan lama otomatis dibatalkan saat permintaan baru dibuat.
@@ -137,7 +144,7 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
               ) : (
                 <ul className="mt-2 flex list-disc flex-col gap-1 ps-5 text-body-sm text-ink-muted">
                   <li>
-                    {summary.individual_surveys} survei individu dan {summary.responses} respons beserta data respondennya dihapus permanen.
+                    {formatCount(summary.individual_surveys)} survei individu dan {formatCount(summary.responses)} respons beserta data respondennya dihapus permanen.
                   </li>
                   <li>
                     {summary.organization_surveys > 0
@@ -155,7 +162,7 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
               {summary && summary.blockers.length > 0 && (
                 <div className="mt-3 rounded-md border border-danger-soft bg-danger-soft p-3">
                   <p className="text-body-sm font-bold text-ink">Penghapusan belum dapat dilakukan</p>
-                  <ul className="mt-1 flex list-disc flex-col gap-1 ps-5 text-body-sm text-ink">
+                  <ul className="mt-1 flex list-disc flex-col gap-1 ps-5 text-body-sm wrap-anywhere text-ink">
                     {summary.blockers.map((blocker) => (
                       <li key={blocker.organization_id}>
                         {blocker.organization_name} belum memiliki admin organisasi lain yang aktif.
@@ -209,13 +216,17 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
               id="delete-account-password"
               label="Kata sandi saat ini"
               hint="Wajib bila akun Anda memakai kata sandi. Abaikan bila Anda masuk lewat Google."
+              error={messageOf(error, 'delete-account-password')}
             >
               {(aria) => (
                 <PasswordInput
                   {...aria}
                   autoComplete="current-password"
                   value={password}
-                  onChange={(event) => setPassword(event.target.value)}
+                  onChange={(event) => {
+                    setPassword(event.target.value);
+                    setError(null);
+                  }}
                   disabled={blocked || busy}
                 />
               )}
@@ -225,20 +236,24 @@ export function DeleteAccountDialog({ open, onClose }: { open: boolean; onClose:
               id="delete-account-confirm"
               label={`Ketik ${CONFIRM_WORD} untuk mengonfirmasi`}
               hint="Permintaan tetap perlu dibuka dari tautan email sebelum data dihapus."
+              error={messageOf(error, 'delete-account-confirm')}
             >
               {(aria) => (
                 <TextInput
                   {...aria}
                   autoComplete="off"
                   value={typed}
-                  onChange={(event) => setTyped(event.target.value)}
+                  onChange={(event) => {
+                    setTyped(event.target.value);
+                    setError(null);
+                  }}
                   disabled={blocked || busy}
                   placeholder={CONFIRM_WORD}
                 />
               )}
             </Field>
 
-            {error && <Banner tone="danger" title="Permintaan gagal dikirim">{error}</Banner>}
+            {generalError && <Banner tone="danger" title="Permintaan gagal dikirim">{generalError}</Banner>}
 
             <DialogFooter>
               <BusyButton type="button" variant="secondary" disabled={busy} onClick={dismiss}>Batal</BusyButton>

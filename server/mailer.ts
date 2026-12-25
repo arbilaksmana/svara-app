@@ -172,6 +172,63 @@ function button(url: string, label: string): string {
   return `<p style="margin:20px 0"><a href="${escapeHtml(url)}" style="display:inline-block;background:#0064d2;color:#ffffff;text-decoration:none;border-radius:8px;padding:10px 18px;font-weight:700">${escapeHtml(label)}</a></p>`;
 }
 
+type AuthLinkInput = { url: string; validForSeconds: number; now?: Date };
+
+function linkValidity({ validForSeconds, now = new Date() }: AuthLinkInput): string {
+  const minutes = Math.round(validForSeconds / 60);
+  const duration = minutes % 60 === 0 ? `${minutes / 60} jam` : `${minutes} menit`;
+  return `Tautan ini berlaku ${duration}, sampai ${jakartaTime(new Date(now.getTime() + validForSeconds * 1000).toISOString())}.`;
+}
+
+function authLinkEmail(input: AuthLinkInput, copy: {
+  subject: string;
+  title: string;
+  intro: string;
+  action: string;
+  ignore: string;
+  reason: string;
+}): { subject: string; text: string; html: string } {
+  const validity = linkValidity(input);
+  const text = `Halo,
+
+${copy.intro}
+
+${copy.action}: ${input.url}
+
+${validity}
+
+${copy.ignore}`;
+  const body = `
+      <p style="margin:0 0 12px">Halo,</p>
+      <p style="margin:0 0 12px">${escapeHtml(copy.intro)}</p>
+      ${button(input.url, copy.action)}
+      <p style="margin:0 0 12px">${escapeHtml(validity)}</p>
+      <p style="margin:0">${escapeHtml(copy.ignore)}</p>`;
+  return { subject: copy.subject, text, html: htmlShell(copy.title, body, escapeHtml(copy.reason)) };
+}
+
+export function verificationEmail(input: AuthLinkInput): { subject: string; text: string; html: string } {
+  return authLinkEmail(input, {
+    subject: 'Verifikasi email akun Svara',
+    title: 'Verifikasi email Anda',
+    intro: 'Buka tautan di bawah untuk memastikan alamat email akun Svara ini milik Anda.',
+    action: 'Verifikasi email',
+    ignore: 'Bila Anda tidak membuat akun Svara, abaikan email ini.',
+    reason: 'Email ini dikirim karena alamat ini dipakai untuk akun Svara yang belum diverifikasi.',
+  });
+}
+
+export function resetPasswordEmail(input: AuthLinkInput): { subject: string; text: string; html: string } {
+  return authLinkEmail(input, {
+    subject: 'Atur ulang kata sandi Svara',
+    title: 'Atur ulang kata sandi',
+    intro: 'Buka tautan di bawah untuk membuat kata sandi baru bagi akun Svara Anda.',
+    action: 'Atur ulang kata sandi',
+    ignore: 'Bila Anda tidak memintanya, abaikan email ini. Kata sandi Anda tidak berubah.',
+    reason: 'Email ini dikirim karena ada permintaan mengatur ulang kata sandi untuk alamat ini.',
+  });
+}
+
 export function responseNotificationEmail(input: {
   ownerName: string;
   surveyTitle: string;
@@ -272,17 +329,17 @@ export function invitationEmail(input: {
   const expiry = input.expiresAt ? `Tautan ini berlaku sampai ${jakartaTime(input.expiresAt)}.` : 'Tautan ini tidak memiliki batas waktu.';
   const text = `Halo,
 
-Anda diundang mengisi survei "${input.surveyTitle}" untuk penugasan "${input.label}".
+Anda diundang mengisi survei "${input.surveyTitle}" untuk kelompok "${input.label}".
 
 Buka undangan: ${url}
 Kode undangan: ${input.code}
 ${expiry}
 
 Satu undangan hanya dapat dipakai untuk satu respons final.`;
-  const footer = 'Email ini dikirim karena pengelola survei memasukkan alamat Anda sebagai penerima undangan khusus.';
+  const footer = 'Email ini dikirim karena pembuat survei memasukkan alamat Anda sebagai penerima undangan khusus.';
   const body = `
       <p style="margin:0 0 12px">Halo,</p>
-      <p style="margin:0 0 12px">Anda diundang mengisi survei <strong>${escapeHtml(input.surveyTitle)}</strong> untuk penugasan <strong>${escapeHtml(input.label)}</strong>.</p>
+      <p style="margin:0 0 12px">Anda diundang mengisi survei <strong>${escapeHtml(input.surveyTitle)}</strong> untuk kelompok <strong>${escapeHtml(input.label)}</strong>.</p>
       ${button(url, 'Buka undangan')}
       <p style="margin:0 0 8px">Kode undangan: <strong>${escapeHtml(input.code)}</strong></p>
       <p style="margin:0 0 12px">${escapeHtml(expiry)}</p>

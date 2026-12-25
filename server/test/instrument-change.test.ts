@@ -146,7 +146,7 @@ test('Perubahan instrumen dengan jawaban: hitungan tepat, pratinjau tanpa mutasi
   assert.deepEqual(repeated.questions, draftBefore.questions, 'simpan ulang draf identik tidak mengganti ID pertanyaan');
 });
 
-test('Hanya metadata berubah: changed false, pertanyaan tidak tersentuh, tanpa draf baru', async () => {
+test('Hanya teks survei berubah: changed false, versi terbit utuh, perubahan masuk ke draf baru', async () => {
   const f = await fixture();
   await submit(f.issued!.publicLink.token, 'metadata-1');
   const before = await f.detail();
@@ -157,8 +157,11 @@ test('Hanya metadata berubah: changed false, pertanyaan tidak tersentuh, tanpa d
   const saved = (await f.save()).data;
   assert.deepEqual(saved.instrumentChange, { changed: false, affectedResponses: 0 });
   assert.equal(saved.survey.title, 'Judul baru');
-  assert.deepEqual(saved.questions, before.questions);
-  assert.deepEqual(saved.versions, before.versions);
+  const draft = saved.versions.find((version) => version.status === 'draft');
+  assert.ok(draft, 'teks baru menunggu diterbitkan sebagai draf');
+  assert.deepEqual(saved.versions.filter((version) => version.id !== draft.id), before.versions);
+  const publishedQuestions = (saved.questions as Array<{ version_id: string }>).filter((question) => question.version_id !== draft.id);
+  assert.deepEqual(publishedQuestions, before.questions);
 });
 
 test('Urutan pertanyaan dan opsi saja berubah: changed false, urutan baru tetap tersimpan', async () => {

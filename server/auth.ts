@@ -4,7 +4,7 @@ import { verifyJWT } from 'better-auth/crypto';
 import { randomBytes } from 'node:crypto';
 import { pool, get, nowIso, run } from './db.ts';
 import { enqueueEmail } from './email-queue.ts';
-import { escapeHtml } from './mailer.ts';
+import { resetPasswordEmail, verificationEmail } from './mailer.ts';
 import { hashPassword, verifyPassword, PASSWORD_MAX_LENGTH } from './password.ts';
 import { sessionCookieName } from './session-cookie-name.ts';
 import { newId } from './http.ts';
@@ -15,6 +15,10 @@ const SESSION_HOURS = (() => {
   const value = Number(process.env.SESSION_TTL_HOURS ?? 8);
   return Number.isFinite(value) && value >= 1 && value <= 168 ? value : 8;
 })();
+
+/** Lama berlaku tautan email; isi email memakai angka yang sama agar tidak berbeda dari setelan. */
+const VERIFICATION_LINK_SECONDS = 60 * 60;
+const RESET_LINK_SECONDS = 60 * 60;
 
 function firstAppOrigin(env: NodeJS.ProcessEnv = process.env): string {
   return (env.APP_ORIGIN ?? '')
@@ -95,24 +99,6 @@ function verificationCallbackUrl(url: string): string {
   const parsed = new URL(url);
   parsed.searchParams.set('callbackURL', '/auth/login?verified=1');
   return parsed.toString();
-}
-
-function verificationEmail(url: string): { subject: string; text: string; html: string } {
-  const safe = escapeHtml(url);
-  return {
-    subject: 'Verifikasi email akun Svara',
-    text: `Verifikasi alamat email akun Svara Anda dengan membuka tautan ini:\n\n${url}\n\nTautan ini memiliki batas waktu. Bila Anda tidak membuat akun Svara, abaikan email ini.`,
-    html: `<p>Verifikasi alamat email akun Svara Anda.</p><p><a href="${safe}">Verifikasi email</a></p><p>Tautan ini memiliki batas waktu. Bila Anda tidak membuat akun Svara, abaikan email ini.</p>`,
-  };
-}
-
-function resetPasswordEmail(url: string): { subject: string; text: string; html: string } {
-  const safe = escapeHtml(url);
-  return {
-    subject: 'Atur ulang kata sandi Svara',
-    text: `Atur ulang kata sandi akun Svara Anda dengan membuka tautan ini:\n\n${url}\n\nTautan ini memiliki batas waktu. Bila Anda tidak meminta atur ulang, abaikan email ini; kata sandi Anda tidak berubah.`,
-    html: `<p>Atur ulang kata sandi akun Svara Anda.</p><p><a href="${safe}">Atur ulang kata sandi</a></p><p>Tautan ini memiliki batas waktu. Bila Anda tidak meminta atur ulang, abaikan email ini; kata sandi Anda tidak berubah.</p>`,
-  };
 }
 
 async function auditAuthEvent(
@@ -240,13 +226,13 @@ export const auth = betterAuth({
     revokeSessionsOnPasswordReset: true,
     minPasswordLength: 12,
     maxPasswordLength: PASSWORD_MAX_LENGTH,
-    resetPasswordTokenExpiresIn: 60 * 60,
+    resetPasswordTokenExpiresIn: RESET_LINK_SECONDS,
     password: {
       hash: hashPassword,
       verify: ({ hash, password }) => verifyPassword(password, hash),
     },
     sendResetPassword: async ({ user, url }) => {
-      const content = resetPasswordEmail(url);
+      const content = resetPasswordEmail({ url, validForSeconds: RESET_LINK_SECONDS });
       queueAuthEmail({ to: user.email, ...content });
     },
   },
@@ -254,10 +240,10 @@ export const auth = betterAuth({
     sendOnSignUp: true,
     sendOnSignIn: true,
     autoSignInAfterVerification: false,
-    expiresIn: 60 * 60,
+    expiresIn: VERIFICATION_LINK_SECONDS,
     sendVerificationEmail: async ({ user, url }) => {
       await auditAuthEvent(user.email, 'Kirim verifikasi email', 'berhasil', user.id);
-      const content = verificationEmail(verificationCallbackUrl(url));
+      const content = verificationEmail({ url: verificationCallbackUrl(url), validForSeconds: VERIFICATION_LINK_SECONDS });
       queueAuthEmail({ to: user.email, ...content });
     },
   },

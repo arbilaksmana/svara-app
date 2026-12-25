@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from 'react';
 import { Shell } from '../components/Shell';
-import { Code } from '../components/ui';
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert';
 import { BusyButton } from '../components/BusyButton';
 import { Badge } from '../components/ui/badge';
@@ -47,7 +46,8 @@ import { GUARDIAN_EVIDENCE_STATUS_LABEL, GUARDIAN_EVIDENCE_STATUS_TONE } from '.
 import { Check } from 'runeicons-react/icons/Check';
 import { X } from 'runeicons-react/icons/X';
 import { withIconClass } from '../components/rune-icon';
-import { formatBytes, formatWIB, formatWIBCompact } from '../lib/summary';
+import { cancelOrgWorkspaceLoad, loadOrgWorkspace, useStore } from '../lib/store';
+import { formatBytes, formatWIB } from '../lib/summary';
 import type { ColumnDef } from '@tanstack/react-table';
 import type { OrgGuardianEvidence } from '../lib/types';
 
@@ -58,7 +58,7 @@ const CheckIcon = withIconClass(Check);
 const XIcon = withIconClass(X);
 
 const FILTERS: Array<{ value: EvidenceFilter; label: string }> = [
-  { value: 'self_attested', label: 'Menunggu tinjauan' },
+  { value: 'self_attested', label: 'Menunggu' },
   { value: 'verified', label: 'Terverifikasi' },
   { value: 'rejected', label: 'Ditolak' },
   { value: 'all', label: 'Semua bukti' },
@@ -145,82 +145,62 @@ export function EvidencePreviewContent({ row }: { row: OrgGuardianEvidence }) {
 function evidenceColumns(
   onDecide: (row: OrgGuardianEvidence, decision: Decision) => void,
   onPreview: (row: OrgGuardianEvidence) => void,
+  memberNames: ReadonlyMap<string, string>,
 ): ColumnDef<OrgGuardianEvidence>[] {
   return [
     {
       accessorKey: 'recorded_at',
       header: 'Waktu',
-      meta: { className: 'hidden sm:table-cell align-top' },
+      meta: { className: 'align-top' },
       cell: ({ row }) => (
-        <div className="min-w-0">
-          <p className="text-body-sm text-foreground">
-            <span className="sm:hidden">{formatWIBCompact(row.original.recorded_at)}</span>
-            <span className="hidden sm:inline">{formatWIB(row.original.recorded_at)}</span>
-          </p>
-          <span className="hidden font-mono text-annotation tracking-mono text-muted-foreground sm:inline">
-            <Code>{row.original.consent_id}</Code>
-          </span>
-        </div>
+        <span className="text-body-sm text-foreground">{formatWIB(row.original.recorded_at)}</span>
       ),
     },
     {
       id: 'status',
       header: 'Status',
-      meta: { className: 'min-w-40' },
-      cell: ({ row }) => (
-        <div className="min-w-0">
-          <Badge
-            variant={
-              GUARDIAN_EVIDENCE_STATUS_TONE[row.original.guardian_evidence_status] ?? 'secondary'
-            }
-            aria-label={
-              GUARDIAN_EVIDENCE_STATUS_LABEL[row.original.guardian_evidence_status] ??
-              row.original.guardian_evidence_status
-            }
-          >
-            <span className="sm:hidden" aria-hidden="true">
-              {row.original.guardian_evidence_status === 'self_attested'
-                ? 'Tunggu'
-                : (GUARDIAN_EVIDENCE_STATUS_LABEL[row.original.guardian_evidence_status] ??
-                  row.original.guardian_evidence_status)}
-            </span>
-            <span className="hidden sm:inline" aria-hidden="true">
+      meta: { className: '@2xl/data-table:min-w-40', card: 'bare' },
+      cell: ({ row }) => {
+        const reviewer = memberNames.get(row.original.guardian_evidence_reviewed_by ?? '');
+        return (
+          <div className="min-w-0">
+            <Badge
+              variant={
+                GUARDIAN_EVIDENCE_STATUS_TONE[row.original.guardian_evidence_status] ?? 'secondary'
+              }
+            >
               {GUARDIAN_EVIDENCE_STATUS_LABEL[row.original.guardian_evidence_status] ??
                 row.original.guardian_evidence_status}
-            </span>
-          </Badge>
-          {row.original.guardian_evidence_reviewed_at && (
-            <p className="mt-1 text-caption text-muted-foreground">
-              {formatWIB(row.original.guardian_evidence_reviewed_at)}
-              {row.original.guardian_evidence_reviewed_by && (
-                <>
-                  {' · '}
-                  <Code>{row.original.guardian_evidence_reviewed_by}</Code>
-                </>
-              )}
-            </p>
-          )}
-          {row.original.guardian_evidence_review_note && (
-            <p className="mt-1 break-words text-caption text-foreground">
-              {row.original.guardian_evidence_review_note}
-            </p>
-          )}
-        </div>
-      ),
+            </Badge>
+            {row.original.guardian_evidence_reviewed_at && (
+              <p className="mt-1 text-caption text-muted-foreground">
+                {formatWIB(row.original.guardian_evidence_reviewed_at)}
+                {reviewer && ` · oleh ${reviewer}`}
+              </p>
+            )}
+            {row.original.guardian_evidence_review_note && (
+              <p className="mt-1 break-words text-caption text-foreground">
+                {row.original.guardian_evidence_review_note}
+              </p>
+            )}
+          </div>
+        );
+      },
     },
     {
       accessorKey: 'survey_title',
       header: 'Survei',
+      meta: { card: 'bare' },
       cell: ({ row }) => (
-        <div className="min-w-0">
-          <p className="min-w-0 truncate font-bold text-foreground">{row.original.survey_title}</p>
+        <div className="min-w-0 whitespace-normal">
+          <p className="wrap-anywhere font-bold text-foreground">{row.original.survey_title}</p>
           <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             {row.original.has_file ? (
               <button
                 type="button"
                 onClick={() => onPreview(row.original)}
-                aria-label={`Lihat pratinjau berkas ${row.original.guardian_evidence_file ?? 'bukti pendukung'}`}
-                className="flex min-w-0 items-center gap-1.5 rounded-sm text-start focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
+                aria-label={`Lihat pratinjau berkas ${fileLabel(row.original)}`}
+                className="flex min-h-8 min-w-0 items-center gap-1.5 rounded-sm text-start focus-visible:ring-[3px] focus-visible:ring-ring/50 focus-visible:outline-none"
               >
                 {row.original.guardian_evidence_mime?.startsWith('image/') && (
                   <img
@@ -250,35 +230,34 @@ function evidenceColumns(
     },
     {
       id: 'decision',
-      header: '',
-      /** Aksi tetap terjangkau saat tabel bergulir horizontal di layar sempit. */
-      meta: { className: 'sticky right-0 z-10 border-l border-border bg-card sm:static sm:border-l-0' },
+      header: 'Aksi',
+      meta: { card: 'actions' },
       cell: ({ row }) =>
         row.original.guardian_evidence_status === 'self_attested' ? (
-          <div className="flex flex-nowrap items-center justify-end gap-1 whitespace-nowrap">
+          <div className="flex flex-wrap items-center gap-1 @2xl/data-table:justify-end">
             <BusyButton
               variant="ghost"
-              size="icon"
-              aria-label="Verifikasi bukti"
+              aria-label={`Verifikasi bukti untuk ${row.original.survey_title}, ${formatWIB(row.original.recorded_at)}`}
               title="Verifikasi"
-              className="text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:hover:bg-emerald-500/15"
+              className="@2xl/data-table:px-3 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:hover:bg-emerald-500/15"
               onClick={() => onDecide(row.original, 'verified')}
             >
               <CheckIcon className="size-4" />
+              <span className="@2xl/data-table:hidden">Verifikasi</span>
             </BusyButton>
             <BusyButton
               variant="ghost"
-              size="icon"
-              aria-label="Tolak bukti"
+              aria-label={`Tolak bukti untuk ${row.original.survey_title}, ${formatWIB(row.original.recorded_at)}`}
               title="Tolak"
-              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+              className="@2xl/data-table:px-3 text-destructive hover:bg-destructive/10 hover:text-destructive"
               onClick={() => onDecide(row.original, 'rejected')}
             >
               <XIcon className="size-4" />
+              <span className="@2xl/data-table:hidden">Tolak</span>
             </BusyButton>
           </div>
         ) : (
-          <span className="block text-end text-caption text-muted-foreground">
+          <span className="block @2xl/data-table:text-end text-caption text-muted-foreground">
             {row.original.guardian_evidence_status === 'pending' ? 'Belum diunggah' : '—'}
           </span>
         ),
@@ -304,6 +283,14 @@ export function OrgEvidencePage(props: OrgEvidencePageProps) {
   const [preview, setPreview] = useState<OrgGuardianEvidence | null>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
+  const { org } = useStore();
+  const memberNames = new Map((org?.members ?? []).map((member) => [member.id, member.display_name]));
+
+  useEffect(() => {
+    // Hanya untuk nama peninjau; antrean tetap tampil bila daftar anggota gagal dimuat.
+    void loadOrgWorkspace();
+    return cancelOrgWorkspaceLoad;
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -415,11 +402,12 @@ export function OrgEvidencePage(props: OrgEvidencePageProps) {
                 </div>
               ) : (
                 <DataTable
-                  columns={evidenceColumns(openDecision, setPreview)}
+                  cards
+                  columns={evidenceColumns(openDecision, setPreview, memberNames)}
                   data={rows}
                   caption="Antrean bukti pendukung, status, dan keputusan"
                   emptyMessage={EMPTY_COPY[filter].title}
-                  filterPlaceholder="Cari survei atau kode"
+                  filterPlaceholder="Cari survei atau berkas"
                   filterText={(row) =>
                     `${row.survey_title} ${row.consent_id} ${row.guardian_evidence_file ?? ''} ${
                       row.guardian_evidence_ref ?? ''
@@ -460,7 +448,7 @@ export function OrgEvidencePage(props: OrgEvidencePageProps) {
               <DialogTitle>{target ? DECISION_COPY[target.decision].title : ''}</DialogTitle>
               <DialogDescription>
                 {target
-                  ? `${target.row.survey_title} · bukti dicatat ${formatWIB(target.row.recorded_at)}. Keputusan berlaku untuk catatan persetujuan ${target.row.consent_id} dan tercatat di audit organisasi.`
+                  ? `${target.row.survey_title} · bukti dicatat ${formatWIB(target.row.recorded_at)}. Keputusan ini tercatat di log aktivitas organisasi.`
                   : ''}
               </DialogDescription>
             </DialogHeader>

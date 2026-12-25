@@ -2,19 +2,17 @@
 
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
-import { motion, useReducedMotion } from 'motion/react';
 import { ArrowLeft as ArrowLeftRune } from 'runeicons-react/icons/ArrowLeft';
 import { ArrowRight as ArrowRightRune } from 'runeicons-react/icons/ArrowRight';
 import { ChevronDown as ChevronDownRune } from 'runeicons-react/icons/ChevronDown';
 import { Copy as CopyRune } from 'runeicons-react/icons/Copy';
 import { withIconClass } from '../components/rune-icon';
 import { UploadLocal } from '../components/icons-local';
-import { Shell } from '../components/Shell';
+import { RespondentShell } from '../components/RespondentShell';
 import {
   ActionLink,
   Badge,
   Banner,
-  BlockedNotice,
   Button,
   Card,
   Checkbox,
@@ -30,17 +28,18 @@ import {
   TextArea,
   TextInput,
 } from '../components/ui';
+import { focusMain } from '../components/ui/return-focus';
 import { StateView, SuccessBanner } from '../components/StateView';
 import { useScreenState } from '../lib/state';
 import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
+import { createLazyPart } from '../lib/lazy-part';
 import { useToast } from '../components/Toast';
 import { GuardianEvidenceSummary } from '../components/GuardianEvidence';
-import { formatBytes, formatWIB } from '../lib/summary';
+import { formatBytes, formatPlainDate, formatWIB } from '../lib/summary';
 import { QuestionChoiceOptions, QuestionHeading, QuestionHint, SURVEY_TITLE_CLASS, SurveySectionHeader, groupQuestionsBySection } from '../components/survey-render';
 import { RichText } from '../components/RichText';
 import { SURVEY_BANNER_CLASS, SurveyImageFigure } from '../components/SurveyImage';
 import { RespondentIdentity } from '../components/RespondentIdentity';
-import { FeedbackPopup } from '../components/FeedbackPopup';
 import { CONSENT_BASIS_LABEL, RECEIPT_STATUS_LABEL } from '../lib/labels';
 import {
   attemptGateNeeded,
@@ -202,11 +201,11 @@ function serverState(ctx: PublicContextData): 'default' | 'closed' | 'expired' |
 
 function PublicLoading({ hideFooter = false }: { hideFooter?: boolean }) {
   return (
-    <Shell kind="respondent" title="Memuat tautan" hideFooter={hideFooter}>
+    <RespondentShell title="Memuat tautan" hideFooter={hideFooter}>
       <Card>
         <LoadingState label="Memeriksa tautan dan versi…" rows={2} />
       </Card>
-    </Shell>
+    </RespondentShell>
   );
 }
 
@@ -214,17 +213,39 @@ interface LoadFailure {
   title: string;
   detail: string;
   retry?: boolean;
-  blockedState?: 'closed' | 'expired' | 'revoked';
   next?: 'intro' | 'receipt';
 }
 
-const BLOCKED_CODES: Record<string, LoadFailure['blockedState']> = {
-  link_revoked: 'revoked',
-  link_expired: 'expired',
-  submission_revoked: 'revoked',
-  submission_expired: 'expired',
-  submission_closed: 'closed',
+const EXPIRED_DETAIL = 'Masa berlaku tautan ini sudah habis. Minta tautan baru dari pembuat survei.';
+
+/** Tautan yang tidak lagi menerima jawaban, beserta langkah berikutnya bagi responden. */
+const BLOCKED_DETAIL: Record<string, string> = {
+  link_revoked: 'Tautan ini sudah dinonaktifkan. Minta tautan baru dari pembuat survei.',
+  link_expired: EXPIRED_DETAIL,
+  submission_revoked: 'Undangan ini sudah dicabut. Minta undangan baru dari pembuat survei.',
+  submission_expired: EXPIRED_DETAIL,
+  submission_closed: 'Survei ini sudah ditutup dan tidak menerima jawaban baru. Hubungi pembuat survei bila Anda masih perlu mengisinya.',
 };
+
+/** Bukti hanya bisa dibuka dari tab yang mengirimnya, jadi tautannya hanya tampil bila bukti ada di tab ini. */
+function StoredReceiptLink({ token }: { token: string }) {
+  const [stored] = useState(() => readReceipt(token) !== null);
+  return stored ? <ActionLink to={ROUTES.respondentReceipt(token)}>Lihat bukti pengiriman</ActionLink> : null;
+}
+
+function OrganizerContact({ contact }: { contact: string | null }) {
+  return contact?.trim() ? <p className="mt-2">Kontak penyelenggara: <ContactChannel contact={contact} /></p> : null;
+}
+
+function UsedInviteNotice({ token, contact }: { token: string; contact: string | null }) {
+  return (
+    <Banner tone="warning" title="Undangan sudah dipakai">
+      <p>Undangan ini sudah dipakai untuk mengirim jawaban. Bila bukan Anda yang mengirimnya, hubungi pembuat survei.</p>
+      <OrganizerContact contact={contact} />
+      <div className="mt-3 empty:hidden"><StoredReceiptLink token={token} /></div>
+    </Banner>
+  );
+}
 
 const CONSENT_CODES = new Set([
   'consent_required', 'consent_context_mismatch', 'consent_already_used', 'consent_expired', 'guardian_evidence_required',
@@ -301,17 +322,15 @@ function loadFailure(error: Error): LoadFailure {
   if (error.status === 404) {
     return {
       title: 'Tautan tidak dikenal',
-      detail: 'Alamat ini tidak cocok dengan survei mana pun. Periksa kembali tautannya atau minta tautan baru dari pengelola survei.',
+      detail: 'Alamat ini tidak cocok dengan survei mana pun. Periksa kembali tautannya atau minta tautan baru dari pembuat survei.',
     };
   }
-  const blockedState = BLOCKED_CODES[error.code];
-  if (blockedState) {
-    return { title: 'Tautan sudah tidak aktif', detail: 'Tautan ini tidak lagi menerima jawaban baru.', blockedState };
-  }
+  const blockedDetail = BLOCKED_DETAIL[error.code];
+  if (blockedDetail) return { title: 'Tautan sudah tidak aktif', detail: blockedDetail };
   if (error.code === 'submission_used') {
     return {
-      title: 'Undangan individual sudah dipakai',
-      detail: 'Satu undangan hanya menerima satu respons final.',
+      title: 'Undangan sudah dipakai',
+      detail: 'Undangan ini sudah dipakai untuk mengirim jawaban. Bila bukan Anda yang mengirimnya, hubungi pembuat survei.',
       next: 'receipt',
     };
   }
@@ -324,40 +343,39 @@ function loadFailure(error: Error): LoadFailure {
   }
   return {
     title: 'Tautan tidak dapat dibuka',
-    detail: 'Tautan ini tidak dapat dipakai saat ini. Hubungi pengelola survei bila Anda yakin tautannya benar.',
+    detail: 'Tautan ini tidak dapat dipakai saat ini. Hubungi pembuat survei bila Anda yakin tautannya benar.',
   };
 }
 
 export function PublicLoadError({ token, error, onRetry, hideFooter = false }: { token: string; error: Error; onRetry: () => void; hideFooter?: boolean }) {
   const failure = loadFailure(error);
   return (
-    <Shell kind="respondent" title={failure.retry ? 'Survei belum dapat dimuat' : 'Tautan tidak dapat dibuka'} hideFooter={hideFooter} hideProgress>
+    <RespondentShell title={failure.retry ? 'Survei belum dapat dimuat' : 'Tautan tidak dapat dibuka'} hideFooter={hideFooter} hideProgress>
       <div className="mx-auto flex w-full max-w-[720px] flex-col gap-4">
         <ErrorState title={failure.title} detail={failure.detail} />
-        {failure.blockedState && <BlockedNotice state={failure.blockedState} />}
         <div className="flex flex-wrap gap-3">
           {failure.retry && <Button onClick={onRetry}>Coba lagi</Button>}
           {failure.next === 'intro' && <ActionLink to={ROUTES.respondentIntro(token)}>Buka pengantar</ActionLink>}
-          {failure.next === 'receipt' && <ActionLink to={ROUTES.respondentReceipt(token)}>Lihat bukti pengiriman</ActionLink>}
+          {failure.next === 'receipt' && <StoredReceiptLink token={token} />}
           <ActionLink to={ROUTES.home} variant="secondary">Kembali ke beranda</ActionLink>
         </div>
       </div>
-    </Shell>
+    </RespondentShell>
   );
 }
 
 function MissingToken({ hideFooter = false }: { hideFooter?: boolean }) {
   return (
-    <Shell kind="respondent" title="Tautan tidak dikenal" hideFooter={hideFooter} hideProgress>
+    <RespondentShell title="Tautan tidak dikenal" hideFooter={hideFooter} hideProgress>
       <div className="mx-auto w-full max-w-[720px]">
         <EmptyState
           title="Tautan tidak dikenal"
           action={<ActionLink to={ROUTES.home} variant="secondary">Kembali ke beranda</ActionLink>}
         >
-          Token pada URL tidak cocok dengan tautan aktif mana pun.
+          Alamat ini tidak cocok dengan survei mana pun. Periksa lagi tautannya atau minta tautan baru dari pembuat survei.
         </EmptyState>
       </div>
-    </Shell>
+    </RespondentShell>
   );
 }
 
@@ -406,7 +424,11 @@ export function UnsentAttemptChoice({ token, onChoose }: { token: string; onChoo
   return (
     <UnsentAttemptChoiceView
       confirming={confirming}
-      onResume={() => onChoose('resume')}
+      onResume={() => {
+        // Tombol ini hilang bersama pilihannya; tanpa ini fokus jatuh ke body.
+        focusMain();
+        onChoose('resume');
+      }}
       onRequestRestart={() => {
         // Persetujuan atau kunci kirim saja tidak memuat jawaban, jadi tidak perlu konfirmasi.
         if (hasDraft(token)) setConfirming(true);
@@ -564,7 +586,7 @@ export function RespondentNoticeSection({ notice, contact, privacyHref, identity
   <section aria-labelledby="survey-notice-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-7">
     <div>
       <h2 id="survey-notice-title" className="text-h3 font-bold text-ink">Penggunaan data Anda</h2>
-      <p className="mt-1 text-caption text-ink-muted">Pemberitahuan versi {notice.version} · berlaku {notice.effective_date}</p>
+      <p className="mt-1 text-caption text-ink-muted">Pemberitahuan versi {notice.version} · berlaku {formatPlainDate(notice.effective_date)}</p>
     </div>
     <dl className="mt-5 grid gap-x-6 gap-y-4 border-t border-n200 pt-4 sm:grid-cols-2">
       <div className="min-w-0">
@@ -586,7 +608,7 @@ export function RespondentNoticeSection({ notice, contact, privacyHref, identity
         <dd className="mt-1 wrap-break-word text-body-sm text-ink-muted">
           <p>{notice.rights}</p>
           <p className="mt-1.5 wrap-anywhere">
-            <ContactChannel contact={contact} empty="Hubungi pengelola survei melalui kanal resmi organisasi." />
+            <ContactChannel contact={contact} empty="Hubungi pembuat survei melalui kanal resmi organisasi." />
           </p>
         </dd>
       </div>
@@ -754,7 +776,7 @@ export function IntroView({
           : 'Pilih berkas bukti untuk melanjutkan.';
 
   return (
-    <Shell kind="respondent" title={survey.title} hideHeading hideFooter privacyHref={privacyHref}>
+    <RespondentShell title={survey.title} hideHeading hideFooter privacyHref={privacyHref}>
       <div className="flex flex-col gap-5 sm:gap-6">
         <PublicSurveyBanner token={token} images={ctx.images} />
         {isDemoSurveyToken(token) && (
@@ -792,9 +814,9 @@ export function IntroView({
             )}
           </dl>
         </section>
-        <StateView routeId="respondent-intro" state={effectiveState} permissionDetail="Akses ke tautan ini tidak tersedia untuk konteks Anda.">
+        <StateView routeId="respondent-intro" state={effectiveState} permissionDetail="Akses ke tautan ini tidak tersedia untuk konteks Anda." blockedHelp={<OrganizerContact contact={ctx.profile.data_request_contact} />}>
           <div className="flex flex-col gap-5 sm:gap-6">
-            {usedInvite && <Banner tone="warning" title="Undangan individual sudah dipakai">Satu undangan hanya menerima satu respons final. Buka tautan bukti bila perlu memeriksa pengiriman sebelumnya.</Banner>}
+            {usedInvite && <UsedInviteNotice token={token} contact={ctx.profile.data_request_contact} />}
             {effectiveState === 'success' && <SuccessBanner title="Persetujuan tercatat">Lanjutkan ke formulir.</SuccessBanner>}
             {effectiveState === 'validation' && <Banner tone="warning" title="Persetujuan belum lengkap">Lengkapi konfirmasi dan persetujuan di bawah.</Banner>}
 
@@ -902,7 +924,7 @@ export function IntroView({
                         </Field>
                       </div>
                       <p className="border-t border-n200 pt-3 text-caption text-ink-muted">
-                        Penyelenggara menyimpan berkas apa adanya dan tidak memeriksa keasliannya. Pengelola organisasi meninjau berkas setelah persetujuan dicatat.
+                        Penyelenggara menyimpan berkas apa adanya dan tidak memeriksa keasliannya. Admin organisasi meninjau berkas setelah persetujuan dicatat.
                       </p>
                     </section>
                   )}
@@ -974,7 +996,7 @@ export function IntroView({
           </div>
         </StateView>
       </div>
-    </Shell>
+    </RespondentShell>
   );
 }
 
@@ -1155,7 +1177,6 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
   const { ctx, loading, loadError, reload } = usePublicPage(token, 'form', initialContext);
   const { state, link } = useScreenState('respondent-form');
   const router = useRouter();
-  const reducedMotion = useReducedMotion();
   const items = ctx ? [...ctx.questions].sort((a, b) => a.order - b.order) : [];
   const { draft, setOption, setText } = useDraft(token, ctx?.version.number ?? null, items.map((q) => q.code));
   const [identity, setIdentity] = useRespondentIdentity(token, ctx?.version);
@@ -1203,6 +1224,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
     const firstMissing = emptyRequired[0]?.q;
     if (!firstMissing) return;
     const target = document.getElementById(`question-${firstMissing.id}`);
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
     target?.scrollIntoView({ behavior: reducedMotion ? 'instant' : 'smooth', block: 'center' });
     target?.querySelector<HTMLElement>('input, textarea')?.focus({ preventScroll: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1224,7 +1246,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
 
   if (attemptGate && consent && effectiveState === 'default') {
     return (
-      <Shell kind="respondent" title={`Formulir · ${survey.title}`} subtitle="Isian sebelumnya belum diselesaikan." hideFooter>
+      <RespondentShell title={`Formulir · ${survey.title}`} subtitle="Isian sebelumnya belum diselesaikan." hideFooter>
         <div className="mx-auto w-full max-w-[720px]">
           <UnsentAttemptChoice
             token={token}
@@ -1237,7 +1259,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
             }}
           />
         </div>
-      </Shell>
+      </RespondentShell>
     );
   }
 
@@ -1245,13 +1267,13 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
     return <PublicLoading hideFooter />;
   }
   return (
-    <Shell kind="respondent" title={survey.title} hideHeading hideFooter>
+    <RespondentShell title={survey.title} hideHeading hideFooter>
       <div className="flex flex-col gap-5 sm:gap-6">
         <PublicSurveyBanner token={token} images={ctx.images} />
         <RespondentFormHeading title={survey.title} instructions={survey.instructions} />
-        <StateView routeId="respondent-form" state={effectiveState} permissionDetail="Konteks akses untuk tautan ini tidak valid.">
+        <StateView routeId="respondent-form" state={effectiveState} permissionDetail="Konteks akses untuk tautan ini tidak valid." blockedHelp={<OrganizerContact contact={ctx.profile.data_request_contact} />}>
           <div className="flex flex-col gap-8 sm:gap-10">
-            {usedInvite && <Banner tone="warning" title="Undangan individual sudah dipakai">Satu undangan hanya menerima satu respons final. Buka tautan bukti bila perlu memeriksa pengiriman sebelumnya.</Banner>}
+            {usedInvite && <UsedInviteNotice token={token} contact={ctx.profile.data_request_contact} />}
             <RespondentIdentity
               fields={ctx.version}
               value={identity}
@@ -1363,7 +1385,7 @@ export function FormPage({ token, initialContext, initialConsent }: { token: str
           </div>
         </StateView>
       </div>
-    </Shell>
+    </RespondentShell>
   );
 }
 
@@ -1427,7 +1449,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
 
   if (attemptGate && consent && effectiveState === 'default') {
     return (
-      <Shell kind="respondent" title="Tinjau jawaban" subtitle="Isian sebelumnya belum diselesaikan." hideFooter>
+      <RespondentShell title="Tinjau jawaban" subtitle="Isian sebelumnya belum diselesaikan." hideFooter>
         <div className="mx-auto w-full max-w-[720px]">
           <UnsentAttemptChoice
             token={token}
@@ -1440,7 +1462,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
             }}
           />
         </div>
-      </Shell>
+      </RespondentShell>
     );
   }
 
@@ -1512,7 +1534,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
         : 'Setelah dikirim, jawaban bersifat final dan tidak bisa diubah.';
 
   return (
-    <Shell kind="respondent" title="Tinjau jawaban" hideHeading hideFooter>
+    <RespondentShell title="Tinjau jawaban" hideHeading hideFooter>
       <div className="flex flex-col gap-5 sm:gap-6">
         <PublicSurveyBanner token={token} images={ctx.images} />
         <section aria-labelledby="review-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
@@ -1526,12 +1548,13 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
           state={effectiveState}
           permissionDetail="Konteks pengiriman tidak cocok dengan tautan ini."
           conflictTo={ROUTES.respondentReceipt(token)}
+          blockedHelp={<OrganizerContact contact={ctx.profile.data_request_contact} />}
         >
           <div className="flex flex-col gap-5 sm:gap-6">
             {retryOnly ? (
               <Banner tone="info" title="Respons sudah terkirim">Kirim ulang jawaban yang sama untuk membuka bukti pengiriman.</Banner>
             ) : usedInvite && (
-              <Banner tone="warning" title="Undangan individual sudah dipakai">Satu undangan hanya menerima satu respons final.</Banner>
+              <UsedInviteNotice token={token} contact={ctx.profile.data_request_contact} />
             )}
             {!consent && <Banner tone="warning" title="Persetujuan belum tercatat">Kembali ke pengantar untuk melengkapi persetujuan sebelum mengirim.</Banner>}
             {effectiveState === 'validation' && (
@@ -1652,7 +1675,7 @@ export function ReviewPage({ token, initialContext, initialConsent }: { token: s
           </div>
         </StateView>
       </div>
-    </Shell>
+    </RespondentShell>
   );
 }
 
@@ -1672,38 +1695,32 @@ export function ReceiptPage({ token, feedbackToken }: { token: string; feedbackT
   return <ReceiptView key={token} token={token} ctx={ctx} stored={stored} feedbackToken={feedbackToken} />;
 }
 
+/** Ajakan ini opsional dan muncul lima detik setelah bukti tampil; bila berkasnya gagal dimuat, ajakan dilewati. */
+const useFeedbackPopup = createLazyPart(() => import('../components/FeedbackPopup').then((module) => module.FeedbackPopup));
+
 /** Ilustrasi lencana sukses dengan centang SVG yang tergambar halus saat halaman bukti dibuka. */
 function ReceiptSuccessIllustration() {
-  const reduced = useReducedMotion();
   return (
     <div className="relative mx-auto flex size-20 items-center justify-center" aria-hidden="true">
-      <motion.span
-        initial={reduced ? false : { scale: 0.85, opacity: 0 }}
-        animate={{ scale: 1, opacity: 1 }}
-        transition={{ duration: 0.35, ease: 'easeOut' }}
-        className="absolute inset-0 rounded-full bg-success-soft ring-8 ring-success-soft/45"
-      />
+      <span className="receipt-badge absolute inset-0 rounded-full bg-success-soft ring-8 ring-success-soft/45" />
       <svg viewBox="0 0 48 48" fill="none" className="relative size-11 text-success">
-        <motion.circle
+        <circle
+          className="receipt-ring"
           cx="24"
           cy="24"
           r="20"
           stroke="currentColor"
           strokeWidth="2.5"
           strokeOpacity="0.25"
-          initial={reduced ? false : { scale: 0.9, opacity: 0 }}
-          animate={{ scale: 1, opacity: 1 }}
-          transition={{ duration: 0.3, ease: 'easeOut' }}
         />
-        <motion.path
+        <path
+          className="receipt-check"
+          pathLength="1"
           d="M15 24.5L21.5 31L33.5 18"
           stroke="currentColor"
           strokeWidth="3.2"
           strokeLinecap="round"
           strokeLinejoin="round"
-          initial={reduced ? false : { pathLength: 0, opacity: 0 }}
-          animate={{ pathLength: 1, opacity: 1 }}
-          transition={{ duration: 0.4, ease: 'easeOut', delay: 0.12 }}
         />
       </svg>
     </div>
@@ -1713,7 +1730,6 @@ function ReceiptSuccessIllustration() {
 /** Halaman bukti untuk satu token; `stored` adalah bukti token ini yang tersimpan di tab, bila ada. */
 export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: string; ctx: PublicContextData; stored: StoredReceipt | null; feedbackToken?: string | null }) {
   const notify = useToast();
-  const reduced = useReducedMotion();
   const { state, link } = useScreenState('respondent-receipt');
   const [receipt, setReceipt] = useState<ReceiptData | null>(stored?.receipt ?? null);
   const [storedKey, setStoredKey] = useState(stored?.key ?? '');
@@ -1725,6 +1741,7 @@ export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: stri
   const [recoverKey, setRecoverKey] = useState('');
   const [recoverChecked, setRecoverChecked] = useState(false);
   const [feedbackIdentity, setFeedbackIdentity] = useState<FeedbackIdentity | null>(null);
+  const { part: FeedbackPopup } = useFeedbackPopup(feedbackIdentity !== null);
   const feedbackPending = useRef<FeedbackIdentity | null>(null);
   const feedbackTarget = feedbackToken?.trim();
   const receiptId = stored?.receipt.response_id;
@@ -1783,55 +1800,50 @@ export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: stri
   };
 
   return (
-    <Shell kind="respondent" title="Bukti pengiriman" hideHeading privacyHref={privacyRouteForContext(ctx)}>
+    <RespondentShell title="Bukti pengiriman" hideHeading privacyHref={privacyRouteForContext(ctx)}>
       <div className="flex flex-col gap-5 sm:gap-6">
         {receipt ? (
-          <motion.section
+          <section
             aria-labelledby="receipt-title"
-            initial={reduced ? { opacity: 0 } : { opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.3, ease: 'easeOut' }}
-            className="flex flex-col items-center rounded-2xl border border-n200 bg-n0 px-5 py-8 text-center sm:px-8 sm:py-10"
+            className="receipt-rise [--receipt-rise:12px] flex flex-col items-center rounded-2xl border border-n200 bg-n0 px-5 py-8 text-center sm:px-8 sm:py-10"
           >
             <ReceiptSuccessIllustration />
-            <motion.h1
+            <h1
               id="receipt-title"
-              initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, ease: 'easeOut', delay: 0.1 }}
-              className="mt-5 text-h1 font-bold text-ink"
+              className="receipt-rise [animation-delay:100ms] mt-5 text-h1 font-bold text-ink"
             >
               Jawaban Anda berhasil dikirim
-            </motion.h1>
-            <motion.p
-              initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, ease: 'easeOut', delay: 0.2 }}
-              className="mt-2 max-w-[46ch] text-body text-ink-muted"
+            </h1>
+            <p
+              className="receipt-rise [animation-delay:200ms] mt-2 max-w-[46ch] text-body text-ink-muted"
             >
-              Terima kasih telah mengisi <span className="font-medium text-ink">{ctx.survey.title}</span>. Jawaban final sudah tercatat dan tidak dapat diubah lagi.
-            </motion.p>
-            <motion.p
-              initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ duration: 0.3, ease: 'easeOut', delay: 0.28 }}
-              className="mt-4 inline-flex items-center gap-2 rounded-full bg-success-soft px-3.5 py-1 text-caption font-semibold text-success"
+              Terima kasih telah mengisi <span className="wrap-anywhere font-medium text-ink">{receipt.survey_title ?? ctx.survey.title}</span>. Jawaban final sudah tercatat dan tidak dapat diubah lagi.
+            </p>
+            <p
+              className="receipt-rise [animation-delay:280ms] mt-4 inline-flex items-center gap-2 rounded-full bg-success-soft px-3.5 py-1 text-caption font-semibold text-success"
             >
               <span>Terkirim</span>
               <span aria-hidden="true">·</span>
               <span>{formatWIB(receipt.submitted_at)}</span>
-            </motion.p>
-          </motion.section>
+            </p>
+          </section>
         ) : (
           <section aria-labelledby="receipt-title" className="rounded-2xl border border-n200 bg-n0 p-5 sm:p-8">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h1 id="receipt-title" className="text-h1 font-bold text-ink">Bukti pengiriman</h1>
-              <Badge tone="neutral">Belum ada bukti</Badge>
+              <Badge tone="neutral">Tidak ada di tab ini</Badge>
             </div>
             <p className="mt-2 max-w-[58ch] text-body text-ink-muted">
-              ID bukti dan waktu server ditampilkan setelah transaksi final.
+              {isInvitationUsed(ctx)
+                ? 'Undangan ini sudah dipakai untuk mengirim jawaban, tetapi buktinya tidak tersimpan di tab ini.'
+                : ctx.state === 'active'
+                  ? 'Belum ada bukti pengiriman di tab ini. Bila Anda belum mengirim jawaban, buka survei untuk mengisinya.'
+                  : 'Belum ada bukti pengiriman di tab ini.'}
             </p>
-            <p className="mt-4 border-t border-n200 pt-4 wrap-break-word text-body-sm font-medium text-ink">{ctx.survey.title}</p>
+            {ctx.state === 'active' && !isInvitationUsed(ctx) && (
+              <div className="mt-4"><ActionLink to={ROUTES.respondentIntro(token)}>Buka survei</ActionLink></div>
+            )}
+            <p className="mt-4 border-t border-n200 pt-4 wrap-anywhere text-body-sm font-medium text-ink">{ctx.survey.title}</p>
           </section>
         )}
 
@@ -1841,18 +1853,18 @@ export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: stri
           conflictTo={ROUTES.respondentReceipt(token)}
         >
           <div className="flex flex-col gap-5 sm:gap-6">
-            {state === 'success' && <SuccessBanner title="Bukti berhasil dipulihkan">Retry identik mengembalikan bukti yang sama, bukan respons kedua.</SuccessBanner>}
+            {state === 'success' && <SuccessBanner title="Bukti berhasil dipulihkan">Jawaban Anda sudah tersimpan sebelumnya. Tidak ada respons kedua yang dibuat.</SuccessBanner>}
             {state === 'conflict' && (
-              <Banner tone="warning" title="Retry dengan kunci yang sama">
-                Kunci yang sama dan isi sama mengembalikan bukti lama. Kunci sama dengan isi berubah ditolak.
+              <Banner tone="warning" title="Jawaban ini pernah dikirim">
+                Bila isinya sama, bukti lama ditampilkan. Bila isinya berubah, pengiriman kedua ditolak.
               </Banner>
             )}
             {retryError && (
               <Banner tone="danger" title="Bukti belum terverifikasi di server">
                 <p>{retryError}</p>
                 <p className="mt-1">
-                  Simpan ID bukti dan kunci pengiriman Anda, lalu hubungi pengelola survei melalui kanal resmi:{' '}
-                  <ContactChannel contact={ctx.profile.data_request_contact} empty="kontak pengelola belum ditetapkan." />
+                  Simpan ID bukti dan kunci pengiriman Anda, lalu hubungi pembuat survei melalui kanal resmi:{' '}
+                  <ContactChannel contact={ctx.profile.data_request_contact} empty="kontak penyelenggara belum ditetapkan." />
                 </p>
               </Banner>
             )}
@@ -1927,7 +1939,7 @@ export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: stri
                         <div className="flex flex-col gap-1">
                           <p className="text-body-sm font-medium text-ink">Pastikan bukti tercatat di server</p>
                           <p className="text-caption text-ink-muted">
-                            Mengecek ulang ke server bahwa jawaban Anda benar-benar tersimpan. Bila tidak ditemukan di server, jawaban belum tercatat—simpan ID bukti dan kunci pengiriman di atas untuk memulihkan bukti, atau hubungi pengelola survei.
+                            Mengecek ulang ke server bahwa jawaban Anda benar-benar tersimpan. Bila tidak ditemukan di server, jawaban belum tercatat—simpan ID bukti dan kunci pengiriman di atas untuk memulihkan bukti, atau hubungi pembuat survei.
                           </p>
                         </div>
                         <Button
@@ -1985,8 +1997,8 @@ export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: stri
                     </div>
                   </form>
                   <p className="text-caption text-ink-muted">
-                    Bila pemulihan gagal, hubungi pengelola survei melalui kanal resmi organisasi:{' '}
-                    <ContactChannel contact={ctx.profile.data_request_contact} empty="kontak pengendali belum ditetapkan." />
+                    Bila pemulihan gagal, hubungi pembuat survei melalui kanal resmi organisasi:{' '}
+                    <ContactChannel contact={ctx.profile.data_request_contact} empty="kontak penyelenggara belum ditetapkan." />
                   </p>
                 </Card>
               </>
@@ -2005,19 +2017,20 @@ export function ReceiptView({ token, ctx, stored, feedbackToken }: { token: stri
               </nav>
             ) : (
               <p className="px-1 text-caption text-ink-muted">
-                Pengisian selesai. Anda dapat menutup halaman ini. Permintaan akses, koreksi, penarikan, atau penghapusan diproses melalui kanal resmi penyelenggara.
+                {receipt && 'Pengisian selesai. Anda dapat menutup halaman ini. '}
+                Permintaan akses, koreksi, penarikan, atau penghapusan diproses melalui kanal resmi penyelenggara.
               </p>
             )}
           </div>
         </StateView>
       </div>
-      {feedbackTarget && feedbackTarget !== token && feedbackIdentity && (
+      {FeedbackPopup && feedbackTarget && feedbackTarget !== token && feedbackIdentity && (
         <FeedbackPopup
           token={feedbackTarget}
           identity={feedbackIdentity}
           onClose={() => setFeedbackIdentity(null)}
         />
       )}
-    </Shell>
+    </RespondentShell>
   );
 }

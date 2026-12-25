@@ -62,7 +62,7 @@ export function AuditActor({
   const email = emails?.get(actor)?.trim();
   return (
     <>
-      {name}
+      <span className="whitespace-normal wrap-anywhere">{name}</span>
       {email ? (
         <span className="mt-1 block break-all text-annotation font-normal text-muted-foreground">
           {email}

@@ -829,7 +829,7 @@ test('SHARE-SIMPLE-01: undangan khusus kosong berada dalam satu kartu berisi for
   assert.doesNotMatch(html, /Lihat riwayat versi/);
 
   const titleAt = html.indexOf('Undangan khusus');
-  const labelAt = html.indexOf('Label penugasan');
+  const labelAt = html.indexOf('Nama kelompok penerima');
   const expiryAt = html.indexOf('Berlaku sampai');
   const createAt = html.indexOf('Buat kode undangan');
   const emptyAt = html.indexOf('Belum ada undangan khusus.');
@@ -1052,10 +1052,90 @@ test('CFB-09: tabel undangan menampilkan tautan aktif dan fallback reissue untuk
   assert.match(source('src/screens/CreatorData.tsx'), /reissueInvitation/);
 });
 
+test('CFB-10: undangan yang mati karena arsip menyebut alasannya dan bisa diterbitkan ulang', async (t) => {
+  const invitation = { survey_id: 's_inv_arsip', version_id: 'v_inv_1', expires_at: null, used_at: null, revoked_at: null, token_hash: '' };
+  const revokedAt = '2026-11-20T03:00:00Z';
+  await hydrate(t.mock, {
+    surveys: [survey('s_inv_arsip', { status: 'published', current_version_id: 'v_inv_2' })],
+    versions: [
+      version('v_inv_1', 's_inv_arsip', { status: 'closed', published_at: '2026-11-03T03:00:00Z' }),
+      version('v_inv_2', 's_inv_arsip', { number: 2, status: 'published', published_at: '2026-11-21T03:00:00Z' }),
+    ],
+    assignments: ['arsip', 'cabut', 'pakai'].map((name) => ({ id: `asg_${name}`, survey_id: 's_inv_arsip', version_id: 'v_inv_1', label: name, participant_ref: name })),
+    invitations: [
+      { ...invitation, id: 'inv_ganti', assignment_id: 'asg_cabut', code: 'UND-GANTI', status: 'active', token: 'tok_ganti' },
+      { ...invitation, id: 'inv_arsip', assignment_id: 'asg_arsip', code: 'UND-ARSIP', status: 'revoked', revoked_at: revokedAt, revoked_reason: 'survey_archived' },
+      { ...invitation, id: 'inv_cabut', assignment_id: 'asg_cabut', code: 'UND-CABUT', status: 'revoked', revoked_at: revokedAt, revoked_reason: null },
+      { ...invitation, id: 'inv_pakai', assignment_id: 'asg_pakai', code: 'UND-PAKAI', status: 'used', used_at: revokedAt },
+    ],
+  });
+  const html = render(createElement(SharePage, { id: 's_inv_arsip' }), '/creator/surveys/s_inv_arsip/share');
+  assert.match(html, /Tidak aktif<\/[^>]+>(<[^>]+>)*Survei diarsipkan/);
+  assert.match(html, /aria-label="Terbitkan ulang undangan UND-ARSIP"/);
+  assert.doesNotMatch(html, /Terbitkan ulang undangan UND-(CABUT|PAKAI|GANTI)/, 'yang sudah diganti atau terpakai tidak ditawarkan');
+});
+
+test('CFB-11: tabel undangan muat tanpa digeser dan tetap memuat penerima, email, serta tanggalnya', async (t) => {
+  const base = { survey_id: 's_inv_lebar', version_id: 'v_inv_lebar', expires_at: null, used_at: null, revoked_at: null, token_hash: '' };
+  await hydrate(t.mock, {
+    surveys: [survey('s_inv_lebar', { status: 'published', current_version_id: 'v_inv_lebar' })],
+    versions: [version('v_inv_lebar', 's_inv_lebar', { status: 'published', published_at: '2026-11-03T03:00:00Z' })],
+    assignments: ['pakai', 'cabut'].map((name) => ({ id: `asg_${name}`, survey_id: 's_inv_lebar', version_id: 'v_inv_lebar', label: `Kelas ${name}`, participant_ref: name })),
+    invitations: [
+      { ...base, id: 'inv_pakai', assignment_id: 'asg_pakai', code: 'UND-PAKAI', status: 'used', used_at: '2026-11-05T03:00:00Z', recipient_email: 'kelas@contoh.test', email_status: 'sent' },
+      { ...base, id: 'inv_cabut', assignment_id: 'asg_cabut', code: 'UND-CABUT', status: 'revoked', revoked_at: '2026-11-06T03:00:00Z', revoked_reason: null },
+    ],
+  });
+  const html = render(createElement(SharePage, { id: 's_inv_lebar' }), '/creator/surveys/s_inv_lebar/share');
+  const table = /<table[^>]*>(?:(?!<\/table>)[\s\S])*Daftar undangan khusus survei[\s\S]*?<\/table>/.exec(html)?.[0] ?? '';
+
+  // Di bawah 672 px baris menjadi kartu; garis tepi memakai 2 px, jadi tabel paling banyak 670 px tidak pernah perlu digeser.
+  const minimum = Number(/--table-min-width:(\d+)px/.exec(table)?.[1]);
+  assert.match(table, /table-fixed/, 'lebar kolom mengikuti ukuran yang ditetapkan, bukan isi terpanjang');
+  assert.ok(minimum <= 670, `lebar minimum tabel ${minimum} px harus muat di wadah tersempit`);
+  const widths = [...table.matchAll(/<col(?: style="width:(\d+)px")?\/?>/g)].map((match) => Number(match[1]));
+  assert.ok(widths.at(-1)! >= 136, 'kolom Aksi cukup untuk tombol "Terbitkan ulang" beserta jarak tepinya');
+
+  const text = table.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ');
+  for (const part of ['Kelas pakai', 'kelas@contoh.test Email Terkirim', 'Kelas cabut']) assert.ok(text.includes(part), `"${part}" tetap tampil`);
+  assert.match(text, /Dipakai 5 Nov 2026 10[.:]00 WIB/, 'waktu undangan dipakai tetap tampil');
+  assert.match(text, /Dicabut 6 Nov 2026 10[.:]00 WIB/, 'waktu undangan dicabut tetap tampil');
+});
+
+test('dialog terbit menampilkan tautan yang masih aktif dan tidak menyuruh menggantinya', async (t) => {
+  const publicLink = (extra: Partial<PublicLink>): PublicLink => ({
+    id: 'pl_terbit', survey_id: 's_terbit', version_id: 'v_terbit2', label: 'Umum', status: 'active', closed_reason: null, expires_at: null, ...extra,
+  } as PublicLink);
+  const result = async (links: PublicLink[], freshToken = '') => {
+    await hydrate(t.mock, {
+      surveys: [survey('s_terbit', { status: 'published', current_version_id: 'v_terbit2' })],
+      versions: [
+        version('v_terbit1', 's_terbit', { number: 1, status: 'closed', published_at: '2026-11-03T03:00:00Z' }),
+        version('v_terbit2', 's_terbit', { number: 2, status: 'published', published_at: '2026-11-04T03:00:00Z' }),
+      ],
+      publicLinks: links,
+    });
+    return render(createElement(WorkspaceModule.PublishedLinkResult, { id: 's_terbit', freshToken }), '/creator/surveys/s_terbit/susun');
+  };
+  const republished = await result([publicLink({ token: 'pl_lama' })]);
+  assert.match(republished, /aria-label="Tautan responden"[^>]*value="\/s\/pl_lama"|value="\/s\/pl_lama"[^>]*aria-label="Tautan responden"/);
+  assert.match(republished, /Bagikan tautan responden berikut/);
+
+  assert.match(await result([publicLink({})], 'pl_baru'), /value="\/s\/pl_baru"/);
+
+  const hidden = await result([publicLink({})]);
+  assert.match(hidden, /Tautan yang sudah Anda bagikan tetap berlaku/);
+  assert.doesNotMatch(hidden, /tautan responden berikut|[Tt]oken|menerbitkan token|ganti/);
+
+  const none = await result([publicLink({ status: 'revoked', token: 'pl_mati' })]);
+  assert.doesNotMatch(none, /pl_mati|tetap berlaku/);
+  assert.match(none, /Belum ada tautan umum yang aktif/);
+});
+
 test('CFB-05: chrome sticky memakai lebar dan padding yang sama dengan konten workspace', async (t) => {
   await hydrateSusun(t.mock);
   const html = render(createElement(SurveyWorkspaceChrome, { id: 's_demo1', activeTab: 'share' }), '/creator/surveys/s_demo1/share');
-  assert.match(html, /data-survey-workspace="chrome" class="sticky top-0 z-20 bg-canvas"/);
+  assert.match(html, /data-survey-workspace="chrome" class="sticky top-0 z-20 bg-canvas[ "]/);
   assert.doesNotMatch(html, /data-survey-workspace="chrome"[^>]*-mx-4/);
   assert.doesNotMatch(html, /<div class="mx-auto max-w-6xl">/, 'tidak ada kanvas chrome kedua yang berbeda dari konten');
 });

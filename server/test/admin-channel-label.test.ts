@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
 import { ToastProvider } from '../../src/components/Toast.tsx';
-import { AdminRequestsPage } from '../../src/screens/Admin.tsx';
+import { AdminRequestsPage } from '../../src/screens/admin/AdminRequests.tsx';
 import * as store from '../../src/lib/store.ts';
 import { channelLabel, requestChannelOptions } from '../../src/lib/request-channels.ts';
 import type { DataRequest } from '../../src/lib/api.ts';

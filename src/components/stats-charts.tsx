@@ -1,22 +1,10 @@
 'use client';
 
 import { useEffect, useState } from 'react';
-import {
-  Area,
-  AreaChart,
-  CartesianGrid,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import {
-  ChartContainer,
-  ChartLegend,
-  ChartLegendContent,
-  ChartTooltip,
-  ChartTooltipContent,
-} from './ui/chart';
 import { Button } from './ui/button';
 import type { ChartRange } from '../lib/api';
+import { createLazyPart } from '../lib/lazy-part';
+import { formatCount } from "../lib/summary";
 
 /**
  * Grafik statistik bersama untuk ringkasan super admin dan ringkasan organisasi.
@@ -58,12 +46,8 @@ function monthLabel(point: string): string {
   return MONTH_SHORT.format(new Date(`${point}-01T00:00:00`));
 }
 
-/** Recharts butuh pengukuran DOM; grafik dirender setelah mount agar SSR tetap ringan. */
-function useChartsReady(): boolean {
-  const [ready, setReady] = useState(false);
-  useEffect(() => setReady(true), []);
-  return ready;
-}
+/** Recharts butuh pengukuran DOM, jadi grafik selalu dirender setelah mount; berkasnya ikut diambil saat itu. */
+const useResponsesAreaPlot = createLazyPart(() => import('./responses-area-plot').then((module) => module.ResponsesAreaPlot));
 
 /** Satu titik deret respons sesuai kontrak endpoint statistik. */
 export type ChartPoint = { point: string; responses: number };
@@ -75,7 +59,7 @@ function ResponsesAreaChart({
   chart: ChartPoint[];
   range: ChartRange;
 }) {
-  const ready = useChartsReady();
+  const { part: ResponsesAreaPlot, failed } = useResponsesAreaPlot();
   const data = chart.map((row) => ({
     label: pointLabel(row.point),
     responses: row.responses,
@@ -89,51 +73,15 @@ function ResponsesAreaChart({
   }
   const total = data.reduce((sum, row) => sum + row.responses, 0);
   const windowLabel = RANGE_LABEL[range];
-  const summary = `Respons ${windowLabel} (total ${total}): ${data.map((row) => `${row.label} ${row.responses}`).join(", ")}.`;
+  const summary = `Respons ${windowLabel} (total ${formatCount(total)}): ${data.map((row) => `${row.label} ${formatCount(row.responses)}`).join(", ")}.`;
   return (
     <>
       <div role="img" aria-label={summary} className="flex flex-1 flex-col">
-        {ready && (
-          <ChartContainer
-            config={{
-              responses: { label: "Respons", color: "var(--color-chart-1)" },
-            }}
-            className="aspect-auto min-h-[250px] w-full flex-1"
-          >
-            <AreaChart
-              data={data}
-              margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
-              accessibilityLayer
-            >
-              <CartesianGrid vertical={false} />
-              <XAxis
-                dataKey="label"
-                tickLine={false}
-                axisLine={false}
-                tickMargin={8}
-                minTickGap={24}
-                tick={{ fill: "var(--color-muted-foreground)", fontSize: 12 }}
-              />
-              <YAxis
-                allowDecimals={false}
-                width={36}
-                tickLine={false}
-                axisLine={false}
-                tick={{ fill: "var(--color-muted-foreground)", fontSize: 12 }}
-              />
-              <ChartTooltip content={<ChartTooltipContent />} />
-              <ChartLegend content={<ChartLegendContent />} />
-              <Area
-                type="monotone"
-                dataKey="responses"
-                stroke="var(--color-responses)"
-                strokeWidth={2}
-                fill="var(--color-responses)"
-                fillOpacity={0.15}
-                isAnimationActive={false}
-              />
-            </AreaChart>
-          </ChartContainer>
+        {ResponsesAreaPlot ? <ResponsesAreaPlot data={data} /> : (
+          // Tingginya sama dengan grafik agar isi di bawahnya tidak bergeser saat grafik muncul.
+          <div className="min-h-[250px] w-full flex-1">
+            {failed && <p className="text-caption text-muted-foreground">Grafik gagal dimuat. Muat ulang halaman ini.</p>}
+          </div>
         )}
       </div>
     </>
@@ -153,7 +101,7 @@ function ResponsesPerSurveyChart({ rows }: { rows: Array<{ name: string; respons
   const [page, setPage] = useState(0);
   const total = sorted.reduce((sum, row) => sum + row.responses, 0);
   const max = sorted[0]?.responses ?? 0;
-  const summary = `Respons per survei: ${sorted.map((row) => `${row.name} ${row.responses}`).join(", ")}.`;
+  const summary = `Respons per survei: ${sorted.map((row) => `${row.name} ${formatCount(row.responses)}`).join(", ")}.`;
   const pageCount = Math.max(1, Math.ceil(sorted.length / SURVEYS_PER_PAGE));
   const safePage = Math.min(page, pageCount - 1);
   const start = safePage * SURVEYS_PER_PAGE;
@@ -180,7 +128,7 @@ function ResponsesPerSurveyChart({ rows }: { rows: Array<{ name: string; respons
             <div key={`${row.name}-${start + index}`} className="grid grid-cols-[1fr_auto] content-start gap-x-4 gap-y-1.5 border-b border-border py-3">
               <span className="min-w-0 break-words text-body-sm font-bold text-foreground">{row.name}</span>
               <span className="whitespace-nowrap text-right text-body-sm tabular-nums text-foreground">
-                {row.responses}
+                {formatCount(row.responses)}
                 <span className="ms-1 text-caption font-normal text-muted-foreground">· {share}%</span>
               </span>
               <div className="col-span-2 h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden="true">
@@ -193,7 +141,7 @@ function ResponsesPerSurveyChart({ rows }: { rows: Array<{ name: string; respons
       {pageCount > 1 && (
         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3">
           <p className="text-caption tabular-nums text-muted-foreground" aria-live="polite">
-            Menampilkan {start + 1}–{end} dari {sorted.length} survei
+            Menampilkan {formatCount(start + 1)}–{formatCount(end)} dari {formatCount(sorted.length)} survei
           </p>
           <div className="flex items-center gap-2">
             <Button

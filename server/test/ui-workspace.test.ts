@@ -11,7 +11,12 @@ import { draftProblems, PreviewCanvas } from '../../src/screens/creator-workspac
 import { HistoryPage, ResultsPage, SettingsPage, SharePage, exportContextErrors } from '../../src/screens/CreatorData.tsx';
 import { deleteFocusTarget, nonSequentialOptionValues, OptionSequenceNotice, payloadFor as susunPayloadFor, sectionNameConflict, SusunPage, typeChangeDropsOptions, unusedSectionKey, versionChipsFor, withPositionalValues, withQuestionType } from '../../src/screens/CreatorSusun.tsx';
 import * as SusunModule from '../../src/screens/CreatorSusun.tsx';
-import { accountColumns, AdminAccountsPage, AdminAuditPage, AdminIntegrationPage, AdminRequestsPage, grantColumns } from '../../src/screens/Admin.tsx';
+import { accountColumns } from '../../src/screens/admin/account-list.tsx';
+import { AdminAccountsPage } from '../../src/screens/admin/AdminAccounts.tsx';
+import { AdminAuditPage } from '../../src/screens/admin/AdminAudit.tsx';
+import { AdminIntegrationPage } from '../../src/screens/admin/AdminIntegration.tsx';
+import { AdminRequestsPage } from '../../src/screens/admin/AdminRequests.tsx';
+import { grantColumns } from '../../src/screens/admin/grants-editor.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { AdminOrgMembersPage } from '../../src/screens/OrgMembers.tsx';
 import { DataTable } from '../../src/components/data-table.tsx';
@@ -216,10 +221,10 @@ test('UIX-18/UIX-20: Coba lagi yang berhasil memulihkan data dan peran anggota m
   assert.match(html, /Simpan profil/);
   assert.match(html, /Belum diputuskan/, 'cross_border_transfer null tidak boleh tampil sebagai Tidak');
   const membersHtml = renderOrgMembers();
-  assert.match(row(membersHtml, 'Anggota Creator'), /<td\b[^>]*>Creator<\/td>/);
-  assert.match(row(membersHtml, 'Admin Sekolah'), /<td\b[^>]*>Admin organisasi<\/td>/);
+  assert.match(row(membersHtml, 'Anggota Creator'), />Pembuat survei<\/div><\/td>/);
+  assert.match(row(membersHtml, 'Admin Sekolah'), />Admin organisasi<\/div><\/td>/);
   assert.match(row(membersHtml, 'Admin Sekolah'), /Dinonaktifkan/);
-  assert.doesNotMatch(membersHtml, /<td\b[^>]*>(creator|org_admin|super_admin)<\/td>/, 'Enum peran mentah tidak boleh tampil');
+  assert.doesNotMatch(membersHtml, />(creator|org_admin|super_admin)<\/(?:div|td)>/, 'Enum peran mentah tidak boleh tampil');
   assert.doesNotMatch(html, ORG_EMPTY_COPY);
 });
 
@@ -540,7 +545,7 @@ test('AUDIT-H2-02: Bagikan hanya menampilkan tautan umum kanonik, bukan daftar t
       latestPublishedVersion: { id: 'v_linkstatus_2', status: 'published', number: 2 },
     });
     assert.equal(state.active, false, `${status}/${reason}`);
-    assert.equal(state.detail, 'Tautan nonaktif tidak menerima jawaban.');
+    assert.equal(state.detail, 'Tautan nonaktif tidak menerima respons.');
   }
 });
 
@@ -772,7 +777,8 @@ test('GAP-2A: isian Susun dan judul chrome memakai maxLength sesuai batas server
   });
   const html = render(createElement(SusunPage, { id: 's_demo1' }), '/creator/surveys/s_demo1/susun');
   const expectations: Array<[string, number, number]> = [
-    ['Judul survei', 200, 2],
+    ['Judul survei', 200, 1],
+    ['Judul survei di bilah atas', 200, 1],
     ['Nama bagian 1', 200, 1],
     ['Label pertanyaan 1', 1000, 1],
     ['Label opsi 1 pertanyaan 1', 300, 1],
@@ -888,7 +894,7 @@ test('judul panjang dapat dibaca dan diedit dalam beberapa baris di kepala ruang
     versions: [version('v_judul_panjang', 's_judul_panjang', { status: 'draft', published_at: null })],
   });
   const html = render(createElement(SusunPage, { id: 's_judul_panjang' }), '/creator/surveys/s_judul_panjang/susun');
-  const titles = inputTags(html, 'Judul survei');
+  const titles = [...inputTags(html, 'Judul survei di bilah atas'), ...inputTags(html, 'Judul survei')];
   assert.equal(titles.length, 2);
   for (const tag of titles) {
     assert.match(tag, /^<textarea\b/, 'judul harus dapat membungkus teks, bukan menggeser input satu baris');

@@ -4,7 +4,9 @@ import { createElement, type ComponentType } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { AppRouterContext } from 'next/dist/shared/lib/app-router-context.shared-runtime.js';
 import { PathnameContext, SearchParamsContext } from 'next/dist/shared/lib/hooks-client-context.shared-runtime.js';
-import { AdminAccountsPage, AdminAuditPage, AdminIntegrationPage } from '../../src/screens/Admin.tsx';
+import { AdminAccountsPage } from '../../src/screens/admin/AdminAccounts.tsx';
+import { AdminAuditPage } from '../../src/screens/admin/AdminAudit.tsx';
+import { AdminIntegrationPage } from '../../src/screens/admin/AdminIntegration.tsx';
 import { AuditDetailContent } from '../../src/screens/AuditDetail.tsx';
 import { AdminOrgPage } from '../../src/screens/Org.tsx';
 import { ToastProvider } from '../../src/components/Toast.tsx';
@@ -65,7 +67,7 @@ function main(html: string): string {
 }
 
 function text(html: string): string {
-  return html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+  return html.replace(/<span aria-hidden="true"[^>]*>[^<]*<\/span>/gu, '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
 }
 
 /** Teks tombol, select, dan input yang dapat dioperasikan di dalam <main>. */
@@ -231,8 +233,8 @@ test('NEW-UX-A/D: bootstrap berhasil hanya merender baris server dan aktor audit
   // Struktur baru: ringkasan cakupan + section akun pengelola/personal ter-render dari data server.
   // Kartu cakupan (tujuan/masa berlaku) kini berada di dalam drawer organisasi yang hanya dirender
   // saat dibuka di klien, sehingga verifikasinya dilakukan lewat verifikasi browser.
-  assert.match(accountsHtml, /Cakupan lintas-org aktif/, 'kartu ringkasan cakupan aktif harus tampil');
-  assert.match(accountsHtml, /Cakupan lintas-org kedaluwarsa/, 'kartu ringkasan cakupan kedaluwarsa harus tampil');
+  assert.match(accountsHtml, /Akses antarorganisasi aktif/, 'kartu ringkasan cakupan aktif harus tampil');
+  assert.match(accountsHtml, /Akses antarorganisasi kedaluwarsa/, 'kartu ringkasan cakupan kedaluwarsa harus tampil');
   assert.match(accountsHtml, /Akun pengelola/, 'section akun pengelola harus tampil');
   assert.match(accountsHtml, /Akun personal/, 'section akun personal harus tampil');
 });

@@ -54,6 +54,8 @@ export function recordPasswordResetAttempt(now = Date.now(), storage = defaultSt
  * saat pengguna benar-benar terkena batas.
  */
 export function passwordResetAttemptCopy(attempts: number, cooldownSeconds: number): string {
-  const quota = `Percobaan di perangkat ini: ${attempts} dari ${PASSWORD_RESET_ATTEMPT_LIMIT}. Bila server menolak karena batas, coba lagi setelah jeda 15 menit.`;
+  const quota = attempts >= PASSWORD_RESET_ATTEMPT_LIMIT
+    ? `Anda sudah ${attempts} kali meminta tautan. Tunggu 15 menit, lalu coba lagi.`
+    : `Anda bisa meminta tautan ${PASSWORD_RESET_ATTEMPT_LIMIT} kali. Setelah itu, tunggu 15 menit.`;
   return cooldownSeconds > 0 ? `Tautan baru dapat dikirim ulang dalam ${cooldownSeconds} detik. ${quota}` : quota;
 }

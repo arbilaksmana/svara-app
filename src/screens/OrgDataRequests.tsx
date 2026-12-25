@@ -44,7 +44,7 @@ import {
 } from '../lib/api';
 import { DATA_REQUEST_STATUS_LABEL, DATA_REQUEST_TYPE_LABEL } from '../lib/labels';
 import { requestChannelOptions } from '../lib/request-channels';
-import { formatWIBDate, formatWIBTime } from '../lib/summary';
+import { formatCount, formatWIBDate, formatWIBTime } from '../lib/summary';
 import { cn } from '../lib/utils';
 import type { ColumnDef } from '@tanstack/react-table';
 
@@ -89,6 +89,7 @@ function requestColumns(onOpen: (request: DataRequest) => void): ColumnDef<DataR
     {
       accessorKey: 'id',
       header: 'Permintaan',
+      meta: { card: 'bare' },
       cell: ({ row }) => (
         <div className="flex min-w-0 flex-col gap-1">
           <Code>{row.original.id}</Code>
@@ -115,13 +116,15 @@ function requestColumns(onOpen: (request: DataRequest) => void): ColumnDef<DataR
     {
       accessorKey: 'status',
       header: 'Status',
+      meta: { card: 'bare' },
       cell: ({ row }) => <StatusBadge status={row.original.status} />,
     },
     {
       id: 'actions',
-      header: '',
+      header: 'Aksi',
+      meta: { card: 'actions' },
       cell: ({ row }) => (
-        <div className="flex justify-end">
+        <div className="flex @2xl/data-table:justify-end">
           <BusyButton variant="ghost" onClick={() => onOpen(row.original)}>
             Tindak lanjuti
           </BusyButton>
@@ -353,6 +356,7 @@ export function OrgDataRequestsPage() {
               <DataTable
                 columns={columns}
                 data={visible}
+                cards
                 caption="Daftar permintaan data responden organisasi"
                 emptyMessage={filter === 'all' ? 'Belum ada permintaan data.' : 'Tidak ada permintaan dengan status ini.'}
                 filterPlaceholder="Cari kontak atau jenis permintaan"
@@ -367,7 +371,7 @@ export function OrgDataRequestsPage() {
                         const count = option.value === 'all' ? requests.length : counts[option.value as DataRequestStatus];
                         return (
                           <SelectItem key={option.value} value={option.value}>
-                            {`${option.label} (${count})`}
+                            {`${option.label} (${formatCount(count)})`}
                           </SelectItem>
                         );
                       })}

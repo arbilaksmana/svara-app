@@ -316,18 +316,21 @@ test('import notes survive a fresh read, stay manager-only, and can be closed', 
 
   const orgCode = orgData.questions[0].code;
   const putQuestion = (value: number, label: string) => request(`/surveys/${orgData.survey.id}`, creator, 'PUT', {
-    title: 'Draf catatan impor', questions: [{ ...questions[0], code: orgCode, label, options: [{ label: 'STS', value }, { label: 'SS', value: 2 }] }],
+    title: 'Draf catatan impor', purpose: '', object_label: '', instructions: '', questions: [{ ...questions[0], code: orgCode, label, options: [{ label: 'STS', value }, { label: 'SS', value: 2 }] }],
   });
   assert.equal((await putQuestion(1, 'Label berubah.')).status, 200);
   assert.equal((await (await request(orgPath, creator)).json()).data.questions[orgCode].needsScoreCheck, true);
   assert.equal((await putQuestion(0, 'Label berubah.')).status, 200);
   assert.equal((await (await request(orgPath, creator)).json()).data.questions[orgCode].needsScoreCheck, false);
   const replacement = await request(`/surveys/${orgData.survey.id}`, creator, 'PUT', {
-    title: 'Draf catatan impor', questions: [{ ...questions[0], label: 'Pertanyaan baru.' }],
+    title: 'Draf catatan impor', purpose: '', object_label: '', instructions: '', questions: [{ ...questions[0], label: 'Pertanyaan baru.' }],
   });
   assert.equal(replacement.status, 200);
-  assert.equal((await replacement.json()).data.questions[0].code, orgCode);
-  assert.equal((await (await request(orgPath, creator)).json()).data.questions[orgCode], undefined);
+  const replacementCode = (await replacement.json()).data.questions[0].code;
+  assert.notEqual(replacementCode, orgCode, 'pertanyaan baru tidak mewarisi kode pertanyaan yang diganti');
+  const { data: reviewAfterReplacement } = await (await request(orgPath, creator)).json();
+  assert.equal(reviewAfterReplacement.questions[orgCode], undefined);
+  assert.equal(reviewAfterReplacement.questions[replacementCode], undefined);
   assert.equal(JSON.stringify(await (await request(`/surveys/${orgData.survey.id}`, creator)).json()).includes(privateText), false);
   assert.equal((await request(`/surveys/${orgData.survey.id}`, creator, 'DELETE')).status, 204);
   assert.deepEqual(await all('SELECT version_id FROM survey_import_reviews WHERE version_id = ?', orgData.versions[0].id), []);
@@ -405,7 +408,7 @@ test('a copied question retains its unreviewed scores, even when the original is
   const saved = await fetch(`${base}${path}`, {
     method: 'PUT', headers: { Cookie: creator, 'X-Svara-Client': 'web', 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      title: 'Draf skala',
+      title: 'Draf skala', purpose: '', object_label: '', instructions: '',
       questions: [
         copy('Soal baru dengan angka sama.'),
         copy('Salinan dari usulan.', code),
@@ -459,7 +462,7 @@ test('saving score direction or range clears only the edited import score checks
   const saved = await fetch(`${base}${path}`, {
     method: 'PUT', headers: { Cookie: creator, 'X-Svara-Client': 'web', 'Content-Type': 'application/json' },
     body: JSON.stringify({
-      title: 'Draf skor turun',
+      title: 'Draf skor turun', purpose: '', object_label: '', instructions: '',
       questions: labels.map((label, index) => ({
         label, code: codes[index], type: 'likert',
         options: index === 0

@@ -1,3 +1,5 @@
+import { resolvePublicLinkTokenLinkId, type StoredPublicLinkToken } from './public-link-token';
+
 export const CONTINUABLE_CLOSE_REASONS = ['superseded', 'closed'] as const;
 
 type LinkLike = {
@@ -84,6 +86,37 @@ export function publicLinkEffectiveState({
     remapped: false,
     continuable,
     label: active ? 'Aktif' : 'Tidak aktif',
-    detail: active ? null : 'Tautan nonaktif tidak menerima jawaban.',
+    detail: active ? null : 'Tautan nonaktif tidak menerima respons.',
   };
+}
+
+/**
+ * Tautan umum yang harus dibagikan creator: tautan aktif milik versi terbit terbaru, atau tautan aktif lain.
+ * `token` null berarti tautannya berlaku tetapi alamatnya tidak lagi diketahui browser ini.
+ */
+export function canonicalPublicLink<Link extends LinkLike & { id: string; version_id: string; token?: string | null }>({
+  links,
+  versions,
+  survey,
+  latestPublishedVersion,
+  stored,
+}: {
+  links: readonly Link[];
+  versions: readonly VersionLike[];
+  survey: SurveyLike | undefined;
+  latestPublishedVersion: VersionLike | undefined;
+  stored: StoredPublicLinkToken | null;
+}): { link: Link; state: PublicLinkEffectiveState; token: string | null } | null {
+  const active = links
+    .map((link) => ({
+      link,
+      state: publicLinkEffectiveState({ link, version: versions.find((version) => version.id === link.version_id), survey, latestPublishedVersion }),
+    }))
+    .filter(({ state }) => state.active);
+  const canonical = active.find(({ link }) => link.version_id === latestPublishedVersion?.id) ?? active[0];
+  if (!canonical) return null;
+  // Token tersimpan hanya milik satu baris: baris dengan id yang tersimpan, atau baris versi terbit
+  // terbaru untuk token tanpa id (publish / nilai sessionStorage lawas).
+  const storedIsCanonical = resolvePublicLinkTokenLinkId(stored, links, latestPublishedVersion?.id) === canonical.link.id;
+  return { ...canonical, token: canonical.link.token || (storedIsCanonical && stored ? stored.token : null) };
 }

@@ -61,7 +61,7 @@ await check('login page', async () => {
   if (!response.ok) throw new Error(`status ${response.status}`);
   // Judul halaman masuk lewat metadata; h1 juga wajib ada karena layout login menyembunyikan heading Shell.
   if (!html.includes('<title>Masuk')) throw new Error('judul dokumen login tidak ditemukan');
-  if (!/<h1[^>]*>\s*Masuk ke workspace/.test(html)) throw new Error('h1 login tidak ditemukan');
+  if (!/<h1[^>]*>\s*Masuk ke ruang kerja/.test(html)) throw new Error('h1 login tidak ditemukan');
   pass('login page', `${response.status}`);
 });
 

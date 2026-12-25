@@ -11,7 +11,7 @@ export const metadata = { title: 'Daftar survei' };
 export default async function Page() {
   const account = await requireCreator();
   if (!account) {
-    return <AccessDenied detail="Super admin tidak membuka workspace creator. Gunakan ringkasan operasional." />;
+    return <AccessDenied detail="Super admin tidak membuka ruang kerja pembuat survei. Gunakan ringkasan operasional." />;
   }
   if (account.role === 'org_admin') redirect(ROUTES.creatorOrg);
   return (

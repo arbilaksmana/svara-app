@@ -30,7 +30,7 @@ Repo ini memuat kode lengkap yang bisa dijalankan sendiri: UI Next.js, API Expre
 | Area | Isi |
 | --- | --- |
 | Instrumen | Editor pertanyaan Likert, pilihan tunggal, dan isian singkat; kode item unik; validasi sebelum simpan dan sebelum terbit |
-| Versi | Hanya versi terbit terbaru yang menerima kiriman. Tautan umum yang ditutup karena versi baru terbit atau karena survei ditutup membuka versi terbit terbaru pada survei yang sama. Tautan survei yang pernah diarsipkan, tautan yang dicabut atau kedaluwarsa, dan tautan yang ditutup sebelum migrasi 014 tanpa alasan tercatat (`closed_reason` kosong) tetap ditutup |
+| Versi | Hanya versi terbit terbaru yang menerima kiriman. Tautan umum yang ditutup karena versi baru terbit atau karena survei ditutup membuka versi terbit terbaru pada survei yang sama. Tautan survei yang pernah diarsipkan, tautan yang dicabut atau kedaluwarsa, dan tautan yang ditutup sebelum migrasi 014 tanpa alasan tercatat (`closed_reason` kosong) tetap ditutup. Undangan yang belum terpakai mati saat survei diarsipkan dan tidak hidup lagi setelah survei diterbitkan ulang; pengelola bisa menerbitkannya ulang di Bagikan. Undangan pada survei yang ditutup tanpa diarsipkan membuka versi terbit terbaru setelah survei diterbitkan lagi |
 | Distribusi | Tautan umum dan undangan individual berkode, dengan status, masa berlaku, dan pencabutan |
 | Pengumpulan | Persetujuan tercatat di server, kiriman idempoten, bukti terima yang dapat dibuka kembali |
 | Hasil | Agregat per versi, ekspor CSV, dan codebook per versi |
@@ -52,7 +52,7 @@ Prasyarat: Node.js 24 atau lebih baru, pnpm 11.5.2 (dikunci di `packageManager`,
 
 ```bash
 pnpm install --frozen-lockfile
-cp .env.example .env          # sesuaikan DATABASE_URL dan POSTGRES_PORT bila perlu
+cp .env.example .env          # ganti SEED_PASSWORD; sesuaikan DATABASE_URL dan POSTGRES_PORT bila perlu
 docker compose up -d db
 SEED_DEMO=1 pnpm db:reset
 pnpm dev
@@ -67,20 +67,21 @@ PowerShell:
 ```powershell
 $env:DATABASE_URL='postgres://svara:svara_dev_password@127.0.0.1:5432/svara'
 $env:SEED_DEMO='1'
+$env:SEED_PASSWORD='sandi-pilihan-anda'
 pnpm db:reset
 pnpm dev
 ```
 
 `pnpm dev` menjalankan dua layanan sekaligus (API `:3001` dan Web `:3000`) lewat `scripts/dev.mjs`. Sebelum mulai script memeriksa `DATABASE_URL`, koneksi PostgreSQL di `127.0.0.1:5432`, dan port kosong, lalu berhenti dengan pesan jelas kalau salah satunya gagal. Ini mencegah galat `ECONNREFUSED 127.0.0.1:3001` di halaman masuk saat API tidak ikut hidup. Ctrl+C mematikan keduanya, termasuk proses anak di Windows.
 
-Buka `http://127.0.0.1:3000` dan masuk sebagai `creator.a@svara.local` dengan sandi `SvaraDemo123!`. Daftar survei berisi tiga contoh milik akun itu. Buka salah satunya untuk melihat editor, publikasi, tautan responden, dan hasil.
+Buka `http://127.0.0.1:3000` dan masuk sebagai `creator.a@svara.local` dengan sandi yang Anda isi di `SEED_PASSWORD`. Daftar survei berisi tiga contoh milik akun itu. Buka salah satunya untuk melihat editor, publikasi, tautan responden, dan hasil.
 
 Tanpa `SEED_DEMO=1` basis data tetap kosong dan admin pertama dibuat lewat `pnpm admin:bootstrap`.
 
 ## Alur pemakaian
 
 1. Creator menyusun draf instrumen: judul, tujuan, petunjuk, pertanyaan, opsi, dan kode item.
-2. Draf diterbitkan menjadi versi tetap. Tautan umum versi sebelumnya membuka versi terbit terbaru, kecuali tautan survei yang pernah diarsipkan, tautan yang dicabut atau kedaluwarsa, dan tautan yang ditutup sebelum migrasi 014 tanpa alasan; undangan individual tetap terikat pada versinya dan tampil **Ditutup** setelah versinya tidak lagi terbit.
+2. Draf diterbitkan menjadi versi tetap. Tautan umum versi sebelumnya membuka versi terbit terbaru, kecuali tautan survei yang pernah diarsipkan, tautan yang dicabut atau kedaluwarsa, dan tautan yang ditutup sebelum migrasi 014 tanpa alasan; undangan individual yang masih aktif membuka versi terbit terbaru, walau di Bagikan undangan dari versi sebelumnya tampil **Ditutup**. Mengarsipkan survei mematikan undangan yang belum terpakai untuk seterusnya (`revoked_reason` = `survey_archived`).
 3. Responden membuka tautan, membaca pemberitahuan, memberi persetujuan, mengisi, lalu menerima bukti kirim.
 4. Creator membaca hasil agregat per versi. Teks bebas, jawaban individual, dan ekspor memerlukan izin terpisah. `GET /surveys/:id/summary`, `/responses`, dan `/export` tanpa `?version` memakai versi terbit; setelah survei ditutup atau diarsipkan, versi terakhir yang pernah terbit (draf yang ikut ditutup arsip tidak dipilih). `409 no_published_version` hanya bila survei belum pernah terbit.
 5. Publikasi menutup versi terbit sebelumnya. Jika tidak ada versi terbit, tautan umum tidak menerima kiriman baru.
@@ -136,7 +137,21 @@ scripts/         Smoke test web
 - Login menolak email yang formatnya tidak valid atau lebih dari 254 karakter dan kata sandi lebih dari 256 karakter dengan `422 validation_error` generik, sebelum rate limit, query akun, hashing, dan audit. Audit login gagal hanya menyimpan email ternormalisasi yang lolos batas itu.
 - Login dibatasi dua lapis per 15 menit: 8 percobaan per alamat klien + email, dan pengaman kasar 200 kredensial salah per alamat klien. Batas 8 per alamat + email inilah yang menahan brute-force satu akun, sehingga akun lain dari alamat yang sama (NAT/kantor, atau rewrite Next tanpa ingress) tetap bisa masuk; batas 200 hanya menahan banjir lintas akun dari satu alamat. Kedua kuota dipotong sebelum verifikasi (permintaan paralel ikut terhitung) lalu dikembalikan bila login berhasil, ditolak batas per email, atau gagal karena galat server. Setelah kuota habis, login dari alamat itu atau untuk akun itu, termasuk dengan sandi benar, mendapat `429 rate_limited` dengan pesan yang sama seperti batas per email, tanpa query akun, hashing, maupun audit (lihat [Header proxy dan `TRUST_PROXY`](#header-proxy-dan-trust_proxy)).
 - Body JSON lebih dari 512 KB ditolak `413 payload_too_large` dan JSON rusak `400 invalid_json` sebelum route berjalan; galat body 4xx lain dari body-parser memakai status aslinya dengan `invalid_body`. Log hanya mencatat satu baris peringatan berisi status dan jenis galat, tanpa stack dan tanpa path. Satu-satunya pengecualian adalah `POST /public/surveys/:token/consent` yang memakai batas 8 MB agar base64 bukti wali maksimal 5 MB dapat diterima; route lain tetap 512 KB.
-- Berkas gambar instrumen dialirkan dari object storage tanpa menampung seluruh isi di memori API. Unduhan dibatasi 300 kali per 10 menit: endpoint publik dihitung per alamat klien + token tautan, sedangkan endpoint pengelola dihitung per akun; batas ini menyisakan formulir dengan banyak gambar, dan permintaan berikutnya mendapat `429 rate_limited` dengan pesan standar.
+- Berkas gambar instrumen dialirkan dari object storage tanpa menampung seluruh isi di memori API. Unduhan dibatasi per 10 menit: 3000 kali per alamat klien + token tautan untuk endpoint publik dan 300 kali per akun untuk endpoint pengelola; permintaan berikutnya mendapat `429 rate_limited` dengan pesan standar.
+- Batas jalur responden (`PUBLIC_LIMITS` di `server/routes/public.ts`) dirancang agar beberapa kelas berisi 60 orang bisa mengisi bersamaan dari satu alamat internet:
+
+  | Yang dibatasi | Batas |
+  | --- | --- |
+  | Persetujuan, per alamat + tautan umum | 200 per menit |
+  | Persetujuan, per alamat + undangan khusus | 30 per menit |
+  | Persetujuan dengan berkas bukti, per alamat + tautan | 120 per 10 menit |
+  | Kiriman jawaban, per alamat | 600 per 10 menit |
+  | Kiriman jawaban, per persetujuan | 20 per 10 menit |
+  | Kode undangan yang salah, per alamat | 40 per 10 menit |
+  | `/public/policy` dan `/public/org-privacy/:orgId`, masing-masing per alamat | 300 per menit |
+  | Berkas kebijakan organisasi, per alamat | 120 per menit |
+
+  Kiriman yang ditolak karena survei baru diperbarui, dan kode undangan yang benar, tidak memotong jatah alamat.
 - Persetujuan wajib tercatat di server sebelum metadata formulir atau pengiriman diproses. `notice_version` diambil dari sumber kebijakan survei: `organizations` untuk survei berlingkup organisasi, `platform_profile` untuk survei individual.
 - Persetujuan responden hanya berlaku pada versi, tautan atau undangan, dan sesi browser saat persetujuan dicatat. Klien API perlu meneruskan cookie HttpOnly `svara_respondent` dari penerbitan persetujuan ke permintaan formulir dan kiriman.
 - Persetujuan mengizinkan satu respons final dalam 24 jam. Retry identik dari sesi yang sama tetap mengembalikan bukti yang sama. Jika persetujuan lama belum dipakai saat migrasi `012`, responden harus mencatat persetujuan baru; migrasi tidak mengubah bukti kiriman lama.
@@ -147,7 +162,9 @@ scripts/         Smoke test web
 - Lingkup `/org/*` selalu diambil dari sesi (`accounts.organization_id`), tidak pernah dari body atau query; akun tanpa organisasi ditolak `403`.
 - Setiap baris audit mencatat `account_id` pelaku dan `organization_id` dari sesi, sehingga baca jawaban individual, ekspor CSV, dan ekspor kodebook dapat ditelusuri per organisasi. `super_admin` tanpa organisasi menulis `organization_id` NULL.
 - Audit `Buat undangan`/`Cabut undangan` mencatat `<survey_id> · <invitation_id>`, bukan kode `UND-...`, karena kode dapat ditukar menjadi token lewat `POST /public/invitations/resolve`. Baris audit lama yang masih memuat kode undangan (`UND-...`/`ORG-...`) disamarkan menjadi `UND-***`/`ORG-***` saat dibaca lewat `/admin/audit`, `/org/audit`, dan bootstrap; isi tabel `audit_logs` tidak diubah.
-- `expires_at` undangan individual harus `YYYY-MM-DD` (berlaku sampai 23:59:59 UTC hari itu) atau tanggal-waktu ISO-8601 berzona (`Z`/`±hh:mm`) di masa depan; nilai lain, termasuk tanggal yang tidak ada seperti `2026-02-30`, ditolak `422 validation_error`. Nilai tersimpan yang tidak dapat diurai diperlakukan kedaluwarsa oleh endpoint publik.
+- Kode undangan survei (`UND-`) dan organisasi (`ORG-`) memuat 12 simbol acak (60 bit) dari `0-9A-Z` tanpa I, L, O, U, ditulis `UND-XXXX-XXXX-XXXX`. Awalan, tanda hubung, dan huruf besar boleh tidak diketik, dan O/I/L dibaca 0/1/1. Kode lama (`UND-` + 8 heksadesimal, `ORG-` + 12 karakter) tetap berlaku. Kode yang bentrok dibuat ulang otomatis (`server/invitation-codes.ts`).
+- `POST /invitations/:id/reissue` mempertahankan email penerima dan batas waktunya; bila batas itu sudah lewat, `expires_at` baru wajib dikirim (`422`). Email tidak dikirim ulang.
+- `expires_at` undangan individual harus `YYYY-MM-DD` (berlaku sampai 23.59.59 WIB hari itu) atau tanggal-waktu ISO-8601 berzona (`Z`/`±hh:mm`) di masa depan; nilai lain, termasuk tanggal yang tidak ada seperti `2026-02-30`, ditolak `422 validation_error`. Nilai tersimpan yang tidak dapat diurai diperlakukan kedaluwarsa oleh endpoint publik.
 - Undangan individual yang sudah dipakai tidak dapat dicabut (`409 invitation_used`) dan tetap berstatus `used`, sama dengan kode undangan organisasi; pencabutan ulang undangan yang sudah dicabut tetap `200`.
 - Pemulihan bukti memerlukan kunci idempotensi dan sesi responden yang mengonsumsi persetujuan. Setelah memuat ulang halaman tinjau, sesi itu dapat mengirim ulang jawaban identik dengan kunci yang sama tanpa membuat respons baru; formulir pengisian tetap terkunci.
 - Rate limit login dan pengiriman, audit log append-only, CSP nonce tanpa `unsafe-inline` pada `script-src`, serta `X-Frame-Options`, `Referrer-Policy`, dan `Permissions-Policy`.
@@ -190,13 +207,13 @@ Mengelola berarti pemilik (`owner_id`) yang masih anggota organisasi survei, ata
 
 `GET /surveys` dan bootstrap memakai daftar yang sama, terurut `updated_at DESC, id`, tanpa baris duplikat bila pemilik juga memiliki grant. Grant yang lewat `expires_at` tidak ikut menyumbang survei.
 
-**BR-06: grant bertujuan, berpemberi, dan bermasa berlaku.** `PUT /admin/grants/:accountId` dan `PUT /admin/grants` mewajibkan `purpose` (3–300 karakter) pada setiap grant, dan menerima `expires_at` ISO-8601 berzona waktu (`null` = tanpa batas; waktu di masa lalu ditolak `422` — grant dicabut dengan menghapusnya). `granted_by` diisi server dari akun super admin pemanggil, tidak dapat dipalsukan lewat payload. Grant kedaluwarsa tetap tersimpan beserta riwayatnya, tetapi `grantFor`/`accessibleSurveys` mengabaikannya, jadi izin baca, ekspor, dan daftar survei menyusut otomatis tanpa menghapus baris. Kolom ditambahkan migrasi `021_access_grant_provenance.sql` (nullable, aman untuk grant lama); detail grant untuk setiap perubahan tercatat di `audit_logs.metadata.grants` (SEC-14). Data distribusi di bootstrap (`invitations`, `publicLinks`, `assignments`) tetap terbatas pada survei yang dapat dikelola, bukan seluruh survei yang terlihat.
+**BR-06: grant bertujuan, berpemberi, dan bermasa berlaku.** `PUT /admin/grants/:accountId` dan `PUT /admin/grants` mewajibkan `purpose` (3–300 karakter) pada setiap grant, dan menerima `expires_at` ISO-8601 berzona waktu yang disimpan dalam UTC (`null` = tanpa batas; waktu di masa lalu ditolak `422` — grant dicabut dengan menghapusnya). `granted_by` diisi server dari akun super admin pemanggil, tidak dapat dipalsukan lewat payload. Grant kedaluwarsa tetap tersimpan beserta riwayatnya, tetapi `grantFor`/`accessibleSurveys` mengabaikannya, jadi izin baca, ekspor, dan daftar survei menyusut otomatis tanpa menghapus baris. Kolom ditambahkan migrasi `021_access_grant_provenance.sql` (nullable, aman untuk grant lama); detail grant untuk setiap perubahan tercatat di `audit_logs.metadata.grants` (SEC-14). Data distribusi di bootstrap (`invitations`, `publicLinks`, `assignments`) tetap terbatas pada survei yang dapat dikelola, bukan seluruh survei yang terlihat.
 
 Daftar creator memberi label "Diberikan akses" pada survei bukan miliknya. Baris tersebut hanya menawarkan "Lihat hasil"; navigasi surveinya hanya "Hasil", tanpa Editor, Pratinjau, Publikasi, Bagikan, Pengaturan, atau Riwayat. Hak baca hasil dan ekspor tetap diperiksa API sesuai grant dan pengaturan survei.
 
 ### Perubahan pertanyaan setelah ada jawaban
 
-`PUT /surveys/:id` mengembalikan `data.instrumentChange: { changed, affectedResponses }`. Instrumen dibandingkan dengan versi terakhir yang pernah terbit (termasuk yang sudah ditutup), atau draf yang ada bila belum pernah terbit. Jumlah, kode, tipe, teks, wajib/tidak, serta label dan nilai opsi termasuk instrumen; urutan pertanyaan/opsi dan metadata survei (`title`, `purpose`, `object_label`, `instructions`) tidak termasuk.
+`PUT /surveys/:id` mengganti seluruh isi draf, jadi `title`, `purpose`, `object_label`, `instructions`, dan `questions` wajib dikirim (boleh kosong). Kiriman tanpa salah satunya ditolak `422 incomplete_survey` tanpa mengubah apa pun. Endpoint ini mengembalikan `data.instrumentChange: { changed, affectedResponses }`. Instrumen dibandingkan dengan versi terakhir yang pernah terbit (termasuk yang sudah ditutup), atau draf yang ada bila belum pernah terbit. Jumlah, kode, tipe, teks, wajib/tidak, serta label dan nilai opsi termasuk instrumen; urutan pertanyaan/opsi dan metadata survei (`title`, `purpose`, `object_label`, `instructions`) tidak termasuk.
 
 `affectedResponses` menghitung submission pada versi yang pernah terbit dengan instrumen berbeda dari pertanyaan yang dikirim, hanya ketika `changed` bernilai `true`. Versi historis yang instrumennya identik tidak dihitung. Jawaban dan versi terbit tidak dipindahkan, dihapus, atau ditulis ulang. Simpan ulang pertanyaan identik tidak membuat draf baru dan tidak mengganti ID pertanyaan; perubahan urutan tetap disimpan sebagai draf tanpa sinyal perubahan instrumen.
 
@@ -251,7 +268,7 @@ Batas yang belum tertutup: tabel `responses` tidak merujuk `consent_records`, se
 | `GET /org/members` | Daftar akun dengan `organization_id` sesi; cache `no-store` |
 | `PATCH /org/members/:id` | Hanya status `active`/`suspended` untuk anggota berperan `creator` di organisasi sendiri; akun di luar organisasi dijawab `404` agar keberadaannya tidak bocor; penangguhan menghapus semua sesi anggota |
 | `GET /org/invitations` | Daftar maksimal 50 kode terbaru organisasi sesi (`INVITATION_LIST_LIMIT`); status `active`/`used`/`revoked`/`expired` dihitung dari kolom waktu dengan prioritas used > revoked > expired > active, bukan disimpan |
-| `POST /org/invitations` | Membuat satu kode `ORG-...` sekali pakai untuk organisasi sesi, berlaku 14 hari |
+| `POST /org/invitations` | Membuat satu kode `ORG-XXXX-XXXX-XXXX` sekali pakai untuk organisasi sesi, berlaku 14 hari |
 | `DELETE /org/invitations/:id` | Mencabut kode yang belum terpakai; kode terpakai ditolak `409 invitation_used`, kode organisasi lain dijawab `404 invitation_not_found`, pencabutan ulang tetap `200` |
 | `GET /org/audit` | Baris audit organisasi tanpa metadata mentah; `limit` 1-500, default 100 |
 
@@ -273,7 +290,7 @@ Lingkup organisasi diambil dari sesi lewat `requireOrgScope`, bukan dari body at
 - akun `super_admin` tidak boleh terikat organisasi: `422 super_admin_scope`, termasuk saat akun berorganisasi dipromosikan;
 - setiap perubahan dicatat pada log audit dengan `metadata.organization_id`.
 
-Di `/admin/accounts`, kolom "Organisasi" memuat daftar dari `bootstrap.organizations` yang hanya dikirim ke `super_admin` (`buildBootstrap` di `server/bootstrap.ts`), dan pemilih peran kini mencakup `org_admin` (`AdminAccountsPage` di `src/screens/Admin.tsx`). Memindahkan akun tidak mengubah `surveys.organization_id` yang sudah ada: survei tetap milik organisasi tempat ia dibuat.
+Di `/admin/accounts`, kolom "Organisasi" memuat daftar dari `bootstrap.organizations` yang hanya dikirim ke `super_admin` (`buildBootstrap` di `server/bootstrap.ts`), dan pemilih peran kini mencakup `org_admin` (`AdminAccountsPage` di `src/screens/admin/AdminAccounts.tsx`). Memindahkan akun tidak mengubah `surveys.organization_id` yang sudah ada: survei tetap milik organisasi tempat ia dibuat.
 
 ### Membuat organisasi baru
 
@@ -356,7 +373,10 @@ Semua konfigurasi dibaca dari environment. Contoh ada di `.env.example`; jangan 
 | `DATA_REQUEST_RETENTION_DAYS` | `365` | Masa simpan permintaan data dalam hari (bilangan bulat >= 1) untuk `pnpm retention:data-requests`; nilai tidak valid menghentikan skrip dengan exit code 1 |
 | `EXPORT_BATCH_SIZE` | `500` | Jumlah respons per batch saat ekspor CSV di-stream; hanya dapat menurunkan dari 500 dan dipakai test untuk memaksa banyak batch. Biarkan kosong di deployment |
 | `SEED_DEMO` | `0` | Harus `1` untuk memuat data demo; ditolak saat `NODE_ENV=production` |
-| `SEED_PASSWORD` | kata sandi seed lokal | Sandi akun sintetis; hanya dipakai bila `SEED_DEMO=1`. Nilai contoh `.env.example` (`ubah-sandi-seed-lokal`) ditolak saat API start (L-07) |
+| `SVARA_NOINDEX` | kosong | `1` melarang mesin pencari mengindeks seluruh situs (dipasang di staging). Tanpa nilai ini hanya `/`, `/integration`, `/privacy`, dan `/terms` yang boleh diindeks, dan hanya bila `APP_ORIGIN` memuat origin https. Daftarnya ada di `src/lib/indexing.ts` |
+| `HEALTH_CHECK_TOKEN` | kosong | Token bearer untuk `GET /api/v1/health/detail` (database, storage, disk, antrean email), minimal 32 karakter. Kosong = endpoint mati. Cara memantau ada di `docs/deploy.md` bagian 13.2 |
+| `HEALTH_DISK_MIN_FREE_PERCENT` | `10` | Batas ruang disk kosong (persen) untuk pemeriksaan mendalam |
+| `SEED_PASSWORD` | kosong; wajib bila `SEED_DEMO=1` | Sandi akun sintetis. Tanpa nilai ini seed dan API berhenti sebelum menyentuh basis data. Nilai contoh `.env.example` (`ubah-sandi-seed-lokal`) ditolak saat API start (L-07) |
 | `AC15_ADMIN_DATABASE_URL` | `DATABASE_URL` | Koneksi berizin `CREATE DATABASE` untuk demo AC15 |
 
 ### Token integrasi per konsumen
@@ -369,7 +389,7 @@ pnpm integration:issue -- --consumer modul-15-paud --organization org_smk --expi
 pnpm integration:issue -- --consumer modul-13-becraft --survey s_demo1
 ```
 
-`--consumer` wajib (1-120 karakter), dan tepat satu dari `--organization` atau `--survey` wajib dipilih. `--expires` opsional: tanggal `YYYY-MM-DD` berarti akhir hari UTC, sedangkan tanggal-waktu harus memakai zona waktu; bila diisi, nilainya harus di masa depan. Script memeriksa organisasi/survei yang dirujuk, membuat token acak kriptografis, dan hanya menyimpan SHA-256 token beserta cakupan, kedaluwarsa, dan consumer. Token mentah dicetak sekali — salin langsung ke secret manager konsumen; tidak ada cara membaca atau memutar ulang nilainya kemudian.
+`--consumer` wajib (1-120 karakter), dan tepat satu dari `--organization` atau `--survey` wajib dipilih. `--expires` opsional: tanggal `YYYY-MM-DD` berarti akhir hari itu WIB (23.59.59), sedangkan tanggal-waktu harus memakai zona waktu; bila diisi, nilainya harus di masa depan. Script memeriksa organisasi/survei yang dirujuk, membuat token acak kriptografis, dan hanya menyimpan SHA-256 token beserta cakupan, kedaluwarsa, dan consumer. Token mentah dicetak sekali — salin langsung ke secret manager konsumen; tidak ada cara membaca atau memutar ulang nilainya kemudian.
 
 Token tak dikenal/absen ditolak `401`, token kedaluwarsa atau bercakupan tidak sah ditolak `403`, dan survei di luar cakupan tetap disamarkan sebagai `404` seperti survei yang tidak ada. Penolakan dan keberhasilan dicatat ke audit dengan nama consumer sebagai actor tanpa token maupun hash. Kedua endpoint baca integrasi dibatasi 120 permintaan per 10 menit per token. Kontrak persis keempat endpoint, termasuk format `survey-data` schema_version 2 long per pertanyaan dan penyertaan teks bebas, ada di [docs/integration-api.md](docs/integration-api.md).
 
@@ -561,12 +581,12 @@ Karena itu `TRUST_PROXY` hanya aman bila semua trafik ke API melewati ingress te
 
 - Deployment HTTPS dengan `APP_ORIGIN` yang semuanya `https://` sudah memaksa cookie `Secure`; isi `COOKIE_SECURE=1` bila origin web tidak menandai HTTPS di `APP_ORIGIN`, apa pun nilai `TRUST_PROXY`.
 - Ingress paling depan sebaiknya menimpa header, mis. nginx `proxy_set_header X-Forwarded-For $remote_addr;` dan `proxy_set_header X-Forwarded-Proto $scheme;`. Bila ingress hanya menambahkan (`$proxy_add_x_forwarded_for`), klien yang alamatnya juga berada di jaringan `TRUST_PROXY`, mis. klien intranet dengan `uniquelocal`, ikut dianggap proxy dan bisa memalsukan alamatnya.
-- Tanpa ingress, semua klien yang lewat rewrite Next berbagi satu alamat di limiter, mis. kiriman publik 40 per 10 menit untuk seluruh kelas dan 30 login gagal per 15 menit untuk semua pengguna. Mengisi `TRUST_PROXY` untuk memisahkannya justru membuka pemalsuan di atas; pasang ingress bila limiter perlu menghitung per klien.
+- Tanpa ingress, semua klien yang lewat rewrite Next berbagi satu alamat di limiter, mis. 600 kiriman jawaban per 10 menit dan 200 login gagal per 15 menit untuk semua pengguna di semua sekolah. Dengan ingress yang benar pun, satu sekolah biasanya tetap satu alamat; batasnya sudah memperhitungkan itu. Mengisi `TRUST_PROXY` untuk memisahkannya justru membuka pemalsuan di atas; pasang ingress bila limiter perlu menghitung per klien.
 - `docker-compose.yml` tidak meneruskan `TRUST_PROXY` ke service `api`. Tambahkan sendiri hanya setelah ingress seperti di atas terpasang.
 
 ## Akun dan tautan demo
 
-Dibuat hanya oleh `SEED_DEMO=1 pnpm db:reset` atau `SEED_DEMO=1 pnpm db:seed`. Sandi berasal dari `SEED_PASSWORD`; default lokal `SvaraDemo123!`. Ada enam akun, dua organisasi sintetis (`org_smk`, `org_perpus`), dan satu profil platform sintetis.
+Dibuat hanya oleh `SEED_DEMO=1 pnpm db:reset` atau `SEED_DEMO=1 pnpm db:seed`. Sandi berasal dari `SEED_PASSWORD` dan tidak punya nilai bawaan. Ada enam akun, dua organisasi sintetis (`org_smk`, `org_perpus`), dan satu profil platform sintetis.
 
 | Email | Peran | Organisasi | Cakupan awal |
 | --- | --- | --- | --- |
@@ -599,7 +619,7 @@ Token di atas adalah konstanta demo di kode seed (`server/seed-data.ts`); basis 
 
 Tiga skrip memeriksa perilaku non-fungsional pada data sintetis. Semua keluaran berlabel DEMO ONLY: AC13 bukan uji kapasitas, AC15 bukan prosedur insiden, dan AC16 bukan studi lapangan. Kode `ACxx` merujuk butir penerimaan di `PRD.md`.
 
-Demo memakai `DATABASE_URL` yang menunjuk basis data bernama test/demo (ditolak untuk nama lain) dan me-reset schema-nya.
+Demo memakai `DATABASE_URL` yang menunjuk basis data bernama test/demo (ditolak untuk nama lain) dan me-reset schema-nya. `SEED_PASSWORD` wajib diisi.
 
 ```bash
 pnpm demo:ac13     # 30 kiriman paralel, 20 item, tulis docs/test-evidence/ac13-load.json
@@ -648,11 +668,11 @@ Angka dan keterbatasan tiap skrip ada di `docs/test-evidence/`.
 - Tidak ada email, SMS, atau verifikasi identitas responden.
 - Retensi, kontak pengendali, dan transfer lintas negara tetap `null` sampai pengendali menetapkannya.
 - Teks kebijakan adalah template sintetis, bukan nasihat hukum.
-- Rate limit disimpan di proses; deployment multi-instance memerlukan penyimpanan bersama. Entri kedaluwarsa disapu bertahap paling sering sekali per menit: tiap panggilan memeriksa paling banyak 64 entri untuk sapuan dan 64 entri untuk mencari ruang, jadi biaya per permintaan tidak bergantung pada jumlah kunci. Tiap jenis kunci (awalan seperti `login`, `login-ip`, `consent`, `submit`) menyimpan paling banyak 50.000 kunci aktif, dan kunci lebih dari 128 karakter disimpan sebagai hash. Bila satu jenis penuh, kunci baru menggantikan entri kedaluwarsa atau entri tertua yang belum mencapai batasnya di antara 64 entri tertua; bucket yang sudah menolak tidak pernah dilepas, dan bila 64 entri itu semuanya menolak, kunci baru jenis itu ikut ditolak `429` sampai ada yang kedaluwarsa.
+- API wajib berjalan sebagai **satu instans**. Rate limit disimpan di memori proses, sehingga dua replika membuat setiap batas dua kali lebih longgar. Kedua berkas Compose mengunci `replicas: 1` untuk `api`; jangan memakai `--scale api=N`. Entri kedaluwarsa disapu bertahap paling sering sekali per menit: tiap panggilan memeriksa paling banyak 64 entri untuk sapuan dan 64 entri untuk mencari ruang, jadi biaya per permintaan tidak bergantung pada jumlah kunci. Tiap jenis kunci (awalan seperti `login`, `login-ip`, `consent`, `submit`) menyimpan paling banyak 50.000 kunci aktif, dan kunci lebih dari 128 karakter disimpan sebagai hash. Bila satu jenis penuh, kunci baru menggantikan entri kedaluwarsa atau entri tertua yang belum mencapai batasnya di antara 64 entri tertua; bucket yang sudah menolak tidak pernah dilepas, dan bila 64 entri itu semuanya menolak, kunci baru jenis itu ikut ditolak `429` sampai ada yang kedaluwarsa.
 - Backup demo: tidak ada enkripsi, off-site, atau uji RPO/RTO. Mekanisme dump/restore yang dijalankan skrip adalah `pg_dump`/`pg_restore` (prosedur AC15); catatan `VACUUM INTO` ada di bagian "Catatan backup demo (VACUUM INTO)".
 - Bukti wali tidak dapat memblokir respons yang sudah disetujui: `responses` tidak merujuk `consent_records`. Status `rejected` hanya tercatat dan diaudit.
 - Retensi dijadwalkan oleh service `retention` pada deployment produksi dan juga dapat dijalankan manual dengan `pnpm retention:all`. Ketika `purgeExpiredResponses` dijalankan, berkas bukti wali yang masuk masa hapus dibersihkan lewat adapter penyimpanan; volume `svara_guardian_evidence` tetap perlu dipantau kapasitasnya seperti volume produksi lain.
 
 ## Lisensi
 
-Repo ini belum menyertakan lisensi. Semua hak dipegang pemilik repo sampai lisensi ditambahkan.
+Repo ini belum menyertakan lisensi. Semua hak dipegang pemilik repo sampai lisensi ditambahkan. Asal dan lisensi gambar, ikon, dan font dicatat di [docs/aset-dan-lisensi.md](docs/aset-dan-lisensi.md).

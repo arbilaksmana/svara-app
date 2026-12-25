@@ -164,7 +164,6 @@ export function RegisterPage() {
                       autoComplete="new-password"
                       value={password}
                       onChange={(event) => setPassword(event.target.value)}
-                      placeholder="••••••••"
                     />
                   )}
                 </Field>
@@ -176,7 +175,6 @@ export function RegisterPage() {
                       autoComplete="new-password"
                       value={confirmation}
                       onChange={(event) => setConfirmation(event.target.value)}
-                      placeholder="••••••••"
                     />
                   )}
                 </Field>
@@ -200,6 +198,7 @@ export function RegisterPage() {
                   </button>
                   <div
                     id="register-invite-panel"
+                    inert={!inviteOpen}
                     className={`grid transition-[grid-template-rows] duration-300 ${inviteOpen ? 'grid-rows-[1fr]' : 'grid-rows-[0fr]'}`}
                   >
                     <div className="overflow-hidden">
@@ -215,7 +214,7 @@ export function RegisterPage() {
                               autoComplete="off"
                               value={inviteCode}
                               onChange={(event) => setInviteCode(event.target.value.toUpperCase())}
-                              placeholder="ORG-XXXX"
+                              placeholder="ORG-XXXX-XXXX-XXXX"
                             />
                           )}
                         </Field>

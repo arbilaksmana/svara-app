@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import { buildExcelImportTemplate } from '../import-instrument/excel-template-download.ts';
+import { decodeHtml, decodeMarkdown } from '../import-instrument/html.ts';
 import { unzipDocument } from '../import-instrument/office-package.ts';
 import { proposeInstrument } from '../import-instrument/proposal.ts';
+import { decodeRtf } from '../import-instrument/rtf.ts';
 import { ImportInputError } from '../import-instrument/types.ts';
 import type { ImportErrorCode } from '../import-instrument/types.ts';
 import { docxFixture, pdf, pdfFixture } from './survey-import-fixtures.ts';
@@ -256,6 +258,81 @@ test('RTF imports text, paragraph outlines, and a simple table with a merged hea
   const proposal = await proposeInstrument('rtf', Buffer.from(rtf));
   assert.equal(proposal.title, title);
   assert.deepEqual(proposal.questions.map(({ section, label, type, options }) => [section, label, type, options]), expected);
+});
+
+/** Butir yang sama dari tiga format; setiap tes di bawah hanya mengganti cara butir itu dilipat atau dinomori. */
+const foldedQuestions = [
+  ['Apakah petugas perpustakaan melayani Anda dengan ramah?', 'single_choice', [['Ya', null], ['Tidak', null]]],
+  ['Seberapa sering Anda berkunjung?', 'likert', [['Tidak pernah', 0], ['Kadang', 3], ['Sering', 7]]],
+  ['Apa saran Anda untuk perpustakaan?', 'short_text', []],
+];
+const simplified = (proposal: Awaited<ReturnType<typeof proposeInstrument>>) =>
+  proposal.questions.map(({ label, type, options }) => [label, type, options.map((option) => [option.label, option.value])]);
+
+test('HTML treats a newline in the source as a space, so a folded file reads like the browser shows it', async () => {
+  const page = (fold: string) => `<html><body><h1>Survei Layanan Perpustakaan${fold}Sekolah</h1>
+<ol><li>Apakah petugas perpustakaan melayani${fold}Anda dengan ramah? (Ya / Tidak)</li>
+<li>Seberapa sering Anda berkunjung?${fold}Pilihan: Tidak pernah (0); Kadang${fold}(3); Sering (7)</li></ol>
+<p>3. Apa saran Anda${fold}untuk perpustakaan? [isian]</p></body></html>`;
+  for (const fold of [' ', '\n', '\r\n      ', '\n\t']) {
+    const proposal = await proposeInstrument('html', Buffer.from(page(fold)));
+    assert.equal(proposal.title, 'Survei Layanan Perpustakaan Sekolah');
+    assert.deepEqual(simplified(proposal), foldedQuestions);
+    assert.deepEqual(proposal.unmappedBlocks, []);
+  }
+});
+
+test('HTML still starts a new line at br, at each paragraph and inside pre', async () => {
+  const blocks = decodeHtml(`<p>Satu<br>dua\nlagi</p><div>tiga<p>empat</p>lima</div><pre>enam\ntujuh</pre>
+<table><tr><td><p>a</p><p>b\nc</p></td><td>d<br>e</td></tr></table>`).blocks;
+  assert.deepEqual(blocks.map((block) => block.kind === 'paragraph' ? block.text : block.rows.map((row) => row.cells.map((item) => item.text))), [
+    'Satu\ndua lagi', 'tiga', 'empat', 'lima', 'enam\ntujuh', [['a\nb c', 'd\ne']],
+  ]);
+});
+
+test('Markdown joins wrapped lines and drops the backslash before a symbol', async () => {
+  const proposal = await proposeInstrument('md', Buffer.from(`# Survei Layanan \\#1
+
+1.  Apakah petugas perpustakaan melayani
+    Anda dengan ramah? (Ya / Tidak)
+2.  Seberapa sering Anda berkunjung? Pilihan: Tidak pernah (0); Kadang
+    (3); Sering (7)
+3\\. Apa saran Anda untuk perpustakaan? \\[isian\\]
+`));
+  assert.equal(proposal.title, 'Survei Layanan #1');
+  assert.deepEqual(simplified(proposal), foldedQuestions);
+  assert.deepEqual(proposal.unmappedBlocks, []);
+});
+
+test('Markdown keeps lines apart when they are choices, labels, hard breaks or separate sentences', async () => {
+  const lines = (source: string) => decodeMarkdown(source).blocks.map((block) => block.kind === 'paragraph' ? block.text : 'tabel');
+  assert.deepEqual(lines('1. Pernah ke taman\n   a. Ya\n   b. Tidak'), ['Pernah ke taman', 'a. Ya', 'b. Tidak']);
+  assert.deepEqual(lines('1. Pernah ke taman\n   Ya / Tidak'), ['Pernah ke taman', 'Ya / Tidak']);
+  assert.deepEqual(lines('1. Pernah ke taman\n   Pilihan: Ya; Tidak'), ['Pernah ke taman', 'Pilihan: Ya; Tidak']);
+  assert.deepEqual(lines('Baris satu\nBaris dua'), ['Baris satu', 'Baris dua']);
+  assert.deepEqual(lines('1. Baris satu  \n   lanjutan'), ['Baris satu', 'lanjutan']);
+  assert.deepEqual(lines('1. Baris satu\\\n   lanjutan'), ['Baris satu', 'lanjutan']);
+  const sentence = 'Saya merasa taman di kampung ini sudah cukup bersih dan nyaman dikunjungi.';
+  assert.deepEqual(lines(`${sentence}\n${sentence}`), [sentence, sentence]);
+  assert.deepEqual(lines('Nilai \\*tanpa\\* tebal dan **tebal \\_x\\_** serta C:\\taman'), ['Nilai *tanpa* tebal dan tebal _x_ serta C:\\taman']);
+});
+
+test('RTF uses the automatic list number written by the word processor', async () => {
+  const item = (label: string, value: string) => `{\\pard \\ls1\\ilvl0 {\\listtext\\tab ${label}\\tab} ${value}\\par}`;
+  const proposal = await proposeInstrument('rtf', Buffer.from(`{\\rtf1\\ansi {\\pard\\outlinelevel0 Survei Layanan\\par}
+${item('1.', 'Apakah petugas perpustakaan melayani Anda dengan ramah? (Ya / Tidak)')}
+${item('2.', 'Seberapa sering Anda berkunjung? Pilihan: Tidak pernah (0); Kadang (3); Sering (7)')}
+{\\pard{\\pntext\\f0 3.\\tab}{\\*\\pn\\pnlvlbody\\pndec{\\pntxta .}}Apa saran Anda untuk perpustakaan? [isian]\\par}}`));
+  assert.deepEqual(simplified(proposal), foldedQuestions);
+  assert.deepEqual(proposal.unmappedBlocks, []);
+
+  const choices = decodeRtf(`{\\rtf1\\ansi ${item('1.', 'Pernah ke taman?')}{\\pard\\ls1\\ilvl1{\\listtext\\'b7\\tab}Ya\\par}{\\pard\\ls1\\ilvl1{\\listtext a)\\tab}Tidak\\par}\\pard Selesai\\par}`);
+  assert.deepEqual(choices.blocks.map((block) => block.kind === 'paragraph' && [block.text, block.list]), [
+    ['Pernah ke taman?', { label: '1.', ordered: true, level: 0 }],
+    ['Ya', { label: '-', ordered: false, level: 1 }],
+    ['Tidak', { label: 'a)', ordered: true, level: 1 }],
+    ['Selesai', undefined],
+  ]);
 });
 
 test('RTF standard punctuation keeps ranges, quoted words and bullet choices readable', async () => {

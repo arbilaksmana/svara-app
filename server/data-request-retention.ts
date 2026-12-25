@@ -25,7 +25,7 @@ export function anonymizedContact(id: string): string {
 /** Pengganti kanal balasan teks bebas, yang bisa memuat kontak pemohon; jejak bahwa pemohon sudah dibalas tetap ada. */
 const ANONYMIZED_CHANNEL = 'dianonimkan';
 
-/** Kode kanal balasan dari UI admin (`src/screens/Admin.tsx`) tidak memuat kontak sehingga dipertahankan. */
+/** Kode kanal balasan dari UI admin (`src/screens/admin/AdminRequests.tsx`) tidak memuat kontak sehingga dipertahankan. */
 const KEPT_CHANNELS = `'email', 'phone', 'messaging', 'letter', 'in_person', '${ANONYMIZED_CHANNEL}'`;
 
 /**

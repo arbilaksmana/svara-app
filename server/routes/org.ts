@@ -1,4 +1,3 @@
-import { randomBytes } from 'node:crypto';
 import express, { Router } from 'express';
 import type { Response } from 'express';
 import { all, get, nowIso, run, withTx } from '../db.ts';
@@ -14,6 +13,7 @@ import { enqueueDataRequestOutcomeEmail, enqueueDataRequestRejectionEmail } from
 import { recipientEmailOrNull } from '../mailer.ts';
 import { asString, audit, csvDocument, fail, insertAudit, newId, pathParam, sendError } from '../http.ts';
 import { ORGANIZATION_TYPE_SET, ORGANIZATION_TYPES } from '../organization-types.ts';
+import { withNewInvitationCode } from '../invitation-codes.ts';
 import { statsChartSql, statsRange } from '../stats-chart.ts';
 import {
   INVITATION_LIST_LIMIT, INVITATION_TTL_DAYS,
@@ -248,7 +248,7 @@ orgRouter.put('/org/profile', async (req: AuthedRequest, res: Response) => {
         // yang dikumpulkan di bawah kebijakan lama pada run retensi berikutnya. Wajib dikonfirmasi eksplisit.
         const shortened = next !== null && (current.retention_days === null || next < current.retention_days);
         if (shortened && body.confirm_retention_shrink !== true) {
-          fail(409, 'retention_shrink_confirmation_required', 'Memperpendek retention_days akan menghapus data yang lebih tua dari batas baru pada run retensi berikutnya. Kirim confirm_retention_shrink: true untuk melanjutkan.');
+          fail(409, 'retention_shrink_confirmation_required', 'Memperpendek retention_days akan menghapus data yang lebih tua dari batas baru saat pembersihan data berikutnya. Kirim confirm_retention_shrink: true untuk melanjutkan.');
         }
         retentionDays = next;
       }
@@ -473,9 +473,9 @@ async function activePrivacyFileOrFail(organizationId: string): Promise<{ row: O
   const row = await activeOrgPrivacyDocument(organizationId);
   if (!row || row.kind !== 'file') fail(404, 'privacy_file_not_found', 'Berkas kebijakan belum diunggah.');
   const buffer = await readOrgPrivacyFile(organizationId, row.id);
-  if (!buffer) fail(404, 'privacy_file_missing', 'Metadata berkas ada, tetapi berkas tidak ditemukan di penyimpanan.');
-  if (orgPrivacyHash(buffer) !== row.file_sha256) {
-    fail(409, 'privacy_file_mismatch', 'Isi berkas kebijakan tidak cocok dengan hash metadata.');
+  if (!buffer || orgPrivacyHash(buffer) !== row.file_sha256) {
+    console.error(`[api] berkas kebijakan ${row.id} ${buffer ? 'tidak cocok dengan hash tersimpan' : 'tidak ada di penyimpanan'}`);
+    fail(buffer ? 409 : 404, buffer ? 'privacy_file_mismatch' : 'privacy_file_missing', 'Berkas kebijakan tidak dapat dibuka. Unggah ulang berkasnya.');
   }
   return { row, buffer };
 }
@@ -583,7 +583,7 @@ orgRouter.patch('/org/members/:id', async (req: AuthedRequest, res: Response) =>
     // 404 untuk akun di luar organisasi: jangan membocorkan keberadaan akun organisasi lain.
     if (!member || member.organization_id !== organizationId) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
     if (member.role !== 'creator') {
-      fail(403, 'forbidden_member_role', 'Hanya creator di organisasi ini yang dapat diubah.');
+      fail(403, 'forbidden_member_role', 'Hanya pembuat survei di organisasi ini yang dapat diubah.');
     }
 
     if (req.body?.organization_id !== undefined) {
@@ -627,10 +627,10 @@ orgRouter.post('/org/members/:id/promote', async (req: AuthedRequest, res: Respo
     // 404 untuk akun di luar organisasi: jangan membocorkan keberadaan akun organisasi lain.
     if (!member || member.organization_id !== organizationId) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
     if (member.role !== 'creator') {
-      fail(403, 'forbidden_member_role', 'Hanya creator di organisasi ini yang dapat diangkat menjadi admin organisasi.');
+      fail(403, 'forbidden_member_role', 'Hanya pembuat survei di organisasi ini yang dapat diangkat menjadi admin organisasi.');
     }
     if (member.status !== 'active') {
-      fail(409, 'invalid_member_status', 'Aktifkan creator terlebih dahulu sebelum mengangkatnya menjadi admin organisasi.');
+      fail(409, 'invalid_member_status', 'Aktifkan akun pembuat survei terlebih dahulu sebelum mengangkatnya menjadi admin organisasi.');
     }
     // UPDATE kondisional atomik: bila peran/status berubah sejak dibaca, 409 alih-alih menimpa.
     // Promosi + audit satu transaksi (pola PR30); tanpa advisory lock karena promote menambah
@@ -665,7 +665,7 @@ orgRouter.post('/org/members/:id/demote', async (req: AuthedRequest, res: Respon
     );
     if (!member || member.organization_id !== organizationId) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
     if (member.role !== 'org_admin') {
-      fail(403, 'forbidden_member_role', 'Hanya admin organisasi lain yang dapat diturunkan menjadi creator.');
+      fail(403, 'forbidden_member_role', 'Hanya admin organisasi lain yang dapat diturunkan menjadi pembuat survei.');
     }
     if (member.id === req.account!.id) {
       fail(403, 'forbidden_self_action', 'Anda tidak dapat menurunkan peran akun Anda sendiri.');
@@ -704,7 +704,7 @@ orgRouter.post('/org/members/:id/remove', async (req: AuthedRequest, res: Respon
     );
     if (!member || member.organization_id !== organizationId) fail(404, 'member_not_found', 'Anggota tidak ditemukan.');
     if (!['creator', 'org_admin'].includes(member.role)) {
-      fail(403, 'forbidden_member_role', 'Hanya creator atau admin organisasi di organisasi ini yang dapat dikeluarkan.');
+      fail(403, 'forbidden_member_role', 'Hanya pembuat survei atau admin organisasi di organisasi ini yang dapat dikeluarkan.');
     }
     if (member.id === req.account!.id) {
       fail(403, 'forbidden_self_action', 'Anda tidak dapat mengeluarkan akun Anda sendiri dari organisasi.');
@@ -763,19 +763,21 @@ orgRouter.get('/org/invitations', async (req: AuthedRequest, res: Response) => {
 orgRouter.post('/org/invitations', async (req: AuthedRequest, res: Response) => {
   try {
     const organizationId = requireOrgScope(req, 'org_admin');
-    const code = `ORG-${randomBytes(9).toString('base64url').toUpperCase()}`;
     const id = newId('oi');
     const createdAt = nowIso();
     const expiresAt = invitationExpiry(createdAt);
-    await run(
-      'INSERT INTO organization_invitations (id, organization_id, code, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
-      id,
-      organizationId,
-      code,
-      req.account!.id,
-      createdAt,
-      expiresAt,
-    );
+    const code = await withNewInvitationCode('ORG', async (code) => {
+      await run(
+        'INSERT INTO organization_invitations (id, organization_id, code, created_by, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?)',
+        id,
+        organizationId,
+        code,
+        req.account!.id,
+        createdAt,
+        expiresAt,
+      );
+      return code;
+    });
     await audit(req, 'Buat undangan organisasi', id, 'berhasil', { expires_at: expiresAt });
     res.status(201).json({
       data: {
@@ -982,16 +984,18 @@ interface GuardianEvidenceRow {
 
 const EVIDENCE_LIST_LIMIT = 100;
 const EVIDENCE_STATUS = ['self_attested', 'verified', 'rejected', 'all'] as const;
-const EVIDENCE_COLUMNS = `cr.id AS consent_id, cr.survey_id, s.title AS survey_title, cr.basis, cr.recorded_at,
+const EVIDENCE_COLUMNS = `cr.id AS consent_id, cr.survey_id, COALESCE(v.title, s.title) AS survey_title, cr.basis, cr.recorded_at,
   cr.guardian_evidence_status, cr.guardian_evidence_ref, cr.guardian_evidence_file, cr.guardian_evidence_mime,
   cr.guardian_evidence_size, cr.guardian_evidence_uploaded_at, cr.guardian_evidence_reviewed_by,
   cr.guardian_evidence_reviewed_at, cr.guardian_evidence_review_note`;
+// Judul mengikuti versi yang disetujui, bukan draf pembuat.
+const EVIDENCE_SOURCE = `consent_records cr JOIN surveys s ON s.id = cr.survey_id JOIN survey_versions v ON v.id = cr.version_id`;
 
 /** Lingkup selalu lewat surveys.organization_id milik sesi; ID lain tidak pernah dijangkau. */
 async function evidenceForOrg(organizationId: string, consentId: string): Promise<GuardianEvidenceRow | undefined> {
   return get<GuardianEvidenceRow>(
     `SELECT ${EVIDENCE_COLUMNS}
-       FROM consent_records cr JOIN surveys s ON s.id = cr.survey_id
+       FROM ${EVIDENCE_SOURCE}
       WHERE cr.id = ? AND s.organization_id = ?`,
     consentId,
     organizationId,
@@ -1023,7 +1027,7 @@ orgRouter.get('/org/guardian-evidence', async (req: AuthedRequest, res: Response
     const rows = requested === 'all'
       ? await all<GuardianEvidenceRow>(
         `SELECT ${EVIDENCE_COLUMNS}
-           FROM consent_records cr JOIN surveys s ON s.id = cr.survey_id
+           FROM ${EVIDENCE_SOURCE}
           WHERE s.organization_id = ?
             AND cr.guardian_evidence_status IN ('self_attested', 'verified', 'rejected', 'pending')
           ORDER BY cr.recorded_at DESC, cr.id DESC LIMIT ${EVIDENCE_LIST_LIMIT}`,
@@ -1031,7 +1035,7 @@ orgRouter.get('/org/guardian-evidence', async (req: AuthedRequest, res: Response
       )
       : await all<GuardianEvidenceRow>(
         `SELECT ${EVIDENCE_COLUMNS}
-           FROM consent_records cr JOIN surveys s ON s.id = cr.survey_id
+           FROM ${EVIDENCE_SOURCE}
           WHERE s.organization_id = ? AND cr.guardian_evidence_status = ?
           ORDER BY cr.recorded_at DESC, cr.id DESC LIMIT ${EVIDENCE_LIST_LIMIT}`,
         organizationId,

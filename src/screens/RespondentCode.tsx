@@ -53,7 +53,7 @@ export function RespondentCodePage() {
             <Field
               id="respondent-code"
               label="Kode undangan"
-              hint="Contoh format: UND-XXXXXX."
+              hint="Contoh format: UND-XXXX-XXXX-XXXX. Tanda hubung boleh tidak diketik."
               error={error ?? undefined}
               required
             >
@@ -68,7 +68,7 @@ export function RespondentCodePage() {
                   autoComplete="one-time-code"
                   autoCapitalize="characters"
                   spellCheck={false}
-                  placeholder="UND-XXXXXX"
+                  placeholder="UND-XXXX-XXXX-XXXX"
                 />
               )}
             </Field>
@@ -80,7 +80,7 @@ export function RespondentCodePage() {
 
         <div className="flex flex-col items-center gap-3 text-center">
           <p className="max-w-[38ch] text-caption text-ink-muted">
-            Punya tautan langsung dari creator? Buka tautan itu; kode tidak diperlukan.
+            Punya tautan langsung dari pembuat survei? Buka tautan itu; kode tidak diperlukan.
           </p>
           <div className="flex flex-wrap justify-center gap-x-4 gap-y-2">
             <PlainLink to={ROUTES.home} className="min-h-[44px]">Kembali ke beranda</PlainLink>

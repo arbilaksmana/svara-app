@@ -15,6 +15,7 @@ import { exportArtifactsRouter } from './routes/export-artifacts.ts';
 import { accountRouter } from './routes/account.ts';
 import { get } from './db.ts';
 import { sendError } from './http.ts';
+import { healthDetail } from './health.ts';
 import { HSTS_VALUE, hstsEnabled } from './security-headers.ts';
 
 const CONTENT_SECURITY_POLICY = [
@@ -47,6 +48,7 @@ app.use((req: Request, res: Response, next: NextFunction) => {
 // Respons API memuat data sesi atau status token; jangan pernah disimpan cache browser/proxy.
 app.use('/api', (_req: Request, res: Response, next: NextFunction) => {
   res.setHeader('Cache-Control', 'no-store');
+  res.setHeader('X-Robots-Tag', 'noindex, nofollow');
   next();
 });
 // Endpoint Better Auth harus dipasang sebelum express.json: body stream milik fetch handler tidak boleh
@@ -81,14 +83,14 @@ const BETTER_AUTH_MESSAGES: Record<string, string> = {
   EMAIL_ALREADY_VERIFIED: 'Email sudah terverifikasi.',
   EMAIL_MISMATCH: 'Email tidak cocok dengan akun yang sedang masuk.',
   USER_NOT_FOUND: 'Permintaan autentikasi tidak dapat diselesaikan.',
-  INVALID_EMAIL: 'Alamat email tidak valid.',
+  INVALID_EMAIL: 'Format email belum benar. Contoh: nama@sekolah.id.',
   INVALID_PASSWORD: 'Kata sandi tidak valid.',
   PASSWORD_TOO_SHORT: 'Kata sandi harus 12-256 karakter.',
   PASSWORD_TOO_LONG: 'Kata sandi harus 12-256 karakter.',
-  BODY_MUST_BE_AN_OBJECT: 'Isi permintaan autentikasi tidak valid.',
+  BODY_MUST_BE_AN_OBJECT: 'Isian belum lengkap atau formatnya belum benar. Periksa lalu kirim lagi.',
   EMAIL_CAN_NOT_BE_UPDATED: 'Email tidak dapat diubah lewat endpoint ini.',
   UNAUTHORIZED: 'Sesi tidak ditemukan atau tidak berlaku.',
-  VALIDATION_ERROR: 'Isi permintaan autentikasi tidak valid.',
+  VALIDATION_ERROR: 'Isian belum lengkap atau formatnya belum benar. Periksa lalu kirim lagi.',
   USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: 'Bila email dapat dipakai, tautan verifikasi akan dikirim.',
 };
 
@@ -204,6 +206,8 @@ app.get('/api/v1/health', async (_req: Request, res: Response) => {
     res.status(503).json({ error: 'Basis data tidak siap.', code: 'unavailable' });
   }
 });
+// Pemeriksaan mendalam untuk pemantauan; bertoken, bukan untuk healthcheck container.
+app.get('/api/v1/health/detail', healthDetail);
 
 app.use('/api/v1', authRouter);
 app.use('/api/v1', publicRouter);

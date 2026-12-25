@@ -37,7 +37,7 @@ import { ChartBar } from 'runeicons-react/icons/ChartBar';
 import { ChartLine } from 'runeicons-react/icons/ChartLine';
 import { Users } from 'runeicons-react/icons/Users';
 import { Clock } from 'runeicons-react/icons/Clock';
-import { StatCard } from './Admin';
+import { StatCard } from './admin/admin-ui';
 import { AuditActor } from './AuditDetail';
 
 const SurveysIcon = withIconClass(ChartBar);
@@ -106,7 +106,7 @@ export function OrgSummaryPage() {
           routeId="admin-org-summary"
           state={state}
           emptyTitle="Belum ada survei"
-          emptyDetail="Angka akan muncul setelah organisasi membuat survei dan menerima jawaban."
+          emptyDetail="Angka akan muncul setelah organisasi membuat survei dan menerima respons."
           permissionDetail="Halaman ini hanya tersedia untuk admin organisasi."
         >
           <div className="flex flex-col gap-5">
@@ -139,7 +139,7 @@ export function OrgSummaryPage() {
               />
             </section>
 
-            <div className="grid gap-4 xl:grid-cols-5">
+            <div className="grid grid-cols-1 gap-4 xl:grid-cols-5">
               <Tabs
                 value={range}
                 onValueChange={(value) => setRange(value as ChartRange)}
@@ -216,7 +216,7 @@ export function OrgSummaryPage() {
                         className="flex flex-wrap items-baseline justify-between gap-2 border-b border-n100 py-3 last:border-0"
                       >
                         <div className="min-w-0">
-                          <p className="text-body-sm text-ink">
+                          <p className="wrap-anywhere text-body-sm text-ink">
                             {row.action} — {row.object}
                           </p>
                           <p className="text-caption text-ink-muted">

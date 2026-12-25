@@ -164,6 +164,14 @@ test('UIX-20: bukti responden menampilkan status dengan label manusiawi, bukan e
   assert.match(html, /<dt[^>]*>Status<\/dt><dd[^>]*>Terkirim<\/dd>/, 'Baris Status memakai label "Terkirim"');
 });
 
+test('bukti menyebut judul versi yang dijawab; bukti lama tanpa judul memakai judul survei', () => {
+  const thanks = (extra: Partial<ReceiptData>) => visibleText(render(createElement(respondent.ReceiptView, {
+    token: 'pl_baca', ctx: PUBLIC_CTX, stored: { receipt: { ...receipt('r_8f2c', 'kunci-8f2c-0001'), ...extra }, key: 'kunci-8f2c-0001' },
+  }), '/s/pl_baca/receipt'));
+  assert.match(thanks({ survey_title: 'Judul saat dijawab' }), /mengisi\s+Judul saat dijawab/);
+  assert.ok(thanks({}).includes(PUBLIC_CTX.survey.title));
+});
+
 /* ---------------- Sisa UIX-22: heading hasil di luar cakupan ---------------- */
 
 test('UIX-22: halaman hasil untuk survei di luar cakupan memiliki tepat satu h1', () => {
@@ -293,6 +301,14 @@ test('Pilihan tunggal memakai opsi radio, dan teks lama tetap dianggap belum dij
   assert.deepEqual(respondent.resolveRespondentAnswer({ ...question, type: 'short_text' }, legacyAnswer, options).answer, {
     question_code: 'Q02', text: legacyAnswer.text,
   });
+});
+
+test('SKALA-01: jawaban skala hanya ikut ke versi baru bila skor pilihannya sama', () => {
+  const question = { id: 'q_v2', code: 'SK1', type: 'likert' } as Parameters<typeof respondent.resolveRespondentAnswer>[0];
+  const answered = { optionId: 'opt_v1', text: '', questionType: 'likert', optionLabel: 'Setuju', optionValue: 4 };
+  const latest = (value: number) => [{ id: 'opt_v2', question_id: 'q_v2', label: 'Setuju', value }] as Parameters<typeof respondent.resolveRespondentAnswer>[2];
+  assert.deepEqual(respondent.resolveRespondentAnswer(question, answered, latest(4)).answer, { question_code: 'SK1', option_id: 'opt_v2' });
+  assert.equal(respondent.resolveRespondentAnswer(question, answered, latest(2)).answer, null, 'skor berubah: responden memilih lagi');
 });
 
 function DraftProbe({ token, version }: { token: string; version: number }) {

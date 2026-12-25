@@ -21,16 +21,19 @@ import { RespondentIdentity } from '../components/RespondentIdentity';
 import { QuestionField, RespondentFormHeading, RespondentIntroPreview } from './Respondent';
 import { CREATOR_MENU_OPEN, CREATOR_PRESS, CreatorActionLink, CreatorBanner, CreatorButton, CreatorConfirmDialog, CreatorFormDialog, IconActionLink } from './creator-ui';
 import { ApiError, managerSurveyImageUrl, previewSurveyChange, type SurveyPayload } from '../lib/api';
-import { draftVersionFor, editorVersionFor, findSurvey, optionsFor, publishedVersionFor, questionsFor, surveyImages } from '../lib/fixtures/surveys';
-import { absoluteRespondentUrl, rememberPublicLinkToken } from '../lib/public-link-token';
+import type { ApplyServerChange } from '../lib/draft-session';
+import { draftVersionFor, editorVersionFor, findSurvey, optionsFor, publishedVersionFor, questionsFor, surveyImages, versionsFor } from '../lib/fixtures/surveys';
+import { absoluteRespondentUrl, readPublicLinkToken, rememberPublicLinkToken } from '../lib/public-link-token';
+import { canonicalPublicLink } from '../lib/public-links';
 import { useNavigationGuard } from '../lib/navigation-guard';
 import { ROUTES, privacyRouteForOrganization } from '../lib/routes';
 import { StateLink } from '../lib/state';
-import { archiveSurvey, canDuplicateAs, canManageAs, closeVersion, duplicateVersion, publishVersion, surveyNoticeOf, surveyProfileOf, useStore } from '../lib/store';
+import { allPublicLinks, archiveSurvey, canDuplicateAs, canManageAs, closeVersion, duplicateVersion, publishVersion, surveyNoticeOf, surveyProfileOf, useStore } from '../lib/store';
 import { SURVEY_FIELD_LIMIT } from '../lib/survey-field-limits';
 import type { IdentityFields } from '../lib/respondent-identity';
 import { cn } from '../lib/utils';
 import type { QuestionType, SurveyVersion } from '../lib/types';
+import { formatCount } from '../lib/summary';
 
 const EyeIcon = withIconClass(Eye);
 const CheckIcon = withIconClass(Check);
@@ -222,7 +225,7 @@ export function PreviewCanvas({ draft, surveyId, initialStep = 'intro' }: { draf
 
       {step === 'intro' ? (
         notice && survey ? (
-          <div aria-label="Pratinjau pengantar responden" className="flex flex-col gap-5 sm:gap-6">
+          <div role="group" aria-label="Pratinjau pengantar responden" className="flex flex-col gap-5 sm:gap-6">
             {renderBanner}
             <RespondentIntroPreview
               title={draft.title || survey.title}
@@ -337,6 +340,34 @@ export function publishSubmitDisabled(publishInfo: { errors: string[]; affected:
   return errorCount > 0 || Boolean(publishInfo.changed && publishInfo.affected > 0 && !acknowledged);
 }
 
+/** Hasil terbit: tautan yang bisa langsung disalin, atau penjelasan bahwa tautan lama tetap berlaku. */
+export function PublishedLinkResult({ id, freshToken }: { id: string; freshToken: string }) {
+  const canonical = canonicalPublicLink({
+    links: allPublicLinks().filter((link) => link.survey_id === id),
+    versions: versionsFor(id),
+    survey: findSurvey(id),
+    latestPublishedVersion: publishedVersionFor(id),
+    stored: readPublicLinkToken(id),
+  });
+  // Server hanya mengirim token saat tautan baru dibuat; terbit ulang memakai tautan yang sudah ada.
+  const token = freshToken || canonical?.token;
+  if (token) {
+    return (
+      <>
+        <CreatorBanner tone="success" title="Siap dibagikan">Bagikan tautan responden berikut.</CreatorBanner>
+        <Input readOnly value={absoluteRespondentUrl(token)} aria-label="Tautan responden" onFocus={(event) => event.target.select()} />
+      </>
+    );
+  }
+  return (
+    <CreatorBanner tone="success" title="Versi baru sudah berlaku">
+      {canonical
+        ? 'Tautan yang sudah Anda bagikan tetap berlaku dan membuka versi terbaru. Kelola tautan di tab Bagikan.'
+        : 'Belum ada tautan umum yang aktif. Kelola tautan dan undangan di tab Bagikan.'}
+    </CreatorBanner>
+  );
+}
+
 export function SurveyWorkspaceChrome({
   id,
   activeTab,
@@ -345,7 +376,7 @@ export function SurveyWorkspaceChrome({
   saveState = 'saved',
   persist,
   getBaseUpdatedAt,
-  onServerChange,
+  applyServerChange = (task) => task(),
 }: {
   id: string;
   activeTab?: SurveyWorkspaceTab;
@@ -354,7 +385,8 @@ export function SurveyWorkspaceChrome({
   saveState?: SaveState;
   persist?: () => Promise<boolean>;
   getBaseUpdatedAt?: () => string | null;
-  onServerChange?: () => void;
+  /** Editor yang terbuka menjalankan perubahan server bergantian dengan autosave dan mencatat penanda waktunya. */
+  applyServerChange?: ApplyServerChange;
 }) {
   const router = useRouter();
   const navigationGuard = useNavigationGuard();
@@ -413,10 +445,9 @@ export function SurveyWorkspaceChrome({
     }
     setPublishing(true);
     try {
-      const token = await publishVersion(id);
+      const { token } = await applyServerChange(() => publishVersion(id));
       if (token) rememberPublicLinkToken(id, token);
       setPublishToken(token ?? '');
-      onServerChange?.();
       notify('Versi baru berhasil diterbitkan.');
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Versi gagal diterbitkan.', 'danger');
@@ -430,13 +461,12 @@ export function SurveyWorkspaceChrome({
     setActionBusy(true);
     try {
       if (surveyAction === 'close') {
-        await closeVersion(id);
+        await applyServerChange(() => closeVersion(id));
         notify('Survei berhasil ditutup.');
       } else {
-        await archiveSurvey(id);
+        await applyServerChange(() => archiveSurvey(id));
         notify('Survei berhasil diarsipkan.');
       }
-      onServerChange?.();
       setSurveyAction(null);
     } catch (error) {
       notify(error instanceof Error ? error.message : 'Aksi survei gagal dijalankan.', 'danger');
@@ -446,7 +476,7 @@ export function SurveyWorkspaceChrome({
   }
 
   const publishDisabled = !canManage || !draftVersion;
-  const publishDisabledReason = !canManage ? 'Hanya pengelola survei yang dapat menerbitkan.' : 'Tidak ada draf untuk diterbitkan.';
+  const publishDisabledReason = !canManage ? 'Hanya pembuat survei atau admin organisasinya yang dapat menerbitkan.' : 'Tidak ada draf untuk diterbitkan.';
   const publishLabel = published ? 'Terbitkan perubahan' : 'Terbitkan';
   const navigateWorkspace = (href: string) => {
     if (navigationGuard?.navigate) navigationGuard.navigate(href);
@@ -472,7 +502,7 @@ export function SurveyWorkspaceChrome({
 
   return (
     <TooltipProvider>
-      <div data-survey-workspace="chrome" className="sticky top-0 z-20 bg-canvas">
+      <div data-survey-workspace="chrome" className="sticky top-0 z-20 bg-canvas [@media(max-height:500px)]:static">
         <div className="w-full">
           <div data-survey-workspace="header" className="flex flex-wrap items-center gap-x-2 gap-y-1 py-2">
             <IconActionLink to={ROUTES.creator} label="Kembali ke daftar survei" icon={BackIcon} className="-ms-2 shrink-0" />
@@ -482,7 +512,7 @@ export function SurveyWorkspaceChrome({
                   rows={1}
                   value={effectiveDraft.title}
                   maxLength={SURVEY_FIELD_LIMIT.title}
-                  aria-label="Judul survei"
+                  aria-label="Judul survei di bilah atas"
                   onChange={(event) => onTitleChange(event.target.value)}
                   className="block min-h-10 resize-none wrap-break-word border-transparent bg-transparent px-2 text-body font-bold shadow-none [field-sizing:content] focus-visible:ring-[3px] focus-visible:ring-ring/50 md:text-body"
                 />
@@ -548,8 +578,8 @@ export function SurveyWorkspaceChrome({
         open={surveyAction !== null}
         title={surveyAction === 'close' ? 'Tutup survei ini?' : 'Arsipkan survei ini?'}
         detail={surveyAction === 'close'
-          ? 'Responden tidak dapat lagi mengirim jawaban ke versi aktif. Versi yang sudah ditutup tidak dapat dibuka kembali.'
-          : 'Survei disembunyikan dari daftar bawaan dan semua tautan publiknya ditutup. Riwayat, respons, dan versi tetap tersimpan.'}
+          ? 'Versi aktif tidak lagi menerima respons. Versi yang sudah ditutup tidak dapat dibuka kembali.'
+          : 'Survei disembunyikan dari daftar bawaan dan semua tautan umumnya ditutup. Undangan yang belum terpakai ikut mati dan tidak hidup lagi saat survei diterbitkan ulang. Riwayat, respons, dan versi tetap tersimpan.'}
         confirmLabel={surveyAction === 'close' ? 'Tutup survei' : 'Arsipkan survei'}
         busy={actionBusy}
         onClose={() => setSurveyAction(null)}
@@ -573,11 +603,10 @@ export function SurveyWorkspaceChrome({
         </div>
       </CreatorFormDialog>
 
-      <CreatorFormDialog open={publishOpen} title={publishToken !== null ? 'Versi baru terbit' : published ? 'Terbitkan perubahan' : 'Terbitkan survei'} description={publishToken !== null ? 'Survei siap menerima jawaban.' : 'Penerbitan membuat versi baru yang dapat dibagikan kepada responden.'} onClose={() => setPublishOpen(false)} className="sm:max-w-xl">
+      <CreatorFormDialog open={publishOpen} title={publishToken !== null ? 'Versi baru terbit' : published ? 'Terbitkan perubahan' : 'Terbitkan survei'} description={publishToken !== null ? 'Survei siap menerima respons.' : 'Penerbitan membuat versi baru yang dapat dibagikan kepada responden.'} onClose={() => setPublishOpen(false)} className="sm:max-w-xl">
         {publishToken !== null ? (
           <div className="flex flex-col gap-4">
-            <CreatorBanner tone="success" title="Siap dibagikan">Bagikan tautan responden berikut.</CreatorBanner>
-            {publishToken ? <Input readOnly value={absoluteRespondentUrl(publishToken)} aria-label="Tautan responden" onFocus={(event) => event.target.select()} /> : <p className="text-body-sm text-ink-muted">Token tidak ditampilkan lagi. Buka tab Bagikan untuk menerbitkan token baru.</p>}
+            <PublishedLinkResult id={id} freshToken={publishToken} />
             <DialogFooter><CreatorActionLink to={ROUTES.creatorShare(id)}>Buka Bagikan</CreatorActionLink><CreatorButton variant="secondary" onClick={() => setPublishOpen(false)}>Selesai</CreatorButton></DialogFooter>
           </div>
         ) : (
@@ -585,8 +614,8 @@ export function SurveyWorkspaceChrome({
             <div><h3 className="text-body font-bold text-ink">Checklist kesiapan</h3>
               <PublishChecklist problems={publishInfo?.errors.length ? publishInfo.errors : problems} />
             </div>
-            {publishInfo?.changed && publishInfo.affected > 0 && <CreatorBanner tone="warning" title="Perubahan instrumen memengaruhi respons lama">{publishInfo.affected} respons pada versi sebelumnya tidak sepenuhnya sebanding dengan versi baru.</CreatorBanner>}
-            {publishInfo?.changed && publishInfo.affected > 0 && <label className="flex min-h-11 items-center gap-2 text-body-sm"><Checkbox checked={acknowledged} onCheckedChange={(value) => setAcknowledged(value === true)} />Saya memahami perubahan instrumen ini.</label>}
+            {publishInfo?.changed && publishInfo.affected > 0 && <CreatorBanner tone="warning" title="Perubahan survei memengaruhi respons lama">{formatCount(publishInfo.affected)} respons pada versi sebelumnya tidak sepenuhnya sebanding dengan versi baru.</CreatorBanner>}
+            {publishInfo?.changed && publishInfo.affected > 0 && <label className="flex min-h-11 items-center gap-2 text-body-sm"><Checkbox checked={acknowledged} onCheckedChange={(value) => setAcknowledged(value === true)} />Saya memahami dampak perubahan ini.</label>}
             <DialogFooter>
               <CreatorButton variant="secondary" onClick={() => setPublishOpen(false)}>Batal</CreatorButton>
               <CreatorButton loading={publishing} disabled={publishSubmitDisabled(publishInfo, problems.length, acknowledged)} onClick={() => void doPublish()}>Terbitkan</CreatorButton>

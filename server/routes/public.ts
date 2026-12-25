@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import { Router } from 'express';
 import type { Response } from 'express';
 import { all, get, nowIso, run, withTx } from '../db.ts';
-import { clientIp, parseCookies, publicTokenShape, rateLimit, secureCookie, type AuthedRequest } from '../security.ts';
+import { clientIp, parseCookies, publicTokenShape, rateLimit, rateLimitRefund, secureCookie, type AuthedRequest } from '../security.ts';
 import {
   ApiError,
   asString,
@@ -14,8 +14,9 @@ import {
   payloadHash,
   sendError,
   sha256Hex,
+  versionTextFor,
 } from '../http.ts';
-import type { SurveyRow, VersionRow } from '../http.ts';
+import type { SurveyRow, SurveyText, VersionRow } from '../http.ts';
 import {
   decodeGuardianEvidence,
   removeGuardianEvidence,
@@ -28,6 +29,7 @@ import { enqueueResponseNotification } from '../email-events.ts';
 import { imagesForVersion, publicImageShape, type SurveyImageRow } from '../survey-images.ts';
 import { objectStorage, pipeStoredObject } from '../storage.ts';
 import { decryptLinkToken } from '../link-token-crypto.ts';
+import { invitationCodeCandidates } from '../invitation-codes.ts';
 import { respondentIdentityInput } from '../respondent-identity.ts';
 import { legacyNamelessRetry, visibleIdentityFields } from '../identity-schema.ts';
 
@@ -125,13 +127,27 @@ interface PublicOption extends OptionRow {
   order: number;
 }
 
+/** Baris versi lengkap; teks NULL berarti versi belum dibekukan dan mengikuti survei (lihat migrasi 051). */
+type PublicVersionRow = VersionRow & Record<keyof SurveyText, string | null>;
+
+function versionText(version: PublicVersionRow, survey: SurveyRow): SurveyText {
+  return {
+    title: version.title ?? survey.title,
+    purpose: version.purpose ?? survey.purpose,
+    object_label: version.object_label ?? survey.object_label,
+    instructions: version.instructions ?? survey.instructions,
+  };
+}
+
 interface PublicContext {
   kind: 'public' | 'invitation';
   link?: LinkRow;
   invitation?: InvitationRow;
   assignment?: AssignmentRow;
   survey: SurveyRow;
-  version: VersionRow;
+  version: PublicVersionRow;
+  /** Judul, tujuan, sebutan objek, dan petunjuk milik versi yang disajikan, bukan isi draf pembuat. */
+  text: SurveyText;
   profile: ProfileRow;
   notice: NoticeRow;
   questions: PublicQuestion[];
@@ -410,10 +426,10 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
   const invitation = await invitationForToken(token);
   if (invitation) {
     const assignment = await get<AssignmentRow>('SELECT * FROM assignments WHERE id = ?', invitation.assignment_id);
-    let version = await get<VersionRow>('SELECT * FROM survey_versions WHERE id = ?', invitation.version_id);
+    let version = await get<PublicVersionRow>('SELECT * FROM survey_versions WHERE id = ?', invitation.version_id);
     const survey = await get<SurveyRow>('SELECT * FROM surveys WHERE id = ?', invitation.survey_id);
     if (!assignment || !version || !survey) fail(404, 'token_not_found', 'Tautan tidak dikenal.');
-    const existing = await get<{ id: string }>('SELECT id FROM responses WHERE assignment_id = ? LIMIT 1', assignment.id);
+    const existing = await get<{ id: string; version_id: string }>('SELECT id, version_id FROM responses WHERE assignment_id = ? LIMIT 1', assignment.id);
     let state = baseState(version, survey);
     if (invitation.status === 'used' || existing) state = 'used';
     else if (invitation.status === 'revoked') state = 'revoked';
@@ -424,7 +440,7 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
     // used/revoked/expired dan survei yang tidak terbit tetap 'closed' — tidak ada versi pengganti
     // dikarang bila versi lama ditutup tanpa penerbitan baru.
     if (state === 'closed' && version.status !== 'published' && survey.status === 'published') {
-      const latest = await get<VersionRow>(
+      const latest = await get<PublicVersionRow>(
         `SELECT * FROM survey_versions
          WHERE survey_id = ? AND status = 'published' AND number > ?
          ORDER BY number DESC LIMIT 1`,
@@ -445,6 +461,8 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
       assignment,
       survey,
       version,
+      // Undangan yang sudah dijawab memperlihatkan teks versi yang benar-benar dijawab.
+      text: existing && existing.version_id !== version.id ? await versionTextFor(existing.version_id) : versionText(version, survey),
       profile,
       notice,
       questions,
@@ -457,7 +475,7 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
   }
   const link = await linkForToken(token);
   if (!link) fail(404, 'token_not_found', 'Tautan tidak dikenal.');
-  const version0 = await get<VersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', link.version_id, link.survey_id);
+  const version0 = await get<PublicVersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', link.version_id, link.survey_id);
   const survey = await get<SurveyRow>('SELECT * FROM surveys WHERE id = ?', link.survey_id);
   if (!version0 || !survey) fail(404, 'token_not_found', 'Tautan tidak dikenal.');
   let version = version0;
@@ -487,7 +505,7 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
     survey.current_version_id !== version.id
   ) {
     // The survey's current_version_id can point to a draft instead of the published version.
-    const latest = await get<VersionRow>(
+    const latest = await get<PublicVersionRow>(
       `SELECT * FROM survey_versions
        WHERE survey_id = ? AND status = 'published' AND number > ?
        ORDER BY number DESC LIMIT 1`,
@@ -507,6 +525,7 @@ export async function resolvePublicContext(token: string): Promise<PublicContext
     link,
     survey,
     version,
+    text: versionText(version, survey),
     profile,
     notice,
     questions,
@@ -556,7 +575,7 @@ function submissionWindow(
 }
 
 function failSubmissionClosed(context: PublicContext, reason?: string): never {
-  fail(409, 'submission_closed', 'Versi ini sudah tidak menerima kiriman.', {
+  fail(409, 'submission_closed', 'Versi ini sudah tidak menerima respons.', {
     state: context.state,
     ...(reason ? { reason } : {}),
   });
@@ -565,11 +584,11 @@ function failSubmissionClosed(context: PublicContext, reason?: string): never {
 /** Konteks versi lain milik survei yang sama; state/canSubmit akses asal dipertahankan untuk dievaluasi pemanggil. */
 async function contextForVersion(context: PublicContext, versionId: string): Promise<PublicContext> {
   if (versionId === context.version.id) return context;
-  const version = await get<VersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', versionId, context.survey.id);
+  const version = await get<PublicVersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', versionId, context.survey.id);
   if (!version) fail(409, 'submission_closed', 'Versi respons ini tidak tersedia lagi.');
   const notice = await noticeForVersion(context.profile, version.notice_version);
   const { questions, options, images } = await publicQuestions(version.id);
-  return { ...context, version, notice, questions, options, images };
+  return { ...context, version, text: versionText(version, context.survey), notice, questions, options, images };
 }
 
 /**
@@ -591,10 +610,7 @@ function publicPayload(context: PublicContext, includeQuestions = false) {
     canSubmit: context.canSubmit,
     guardianRequired: context.guardianRequired,
     survey: {
-      title: context.survey.title,
-      purpose: context.survey.purpose,
-      object_label: context.survey.object_label,
-      instructions: context.survey.instructions,
+      ...context.text,
       organization_id: context.survey.organization_id,
     },
     version: {
@@ -749,7 +765,7 @@ async function validateCrossVersionConsent(context: PublicContext, consent: Cons
   }
   const current = visibleIdentityFields(context.version);
   if (current.length) {
-    const prior = await get<VersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', consent.version_id, context.survey.id);
+    const prior = await get<PublicVersionRow>('SELECT * FROM survey_versions WHERE id = ? AND survey_id = ?', consent.version_id, context.survey.id);
     const previous = new Map(visibleIdentityFields(prior).map((field) => [field.key, field]));
     if (!prior || current.some((field) => {
       const old = previous.get(field.key);
@@ -806,9 +822,10 @@ async function receiptFor(responseId: string) {
     submitted_at: string;
     idempotency_key: string;
     number: number;
+    survey_title: string;
   }>(
-    `SELECT r.id, r.survey_id, r.submitted_at, r.idempotency_key, v.number
-       FROM responses r JOIN survey_versions v ON v.id = r.version_id
+    `SELECT r.id, r.survey_id, r.submitted_at, r.idempotency_key, v.number, COALESCE(v.title, s.title) AS survey_title
+       FROM responses r JOIN survey_versions v ON v.id = r.version_id JOIN surveys s ON s.id = r.survey_id
       WHERE r.id = ?`,
     responseId,
   );
@@ -816,6 +833,7 @@ async function receiptFor(responseId: string) {
   return {
     response_id: row.id,
     survey_id: row.survey_id,
+    survey_title: row.survey_title,
     version_number: row.number,
     submitted_at: row.submitted_at,
     status: 'submitted',
@@ -833,16 +851,51 @@ publicRouter.get('/public/surveys/:token', async (req: AuthedRequest, res: Respo
   }
 });
 
+const MINUTE = 60 * 1000;
+/**
+ * Satu sekolah biasanya memakai satu alamat internet, jadi batas per alamat harus menampung beberapa
+ * kelas berisi 60 orang sekaligus. Penyalahgunaan ditahan oleh batas per persetujuan dan per undangan.
+ */
+const PUBLIC_LIMITS = {
+  consentPerLink: { limit: 200, windowMs: MINUTE },
+  consentPerInvitation: { limit: 30, windowMs: MINUTE },
+  /** Setiap berkas bukti bisa 5 MB, jadi jatahnya lebih kecil daripada persetujuan biasa. */
+  evidencePerLink: { limit: 120, windowMs: 10 * MINUTE },
+  submitPerAddress: { limit: 600, windowMs: 10 * MINUTE },
+  submitPerConsent: { limit: 20, windowMs: 10 * MINUTE },
+  wrongCodePerAddress: { limit: 40, windowMs: 10 * MINUTE },
+  imagePerLink: { limit: 3000, windowMs: 10 * MINUTE },
+  policyPerAddress: { limit: 300, windowMs: MINUTE },
+  privacyFilePerAddress: { limit: 120, windowMs: MINUTE },
+};
+
+/** Kiriman yang ditolak karena survei baru diperbarui wajib diulang responden, jadi tidak memotong jatah alamatnya. */
+const RESUBMIT_CODES = new Set(['survey_updated', 'consent_renewal_required']);
+
+/** Kalimat untuk responden saat tautan atau undangannya tidak bisa dipakai mengisi. */
+const UNAVAILABLE_MESSAGE: Record<Exclude<PublicContext['state'], 'active'>, string> = {
+  closed: 'Survei ini sedang tidak menerima jawaban.',
+  expired: 'Masa berlaku tautan ini sudah habis. Minta tautan baru dari pembuat survei.',
+  revoked: 'Undangan ini sudah dicabut. Minta undangan baru dari pembuat survei.',
+  used: 'Undangan ini sudah dipakai untuk mengirim jawaban.',
+};
+
+function failUnavailable(context: PublicContext): never {
+  const message = context.state === 'active' ? UNAVAILABLE_MESSAGE.closed : UNAVAILABLE_MESSAGE[context.state];
+  fail(409, `submission_${context.state}`, message, { state: context.state });
+}
+
 publicRouter.post('/public/surveys/:token/consent', async (req: AuthedRequest, res: Response) => {
   let storedEvidenceId: string | null = null;
   try {
-    if (!rateLimit({ key: `consent:${clientIp(req)}:${pathParam(req, 'token')}`, limit: 30, windowMs: 60 * 1000 })) {
+    const token = pathParam(req, 'token');
+    const source = `${clientIp(req)}:${token}`;
+    const consentLimit = publicTokenShape(token) === 'invitation' ? PUBLIC_LIMITS.consentPerInvitation : PUBLIC_LIMITS.consentPerLink;
+    if (!rateLimit({ key: `consent:${source}`, ...consentLimit })) {
       fail(429, 'rate_limited', 'Terlalu banyak permintaan. Coba lagi sebentar.');
     }
-    const context = await resolvePublicContext(pathParam(req, 'token'));
-    if (!context.canSubmit) {
-      fail(409, `submission_${context.state}`, `Formulir tidak dapat menerima persetujuan: ${context.state}.`);
-    }
+    const context = await resolvePublicContext(token);
+    if (!context.canSubmit) failUnavailable(context);
     const click = req.body?.respondent_click === true;
     const eligibility = req.body?.eligibility === true;
     const evidenceRef = typeof req.body?.guardian_evidence_ref === 'string' ? req.body.guardian_evidence_ref.trim() : '';
@@ -856,6 +909,9 @@ publicRouter.post('/public/surveys/:token/consent', async (req: AuthedRequest, r
     }
     if (context.guardianRequired && !evidenceRef && !hasEvidenceFile) {
       fail(422, 'guardian_evidence_required', 'Untuk survei ini, persetujuan perlu disertai bukti pendukung.');
+    }
+    if (hasEvidenceFile && !rateLimit({ key: `consent-evidence:${source}`, ...PUBLIC_LIMITS.evidencePerLink })) {
+      fail(429, 'rate_limited', 'Terlalu banyak berkas bukti dikirim. Coba lagi beberapa menit lagi.');
     }
     // Batas ukuran, MIME, dan isi diperiksa seluruhnya di memori sebelum satu byte pun ditulis.
     const upload: GuardianEvidenceUpload | null = hasEvidenceFile
@@ -980,9 +1036,7 @@ async function loadPublicForm(req: AuthedRequest, res: Response, allowRetry: boo
     }
     const consent = owned ?? await requireConsent(context, req, req.query.consent_id);
     if (!retryOnly) {
-      if (!context.canSubmit) {
-        fail(409, `submission_${context.state}`, `Formulir tidak dapat dibuka: ${context.state}.`, { state: context.state });
-      }
+      if (!context.canSubmit) failUnavailable(context);
       requireUnusedConsent(context, consent);
     }
     res.setHeader('Cache-Control', 'no-store');
@@ -1008,15 +1062,16 @@ publicRouter.get('/public/surveys/:token/review', (req: AuthedRequest, res: Resp
 
 publicRouter.post('/public/invitations/resolve', async (req: AuthedRequest, res: Response) => {
   try {
-    if (!rateLimit({ key: `invite-code:${clientIp(req)}`, limit: 20, windowMs: 10 * 60 * 1000 })) {
+    const wrongCodeKey = `invite-code:${clientIp(req)}`;
+    if (!rateLimit({ key: wrongCodeKey, ...PUBLIC_LIMITS.wrongCodePerAddress })) {
       fail(429, 'rate_limited', 'Terlalu banyak percobaan. Coba lagi nanti.');
     }
-    const code = asString(req.body?.code ?? '', 'code', 80).toUpperCase();
-    if (!code) fail(422, 'validation_error', 'Kode undangan wajib diisi.');
-    const invitation = await get<{ id: string; status: string; expires_at: string | null; survey_id: string; token_ciphertext: string | null }>(
-      'SELECT id, status, expires_at, survey_id, token_ciphertext FROM invitations WHERE code = ?',
-      code,
-    );
+    const candidates = invitationCodeCandidates('UND', asString(req.body?.code ?? '', 'code', 80));
+    if (candidates.length === 0) fail(422, 'validation_error', 'Kode undangan wajib diisi.');
+    let invitation: { id: string; status: string; expires_at: string | null; survey_id: string; token_ciphertext: string | null } | undefined;
+    for (const candidate of candidates) {
+      invitation ??= await get('SELECT id, status, expires_at, survey_id, token_ciphertext FROM invitations WHERE code = ?', candidate);
+    }
     if (!invitation) fail(404, 'invitation_not_found', 'Kode undangan tidak dikenal.');
     if (invitation.status !== 'active') fail(409, 'invitation_inactive', 'Undangan ini tidak aktif.');
     if (invitationExpired(invitation.expires_at)) {
@@ -1024,11 +1079,13 @@ publicRouter.post('/public/invitations/resolve', async (req: AuthedRequest, res:
     }
     // SEC-09/SEC-10: ID undangan bukan kredensial publik. Penukaran kode membuka ciphertext dan
     // mengembalikan URL bertoken panjang; undangan lama tanpa ciphertext gagal tertutup dan harus
-    // diterbitkan ulang oleh pengelola. Token tidak pernah dicatat ke audit.
+    // diterbitkan ulang oleh pembuat survei. Token tidak pernah dicatat ke audit.
     const token = decryptLinkToken(invitation.token_ciphertext);
     if (!token || publicTokenShape(token) !== 'invitation') {
-      fail(409, 'invitation_unavailable', 'Tautan undangan tidak tersedia. Minta pengelola menerbitkan ulang undangan.');
+      fail(409, 'invitation_unavailable', 'Tautan undangan tidak tersedia. Minta pembuat survei menerbitkan ulang undangan.');
     }
+    // Hanya kode yang gagal yang memotong jatah, jadi satu kelas bisa menukar kodenya masing-masing.
+    rateLimitRefund(wrongCodeKey);
     await auditPublic('Tukar kode undangan', `${invitation.survey_id} · ${invitation.id}`, 'berhasil');
     res.setHeader('Cache-Control', 'no-store');
     res.json({ data: { url: `/s/${token}` } });
@@ -1039,13 +1096,21 @@ publicRouter.post('/public/invitations/resolve', async (req: AuthedRequest, res:
 
 publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest, res: Response) => {
   let auditObject = 'respons';
+  const addressKey = `submit:${clientIp(req)}`;
   try {
-    if (!rateLimit({ key: `submit:${clientIp(req)}`, limit: 40, windowMs: 10 * 60 * 1000 })) {
-      fail(429, 'rate_limited', 'Terlalu banyak kiriman. Coba lagi nanti.');
+    if (!rateLimit({ key: addressKey, ...PUBLIC_LIMITS.submitPerAddress })) {
+      fail(429, 'rate_limited', 'Terlalu banyak pengiriman. Coba lagi nanti.');
+    }
+    const submittedConsent = typeof req.body?.consent_id === 'string' ? req.body.consent_id.trim() : '';
+    if (submittedConsent && !rateLimit({ key: `submit-consent:${submittedConsent}`, ...PUBLIC_LIMITS.submitPerConsent })) {
+      // Satu perangkat yang mengulang terus tidak boleh menghabiskan jatah teman-temannya.
+      rateLimitRefund(addressKey);
+      fail(429, 'rate_limited', 'Terlalu banyak pengiriman. Coba lagi nanti.');
     }
     const key = req.get('idempotency-key')?.trim() ?? '';
     if (key.length < 8 || key.length > 128) {
-      fail(422, 'idempotency_key_required', 'Header Idempotency-Key wajib diisi (8–128 karakter).');
+      console.warn('[api] pengiriman respons tanpa header Idempotency-Key yang sah (8-128 karakter)');
+      fail(422, 'idempotency_key_required', 'Jawaban belum terkirim. Muat ulang halaman, lalu kirim lagi.');
     }
     let context = await resolvePublicContext(pathParam(req, 'token'));
     auditObject = `${context.survey.id} · v${context.version.number}`;
@@ -1116,6 +1181,8 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
           skipped: answer.skipped,
         })),
       });
+      // Kunci survei lebih dulu, seperti publish, arsip, dan terbit ulang undangan, baru baris undangan.
+      await get('SELECT id FROM surveys WHERE id = ? FOR NO KEY UPDATE', context.survey.id);
       if (context.kind === 'invitation') {
         const lockedInvitation = await get<{ status: string; used_at: string | null; expires_at: string | null }>(
           'SELECT status, used_at, expires_at FROM invitations WHERE id = ? FOR UPDATE',
@@ -1130,8 +1197,7 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
         const existing = await get<{ id: string }>('SELECT id FROM responses WHERE assignment_id = ? LIMIT 1', context.assignment!.id);
         if (existing) fail(409, 'already_submitted', 'Undangan ini sudah digunakan untuk respons final.');
       }
-      // Kunci survei seperti publish, lalu pastikan versi yang divalidasi masih versi terbit terbaru.
-      await get('SELECT id FROM surveys WHERE id = ? FOR NO KEY UPDATE', context.survey.id);
+      // Pastikan versi yang divalidasi masih versi terbit terbaru.
       const latestPublished = await get<{ id: string; number: number }>(
         "SELECT id, number FROM survey_versions WHERE survey_id = ? AND status = 'published' ORDER BY number DESC LIMIT 1",
         context.survey.id,
@@ -1243,6 +1309,7 @@ publicRouter.post('/public/surveys/:token/responses', async (req: AuthedRequest,
     });
     res.status(outcome.created ? 201 : 200).json({ data: outcome.receipt });
   } catch (error) {
+    if (error instanceof ApiError && RESUBMIT_CODES.has(error.code)) rateLimitRefund(addressKey);
     if (error instanceof ApiError && error.status >= 400) {
       await auditPublic('Kirim respons', auditObject, 'ditolak', { code: error.code }).catch((auditError) => {
         console.error('[api] audit penolakan gagal', auditError);
@@ -1256,7 +1323,10 @@ publicRouter.get('/public/surveys/:token/receipt/:responseId', async (req: Authe
   try {
     res.setHeader('Cache-Control', 'no-store');
     const key = req.get('idempotency-key')?.trim() ?? '';
-    if (!key) fail(422, 'idempotency_key_required', 'Header Idempotency-Key diperlukan untuk memulihkan bukti.');
+    if (!key) {
+      console.warn('[api] pemulihan bukti tanpa header Idempotency-Key');
+      fail(422, 'idempotency_key_required', 'Bukti pengiriman tidak dapat dibuka dari perangkat ini.');
+    }
     const session = respondentSession(req);
     if (!session) fail(404, 'receipt_not_found', 'Bukti tidak ditemukan untuk konteks ini.');
     const context = await resolvePublicContext(pathParam(req, 'token'));
@@ -1310,7 +1380,7 @@ publicRouter.get('/public/organizations', async (req: AuthedRequest, res: Respon
 /** Dokumen privasi satu organisasi. Kontak sengaja scoped ke organisasi itu, bukan kontak pertama global. */
 publicRouter.get('/public/org-privacy/:orgId', async (req: AuthedRequest, res: Response) => {
   try {
-    if (!rateLimit({ key: `org-privacy:${clientIp(req)}`, limit: 60, windowMs: 60 * 1000 })) {
+    if (!rateLimit({ key: `org-privacy:${clientIp(req)}`, ...PUBLIC_LIMITS.policyPerAddress })) {
       fail(429, 'rate_limited', 'Terlalu banyak permintaan. Coba lagi sebentar.');
     }
     const orgId = pathParam(req, 'orgId');
@@ -1351,7 +1421,7 @@ publicRouter.get('/public/org-privacy/:orgId', async (req: AuthedRequest, res: R
 
 publicRouter.get('/public/org-privacy/:orgId/file', async (req: AuthedRequest, res: Response) => {
   try {
-    if (!rateLimit({ key: `org-privacy-file:${clientIp(req)}`, limit: 30, windowMs: 60 * 1000 })) {
+    if (!rateLimit({ key: `org-privacy-file:${clientIp(req)}`, ...PUBLIC_LIMITS.privacyFilePerAddress })) {
       fail(429, 'rate_limited', 'Terlalu banyak permintaan. Coba lagi sebentar.');
     }
     const orgId = pathParam(req, 'orgId');
@@ -1366,9 +1436,9 @@ publicRouter.get('/public/org-privacy/:orgId/file', async (req: AuthedRequest, r
     );
     if (!row?.document_id || row.kind !== 'file') fail(404, 'privacy_file_not_found', 'Berkas kebijakan belum diunggah.');
     const buffer = await readOrgPrivacyFile(orgId, row.document_id);
-    if (!buffer) fail(404, 'privacy_file_missing', 'Metadata berkas ada, tetapi berkas tidak ditemukan di penyimpanan.');
-    if (orgPrivacyHash(buffer) !== row.file_sha256) {
-      fail(409, 'privacy_file_mismatch', 'Isi berkas kebijakan tidak cocok dengan hash metadata.');
+    if (!buffer || orgPrivacyHash(buffer) !== row.file_sha256) {
+      console.error(`[api] berkas kebijakan ${row.document_id} ${buffer ? 'tidak cocok dengan hash tersimpan' : 'tidak ada di penyimpanan'}`);
+      fail(buffer ? 409 : 404, buffer ? 'privacy_file_mismatch' : 'privacy_file_missing', 'Berkas kebijakan sedang tidak dapat dibuka.');
     }
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', 'inline');
@@ -1380,8 +1450,11 @@ publicRouter.get('/public/org-privacy/:orgId/file', async (req: AuthedRequest, r
   }
 });
 
-publicRouter.get('/public/policy', async (_req: AuthedRequest, res: Response) => {
+publicRouter.get('/public/policy', async (req: AuthedRequest, res: Response) => {
   try {
+    if (!rateLimit({ key: `public-policy:${clientIp(req)}`, ...PUBLIC_LIMITS.policyPerAddress })) {
+      fail(429, 'rate_limited', 'Terlalu banyak permintaan. Coba lagi sebentar.');
+    }
     const organizations = await all<{
       id: string;
       name: string;
@@ -1530,8 +1603,8 @@ publicRouter.post('/data-requests', async (req: AuthedRequest, res: Response) =>
 publicRouter.get('/public/surveys/:token/images/:imageId', async (req: AuthedRequest, res: Response) => {
   try {
     const token = pathParam(req, 'token');
-    // Formulir dapat memuat banyak gambar sekaligus; 300/10 menit per IP+token menyisakan pemakaian normal.
-    if (!rateLimit({ key: `survey-image-public:${clientIp(req)}:${token}`, limit: 300, windowMs: 10 * 60 * 1000 })) {
+    // Satu kelas membuka formulir bergambar bersamaan: 60 orang x 25 gambar, dua kali muat.
+    if (!rateLimit({ key: `survey-image-public:${clientIp(req)}:${token}`, ...PUBLIC_LIMITS.imagePerLink })) {
       fail(429, 'rate_limited', 'Terlalu banyak permintaan. Coba lagi nanti.');
     }
     const context = await resolvePublicContext(token);
@@ -1540,7 +1613,10 @@ publicRouter.get('/public/surveys/:token/images/:imageId', async (req: AuthedReq
     if (!row) fail(404, 'image_not_found', 'Gambar tidak ditemukan.');
     const object = await objectStorage().get(row.storage_key);
     if (!object) fail(404, 'image_not_found', 'Berkas gambar tidak ditemukan.');
-    if (object.size !== null && object.size !== row.size_bytes) fail(409, 'image_mismatch', 'Ukuran berkas gambar tidak cocok dengan metadata.');
+    if (object.size !== null && object.size !== row.size_bytes) {
+      console.error(`[api] ukuran gambar ${row.id} tidak cocok dengan basis data`);
+      fail(409, 'image_mismatch', 'Gambar sedang tidak dapat ditampilkan.');
+    }
     res.setHeader('Content-Type', row.mime_type);
     res.setHeader('Content-Length', String(row.size_bytes));
     res.setHeader('Cache-Control', 'private, max-age=300');

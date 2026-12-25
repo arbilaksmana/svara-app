@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
 import { Shell } from '../components/Shell';
@@ -13,10 +13,11 @@ import {
   type AccountDeletionResult,
 } from '../lib/api';
 import { ROUTES } from '../lib/routes';
+import { formatCount, formatWIB } from '../lib/summary';
 
 const MODE_LABEL: Record<AccountDeletionPreview['mode'], string> = {
-  delete_now: 'Hapus tanpa ekspor',
-  export_first: 'Ekspor data lalu hapus',
+  delete_now: 'hapus akun tanpa ekspor data',
+  export_first: 'ekspor data, lalu hapus akun',
 };
 
 /**
@@ -31,6 +32,14 @@ export function AccountDeletionConfirmPage() {
   const [understood, setUnderstood] = useState(false);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<AccountDeletionResult | null>(null);
+  const resultRef = useRef<HTMLDivElement>(null);
+  const errorRef = useRef<HTMLDivElement>(null);
+
+  // Tombol konfirmasi hilang atau nonaktif setelah ditekan, jadi fokus pindah ke hasilnya.
+  useEffect(() => {
+    if (result) resultRef.current?.focus();
+    else if (error) errorRef.current?.focus();
+  }, [result, error]);
 
   useEffect(() => {
     if (!token) {
@@ -71,15 +80,17 @@ export function AccountDeletionConfirmPage() {
       <div className="mx-auto flex w-full max-w-[640px] flex-col gap-5">
         {result ? (
           <Card>
-            <Banner tone="success" title="Akun dihapus">
-              Penghapusan selesai. {result.surveys_deleted} survei individu dan {result.responses_deleted} respons telah dihapus.
-              {result.surveys_reassigned > 0
-                ? ` ${result.surveys_reassigned} survei organisasi dialihkan ke admin organisasi lain.`
-                : ''}
-              {result.export_artifacts > 0
-                ? ` ${result.export_artifacts} tautan unduh CSV dikirim ke email Anda dan tetap berlaku sampai masa berlakunya berakhir.`
-                : ''}
-            </Banner>
+            <div ref={resultRef} tabIndex={-1} className="outline-none">
+              <Banner tone="success" title="Akun dihapus">
+                Penghapusan selesai. {formatCount(result.surveys_deleted)} survei individu dan {formatCount(result.responses_deleted)} respons telah dihapus.
+                {result.surveys_reassigned > 0
+                  ? ` ${result.surveys_reassigned} survei organisasi dialihkan ke admin organisasi lain.`
+                  : ''}
+                {result.export_artifacts > 0
+                  ? ` ${result.export_artifacts} tautan unduh CSV dikirim ke email Anda dan tetap berlaku sampai masa berlakunya berakhir.`
+                  : ''}
+              </Banner>
+            </div>
             <p className="mt-4 text-body-sm text-ink-muted">
               Semua sesi akun ini sudah tidak berlaku. Riwayat audit tetap disimpan tanpa identitas akun.
             </p>
@@ -105,13 +116,13 @@ export function AccountDeletionConfirmPage() {
           <Card>
             <h2 className="text-h3 font-bold text-ink">Hapus akun {preview.email_masked}?</h2>
             <p className="mt-2 text-body-sm text-ink-muted">
-              Tautan ini berlaku sampai {new Date(preview.expires_at).toLocaleString('id-ID')}. Mode yang dipilih: <strong>{MODE_LABEL[preview.mode]}</strong>.
+              Tautan ini berlaku sampai {formatWIB(preview.expires_at)}. Pilihan Anda: <strong>{MODE_LABEL[preview.mode]}</strong>.
             </p>
 
             <section aria-labelledby="confirm-impact" className="mt-4 rounded-md border border-n200 bg-n50 p-4">
               <h3 id="confirm-impact" className="text-body-sm font-bold text-ink">Dampak penghapusan</h3>
               <ul className="mt-2 flex list-disc flex-col gap-1 ps-5 text-body-sm text-ink-muted">
-                <li>{preview.summary.individual_surveys} survei individu dan {preview.summary.responses} respons dihapus permanen, termasuk data respondennya.</li>
+                <li>{formatCount(preview.summary.individual_surveys)} survei individu dan {formatCount(preview.summary.responses)} respons dihapus permanen, termasuk data respondennya.</li>
                 <li>
                   {preview.summary.organization_surveys > 0
                     ? `${preview.summary.organization_surveys} survei organisasi dialihkan ke admin organisasi lain yang aktif.`
@@ -132,7 +143,7 @@ export function AccountDeletionConfirmPage() {
             {preview.summary.blockers.length > 0 && (
               <div className="mt-4">
                 <Banner tone="warning" title="Penghapusan belum dapat dilakukan">
-                  <ul className="flex list-disc flex-col gap-1 ps-5">
+                  <ul className="flex list-disc flex-col gap-1 ps-5 wrap-anywhere">
                     {preview.summary.blockers.map((blocker) => (
                       <li key={blocker.organization_id}>
                         {blocker.organization_name} belum memiliki admin organisasi lain yang aktif. Angkat admin pengganti lalu minta tautan baru.
@@ -143,7 +154,7 @@ export function AccountDeletionConfirmPage() {
               </div>
             )}
 
-            {error && <div className="mt-4"><Banner tone="danger" title="Penghapusan gagal">{error}</Banner></div>}
+            {error && <div ref={errorRef} tabIndex={-1} className="mt-4 outline-none"><Banner tone="danger" title="Penghapusan gagal">{error}</Banner></div>}
 
             <label className="mt-4 flex cursor-pointer items-start gap-3 text-body-sm text-ink">
               <input

@@ -118,10 +118,10 @@ test('aksi baris mengikuti peran: promosi untuk creator aktif, penurunan/pengelu
   assert.match(creator, /aria-label="Jadikan Creator Aktif admin organisasi"/, 'creator aktif menawarkan promosi');
   assert.match(creator, /aria-label="Nonaktifkan Creator Aktif"/);
   assert.match(creator, /aria-label="Keluarkan Creator Aktif dari organisasi"/);
-  assert.match(creator, /<td\b[^>]*>Creator<\/td>/, 'peran tampil sebagai label manusiawi');
+  assert.match(creator, />Pembuat survei<\/div><\/td>/, 'peran tampil sebagai label manusiawi');
 
   const other = row(html, 'Admin Lain');
-  assert.match(other, /aria-label="Turunkan Admin Lain menjadi creator"/, 'admin lain menawarkan penurunan');
+  assert.match(other, /aria-label="Turunkan Admin Lain menjadi pembuat survei"/, 'admin lain menawarkan penurunan');
   assert.match(other, /aria-label="Keluarkan Admin Lain dari organisasi"/);
   assert.doesNotMatch(other, /Jadikan Admin Lain admin organisasi/, 'org_admin tidak dipromosikan lagi');
 

@@ -67,16 +67,12 @@ test('penghitung reset sandi gagal diam-diam bila storage perangkat menolak penu
   assert.equal(readPasswordResetAttempts(BASE_TIME, storage).length, 0);
 });
 
-test('copy penghitung reset sandi tidak menjanjikan ketersediaan rolling persis', () => {
-  const tanpaCooldown = passwordResetAttemptCopy(2, 0);
-  assert.equal(
-    tanpaCooldown,
-    'Percobaan di perangkat ini: 2 dari 5. Bila server menolak karena batas, coba lagi setelah jeda 15 menit.',
-  );
-  assert.doesNotMatch(tanpaCooldown, /dari 5 dalam 15 menit/, 'copy tidak boleh menyiratkan kuota rolling persis');
+test('keterangan batas tautan reset menyebut jatah dan jedanya tanpa istilah server', () => {
+  assert.equal(passwordResetAttemptCopy(2, 0), 'Anda bisa meminta tautan 5 kali. Setelah itu, tunggu 15 menit.');
+  assert.equal(passwordResetAttemptCopy(5, 0), 'Anda sudah 5 kali meminta tautan. Tunggu 15 menit, lalu coba lagi.');
 
   assert.equal(
     passwordResetAttemptCopy(2, 60),
-    'Tautan baru dapat dikirim ulang dalam 60 detik. Percobaan di perangkat ini: 2 dari 5. Bila server menolak karena batas, coba lagi setelah jeda 15 menit.',
+    'Tautan baru dapat dikirim ulang dalam 60 detik. Anda bisa meminta tautan 5 kali. Setelah itu, tunggu 15 menit.',
   );
 });

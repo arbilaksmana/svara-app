@@ -10,6 +10,7 @@ import {
   type SurveyNotice,
   type SurveyProfile,
   canManageSurvey,
+  VERSION_COLUMNS,
 } from './http.ts';
 
 interface ProfileRow {
@@ -77,6 +78,7 @@ interface OptionRow {
 
 interface InvitationRow {
   id: string;
+  created_at: string;
   assignment_id: string;
   survey_id: string;
   version_id: string;
@@ -85,6 +87,7 @@ interface InvitationRow {
   expires_at: string | null;
   used_at: string | null;
   revoked_at: string | null;
+  revoked_reason: string | null;
   token_hash: string;
   token_ciphertext?: string | null;
   recipient_email: string | null;
@@ -254,7 +257,7 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
   const surveyIds = surveys.map((row) => row.id);
   const versions = surveyIds.length
     ? await all<VersionRow>(
-        `SELECT * FROM survey_versions WHERE survey_id IN (${placeholders(surveyIds)}) ORDER BY survey_id, number`,
+        `SELECT ${VERSION_COLUMNS} FROM survey_versions WHERE survey_id IN (${placeholders(surveyIds)}) ORDER BY survey_id, number`,
         ...surveyIds,
       )
     : [];
@@ -297,6 +300,15 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
     .filter((survey) => canManageSurvey(account, survey))
     .map((survey) => survey.id);
   const versionStatus = new Map(versions.map((row) => [row.id, row.status]));
+  const livePublishedAt = new Map(versions.filter((row) => row.status === 'published').map((row) => [row.survey_id, row.published_at]));
+  // Undangan yang diterbitkan ulang tetap mencatat versi penugasannya, walau versi itu sudah diganti.
+  const issuedForLiveVersion = (row: InvitationRow) => {
+    const publishedAt = livePublishedAt.get(row.survey_id);
+    return versionStatus.get(row.version_id) === 'published' || (publishedAt != null && Date.parse(row.created_at) >= Date.parse(publishedAt));
+  };
+  // Undangan yang sudah lewat batas sebelum survei diarsipkan tetap tampil kedaluwarsa.
+  const lapsedBeforeArchive = (row: InvitationRow) =>
+    row.revoked_reason === 'survey_archived' && row.expires_at !== null && Date.parse(row.expires_at) < Date.parse(row.revoked_at ?? '');
   // Status tampilan saja (baris DB tidak diubah), urutannya sama dengan formulir publik: kedaluwarsa
   // didahulukan, lalu 'closed' bila versi undangan tidak lagi terbit (mis. sesudah versi baru terbit).
   const invitations = manageableSurveyIds.length
@@ -318,10 +330,10 @@ export async function buildBootstrap(account: AccountRow | undefined): Promise<B
       ).map((row) => {
         const status =
           row.status !== 'active'
-            ? row.status
+            ? lapsedBeforeArchive(row) ? 'expired' : row.status
             : row.expires_at && new Date(row.expires_at).getTime() < Date.now()
               ? 'expired'
-              : versionStatus.get(row.version_id) !== 'published'
+              : !issuedForLiveVersion(row)
                 ? 'closed'
                 : row.status;
         const { token_ciphertext: ciphertext, ...rest } = row;

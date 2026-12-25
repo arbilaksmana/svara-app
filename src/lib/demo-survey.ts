@@ -30,7 +30,7 @@ const DEMO_NOTICE: Notice = {
   data_categories: 'Pilihan skala dan komentar singkat pada halaman contoh (tidak disimpan ke server).',
   module15_usage: 'Tidak ada pengiriman data ke layanan eksternal pada mode contoh.',
   retention_text: 'Jawaban pada mode contoh hanya berada sementara di peramban ini.',
-  recipients: 'Tidak dikirim ke pengelola; hanya simulasi lokal.',
+  recipients: 'Tidak dikirim ke pembuat survei; hanya simulasi lokal.',
   contact: 'privasi@svara.local',
   rights: 'Anda dapat mencoba mengisi, meninjau, atau membatalkan kapan saja tanpa data tersimpan.',
   child_data_text: 'Mode contoh tidak mengumpulkan data pribadi maupun bukti pendukung.',

@@ -56,7 +56,7 @@ test('UIX-01: daftar grant tetap terlihat dan membedakan akses dari kepemilikan'
   const html = render(createElement(CreatorListPage));
   const granted = row(html, grantedSurvey.title);
   assert.match(granted, /Diberikan akses/, 'Survei ber-grant harus memiliki label akses');
-  assert.match(granted, /sticky right-0/, 'kolom aksi tetap terjangkau di layar sempit');
+  assert.match(granted, /@max-2xl\/data-table:flex/, 'di layar sempit baris menjadi kartu sehingga aksinya terjangkau tanpa menggeser');
   assert.match(granted, /href="\/creator\/surveys\/s_granted\/results"/);
   assert.doesNotMatch(granted, ownerActions, 'Bukan pemilik tidak mendapat aksi pengelolaan');
   const owned = row(html, ownedSurvey.title);
@@ -73,7 +73,7 @@ test('UIX-01b: kolom aksi menyimpan slot tetap sehingga ikon sejajar antarbaris'
   const slots = (title: string) => {
     const cells = [...row(html, title).matchAll(/<td\b[^>]*>[\s\S]*?<\/td>/g)];
     const actions = cells.at(-1)![0];
-    return [...actions.matchAll(/<(?:a|button)\b[^>]*\bsize-11\b|class="size-11 shrink-0"/g)].length;
+    return [...actions.matchAll(/<(?:a|button)\b[^>]*\bsize-11\b|class="hidden size-11 shrink-0[^"]*"/g)].length;
   };
   assert.match(row(html, draftSurvey.title), /Hapus draf/);
   assert.equal(slots(ownedSurvey.title), 4, 'survei terbit menyisakan slot hapus agar ikon lain tidak bergeser');

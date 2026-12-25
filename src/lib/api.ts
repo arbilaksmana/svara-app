@@ -29,7 +29,6 @@ import type {
   SurveyProfile,
   SurveyVersion,
 } from './types';
-import { mockResponse } from './mock-preview';
 import type { IdentityFields, RespondentIdentityPayload } from './respondent-identity';
 import type { IdentitySchema, IdentityValues } from '../../server/identity-schema';
 import type { ImportProposal, ImportUploadKind } from '../../server/import-instrument/types';
@@ -80,7 +79,12 @@ interface CallOptions {
   body?: unknown;
   headers?: Record<string, string>;
   rawBody?: Blob | string;
+  /** Lanjutkan pengiriman walau halaman ditutup; hanya berlaku bila isinya di bawah batas browser. */
+  outlivesPage?: boolean;
 }
+
+/** Browser menolak `keepalive` bila total isinya melebihi 64 KB. */
+const KEEPALIVE_MAX_BYTES = 64 * 1024;
 
 /** Event browser saat server menolak workspace karena sandi provisioned belum dirotasi. */
 export const PASSWORD_CHANGE_REQUIRED_EVENT = 'svara:password-change-required';
@@ -92,20 +96,27 @@ function emitPasswordChangeRequired(): void {
 }
 
 async function request(path: string, options: CallOptions = {}): Promise<unknown> {
-  const mocked = mockResponse(path, options.method ?? 'GET');
-  if (mocked !== null) return mocked;
+  if (process.env.NEXT_PUBLIC_UI_MOCK === '1') {
+    // Data preview hanya untuk pengembangan, jadi tidak ikut berkas yang diunduh pengguna.
+    const { mockResponse } = await import('./mock-preview');
+    const mocked = mockResponse(path, options.method ?? 'GET');
+    if (mocked !== null) return mocked;
+  }
   const headers = new Headers(options.headers);
   headers.set('Accept', 'application/json');
   headers.set('X-Svara-Client', 'web');
   if (options.body !== undefined) headers.set('Content-Type', 'application/json');
   if (options.rawBody !== undefined) headers.set('Content-Type', 'application/octet-stream');
+  const json = options.body === undefined ? undefined : JSON.stringify(options.body);
+  const keepalive = options.outlivesPage === true && json !== undefined && new TextEncoder().encode(json).length < KEEPALIVE_MAX_BYTES;
   let response: Response;
   try {
     response = await fetch(`/api/v1${path}`, {
       method: options.method ?? 'GET',
       credentials: 'same-origin',
       headers,
-      body: options.rawBody ?? (options.body === undefined ? undefined : JSON.stringify(options.body)),
+      body: options.rawBody ?? json,
+      keepalive,
     });
   } catch {
     throw new ApiError(0, { code: 'network_error', error: 'Server tidak dapat dijangkau. Periksa koneksi lalu coba lagi.' });
@@ -353,6 +364,17 @@ export async function resendVerificationEmail(email: string): Promise<{ status?:
   return authRequest('/send-verification-email', { email, callbackURL: '/auth/login?verified=1' });
 }
 
+/** Penanda waktu survei sebelum dan sesudah satu perubahan, dibaca server di bawah kunci yang sama. */
+export interface ServerRevision {
+  previous_updated_at: string;
+  updated_at: string;
+}
+
+/** Balasan perubahan yang memajukan penanda waktu survei. */
+export interface SurveyChange extends SurveyDetail {
+  revision?: ServerRevision;
+}
+
 export interface SurveyDetail {
   survey: Survey;
   versions: SurveyVersion[];
@@ -434,17 +456,17 @@ export interface InstrumentChange {
   affectedResponses: number;
 }
 
-export interface SurveySaveResult extends SurveyDetail {
+export interface SurveySaveResult extends SurveyChange {
   instrumentChange: InstrumentChange;
   importReviewChanged?: boolean;
 }
 
-export async function previewSurveyChange(id: string, payload: SurveyPayload): Promise<SurveySaveResult> {
-  return call<SurveySaveResult>(`/surveys/${encodeURIComponent(id)}?preview=true`, { method: 'PUT', body: payload });
+export async function previewSurveyChange(id: string, payload: SurveyPayload): Promise<Pick<SurveySaveResult, 'instrumentChange'>> {
+  return call<Pick<SurveySaveResult, 'instrumentChange'>>(`/surveys/${encodeURIComponent(id)}?preview=true`, { method: 'PUT', body: payload });
 }
 
 export async function saveSurvey(id: string, payload: SurveyPayload): Promise<SurveySaveResult> {
-  return call<SurveySaveResult>(`/surveys/${encodeURIComponent(id)}`, { method: 'PUT', body: payload });
+  return call<SurveySaveResult>(`/surveys/${encodeURIComponent(id)}`, { method: 'PUT', body: payload, outlivesPage: true });
 }
 
 /**
@@ -454,7 +476,7 @@ export async function saveSurvey(id: string, payload: SurveyPayload): Promise<Su
 export interface PublishResult {
   version: SurveyVersion;
   publicLink: { token: string | null; url: string | null; tokenPending: boolean };
-  detail: SurveyDetail;
+  detail: SurveyChange;
 }
 
 export async function publishSurvey(id: string): Promise<PublishResult> {
@@ -477,12 +499,12 @@ export async function restoreVersion(id: string, versionId: string): Promise<Sur
   return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/versions/${encodeURIComponent(versionId)}/restore`, { method: 'POST' });
 }
 
-export async function closeSurvey(id: string): Promise<void> {
-  await call(`/surveys/${encodeURIComponent(id)}/close`, { method: 'POST' });
+export async function closeSurvey(id: string): Promise<SurveyChange> {
+  return call<SurveyChange>(`/surveys/${encodeURIComponent(id)}/close`, { method: 'POST' });
 }
 
-export async function archiveSurvey(id: string): Promise<void> {
-  await call(`/surveys/${encodeURIComponent(id)}/archive`, { method: 'POST' });
+export async function archiveSurvey(id: string): Promise<SurveyChange> {
+  return call<SurveyChange>(`/surveys/${encodeURIComponent(id)}/archive`, { method: 'POST' });
 }
 
 export async function createInvitation(
@@ -508,8 +530,12 @@ export async function revokeInvitation(id: string): Promise<void> {
   await call(`/invitations/${encodeURIComponent(id)}/revoke`, { method: 'POST' });
 }
 
-export async function reissueInvitation(id: string): Promise<{ invitation: Invitation; token: string; url: string }> {
-  return call<{ invitation: Invitation; token: string; url: string }>(`/invitations/${encodeURIComponent(id)}/reissue`, { method: 'POST' });
+/** Tanpa `expiresAt`, undangan baru memakai batas waktu undangan lama. */
+export async function reissueInvitation(id: string, expiresAt?: string): Promise<{ invitation: Invitation; token: string; url: string }> {
+  return call<{ invitation: Invitation; token: string; url: string }>(`/invitations/${encodeURIComponent(id)}/reissue`, {
+    method: 'POST',
+    body: expiresAt ? { expires_at: expiresAt } : undefined,
+  });
 }
 
 export async function saveSettings(
@@ -532,12 +558,12 @@ export interface SurveyImageUploadInput {
   file_base64: string;
 }
 
-export async function uploadSurveyImage(id: string, input: SurveyImageUploadInput): Promise<{ image_id: string; detail: SurveyDetail }> {
-  return call<{ image_id: string; detail: SurveyDetail }>(`/surveys/${encodeURIComponent(id)}/images`, { method: 'POST', body: input });
+export async function uploadSurveyImage(id: string, input: SurveyImageUploadInput): Promise<{ image_id: string; detail: SurveyChange }> {
+  return call<{ image_id: string; detail: SurveyChange }>(`/surveys/${encodeURIComponent(id)}/images`, { method: 'POST', body: input });
 }
 
-export async function deleteSurveyImage(id: string, imageId: string): Promise<SurveyDetail> {
-  return call<SurveyDetail>(`/surveys/${encodeURIComponent(id)}/images/${encodeURIComponent(imageId)}`, { method: 'DELETE' });
+export async function deleteSurveyImage(id: string, imageId: string): Promise<SurveyChange> {
+  return call<SurveyChange>(`/surveys/${encodeURIComponent(id)}/images/${encodeURIComponent(imageId)}`, { method: 'DELETE' });
 }
 
 export function managerSurveyImageUrl(surveyId: string, imageId: string): string {
@@ -989,6 +1015,8 @@ export interface AnswerPayload {
 export interface ReceiptData {
   response_id: string;
   survey_id: string;
+  /** Judul versi yang dijawab. Kosong pada bukti yang tersimpan di browser sebelum rilis ini. */
+  survey_title?: string;
   version_number: number;
   submitted_at: string;
   status: string;

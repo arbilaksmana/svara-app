@@ -40,7 +40,7 @@ test('bootstrap gagal tetap menampilkan navigasi kreator dan menu akun dari sesi
   const html = render(createElement(CreatorBootGate, null, CONTAINER));
   assert.match(html, /<header\b/, 'Header harus tetap dirender saat bootstrap gagal');
   assert.match(html, /Daftar survei/, 'Navigasi creator tidak butuh data bootstrap dan harus tetap tampil');
-  assert.match(html, /data-sidebar="footer"[^>]*>[\s\S]*?aria-label="Menu akun Kreator Uji"/, 'Sesi /auth/me tetap tampil di footer sidebar');
+  assert.match(html, /data-sidebar="footer"[^>]*>[\s\S]*?<span class="sr-only">Menu akun <\/span>[\s\S]*?Kreator Uji/, 'Sesi /auth/me tetap tampil di footer sidebar');
   assert.doesNotMatch(html, /isi anak/, 'Konten layar tidak dirender saat bootstrap gagal');
   assert.doesNotMatch(html, /Pengalaman penggunaan alat bantu tugas/, 'Tidak boleh merender data contoh');
 });

@@ -81,6 +81,7 @@ function surveyColumns({
     {
       accessorKey: 'title',
       header: 'Survei',
+      meta: { card: 'bare' },
       cell: ({ row }) => (
         <div className="flex min-w-0 items-start gap-3">
           <Avatar className="size-9 rounded-md bg-muted">
@@ -88,8 +89,8 @@ function surveyColumns({
               {initials(row.original.title)}
             </AvatarFallback>
           </Avatar>
-          <div className="min-w-0">
-            <p className="truncate font-bold text-foreground">{row.original.title}</p>
+          <div className="min-w-0 whitespace-normal">
+            <p className="wrap-anywhere font-bold text-foreground">{row.original.title}</p>
             <p className="text-caption text-muted-foreground">
               {row.original.organization_id ? 'Lingkup organisasi' : 'Lingkup individu'} ·{' '}
               {row.original.versions} versi · diperbarui {formatWIB(row.original.updated_at)}
@@ -104,6 +105,7 @@ function surveyColumns({
     {
       accessorKey: 'status',
       header: 'Status',
+      meta: { card: 'bare' },
       cell: ({ row }) => (
         <Badge variant={STATUS_VARIANT[row.original.status]}>
           {STATUS_LABEL[row.original.status]}
@@ -119,14 +121,22 @@ function surveyColumns({
         const ownerName = selfOwned
           ? 'Anda'
           : memberNames.get(row.original.owner_id) ?? row.original.owner_id;
-        return <Badge variant={selfOwned ? 'outline' : 'secondary'}>{ownerName}</Badge>;
+        return (
+          <Badge
+            variant={selfOwned ? 'outline' : 'secondary'}
+            className="max-w-full shrink justify-start rounded-xl text-left whitespace-normal wrap-anywhere @2xl/data-table:max-w-56 @2xl/data-table:min-w-24"
+          >
+            {ownerName}
+          </Badge>
+        );
       },
     },
     {
       id: 'actions',
-      header: '',
+      header: 'Aksi',
+      meta: { card: 'actions' },
       cell: ({ row }) => (
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="flex flex-wrap items-center gap-2 @2xl/data-table:justify-end">
           {row.original.manageable && (
             <BusyButton
               variant="ghost"
@@ -223,14 +233,14 @@ export function OrgSurveysPage() {
     <Shell
       kind="creator"
       title="Daftar survei"
-      subtitle="Kelola seluruh instrumen Anda, dari draf hingga versi yang diterbitkan."
+      subtitle="Kelola semua survei Anda, dari draf hingga versi yang diterbitkan."
     >
       <StateView
         routeId="creator-list"
         state={state}
         emptyTitle="Belum memiliki survei"
         emptyDetail="Survei organisasi Anda akan tampil di sini."
-        permissionDetail="Daftar survei milik creator lain tidak dapat dibaca."
+        permissionDetail="Daftar survei milik orang lain tidak dapat dibaca."
       >
         <div className="flex flex-col gap-5">
           {state === 'success' && (
@@ -249,12 +259,13 @@ export function OrgSurveysPage() {
               </CardTitle>
               <CardDescription>
                 {session?.organizationId
-                  ? 'Admin organisasi melihat dan mengelola survei lingkup organisasi; survei lingkup individu tetap milik creator-nya.'
-                  : 'Daftar instrumen yang Anda kelola.'}
+                  ? 'Admin organisasi melihat dan mengelola survei lingkup organisasi; survei lingkup individu tetap milik pembuatnya.'
+                  : 'Daftar survei yang Anda kelola.'}
               </CardDescription>
             </CardHeader>
             <CardContent>
               <DataTable
+                cards
                 columns={columns}
                 data={rows}
                 caption="Daftar survei, status, pemilik, dan aksi"

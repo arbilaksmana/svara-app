@@ -25,7 +25,7 @@ export const metadata: Metadata = {
     template: '%s · Svara',
   },
   description:
-    'Svara, pembuat survei untuk menyusun instrumen, membagikan tautan, dan membaca hasil per versi.',
+    'Svara, aplikasi untuk menyusun survei, membagikan tautan, dan membaca hasil per versi.',
   icons: { icon: '/favicon.svg' },
 };
 

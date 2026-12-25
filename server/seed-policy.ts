@@ -1,6 +1,9 @@
+import { placeholderSecretsProblem } from './placeholder-secrets.ts';
+
 export interface SeedEnv {
   NODE_ENV?: string;
   SEED_DEMO?: string;
+  SEED_PASSWORD?: string;
 }
 
 /**
@@ -19,4 +22,18 @@ export function demoSeedEnabled(env: SeedEnv = process.env): boolean {
     );
   }
   return true;
+}
+
+/**
+ * Sandi akun demo tidak punya nilai bawaan: sandi yang tertulis di repo membuka akun super_admin demo
+ * di setiap instalasi yang lupa mengisinya.
+ */
+export function demoSeedPassword(env: SeedEnv = process.env): string {
+  const password = env.SEED_PASSWORD?.trim() ? env.SEED_PASSWORD : '';
+  if (!password) {
+    throw new Error('SEED_PASSWORD wajib diisi saat SEED_DEMO=1. Isi di .env atau shell dengan sandi pilihan Anda untuk akun demo.');
+  }
+  const placeholder = placeholderSecretsProblem({ SEED_PASSWORD: password });
+  if (placeholder) throw new Error(placeholder);
+  return password;
 }

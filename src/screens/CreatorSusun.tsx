@@ -1,6 +1,6 @@
 'use client';
 
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { ArrowDown } from 'runeicons-react/icons/ArrowDown';
 import { ArrowUp } from 'runeicons-react/icons/ArrowUp';
@@ -23,18 +23,19 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '../components/ui/toolti
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/dropdown-menu';
 import { MoreHorizontalLocal } from '../components/icons-local';
 import { QuestionChoiceOptions, SURVEY_TITLE_CLASS, groupQuestionsBySection, scalePointLabel, sectionDisplayName } from '../components/survey-render';
-import { RichTextEditor } from '../components/RichTextEditor';
+import { RichTextEditor } from '../components/RichTextEditorLazy';
 import { SurveyImageFigure } from '../components/SurveyImage';
 import { CreatorIdentityEditor } from './creator-identity-editor';
 import { identitySchemaFor } from '../../server/identity-schema';
 import { SurveyImageEditor } from './survey-image-editor';
 import { editorVersionFor, findSurvey, publishedVersionFor, surveyImages, versionsFor } from '../lib/fixtures/surveys';
-import { ApiError, managerSurveyImageUrl, updateSurveyImportReview } from '../lib/api';
+import { ApiError, managerSurveyImageUrl, updateSurveyImportReview, type SurveyPayload } from '../lib/api';
 import { canManageAs, saveDraftWithDetail, useStore } from '../lib/store';
 import { applyGeneratedQuestionCodes, generatedQuestionCodeMap } from '../lib/editor-sync';
 import { appendImportedInstructions, importSourceLabel, useImportReview } from '../lib/import-review';
-import { createSerialSaver } from '../lib/serial-saver';
+import { createDraftSession } from '../lib/draft-session';
 import { NavigationGuardProvider } from '../lib/navigation-guard';
+import { onPageExit } from '../lib/page-exit';
 import { SURVEY_FIELD_LIMIT } from '../lib/survey-field-limits';
 import { cn } from '../lib/utils';
 import {
@@ -615,7 +616,8 @@ export function SusunPage({ id }: { id: string }) {
   const [sectionNameDrafts, setSectionNameDrafts] = useState<Record<string, string>>({});
   const draftRef = useRef(draft);
   const saveStateRef = useRef(saveState);
-  const baseUpdatedAtRef = useRef<string | null>(survey?.updated_at ?? null);
+  const refreshImportReviewRef = useRef(refreshImportReview);
+  refreshImportReviewRef.current = refreshImportReview;
   draftRef.current = draft;
   saveStateRef.current = saveState;
   const setDraftSynced = useCallback((recipe: (current: EditDraft) => EditDraft) => {
@@ -624,21 +626,24 @@ export function SusunPage({ id }: { id: string }) {
     setDraft(next);
   }, []);
 
-  const saver = useMemo(() => createSerialSaver<EditDraft>(async (snapshot) => {
-    const payload = payloadFor(snapshot, baseUpdatedAtRef.current);
-    const { detail } = await saveDraftWithDetail(id, payload);
-    if (detail.importReviewChanged) void refreshImportReview();
-    baseUpdatedAtRef.current = detail.survey.updated_at ?? baseUpdatedAtRef.current;
-    const targetVersion = detail.versions.find((version) => version.status === 'draft')
-      ?? detail.versions.find((version) => version.id === detail.survey.current_version_id);
-    const serverQuestions = detail.questions
-      .filter((question) => question.version_id === targetVersion?.id)
-      .sort((a, b) => a.order - b.order);
-    const generatedCodes = generatedQuestionCodeMap(snapshot.questions, payload.questions, serverQuestions);
-    if (generatedCodes.size > 0) {
-      setDraftSynced((current) => ({ ...current, questions: applyGeneratedQuestionCodes(current.questions, generatedCodes) }));
-    }
-  }), [id, refreshImportReview, setDraftSynced]);
+  // useState, bukan useMemo: penanda waktu dasar tidak boleh dibaca ulang dari store selama editor terbuka.
+  const [saver] = useState(() => createDraftSession({
+    initialBase: survey?.updated_at ?? null,
+    toPayload: payloadFor,
+    send: async (payload: SurveyPayload) => (await saveDraftWithDetail(id, payload)).detail,
+    onSaved: (detail, snapshot: EditDraft, payload) => {
+      if (detail.importReviewChanged) void refreshImportReviewRef.current();
+      const targetVersion = detail.versions.find((version) => version.status === 'draft')
+        ?? detail.versions.find((version) => version.id === detail.survey.current_version_id);
+      const serverQuestions = detail.questions
+        .filter((question) => question.version_id === targetVersion?.id)
+        .sort((a, b) => a.order - b.order);
+      const generatedCodes = generatedQuestionCodeMap(snapshot.questions, payload.questions, serverQuestions);
+      if (generatedCodes.size > 0) {
+        setDraftSynced((current) => ({ ...current, questions: applyGeneratedQuestionCodes(current.questions, generatedCodes) }));
+      }
+    },
+  }));
 
   async function updateImportReview(change: ImportReviewAction, focus: HTMLElement | null) {
     if (importReviewBusy) return false;
@@ -695,17 +700,12 @@ export function SusunPage({ id }: { id: string }) {
     } : question),
   }));
 
-  const syncServerUpdatedAt = useCallback(() => {
-    baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current;
-  }, [id]);
-
   const persist = useCallback(async (): Promise<boolean> => {
     if (saveStateRef.current === 'conflict') return false;
     setSaveState('saving');
     try {
       await saver.flush(() => draftRef.current);
       if (saver.hasUnsaved()) return false;
-      baseUpdatedAtRef.current = findSurvey(id)?.updated_at ?? baseUpdatedAtRef.current;
       setSaveState('saved');
       setSaveMessage(null);
       setRetryAttempt(0);
@@ -721,7 +721,7 @@ export function SusunPage({ id }: { id: string }) {
       }
       return false;
     }
-  }, [id, saver]);
+  }, [saver]);
 
   useEffect(() => {
     if (!canManage || saveState !== 'dirty') return;
@@ -743,9 +743,9 @@ export function SusunPage({ id }: { id: string }) {
       if (!saver.hasUnsaved() || saveStateRef.current === 'conflict') return;
       void saver.flush(() => draftRef.current).catch(() => undefined);
     };
-    window.addEventListener('pagehide', flushPendingSave);
+    const stopWatching = onPageExit(flushPendingSave);
     return () => {
-      window.removeEventListener('pagehide', flushPendingSave);
+      stopWatching();
       flushPendingSave();
     };
   }, [saver]);
@@ -994,15 +994,15 @@ export function SusunPage({ id }: { id: string }) {
         draft={draft}
         saveState={saveState}
         persist={persist}
-        getBaseUpdatedAt={() => baseUpdatedAtRef.current}
-        onServerChange={syncServerUpdatedAt}
+        getBaseUpdatedAt={saver.base}
+        applyServerChange={saver.applyServerChange}
         onTitleChange={(value) => mutate((current) => ({ ...current, title: value }))}
       />
       {saveMessage && (saveState === 'conflict' || saveState === 'error') && <div className="mt-4"><SaveFailureBanner state={saveState} message={saveMessage} onRetry={retrySave} /></div>}
       {survey.status === 'archived' && (
         <div className="mt-4">
           <CreatorBanner tone="warning" title="Survei diarsipkan">
-            Survei tidak menerima jawaban. Mengubah pertanyaan membuat draf baru dan mengeluarkannya dari arsip.
+            Survei tidak menerima respons. Mengubah pertanyaan membuat draf baru dan mengeluarkannya dari arsip.
             <div className="mt-2"><CreatorActionLink to={ROUTES.creatorHistory(id)} variant="secondary">Pulihkan di Riwayat versi</CreatorActionLink></div>
           </CreatorBanner>
         </div>
@@ -1051,7 +1051,7 @@ export function SusunPage({ id }: { id: string }) {
                 locked={imageLocked(banner)}
                 removeLocked={false}
                 onBeforeUpload={persist}
-                onServerChange={syncServerUpdatedAt}
+                applyServerChange={saver.applyServerChange}
               />
             </div>
           )}
@@ -1068,7 +1068,7 @@ export function SusunPage({ id }: { id: string }) {
                   ownerKey="banner"
                   label="Banner survei"
                   onBeforeUpload={persist}
-                  onServerChange={syncServerUpdatedAt}
+                  applyServerChange={saver.applyServerChange}
                   compactTrigger
                 />
               </div>
@@ -1178,7 +1178,7 @@ export function SusunPage({ id }: { id: string }) {
                         <InlineLabelInput value={question.label} ariaLabel={`Label pertanyaan ${questionIndex + 1}`} placeholder="Tulis pertanyaan" required={question.required} onChange={(value) => updateQuestion(question.key, { label: value })} />
                         {!questionImage && isSelected && (
                           <span className="ms-auto shrink-0" onClick={(event) => event.stopPropagation()}>
-                            <SurveyImageEditor surveyId={id} image={undefined} ownerType="question" ownerKey={question.code} label={question.label || 'Gambar pertanyaan'} onBeforeUpload={persist} onServerChange={syncServerUpdatedAt} compactTrigger />
+                            <SurveyImageEditor surveyId={id} image={undefined} ownerType="question" ownerKey={question.code} label={question.label || 'Gambar pertanyaan'} onBeforeUpload={persist} applyServerChange={saver.applyServerChange} compactTrigger />
                           </span>
                         )}
                       </div>
@@ -1207,7 +1207,7 @@ export function SusunPage({ id }: { id: string }) {
                         )}
                         {questionImage && (
                           <div className="mb-3">
-                            <SurveyImageEditor surveyId={id} image={questionImage} ownerType="question" ownerKey={question.code} label={question.label || 'Gambar pertanyaan'} locked={imageLocked(questionImage)} onBeforeUpload={persist} onServerChange={syncServerUpdatedAt} />
+                            <SurveyImageEditor surveyId={id} image={questionImage} ownerType="question" ownerKey={question.code} label={question.label || 'Gambar pertanyaan'} locked={imageLocked(questionImage)} onBeforeUpload={persist} applyServerChange={saver.applyServerChange} />
                           </div>
                         )}
                         {question.type === 'short_text' ? <Textarea disabled aria-label={`Jawaban pertanyaan ${questionIndex + 1}`} placeholder="Tulis jawaban singkat…" className="min-h-24" /> : (

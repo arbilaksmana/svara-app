@@ -81,7 +81,7 @@ export function CreatorInstrumentImport({ scope, disabled, router, link, onCreat
     submitRef.current?.focus();
     setBusy(true);
     let readingSource = true;
-    let fallback = 'Instrumen tidak dapat dibaca. Gunakan sumber lain atau coba lagi.';
+    let fallback = 'Berkas atau teks tidak dapat dibaca. Gunakan sumber lain atau coba lagi.';
     try {
       const proposal = await proposeSurveyImport(selected.format, selected.input);
       readingSource = false;
@@ -157,7 +157,7 @@ export function CreatorInstrumentImport({ scope, disabled, router, link, onCreat
             )}
             <p className="mt-2 text-sm text-muted-foreground">
               {source === 'file' && 'Berkas asli tidak disimpan. '}
-              Cuplikan impor hanya tersimpan untuk pengelola. Hapus identitas dan jawaban yang tidak diperlukan sebelum mengimpor.
+              Cuplikan impor hanya dapat dilihat oleh yang mengelola survei ini. Hapus identitas dan jawaban yang tidak diperlukan sebelum mengimpor.
             </p>
           </div>
           <div className="flex flex-col items-end border-t px-4 py-3 sm:px-6">

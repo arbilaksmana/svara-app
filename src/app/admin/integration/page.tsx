@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import { AdminPage } from '../../../components/AdminPage';
-import { AdminIntegrationPage } from '../../../screens/Admin';
+import { AdminIntegrationPage } from '../../../screens/admin/AdminIntegration';
 
 export const metadata: Metadata = { title: 'Status integrasi' };
 

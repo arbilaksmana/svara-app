@@ -15,7 +15,7 @@ type WorkerStage = 'startup' | 'protocol' | 'runtime' | 'exit' | 'decode' | 'int
 
 export async function proposeInstrument(kind: ImportUploadKind, bytes: Buffer): Promise<ImportProposal> {
   if (bytes.length > IMPORT_FILE_MAX_BYTES) throw importLimit('Berkas maksimal 5 MB.');
-  if (!bytes.length) throw new ImportInputError(422, 'no_readable_text', 'Sumber kosong. Pilih berkas berisi teks atau tempelkan teks instrumen.');
+  if (!bytes.length) throw new ImportInputError(422, 'no_readable_text', 'Sumber kosong. Pilih berkas berisi teks atau tempelkan teks survei.');
 
   return new Promise((resolve, reject) => {
     function internal(stage: WorkerStage) {
@@ -59,7 +59,7 @@ export async function proposeInstrument(kind: ImportUploadKind, bytes: Buffer): 
     // The route keeps its slot until the thread has stopped, including after a timeout.
     worker.once('exit', (code) => {
       clearTimeout(timer);
-      if (timedOut) reject(importLimit('Isi instrumen terlalu rumit untuk diolah. Bagi dokumen menjadi bagian yang lebih kecil.'));
+      if (timedOut) reject(importLimit('Isi survei terlalu rumit untuk diolah. Bagi dokumen menjadi bagian yang lebih kecil.'));
       else if (outOfMemory) reject(importLimit());
       else if (fault || code !== 0 || !reply) internal(fault ?? 'exit');
       else if (reply.type === 'internal-error') internal(reply.stage);

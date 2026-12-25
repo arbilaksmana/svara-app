@@ -138,7 +138,7 @@ before(async () => {
     options: LIKERT.map((label, value) => ({ label, value: value + 1 })),
   }));
   expect(
-    await call('PUT', `/surveys/${survey}`, { title: 'Perjalanan PERF-05', purpose: 'Uji jumlah query', questions: likert }),
+    await call('PUT', `/surveys/${survey}`, { title: 'Perjalanan PERF-05', purpose: 'Uji jumlah query', object_label: '', instructions: '', questions: likert }),
     200,
     'put',
   );

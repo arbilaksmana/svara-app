@@ -320,7 +320,7 @@ export async function loadBootstrap(): Promise<void> {
     ready = true;
   } catch (cause) {
     ready = true;
-    error = cause instanceof Error ? cause.message : 'Data workspace tidak dapat dimuat.';
+    error = cause instanceof Error ? cause.message : 'Data ruang kerja tidak dapat dimuat.';
     // Sesi tetap valid walau bootstrap gagal: `/auth/me` membaca cookie tanpa data workspace,
     // sehingga shell masih dapat menampilkan navigasi dan tombol Keluar.
     if (!session) {
@@ -459,20 +459,22 @@ export async function saveDraftWithDetail(surveyId: string, payload: api.SurveyP
   return writeSurveyDraft(surveyId, payload);
 }
 
-export async function uploadImage(surveyId: string, input: api.SurveyImageUploadInput): Promise<void> {
-  await api.uploadSurveyImage(surveyId, input);
+export async function uploadImage(surveyId: string, input: api.SurveyImageUploadInput): Promise<api.SurveyChange> {
+  const { detail } = await api.uploadSurveyImage(surveyId, input);
   await refreshAfterWrite();
+  return detail;
 }
 
-export async function deleteImage(surveyId: string, imageId: string): Promise<void> {
-  await api.deleteSurveyImage(surveyId, imageId);
+export async function deleteImage(surveyId: string, imageId: string): Promise<api.SurveyChange> {
+  const detail = await api.deleteSurveyImage(surveyId, imageId);
   await refreshAfterWrite();
+  return detail;
 }
 
-export async function publishVersion(surveyId: string): Promise<string | null> {
+export async function publishVersion(surveyId: string): Promise<{ token: string | null; revision?: api.ServerRevision }> {
   const result = await api.publishSurvey(surveyId);
   await refreshAfterWrite();
-  return result.publicLink.token || null;
+  return { token: result.publicLink.token || null, revision: result.detail.revision };
 }
 
 export async function duplicateVersion(surveyId: string): Promise<string> {
@@ -497,8 +499,8 @@ export async function revokeInvitation(invitationId: string): Promise<void> {
   await refreshAfterWrite();
 }
 
-export async function reissueInvitation(invitationId: string): Promise<{ code: string; token: string }> {
-  const result = await api.reissueInvitation(invitationId);
+export async function reissueInvitation(invitationId: string, expiresAt?: string): Promise<{ code: string; token: string }> {
+  const result = await api.reissueInvitation(invitationId, expiresAt);
   await refreshAfterWrite();
   return { code: result.invitation.code, token: result.token };
 }
@@ -518,14 +520,16 @@ export async function restoreSurveyVersion(surveyId: string, versionId: string):
   await refreshAfterWrite();
 }
 
-export async function closeVersion(surveyId: string): Promise<void> {
-  await api.closeSurvey(surveyId);
+export async function closeVersion(surveyId: string): Promise<api.SurveyChange> {
+  const detail = await api.closeSurvey(surveyId);
   await refreshAfterWrite();
+  return detail;
 }
 
-export async function archiveSurvey(surveyId: string): Promise<void> {
-  await api.archiveSurvey(surveyId);
+export async function archiveSurvey(surveyId: string): Promise<api.SurveyChange> {
+  const detail = await api.archiveSurvey(surveyId);
   await refreshAfterWrite();
+  return detail;
 }
 
 export async function saveSettings(

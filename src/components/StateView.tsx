@@ -29,6 +29,7 @@ export function StateView({
   conflictTo,
   errorTitle,
   errorDetail,
+  blockedHelp,
 }: {
   routeId: RouteId;
   state: StateCode;
@@ -40,6 +41,8 @@ export function StateView({
   conflictTo?: string;
   errorTitle?: string;
   errorDetail?: string;
+  /** Bantuan tambahan pada pemberitahuan tertutup, kedaluwarsa, atau dicabut, mis. kontak pengelola. */
+  blockedHelp?: ReactNode;
 }) {
   const { setState } = useScreenState(routeId);
 
@@ -67,7 +70,7 @@ export function StateView({
     case 'closed':
     case 'expired':
     case 'revoked':
-      return <div className="flex flex-col gap-4"><BlockedNotice state={state} />{children}</div>;
+      return <div className="flex flex-col gap-4"><BlockedNotice state={state}>{blockedHelp}</BlockedNotice>{children}</div>;
 
     case 'conflict':
       return (

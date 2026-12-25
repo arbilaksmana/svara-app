@@ -26,6 +26,11 @@ services:
       context: .
       dockerfile: Dockerfile.api
     image: svara-api:local
+    # SATU INSTANS SAJA. Pembatas percobaan (login, kode undangan, kirim respons, ekspor) tersimpan di memori
+    # proses ini (server/security.ts). Dua replika berarti setiap batas menjadi dua kali lebih longgar.
+    # Jangan memakai `--scale api=N` atau menaikkan nilai ini; naikkan CPU/memori service bila perlu.
+    deploy:
+      replicas: 1
     restart: unless-stopped
     # OPS-05: ruang drain harus melebihi batas paksa shutdown API (SHUTDOWN_FORCE_EXIT_MS, maks 120 s).
     stop_grace_period: 130s
