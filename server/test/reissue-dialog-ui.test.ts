@@ -101,18 +101,22 @@ const inDialog = (name: string) => {
   assert.ok(button, `tombol "${name}" harus ada di dialog`);
   return button;
 };
-/** Seperti pengguna: tombol mendapat fokus, lalu ditekan. Radix memindahkan fokus pada giliran berikutnya. */
+/**
+ * Radix memindahkan fokus lewat `setTimeout(0)` yang baru dipasang saat dialog dilepas, dan React melepasnya di akhir
+ * `act`. Jeda di dalam `act` yang sama bisa selesai sebelum timer itu berjalan, jadi tunggu sekali lagi sesudahnya.
+ */
+async function settle(action: () => void): Promise<void> {
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 20));
+  await act(async () => { action(); await wait(); });
+  await act(async () => { await wait(); });
+}
+/** Seperti pengguna: tombol mendapat fokus, lalu ditekan. */
 async function press(button: HTMLElement): Promise<void> {
-  await act(async () => {
-    button.focus();
-    button.click();
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  });
+  await settle(() => { button.focus(); button.click(); });
 }
 async function escape(): Promise<void> {
-  await act(async () => {
+  await settle(() => {
     document.activeElement!.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    await new Promise((resolve) => setTimeout(resolve, 20));
   });
 }
 const focused = () => {
